@@ -7,9 +7,9 @@ Plan maestro permanente de arquitectura, analítica avanzada, rendimiento, dise�
 ## Índice Rápido por Estado
 
 - **A) En desarrollo**: Ninguna fase abierta (esperando selección de siguiente objetivo)
-- **B) Pendiente prioritario**: **Fase 18 — Mejora Visual Continua** (selector de densidad y miniaturas de forma reciente) o **Fase 7 — Modo Claro / Tema Dual Completo**
-- **C) Pendiente**: Fases 18 (Mejora Visual Continua — *Broadcast 3.0* ya desplegado como skin independiente), 7 (Modo Claro / Tema Dual), 10 (Virtualización y Web Workers) y 11 (Mi NBA Personalizada y Playoffs)
-- **D) Ya finalizado**: Fases 1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 14, 15, 16 y **17 (17A + 17B + 17C)**
+- **B) Pendiente prioritario**: **Fase 19 — Modo Sin Spoilers (Prioritario)**
+- **C) Pendiente**: Fases **20** (Mejores jugadores de la temporada en Equipos), **21** (Contrato y Draft en Fichas de Jugadores), **22** (Previas de Partidos), **23** (Tablas Top 10 de Estadísticas), **18** (Mejora Visual Continua — *Broadcast 3.0* ya desplegado como skin independiente), **7** (Modo Claro / Tema Dual), **10** (Virtualización y Web Workers) y **11** (Mi NBA Personalizada y Playoffs)
+- **D) Ya finalizado**: Fases 1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 14, 15, 16, **17 (17A + 17B + 17C)** y **Crónicas Tácticas Híbridas v2 (Partidos + Jornada + NBA Blueprint & Matchups 2026+)**
 
 ---
 
@@ -21,13 +21,24 @@ Plan maestro permanente de arquitectura, analítica avanzada, rendimiento, dise�
 
 ## B) Pendiente prioritario 🚀
 
-- **Fase 18 (Mejora Visual Continua)** o **Fase 7 (Modo Claro / Tema Dual Completo)** según prioridad de producto.
+- **Fase 19: Modo Sin Spoilers (🔥 Prioritario)**:
+  - Conmutador global rápido en cabecera (persistente por usuario/sesión) para ocultar marcadores, ganadores, rachas, alertas de hitos y titulares reveladores de jornadas recientes, permitiendo desvelar partido a partido bajo demanda sin arruinar partidos pendientes de ver en diferido.
 
 ---
 
 ## C) Pendiente ⏳
 
-### Fases Funcionales y de Producto en Cartera
+### Nuevas Fases Funcionales y de Producto en Cartera
+- **Fase 20: Mejores Jugadores de la Temporada en Equipos (⏳)**:
+  - Destacar dentro de la sección y ficha de cada franquicia a sus mejores jugadores y líderes del curso actual (anotación, rebote, asistencias, impacto global/valoración y eficiencia), ofreciendo una radiografía instantánea de quién sostiene al equipo esta temporada.
+- **Fase 21: Integración de Contrato y Draft en Fichas de Jugadores (⏳)**:
+  - Incorporar directamente en la **Ficha Inspectora de Jugador** la información salarial oficial (salario del curso, horizonte plurianual, opciones `PO`/`TO`/`Two-Way` y eficiencia contractual) junto a su origen en el Draft (año, ronda, `#pick`, franquicia seleccionadora y balance respecto a su camada), reutilizando los datos ya existentes de las Fases 16 y 17.
+- **Fase 22: Previas de Partidos (⏳)**:
+  - Módulo dedicado de previas para encuentros programados antes del salto inicial: estado de forma reciente y rachas, enfrentamientos previos de la temporada (`H2H`), parte de bajas e impacto esperado en rotaciones, duelos individuales clave y métricas colectivas cara a cara.
+- **Fase 23: Tablas con Top 10 en Estadísticas (⏳)**:
+  - Tablas rápidas, escaneables y exportables a PNG con el **Top 10 de la NBA** (con filtros por conferencia, posición o mínimo de partidos) en las principales categorías estadísticas tradicionales y avanzadas (`PTS`, `REB`, `AST`, `STL`, `BLK`, `3PM`, `FG%`, `3P%`, `TS%`, `eFG%`, `GmSc`, `NetRtg`, etc.).
+
+### Fases de Plataforma y Evolución Continua en Cartera
 - **Fase 18: Mejora Visual Continua y Ordenación de la Información (⏳)**:
   - Evolución constante del diseño editorial y la arquitectura de información en todas las secciones (*Skin Broadcast 3.0* con sidebar agrupado colapsable y cinta superior de partidos ya desplegado sin reemplazar v1/v2); quedan pendientes selector de densidad (*Compacta* vs *Editorial*) y miniaturas de forma reciente en *hover/tap*.
 - **Fase 7: Modo Claro / Tema Dual Completo (⏳)**:
@@ -108,3 +119,7 @@ Plan maestro permanente de arquitectura, analítica avanzada, rendimiento, dise�
 - **17A — Archivo Histórico Oficial (2001–2026)**: Snapshot *offline-safe* (`data/nba-draft-history.json.gz`) con 26 ediciones oficiales (+1.540 elecciones), cruce en vivo con carrera histórica y temporada 2026–27, columna compacta `#Pick / Ronda`, foco al `#1`, buscador global transversal (por jugador, universidad, franquicia y rango), salto a la Ficha Inspectora y exportación PNG.
 - **17B — Evaluador de Camadas (*Re-Draft*, Robos y Ojo Clínico)**: Motor determinista con 3 criterios (*Integral*, *Techo/Estrellas*, *Volumen*), guía interactiva de notas `S`–`C`, *Re-Draft* con aclaración explícita `Draft / Hoy` + nota de traspaso en noche de Draft, podio histórico de **Robos y Decepciones**, **Comparador Cara a Cara de Camadas**, **Ranking de Camadas** y **Ojo Clínico de las 30 Franquicias**.
 - **17C — Inventario de Rondas Futuras (2027–2033) + Integración en *Trade Machine***: Ingesta real en vivo desde *Fanspo NBA Future Draft Picks* con snapshot *offline-safe* (`data/nba-future-picks.json.gz`), matriz interactiva de las 30 franquicias (2027–2033) ordenada por Capital de Draft, cartera año a año con cláusulas desplegables, protecciones, *swaps*, cálculo automático de bloqueos **Regla Ted Stepien**, guía didáctica CBA, exportación PNG y salto en 1 clic a la **Trade Machine** (que permite incluir 1ª y 2ª rondas en traspasos de 2 a 4 equipos validando en vivo la Regla Stepien y el congelado del 2º Apron).
+
+### 15. Crónicas Tácticas Híbridas v2 (Partidos + Jornada + NBA Blueprint & Matchups Oficiales 2026+) — ✅ COMPLETADA
+- **Crónica de Partidos v2 (`v2_tactical`, por defecto y conmutable frente a `v1_classic` en Admin)**: Incorpora Four Factors, perfil de tiro, quintetos de cierre, crónicas completas de AP/ESPN, búsqueda web en vivo para ajustes de entrenadores y declaraciones post-partido verificadas (*Voces del Vestuario*), e integración exclusiva para la **temporada 2026-27 en adelante** de **NBA Blueprint** (foco defensivo, gravedad ofensiva, impacto neto *Leverage* y momentos definitorios) y **NBA Stats Matchups v3** (emparejamientos 1v1 filtrables por equipo defensor), sin inferir nunca duelos desde el Play-by-Play.
+- **Crónica de Jornada v2 (`v2_tactical`, por defecto y conmutable independientemente en Admin)**: Combina Radar Táctico de la Noche (Four Factors y anomalías de la jornada), cobertura paralela de crónicas AP/ESPN de toda la cartelera, *Voces de la Noche* verificadas y *Panorama de la Cartelera* con párrafos independientes de 4–5 líneas por partido.

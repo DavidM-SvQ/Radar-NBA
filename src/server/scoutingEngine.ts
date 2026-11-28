@@ -160,6 +160,9 @@ async function purgeSharedPersistedNarrativeCache(opts: {
   const targetKeys: string[] = [];
   if (scope === "date" && opts.date) {
     targetKeys.push(
+      `gameday_chronicle_v21:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
+      `gameday_chronicle_v20:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
+      `gameday_chronicle_v19:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v18:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v18:v1_classic:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v18:e${currentCfg.cacheEpoch}:${opts.date}`,
@@ -179,6 +182,8 @@ async function purgeSharedPersistedNarrativeCache(opts: {
     }
   } else if (scope === "game" && opts.eventId) {
     targetKeys.push(
+      `game_narrative_v20:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,
+      `game_narrative_v19:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v18:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v18:v1_classic:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v18:e${currentCfg.cacheEpoch}:${opts.eventId}`,
@@ -817,7 +822,7 @@ async function generateWithGeminiCascade(params: {
   let sawDeprecatedError = false;
   let sawAuthError = false;
 
-  // Optional Pass 0: Google Search Grounding (used exclusively by Game Chronicles v2_tactical).
+  // Optional Pass 0: Google Search Grounding (used by Game & Daily Chronicles v2_tactical).
   // Automatically falls back to the non-search cascade if search grounding times out or errors.
   if (params.enableGoogleSearch) {
     const searchCandidates = buildOrderedQueue(
@@ -827,8 +832,9 @@ async function generateWithGeminiCascade(params: {
     );
     const primarySearchModel = searchCandidates[0]?.name || "gemini-4-hydrogen";
     const remainingForSearch = deadlineAt - Date.now();
-    if (remainingForSearch >= 12000) {
-      const searchTimeoutMs = Math.min(25000, Math.floor(remainingForSearch * 0.58));
+    if (remainingForSearch >= 16000) {
+      // Cap search grounding to <=40% of total budget (max 20s) so non-search cascade + flash-lite always retain >=30s
+      const searchTimeoutMs = Math.min(20000, Math.floor(remainingForSearch * 0.40));
       const searchController = new AbortController();
       let searchTimer: ReturnType<typeof setTimeout> | null = null;
       try {
@@ -873,11 +879,19 @@ async function generateWithGeminiCascade(params: {
           attemptErrors.push(`${primarySearchModel}+search: clave_o_permiso_invalido`);
         } else {
           const rawMsg = err instanceof Error ? err.message : String(err || "");
-          const tag = isQuotaExhaustedError(err)
+          const isQuota = isQuotaExhaustedError(err);
+          const isOverload = isTransientOverloadError(err);
+          const isTimeout = rawMsg.toLowerCase().includes("timeout") || rawMsg.toLowerCase().includes("abort");
+          if (isQuota) {
+            modelCooldownMap.set(primarySearchModel, Date.now() + 5 * 60 * 1000);
+          } else if (isOverload) {
+            modelCooldownMap.set(primarySearchModel, Date.now() + 10 * 1000);
+          }
+          const tag = isQuota
             ? "cuota_agotada_429"
-            : isTransientOverloadError(err)
+            : isOverload
             ? "alta_demanda_503"
-            : rawMsg.toLowerCase().includes("timeout") || rawMsg.toLowerCase().includes("abort")
+            : isTimeout
             ? "timeout_busqueda_web"
             : "busqueda_web_no_disponible";
           attemptErrors.push(`${primarySearchModel}+search: ${tag}`);
@@ -893,14 +907,19 @@ async function generateWithGeminiCascade(params: {
     queue: Array<{ name: string; capMs: number }>,
     options: { isRetryPass?: boolean } = {}
   ) => {
-    for (const { name: model, capMs } of queue) {
+    for (let qIdx = 0; qIdx < queue.length; qIdx++) {
+      const { name: model, capMs } = queue[qIdx];
       if (sawAuthError) break;
       const remainingMs = deadlineAt - Date.now();
       if (remainingMs < 3500) {
         attemptErrors.push(`budget_exhausted_before_${model}`);
         break;
       }
-      const timeoutMs = Math.min(capMs, remainingMs);
+      // Guarantee at least 14s for the next fallback model (e.g. gemini-3.1-flash-lite) so primary cannot starve it
+      const hasNextModel = qIdx < queue.length - 1;
+      const reserveForNext = hasNextModel ? 14000 : 0;
+      const maxAllowedThisAttempt = hasNextModel ? Math.max(10000, remainingMs - reserveForNext) : remainingMs;
+      const timeoutMs = Math.min(capMs, maxAllowedThisAttempt, remainingMs);
       triedNames.add(model);
 
       const attemptController = new AbortController();
@@ -1054,21 +1073,34 @@ async function generateWithGeminiCascade(params: {
   throw lastErr || new Error("All Gemini cascade models failed");
 }
 function cleanSectionText(raw, preserveHorizontalRules = false) {
-  const withoutHeadings = (raw || "").replace(/^#+\s+.*$/gm, "").replace(/^\*\*PASO B.*?\*\*$/gim, "");
+  const withoutHeadings = preserveHorizontalRules
+    ? (raw || "").replace(/^#{1,6}\s+/gm, "").replace(/^\*\*PASO B.*?\*\*$/gim, "")
+    : (raw || "").replace(/^#+\s+.*$/gm, "").replace(/^\*\*PASO B.*?\*\*$/gim, "");
   const withoutRules = preserveHorizontalRules ? withoutHeadings.replace(/^(?:\s*---+\s*\n)+|(?:\n\s*---+\s*)+$/g, "") : withoutHeadings.replace(/^\s*---+\s*$/gm, "");
   return withoutRules.replace(/\n{3,}/g, "\n\n").trim();
+}
+function buildSectionDelimiterRegex(key: string): RegExp {
+  const fuzzyKey = key
+    .replace(/A/gi, "[AÁ]")
+    .replace(/E/gi, "[EÉ]")
+    .replace(/I/gi, "[IÍ]")
+    .replace(/O/gi, "[OÓ]")
+    .replace(/U/gi, "[UÚÜ]")
+    .replace(/N/gi, "[NÑ]")
+    .replace(/_/g, "[_\\s-]+");
+  return new RegExp(`={2,}\\s*${fuzzyKey}\\s*={2,}`, "i");
 }
 function parseDelimitedSections(text, keys) {
   const out = {};
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
-    const startRegex = new RegExp(`===${key}===`, "i");
+    const startRegex = buildSectionDelimiterRegex(key);
     const startMatch = startRegex.exec(text);
     if (!startMatch) continue;
     const contentStart = startMatch.index + startMatch[0].length;
     let contentEnd = text.length;
     for (let j = i + 1; j < keys.length; j++) {
-      const nextRegex = new RegExp(`===${keys[j]}===`, "i");
+      const nextRegex = buildSectionDelimiterRegex(keys[j]);
       const nextMatch = nextRegex.exec(text.slice(contentStart));
       if (nextMatch) {
         contentEnd = contentStart + nextMatch.index;
@@ -1084,22 +1116,36 @@ function stripInlineWrapper(s) {
 }
 function parseDynamicChapters(raw, fallback) {
   if (!raw || raw.trim().length < 50) return fallback;
-  const normalizedSeparators = raw.replace(/^\s*---+\s*$/gm, "\n---\n").replace(/\n{2,}(?=[^\n:]{4,95}\s*::\s*\S)/g, "\n---\n").trim();
-  const rawChunks = normalizedSeparators.split(/\n\s*(?:---+\s*\n?\s*)+/).map((c) => c.trim()).filter((c) => c.length > 40);
+  const hrNormalized = raw.replace(/^\s*---+\s*$/gm, "\n---\n").trim();
+  const hrChunks = hrNormalized.split(/\n\s*(?:---+\s*\n?\s*)+/).map((c) => c.trim()).filter((c) => c.length > 40);
+  const rawChunks =
+    hrChunks.length >= 2
+      ? hrChunks
+      : hrNormalized
+          .replace(/\n{2,}(?=[^\n:]{4,95}\s*::\s*\S)/g, "\n---\n")
+          .split(/\n\s*(?:---+\s*\n?\s*)+/)
+          .map((c) => c.trim())
+          .filter((c) => c.length > 40);
   const chapters = [];
   const chapterKickers = ["Foco Principal", "Segundo Foco", "Panorama de la Cartelera"];
+  const defaultTitles = ["Foco principal de la jornada", "Segundo foco táctico", "Resumen del resto de la cartelera"];
   for (const chunk of rawChunks.slice(0, 3)) {
     let title = "";
     let body = "";
-    const doubleColonIdx = chunk.indexOf("::");
-    if (doubleColonIdx > 2 && doubleColonIdx < 130) {
+    const firstDoubleNl = chunk.indexOf("\n\n");
+    const firstBlock = firstDoubleNl > 0 ? chunk.slice(0, firstDoubleNl) : chunk;
+    const doubleColonIdx = firstBlock.indexOf("::");
+    if (doubleColonIdx > 2 && doubleColonIdx < 140) {
       title = stripInlineWrapper(chunk.slice(0, doubleColonIdx));
       body = cleanSectionText(chunk.slice(doubleColonIdx + 2));
     } else {
       const lines = chunk.split("\n").map((l) => l.trim()).filter(Boolean);
-      if (lines.length >= 2 && lines[0].length <= 115) {
+      if (lines.length >= 2 && lines[0].length <= 130) {
         title = stripInlineWrapper(lines[0]);
-        body = cleanSectionText(lines.slice(1).join("\n\n"));
+        body = cleanSectionText(chunk.slice(chunk.indexOf(lines[0]) + lines[0].length));
+      } else if (chunk.length >= 80) {
+        title = defaultTitles[chapters.length] || "Panorama de la Cartelera";
+        body = cleanSectionText(chunk);
       }
     }
     if (title && body.length >= 45) {
@@ -1750,13 +1796,285 @@ function createScoutingEngine(deps) {
       return null;
     }
   }
+  function isSeason2026OrLater(seasonLabel?: string, dateIso?: string): boolean {
+    const m = String(seasonLabel || "").trim().match(/^(\d{4})/);
+    if (m && Number(m[1]) >= 2026) return true;
+    const d = String(dateIso || "").trim().slice(0, 10);
+    return d >= "2026-10-01";
+  }
+  async function fetchNbaOfficialBlueprintAndMatchups(
+    gameId: string,
+    seasonLabel: string,
+    dateIso: string,
+    awayAbbr: string,
+    homeAbbr: string,
+    forceRefresh = false
+  ) {
+    const cleanId = String(gameId || "").trim();
+    if (!/^\d{10}$/.test(cleanId) || !isSeason2026OrLater(seasonLabel, dateIso)) {
+      return null;
+    }
+    const cacheKey = `nba_tracking_v1:${cleanId}`;
+    if (!forceRefresh) {
+      const cached = await readSharedPersistedNarrative(cacheKey);
+      if (cached && (cached.blueprintAvailable || cached.matchupsAvailable)) {
+        return cached;
+      }
+    }
+    const inflight = reportInflight.get(cacheKey);
+    if (inflight) return inflight;
+
+    const promise = (async () => {
+      const nbaHeaders: Record<string, string> = {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "application/json, text/plain, */*",
+        Referer: "https://www.nba.com/",
+        Origin: "https://www.nba.com",
+        "x-nba-stats-origin": "stats",
+        "x-nba-stats-token": "true",
+        "Accept-Language": "en-US,en;q=0.9",
+      };
+
+      const fetchWithTimeout = async (url: string, headers: Record<string, string>, timeoutMs: number) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+          const res = await fetch(url, { headers, signal: ctrl.signal });
+          if (!res.ok) return null;
+          return await res.text();
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      const blueprintSlugUrl =
+        awayAbbr && homeAbbr
+          ? `https://www.nba.com/game/${awayAbbr.toLowerCase()}-vs-${homeAbbr.toLowerCase()}-${cleanId}/blueprint`
+          : `https://www.nba.com/game/${cleanId}/blueprint`;
+
+      const [bpHtml, matchupsRaw] = await Promise.all([
+        fetchWithTimeout(
+          `https://www.nba.com/game/${cleanId}/blueprint`,
+          { ...nbaHeaders, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+          3800
+        ),
+        fetchWithTimeout(
+          `https://stats.nba.com/stats/boxscorematchupsv3?GameID=${cleanId}`,
+          nbaHeaders,
+          3800
+        ),
+      ]);
+
+      const defensiveSpotlights: any[] = [];
+      const gravitySpotlights: any[] = [];
+      const leverageSpotlights: any[] = [];
+      const definingMoments: any[] = [];
+      let blueprintAvailable = false;
+
+      if (bpHtml) {
+        try {
+          const nextMatch = bpHtml.match(
+            /<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/
+          );
+          const bpReport = nextMatch ? JSON.parse(nextMatch[1])?.props?.pageProps?.blueprintReport : null;
+          if (bpReport && typeof bpReport === "object") {
+            const defMod = bpReport.defensive_spotlight;
+            for (const item of [defMod?.awayDefensiveSpotlight, defMod?.homeDefensiveSpotlight]) {
+              if (item && item.defPlayerName && item.offPlayerName) {
+                const fga = Number(item.fieldGoalAttempts || 0);
+                const fgm = Number(item.fieldGoalMakes || 0);
+                defensiveSpotlights.push({
+                  defTeamAbbr: String(item.defTeamAbbreviation || ""),
+                  offTeamAbbr: String(item.offTeamAbbreviation || ""),
+                  defPlayerName: String(item.defPlayerName || "").trim(),
+                  offPlayerName: String(item.offPlayerName || "").trim(),
+                  matchupTime: String(item.matchupTime || "0:00"),
+                  pointsAllowed: Number(item.playerPointsOffFieldGoals || 0),
+                  fgm,
+                  fga,
+                  fgPct: fga > 0 ? Number(((fgm / fga) * 100).toFixed(1)) : 0,
+                  fg3m: Number(item.threePointMakes || 0),
+                  fg3a: Number(item.threePointAttempts || 0),
+                  assists: Number(item.assists || 0),
+                  totalDefenseTime: item.totalDefenseTime ? String(item.totalDefenseTime) : undefined,
+                });
+              }
+            }
+
+            const gravMod = bpReport.gravity_spotlight;
+            if (gravMod && typeof gravMod === "object") {
+              if (gravMod.awayPlayerLastName && typeof gravMod.awayOverallGravity === "number") {
+                gravitySpotlights.push({
+                  teamAbbr: awayAbbr,
+                  playerName: `${gravMod.awayPlayerFirstName || ""} ${gravMod.awayPlayerLastName || ""}`.trim(),
+                  jersey: gravMod.awayPlayerJersey ? String(gravMod.awayPlayerJersey) : undefined,
+                  position: gravMod.awayPlayerPosition ? String(gravMod.awayPlayerPosition) : undefined,
+                  overallGravity: Number(gravMod.awayOverallGravity.toFixed(1)),
+                  onBallPerimeter: Number(Number(gravMod.awayOnBallPerimeter || 0).toFixed(1)),
+                  offBallPerimeter: Number(Number(gravMod.awayOffBallPerimeter || 0).toFixed(1)),
+                  onBallInterior: Number(Number(gravMod.awayOnBallInterior || 0).toFixed(1)),
+                  offBallInterior: Number(Number(gravMod.awayOffBallInterior || 0).toFixed(1)),
+                });
+              }
+              if (gravMod.homePlayerLastName && typeof gravMod.homeOverallGravity === "number") {
+                gravitySpotlights.push({
+                  teamAbbr: homeAbbr,
+                  playerName: `${gravMod.homePlayerFirstName || ""} ${gravMod.homePlayerLastName || ""}`.trim(),
+                  jersey: gravMod.homePlayerJersey ? String(gravMod.homePlayerJersey) : undefined,
+                  position: gravMod.homePlayerPosition ? String(gravMod.homePlayerPosition) : undefined,
+                  overallGravity: Number(gravMod.homeOverallGravity.toFixed(1)),
+                  onBallPerimeter: Number(Number(gravMod.homeOnBallPerimeter || 0).toFixed(1)),
+                  offBallPerimeter: Number(Number(gravMod.homeOffBallPerimeter || 0).toFixed(1)),
+                  onBallInterior: Number(Number(gravMod.homeOnBallInterior || 0).toFixed(1)),
+                  offBallInterior: Number(Number(gravMod.homeOffBallInterior || 0).toFixed(1)),
+                });
+              }
+            }
+
+            const levMod = bpReport.leverage_spotlight;
+            for (const item of [levMod?.awayLeverageSpotlight, levMod?.homeLeverageSpotlight]) {
+              if (item && item.lastName && item.leverage && typeof item.leverage.overall === "number") {
+                const scale10 = (v: any) => Number((Number(v || 0) * 10).toFixed(1));
+                leverageSpotlights.push({
+                  teamAbbr: String(item.teamAbbreviation || ""),
+                  playerName: `${item.firstName || ""} ${item.lastName || ""}`.trim(),
+                  jersey: item.jerseyNumber ? String(item.jerseyNumber) : undefined,
+                  position: item.position ? String(item.position) : undefined,
+                  overall: scale10(item.leverage.overall),
+                  shooting: scale10(item.leverage.shooting),
+                  creation: scale10(item.leverage.creation),
+                  onBallDefense: scale10(item.leverage.onBallDefense),
+                  rebounding: scale10(item.leverage.rebounding),
+                  turnovers: scale10(item.leverage.turnovers),
+                });
+              }
+            }
+
+            const defMoments = bpReport.defining_moments?.definingMoments;
+            if (Array.isArray(defMoments)) {
+              for (const dm of defMoments.slice(0, 3)) {
+                if (dm?.summary) {
+                  definingMoments.push({
+                    rank: Number(dm.rank || 0),
+                    title: String(dm.title || "").trim(),
+                    summary: String(dm.summary || "").trim(),
+                    category: dm.category ? String(dm.category) : undefined,
+                  });
+                }
+              }
+            }
+
+            blueprintAvailable =
+              defensiveSpotlights.length > 0 ||
+              gravitySpotlights.length > 0 ||
+              leverageSpotlights.length > 0 ||
+              definingMoments.length > 0;
+          }
+        } catch {
+          blueprintAvailable = false;
+        }
+      }
+
+      const topMatchups: any[] = [];
+      let matchupsAvailable = false;
+
+      if (matchupsRaw) {
+        try {
+          const parsed = JSON.parse(matchupsRaw);
+          const box = parsed?.boxScoreMatchups;
+          const collectTeamMatchups = (defTeam: any, offTeamAbbr: string) => {
+            const defAbbr = String(defTeam?.teamTricode || "");
+            const players = Array.isArray(defTeam?.players) ? defTeam.players : [];
+            const candidates: any[] = [];
+            for (const defPl of players) {
+              const defName = `${defPl?.firstName || ""} ${defPl?.familyName || ""}`.trim();
+              if (!defName || !Array.isArray(defPl?.matchups)) continue;
+              for (const offPl of defPl.matchups) {
+                const st = offPl?.statistics || {};
+                const sec = Number(st.matchupMinutesSort || 0);
+                const pos = Number(st.partialPossessions || 0);
+                const fga = Number(st.matchupFieldGoalsAttempted || 0);
+                const fgm = Number(st.matchupFieldGoalsMade || 0);
+                const pts = Number(st.playerPoints || 0);
+                if (sec < 75 && pos < 10) continue;
+                if (fga < 2 && pts < 2 && pos < 15) continue;
+                const offName = `${offPl?.firstName || ""} ${offPl?.familyName || ""}`.trim();
+                if (!offName) continue;
+                candidates.push({
+                  defTeamAbbr: defAbbr,
+                  offTeamAbbr,
+                  defenderName: defName,
+                  defenderJersey: defPl?.jerseyNum ? String(defPl.jerseyNum) : undefined,
+                  offensiveName: offName,
+                  offensiveJersey: offPl?.jerseyNum ? String(offPl.jerseyNum) : undefined,
+                  matchupMinutes: String(st.matchupMinutes || "0:00"),
+                  matchupSeconds: sec,
+                  partialPossessions: Number(pos.toFixed(1)),
+                  pointsAllowed: pts,
+                  fgm,
+                  fga,
+                  fgPct: fga > 0 ? Number(((fgm / fga) * 100).toFixed(1)) : 0,
+                  fg3m: Number(st.matchupThreePointersMade || 0),
+                  fg3a: Number(st.matchupThreePointersAttempted || 0),
+                  matchupAssists: Number(st.matchupAssists || 0),
+                  matchupTurnovers: Number(st.matchupTurnovers || 0),
+                  switchesOn: Number(st.switchesOn || 0),
+                  _rankScore: pos * 1.3 + fga * 3.5 + sec * 0.05,
+                });
+              }
+            }
+            candidates.sort((a, b) => b._rankScore - a._rankScore);
+            return candidates.slice(0, 5).map(({ _rankScore, ...rest }) => rest);
+          };
+
+          if (box?.awayTeam && box?.homeTeam) {
+            const awayDef = collectTeamMatchups(box.awayTeam, String(box.homeTeam.teamTricode || homeAbbr));
+            const homeDef = collectTeamMatchups(box.homeTeam, String(box.awayTeam.teamTricode || awayAbbr));
+            const merged = [...awayDef, ...homeDef].sort((a, b) => b.partialPossessions - a.partialPossessions);
+            topMatchups.push(...merged.slice(0, 10));
+            matchupsAvailable = topMatchups.length > 0;
+          }
+        } catch {
+          matchupsAvailable = false;
+        }
+      }
+
+      if (!blueprintAvailable && !matchupsAvailable) {
+        return null;
+      }
+
+      const result = {
+        sourceSeason: seasonLabel || "2026-27",
+        blueprintUrl: blueprintAvailable ? blueprintSlugUrl : undefined,
+        blueprintAvailable,
+        matchupsAvailable,
+        defensiveSpotlights,
+        gravitySpotlights,
+        leverageSpotlights,
+        definingMoments,
+        topMatchups,
+      };
+      await writeSharedPersistedNarrative(cacheKey, result, 30 * 24 * 60 * 60 * 1000);
+      return result;
+    })();
+
+    reportInflight.set(cacheKey, promise);
+    try {
+      return await promise;
+    } finally {
+      reportInflight.delete(cacheKey);
+    }
+  }
   async function fetchSlateEspnFullRecaps(gd: any, pressCtx: any, forceRefresh = false) {
     const matchups = Array.isArray(gd?.matchups) ? gd.matchups : [];
     const digestsByEventId = new Map<string, { headline: string; digest: string; url: string; title: string }>();
     const sources: Array<{ uri: string; title: string }> = [];
     if (matchups.length === 0) return { digestsByEventId, sources, fetchedCount: 0 };
 
-    const deadlineMs = 4500;
+    const deadlineMs = 3500;
     const concurrency = 6;
     let cursor = 0;
     let timedOut = false;
@@ -3636,10 +3954,6 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       const tacticalProfile = computeGameTacticalProfile(report);
       const wMetrics = report.away.isWinner ? tacticalProfile.away : tacticalProfile.home;
       const lMetrics = report.away.isWinner ? tacticalProfile.home : tacticalProfile.away;
-      const duelsText =
-        tacticalProfile.defensiveDuels.length > 0
-          ? ` El seguimiento jugada a jugada dejó cruces defensivos directos destacados: ${tacticalProfile.defensiveDuels.slice(0, 3).join("; ")}.`
-          : "";
       basePayload.tacticalProfile = tacticalProfile;
       basePayload.tacticalKeys = [
         {
@@ -3661,9 +3975,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           ),
         },
       ];
-      basePayload.defensiveMatchupsSection = sanitizeEditorialSpanishGrammar(
-        `En la pizarra defensiva de los Four Factors, **${winner.name}** **marcó la diferencia desde ${tacticalProfile.decisiveFactorLabel.toLowerCase()}** (${tacticalProfile.decisiveFactorSummary}), obligando a **${loser.name}** a vivir en posesiones más forzadas (${lMetrics.astPct.toFixed(1)}% de tiros asistidos frente al ${wMetrics.astPct.toFixed(1)}% ganador) y concediendo ${wt.stl} robos y ${wt.blk} tapones.${duelsText}`
-      );
+      basePayload.defensiveMatchupsSection = undefined;
       basePayload.postgameQuotes = [];
     }
 
@@ -3673,7 +3985,8 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
     const editorialCfg = await loadEditorialConfig(forceRefresh);
     const gameVersion: "v1_classic" | "v2_tactical" =
       editorialCfg.gameChronicleVersion === "v1_classic" ? "v1_classic" : "v2_tactical";
-    const cacheKey = `game_narrative_v18:${gameVersion}:e${editorialCfg.cacheEpoch}:${eventId}`;
+    const cacheSchemaTag = gameVersion === "v2_tactical" ? "game_narrative_v20" : "game_narrative_v18";
+    const cacheKey = `${cacheSchemaTag}:${gameVersion}:e${editorialCfg.cacheEpoch}:${eventId}`;
     if (!forceRefresh) {
       const persisted = await readSharedPersistedNarrative(cacheKey);
       if (persisted) {
@@ -3751,19 +4064,29 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       }
       const matchPress = pressCtx.byMatchup.get(`${report.away.abbr}@${report.home.abbr}`);
       let espnRecap: any = null;
+      let officialTracking: any = null;
       if (gameVersion === "v2_tactical") {
-        try {
-          espnRecap = await Promise.race([
+        const [espnSettled, trackingSettled] = await Promise.allSettled([
+          Promise.race([
             fetchEspnFullGameRecap(matchPress?.espnEventId, report.date, report.away.abbr, report.home.abbr, forceRefresh),
             new Promise((resolve) => setTimeout(() => resolve(null), 3600)),
-          ]);
-        } catch {
-          espnRecap = null;
-        }
+          ]),
+          fetchNbaOfficialBlueprintAndMatchups(
+            report.eventId,
+            report.seasonLabel,
+            report.date,
+            report.away.abbr,
+            report.home.abbr,
+            forceRefresh
+          ),
+        ]);
+        espnRecap = espnSettled.status === "fulfilled" ? espnSettled.value : null;
+        officialTracking = trackingSettled.status === "fulfilled" ? trackingSettled.value : null;
       }
       const seedSources = [
         { uri: `https://www.nba.com/game/${report.away.abbr.toLowerCase()}-vs-${report.home.abbr.toLowerCase()}-${report.eventId}/box-score`, title: `NBA.com Acta Oficial \u2014 ${report.away.abbr} vs ${report.home.abbr}` },
         { uri: `https://www.nba.com/game/${report.away.abbr.toLowerCase()}-vs-${report.home.abbr.toLowerCase()}-${report.eventId}/play-by-play`, title: `NBA.com Play-by-Play \u2014 ${report.away.abbr} vs ${report.home.abbr}` },
+        ...(officialTracking?.blueprintUrl ? [{ uri: officialTracking.blueprintUrl, title: `NBA.com Blueprint \u2014 ${report.away.abbr} vs ${report.home.abbr}` }] : []),
         ...(espnRecap?.url ? [{ uri: espnRecap.url, title: espnRecap.title }] : []),
         ...matchPress?.sources || [],
       ];
@@ -3890,7 +4213,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
 
       // =========================================================================
       // BRANCH B: v2_tactical — HYBRID TACTICAL ENGINE (ONLY FOR INDIVIDUAL GAMES)
-      // Four Factors + PBP Matchup Mining + Full AP/ESPN Recap + Google Search
+      // Four Factors + Full AP/ESPN Recap + Live Google Search Grounding
       // =========================================================================
       const tacticalProfile = computeGameTacticalProfile(report);
       const tacticalBlock = [
@@ -3898,10 +4221,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         `FACTOR DECISIVO (FOUR FACTORS): ${tacticalProfile.decisiveFactorLabel} — ${tacticalProfile.decisiveFactorSummary}`,
         `- ${tacticalProfile.away.abbr} (Visitante): eFG% ${tacticalProfile.away.efgPct}% | TOV% ${tacticalProfile.away.tovPct}% | OREB% ${tacticalProfile.away.orebPct}% | FTr ${tacticalProfile.away.ftRate}% | AST% ${tacticalProfile.away.astPct}% (canastas asistidas) | 3PAr ${tacticalProfile.away.threePointRatePct}% | Pintura ${tacticalProfile.away.ptsPaint ?? "s/d"} pts${tacticalProfile.away.paintSharePct !== null ? ` (${tacticalProfile.away.paintSharePct}% del total)` : ""}`,
         `- ${tacticalProfile.home.abbr} (Local): eFG% ${tacticalProfile.home.efgPct}% | TOV% ${tacticalProfile.home.tovPct}% | OREB% ${tacticalProfile.home.orebPct}% | FTr ${tacticalProfile.home.ftRate}% | AST% ${tacticalProfile.home.astPct}% (canastas asistidas) | 3PAr ${tacticalProfile.home.threePointRatePct}% | Pintura ${tacticalProfile.home.ptsPaint ?? "s/d"} pts${tacticalProfile.home.paintSharePct !== null ? ` (${tacticalProfile.home.paintSharePct}% del total)` : ""}`,
-        `QUINTETOS DE CIERRE DETECTADOS (ÚLTIMOS MINUTOS PBP): ${tacticalProfile.away.abbr}: ${tacticalProfile.closingLineupAway.join(", ")} | ${tacticalProfile.home.abbr}: ${tacticalProfile.closingLineupHome.join(", ")}`,
-        tacticalProfile.defensiveDuels.length > 0
-          ? `DUELOS DEFENSIVOS DIRECTOS EN PLAY-BY-PLAY (TAPONES / ROBOS VERIFICADOS):\n${tacticalProfile.defensiveDuels.map((d) => `  * ${d}`).join("\n")}`
-          : `DUELOS DEFENSIVOS DIRECTOS EN PLAY-BY-PLAY: Sin pares explícitos indexados (apóyate en Four Factors, crónica AP/ESPN y búsqueda web si detalla emparejamientos).`,
+        `QUINTETOS DE CIERRE DETECTADOS (ÚLTIMOS MINUTOS): ${tacticalProfile.away.abbr}: ${tacticalProfile.closingLineupAway.join(", ")} | ${tacticalProfile.home.abbr}: ${tacticalProfile.closingLineupHome.join(", ")}`,
         `</perfil_tactico_four_factors>`,
       ].join("\n");
 
@@ -3916,14 +4236,61 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
             .join("\n")
         : "";
 
-      const v2Dossier = [dossier, tacticalBlock, apEspnBlock].filter(Boolean).join("\n\n");
+      const officialTrackingBlock = officialTracking
+        ? [
+            `<tracking_oficial_nba_blueprint_y_matchups>`,
+            officialTracking.defensiveSpotlights?.length > 0
+              ? `FOCO DEFENSIVO OFICIAL (NBA BLUEPRINT):\n${officialTracking.defensiveSpotlights
+                  .map(
+                    (d: any) =>
+                      `  * ${d.defPlayerName} (${d.defTeamAbbr}) defendiendo a ${d.offPlayerName} (${d.offTeamAbbr}) durante ${d.matchupTime}: ${d.fgm}/${d.fga} TC (${d.fgPct}%), ${d.fg3m}/${d.fg3a} T3, ${d.pointsAllowed} PTS permitidos, ${d.assists} AST`
+                  )
+                  .join("\n")}`
+              : "",
+            officialTracking.topMatchups?.length > 0
+              ? `EMPAREJAMIENTOS 1v1 OFICIALES (NBA STATS BOXSCOREMATCHUPS V3):\n${officialTracking.topMatchups
+                  .slice(0, 8)
+                  .map(
+                    (m: any) =>
+                      `  * ${m.defenderName} (${m.defTeamAbbr}) vs ${m.offensiveName} (${m.offTeamAbbr}): ${m.matchupMinutes} (${m.partialPossessions} pos.) | ${m.pointsAllowed} PTS, ${m.fgm}/${m.fga} TC (${m.fgPct}%), ${m.fg3m}/${m.fg3a} T3, ${m.matchupTurnovers} PER forzadas, ${m.switchesOn} switches`
+                  )
+                  .join("\n")}`
+              : "",
+            officialTracking.gravitySpotlights?.length > 0
+              ? `GRAVEDAD OFENSIVA (NBA BLUEPRINT GRAVITY):\n${officialTracking.gravitySpotlights
+                  .map(
+                    (g: any) =>
+                      `  * ${g.jersey ? `#${g.jersey} ` : ""}${g.playerName} (${g.teamAbbr}): Gravedad global ${g.overallGravity} (Perím. con balón ${g.onBallPerimeter} | Perím. sin balón ${g.offBallPerimeter} | Interior con balón ${g.onBallInterior})`
+                  )
+                  .join("\n")}`
+              : "",
+            officialTracking.leverageSpotlights?.length > 0
+              ? `IMPACTO NETO (NBA BLUEPRINT TOTAL LEVERAGE):\n${officialTracking.leverageSpotlights
+                  .map(
+                    (l: any) =>
+                      `  * ${l.jersey ? `#${l.jersey} ` : ""}${l.playerName} (${l.teamAbbr}): Total Leverage ${l.overall >= 0 ? `+${l.overall}` : l.overall} (Tiro ${l.shooting}, Creación ${l.creation}, Defensa balón ${l.onBallDefense}, Rebote ${l.rebounding})`
+                  )
+                  .join("\n")}`
+              : "",
+            officialTracking.definingMoments?.length > 0
+              ? `MOMENTOS DEFINITORIOS (NBA BLUEPRINT):\n${officialTracking.definingMoments
+                  .map((dm: any) => `  * #${dm.rank} ${dm.title}: ${dm.summary}`)
+                  .join("\n")}`
+              : "",
+            `</tracking_oficial_nba_blueprint_y_matchups>`,
+          ]
+            .filter(Boolean)
+            .join("\n")
+        : "";
+
+      const v2Dossier = [dossier, tacticalBlock, officialTrackingBlock, apEspnBlock].filter(Boolean).join("\n\n");
 
       const v2SystemInstruction = [
         "Eres un analista táctico sénior de la NBA y periodista deportivo español de referencia (estilo Zach Lowe, The Athletic y Gigantes del Basket) para RadarNBA.",
-        `Tu misión es redactar la crónica táctica definitiva (v2 Híbrida) del partido ${report.away.name} (${report.away.abbr}) vs ${report.home.name} (${report.home.abbr}) del ${report.date} (${report.away.score}-${report.home.score}), combinando: (1) <dossier_partido_nba> y <perfil_tactico_four_factors> (autoridad numérica absoluta), (2) <cronica_oficial_ap_espn> si está presente, y (3) búsqueda web en vivo sobre crónicas post-partido y beat writers de este encuentro concreto (${report.date}) para identificar emparejamientos defensivos reales, esquemas (zona, drop, switch, blitz/2x1, ayudas) y declaraciones verificadas post-partido.`,
+        `Tu misión es redactar la crónica táctica definitiva (v2 Híbrida) del partido ${report.away.name} (${report.away.abbr}) vs ${report.home.name} (${report.home.abbr}) del ${report.date} (${report.away.score}-${report.home.score}), combinando: (1) <dossier_partido_nba> y <perfil_tactico_four_factors> (autoridad numérica absoluta), (2) <tracking_oficial_nba_blueprint_y_matchups> si está presente (datos oficiales de emparejamientos 1v1, gravedad ofensiva y leverage de NBA.com), (3) <cronica_oficial_ap_espn> si está presente, y (4) búsqueda web en vivo sobre crónicas post-partido y beat writers de este encuentro concreto (${report.date}) para identificar ajustes concretos de los entrenadores (zona, drop, switch, blitz/2x1, ayudas, cambios de quinteto) y declaraciones verificadas post-partido.`,
         "1. JERARQUÍA DE RIGOR Y CERO INVENCIÓN",
         "- Autoridad absoluta del acta oficial: Todas las cifras, marcadores, dorsales (#), bajas médicas y expulsiones deben coincidir al 100% con <dossier_partido_nba> y <perfil_tactico_four_factors>. Si una crónica externa o búsqueda web discrepa en un dato numérico, MANDA SIEMPRE el acta oficial.",
-        "- Cero invención táctica ni de citas: Solo describe ajustes o esquemas específicos (ej. defensa en zona 2-3, blitz sobre el manejador, defender en drop o emparejamiento 1v1 concreto) si están respaldados por <perfil_tactico_four_factors>, <cronica_oficial_ap_espn> o la búsqueda web de este partido. Jamás inventes citas ni declaraciones post-partido: si no encuentras citas reales verificadas de jugadores/protagonistas en <cronica_oficial_ap_espn> o en la búsqueda web de este partido, escribe literalmente NINGUNA en ===VOCES_VESTUARIO===.",
+        "- Cero invención táctica ni deducciones desde Play-by-Play: TERMINANTEMENTE PROHIBIDO inferir emparejamientos defensivos comparando robos/tapones del Play-by-Play o extrapolándolos del box score. Solo puedes describir emparejamientos defensivos individuales reales si constan en <tracking_oficial_nba_blueprint_y_matchups>, <cronica_oficial_ap_espn> o resultados verificados de la búsqueda web de este partido; y solo puedes describir ajustes tácticos concretos de los entrenadores (zona 2-3, blitz/2x1, switch, drop, ayudas, ajustes de rotación tras el descanso) si están documentados en <cronica_oficial_ap_espn> o en la búsqueda web. Jamás inventes citas ni declaraciones post-partido: si no encuentras citas reales verificadas de jugadores/protagonistas en <cronica_oficial_ap_espn> o en la búsqueda web de este partido, escribe literalmente NINGUNA en ===VOCES_VESTUARIO===.",
         '- Pulcritud en bajas, Career Highs y Buzzer Beaters: Distingue entre bajas médicas, expulsados por 6 faltas (copiando cuarto/reloj literales si constan) y decisión técnica. Menciona Buzzer Beaters/Game Winners SOLO si existe CANASTA DECISIVA VERIFICADA, y Career Highs SOLO si existe RÉCORD PERSONAL DE CARRERA VERIFICADO. No menciones puestos exactos de tabla clasificatoria ni próximos rivales.',
         "2. PROFUNDIDAD TÁCTICA CAUSAL Y CONCISIÓN (CERO REPETICIÓN)",
         "- Explica el PORQUÉ de la victoria y de la derrota con claridad para todo público: qué rompió el partido (Four Factors, ritmo, volumen exterior vs pintura, pérdidas castigadas, rebote ofensivo, quintetos de cierre) y cómo respondió o colapsó el rival.",
@@ -3937,15 +4304,15 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         "===CLAVES_TACTICAS===",
         "(Exactamente 3 líneas, una por clave causal de por qué ganó/perdió cada equipo, formato exacto: Título corto sin ** (3-7 palabras) || Explicación concisa de 1 a 2 frases con dato exacto que demuestre causa y efecto. Sin numeración ni viñetas).",
         "===GUION_Y_QUIEBRE===",
-        "(1 o 2 párrafos ágiles y concisos: evolución por cuartos, ritmo, cambios de líder, parcial decisivo que forzó tiempos muertos y ejecución del clutch/tramo final).",
+        "(1 o 2 párrafos ágiles y concisos: evolución por cuartos, ritmo, cambios de líder, parcial decisivo que forzó tiempos muertos y ejecución del clutch/tramo final, apoyándote en MOMENTOS DEFINITORIOS si están presentes).",
         "===PIZARRA_Y_ROTACION===",
-        "(1 o 2 párrafos concisos: perfil ofensivo —pintura vs triple, tiros asistidos AST%, transición, rebote ofensivo—, impacto del banquillo, desgaste back-to-back si aplica y bajas/expulsiones relevantes).",
+        "(1 o 2 párrafos concisos: perfil ofensivo y Four Factors —pintura vs triple, tiros asistidos AST%, transición, rebote ofensivo—, gravedad ofensiva si consta en NBA Blueprint, lectura de quintetos de cierre, impacto del banquillo, desgaste back-to-back si aplica y bajas/expulsiones relevantes).",
         "===EMPAREJAMIENTOS_Y_DEFENSA===",
-        "(1 o 2 párrafos de lectura táctica específica: cómo defendió cada equipo las fortalezas rivales —protección de aro, persecución del triple, ayudas/traps, presión al balón—, emparejamientos defensivos destacados apoyados en DUELOS DEFENSIVOS DIRECTOS PBP, crónica AP/ESPN y búsqueda web, y lectura de los quintetos de cierre).",
+        "(OPCIONAL — SOLO SI EXISTE INFORMACIÓN REAL VERIFICADA EN <tracking_oficial_nba_blueprint_y_matchups>, <cronica_oficial_ap_espn> O BÚSQUEDA WEB DE ESTE PARTIDO: 1 o 2 párrafos periodísticos concisos integrados en la crónica que detallen los emparejamientos defensivos 1v1 más determinantes —minutos de emparejamiento, acierto permitido y gravedad atraída según NBA Blueprint / Matchups oficiales— junto con los ajustes tácticos de los entrenadores —zona, switch, blitz/2x1, drop o ajustes tras el descanso— documentados en prensa. PROHIBIDO rellenar este bloque comparando robos/tapones del Play-by-Play o repitiendo estadísticas generales del acta. Si NO dispones de tracking oficial NBA Blueprint/Matchups NI información verificada de emparejamientos o ajustes de entrenadores en las fuentes externas, escribe ÚNICAMENTE: NINGUNA).",
         "===FOCO_ESPECIAL===",
         '(Si el choque tuvo un ángulo singular —prórroga, remontada, Buzzer Beater/Game Winner verificado, Career High verificado, clínica defensiva o incidencia física—, escribe: Título corto sin ** || 1 párrafo conciso. Si no aplica, escribe únicamente: NINGUNO).',
         "===FACTOR_X_Y_LIDERES===",
-        "(1 o 2 párrafos concisos comparando a los líderes del PODIO CALCULADO y destacando el Factor X que desequilibró el guion, con dorsales # y sin repetir datos ya citados).",
+        "(1 o 2 párrafos concisos comparando a los líderes del PODIO CALCULADO —integrando el impacto neto / Leverage de NBA Blueprint si consta— y destacando el Factor X que desequilibró el guion, con dorsales # y sin repetir datos ya citados).",
         "===ESPANOLES===",
         "(Si DETECTOR OFICIAL DE JUGADORES ESPAÑOLES confirma presencia: 1 párrafo conciso con su impacto; si no los hay: UNA sola frase sobria confirmándolo).",
         "===VOCES_VESTUARIO===",
@@ -3988,12 +4355,18 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         ]);
         const fallback = buildDeterministicGameNarrative(report, "v2_tactical");
         const parsedQuotes = parsePostgameQuotes(parsed.VOCES_VESTUARIO || "");
+        const rawDefensiveSection = (parsed.EMPAREJAMIENTOS_Y_DEFENSA || "").trim();
+        const hasVerifiedDefensiveSection =
+          rawDefensiveSection.length >= 60 &&
+          !/^(?:ningun[ao]|no aplica|no hay|sin datos|sin informaci[oó]n|n\/a|none)\b/i.test(
+            rawDefensiveSection
+          );
         const payload = {
           eventId: report.eventId,
           generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
           engineMode: "gemini_search",
           chronicleVersion: "v2_tactical" as const,
-          groundingUsed: Boolean(groundingUsed || espnRecap),
+          groundingUsed: Boolean(groundingUsed || espnRecap || officialTracking),
           modelUsed,
           generationTimeMs: Date.now() - startTime,
           pressHeadline: parsed.TITULAR_PRENSA && parsed.TITULAR_PRENSA.length > 12 ? stripInlineWrapper(parsed.TITULAR_PRENSA) : fallback.pressHeadline,
@@ -4001,11 +4374,9 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           tacticalKeys: parseTacticalKeys(parsed.CLAVES_TACTICAS || "", fallback.tacticalKeys || []),
           gameFlowSection: parsed.GUION_Y_QUIEBRE && parsed.GUION_Y_QUIEBRE.length > 60 ? parsed.GUION_Y_QUIEBRE : fallback.gameFlowSection,
           chalkboardSection: parsed.PIZARRA_Y_ROTACION && parsed.PIZARRA_Y_ROTACION.length > 60 ? parsed.PIZARRA_Y_ROTACION : fallback.chalkboardSection,
-          defensiveMatchupsSection:
-            parsed.EMPAREJAMIENTOS_Y_DEFENSA && parsed.EMPAREJAMIENTOS_Y_DEFENSA.length > 50
-              ? parsed.EMPAREJAMIENTOS_Y_DEFENSA
-              : fallback.defensiveMatchupsSection,
+          defensiveMatchupsSection: hasVerifiedDefensiveSection ? rawDefensiveSection : undefined,
           tacticalProfile,
+          officialTracking: officialTracking || undefined,
           postgameQuotes: parsedQuotes,
           dynamicSpotlight: parseSpotlight(parsed.FOCO_ESPECIAL, fallback.dynamicSpotlight),
           xFactorSection: parsed.FACTOR_X_Y_LIDERES && parsed.FACTOR_X_Y_LIDERES.length > 50 ? parsed.FACTOR_X_Y_LIDERES : fallback.xFactorSection,
@@ -4027,6 +4398,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         fallback.missingApiKey = false;
         fallback.quotaExhausted = isQuota;
         fallback.overload503 = isOverload;
+        fallback.officialTracking = officialTracking || undefined;
         fallback.sources = seedSources;
         fallback.fallbackReason = isQuota
           ? `quota_exhausted_429 (${cleanReason})`
@@ -4158,30 +4530,32 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       });
     }
 
-    // Capítulo 3: Reseña obligatoria del resto de la cartelera para garantizar cobertura del 100% de los partidos
+    // Capítulo 3: Reseña obligatoria del resto de la cartelera (un párrafo independiente de 4-5 líneas por partido)
     const coveredEventIds = new Set([focusMatch?.eventId, stmtMatch?.eventId].filter(Boolean));
     const remainingMatchups = (gd.matchups || []).filter((m) => !coveredEventIds.has(m.eventId));
     if (remainingMatchups.length > 0) {
-      const remSentences = remainingMatchups.map((m) => {
+      const remParagraphs = remainingMatchups.map((m) => {
         const winner = m.away.isWinner ? m.away : m.home;
         const loser = m.away.isWinner ? m.home : m.away;
         const enr = matchEnrichments.get(m.eventId);
         const wLog = enr?.winnerLog;
         const lLog = enr?.loserLog;
-        const topP = winner.topPlayer || loser.topPlayer;
-        const topPLine = topP
-          ? `, con **${topP.playerName}** como referente (${topP.points} puntos, ${topP.rebounds} rebotes y ${topP.assists} asistencias)`
+        const wTop = winner.topPlayer;
+        const lTop = loser.topPlayer;
+        const pbp = enr?.pbp;
+
+        const s1 = `En ${m.away.abbr} @ ${m.home.abbr}, **${winner.name}** se impuso ${winner.score}-${loser.score} a **${loser.name}** tras marcar la pauta en un encuentro jugado a ${m.pace.toFixed(1)} posesiones.`;
+        const s2 = wLog && lLog
+          ? `La diferencia en la pizarra respondió a **${wLog.efgPct >= lLog.efgPct + 4 ? "su claridad en la eficacia de tiro" : wLog.tov < lLog.tov ? "una protección mucho más limpia del balón" : "su dominio en las posesiones decisivas"}**, combinando un ${wLog.efgPct.toFixed(1)}% de eFG frente al ${lLog.efgPct.toFixed(1)}% rival con ${wLog.tov} pérdidas por ${lLog.tov} del adversario y un pulso en el rebote de ${wLog.reb}-${lLog.reb}.`
+          : `El conjunto vencedor abrió una brecha de ${m.margin} puntos apoyado en **mayor continuidad defensiva y disciplina en la circulación**, dejando sin respuesta los intentos de reacción de **${loser.shortName}**.`;
+        const s3 = wTop
+          ? `Sobre el parqué, **${wTop.playerName}** marcó el pulso para **${winner.shortName}** con ${wTop.points} puntos, ${wTop.rebounds} rebotes y ${wTop.assists} asistencias (${wTop.fgm}/${wTop.fga} TC)${lTop ? `, neutralizando el empuje de **${lTop.playerName}** (${lTop.points} puntos y ${lTop.assists} asistencias) en el bando contrario` : ""}.`
           : "";
-        const driverLine = wLog && lLog
-          ? `apoyado en **${wLog.efgPct >= lLog.efgPct + 4 ? "su superioridad en eficacia de tiro" : wLog.tov < lLog.tov ? "un control mucho más limpio del balón" : "su solidez en los momentos clave"}** (${wLog.efgPct.toFixed(1)}% eFG frente al ${lLog.efgPct.toFixed(1)}% rival)`
-          : `marcando diferencias por un margen de ${m.margin} puntos a un ritmo de ${m.pace.toFixed(1)} posesiones`;
-        return `En ${m.away.abbr} @ ${m.home.abbr}, **${winner.name}** se impuso ${winner.score}-${loser.score} a **${loser.name}** ${driverLine}${topPLine}.`;
+        const s4 = pbp?.keyRun?.summary
+          ? `El quiebre definitivo llegó con el ${pbp.keyRun.summary}, tramo que decantó el marcador sin margen para la remontada.`
+          : "";
+        return [s1, s2, s3, s4].filter(Boolean).join(" ");
       });
-      const chunkSize = Math.max(2, Math.ceil(remSentences.length / 2));
-      const remParagraphs = [];
-      for (let i = 0; i < remSentences.length; i += chunkSize) {
-        remParagraphs.push(remSentences.slice(i, i + chunkSize).join(" "));
-      }
       dynamicSections.push({
         kicker: "Panorama de la Cartelera",
         title: `Repaso completo al resto de la jornada (${remainingMatchups.length} ${remainingMatchups.length === 1 ? "duelo adicional" : "duelos restantes"})`,
@@ -4373,26 +4747,43 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
   async function buildGameDayChroniclePayload(requestedDate, forceRefresh = false) {
     const gd = await deps.getGameDayPayload(requestedDate, forceRefresh);
 
-    const hasFinishedOrLiveGames = Array.isArray(gd.liveOrScheduledToday) && gd.liveOrScheduledToday.length > 0
-      ? gd.liveOrScheduledToday.some((g) => g.gameStatus === 3 || g.status === 3 || g.gameStatus === 2 || g.status === 2 || (Number(g.homeScore) > 0 && g.gameStatus !== 1))
-      : gd.matchups.length > 0 && gd.matchups.some((m) => m.away.score > 0 || m.home.score > 0);
+    const hasPlayedMatchupsForDate =
+      Array.isArray(gd.matchups) &&
+      gd.matchups.length > 0 &&
+      gd.matchups.some((m) => Number(m?.away?.score || 0) > 0 || Number(m?.home?.score || 0) > 0);
+    const liveGamesForSelectedDate = Array.isArray(gd.liveOrScheduledToday)
+      ? gd.liveOrScheduledToday.filter((g) => !g?.date || String(g.date).slice(0, 10) === gd.selectedDate)
+      : [];
+    const hasFinishedOrLiveGames =
+      hasPlayedMatchupsForDate ||
+      liveGamesForSelectedDate.some(
+        (g) =>
+          Boolean(g.isCompleted) ||
+          Boolean(g.isLive) ||
+          g.gameStatus === 3 ||
+          g.status === 3 ||
+          g.gameStatus === 2 ||
+          g.status === 2 ||
+          (Number(g.homeScore) > 0 && g.gameStatus !== 1) ||
+          (Number(g.awayScore) > 0 && g.gameStatus !== 1)
+      );
 
     if (!hasFinishedOrLiveGames) {
       return {
         date: gd.selectedDate,
         seasonLabel: gd.seasonLabel,
-        gamesCount: gd.pulse.gamesCount || gd.liveOrScheduledToday.length || 0,
+        gamesCount: gd.pulse.gamesCount || liveGamesForSelectedDate.length || 0,
         generatedAt: new Date().toISOString(),
         engineMode: "upcoming_not_played",
         missingApiKey: !getGeminiClient(),
         headline: sanitizeEditorialSpanishGrammar(`Jornada NBA del ${gd.selectedDate} · Partidos programados`),
-        lead: sanitizeEditorialSpanishGrammar(`Los ${gd.pulse.gamesCount || gd.liveOrScheduledToday.length || 0} encuentros correspondientes a la jornada del ${gd.selectedDate} aún no se han disputado. La crónica editorial y el análisis de scouting detallado estarán disponibles una vez finalicen los partidos y se procesen las actas oficiales.`),
+        lead: sanitizeEditorialSpanishGrammar(`Los ${gd.pulse.gamesCount || liveGamesForSelectedDate.length || 0} encuentros correspondientes a la jornada del ${gd.selectedDate} aún no se han disputado. La crónica editorial y el análisis de scouting detallado estarán disponibles una vez finalicen los partidos y se procesen las actas oficiales.`),
         dynamicSections: [],
         pizarrasSection: sanitizeEditorialSpanishGrammar("Los análisis tácticos, comparativas de pizarras y métricas de posesión se activarán en tiempo real conforme concluyan los encuentros de la fecha."),
         hitosSection: sanitizeEditorialSpanishGrammar("Las actuaciones estelares, triples-dobles y récords de la noche se registrarán y contrastarán con las medias de la temporada tras el cierre oficial de la jornada."),
         espanolesSection: sanitizeEditorialSpanishGrammar("La participación de los jugadores españoles se actualizará al término de sus respectivos partidos."),
         clavesList: [
-          { title: sanitizeEditorialSpanishGrammar("Estado de la cartelera ::"), detail: sanitizeEditorialSpanishGrammar(`Hay ${gd.pulse.gamesCount || gd.liveOrScheduledToday.length || 0} partidos programados para la fecha ${gd.selectedDate} que se encuentran pendientes de disputa.`) },
+          { title: sanitizeEditorialSpanishGrammar("Estado de la cartelera ::"), detail: sanitizeEditorialSpanishGrammar(`Hay ${gd.pulse.gamesCount || liveGamesForSelectedDate.length || 0} partidos programados para la fecha ${gd.selectedDate} que se encuentran pendientes de disputa.`) },
           { title: sanitizeEditorialSpanishGrammar("Previa táctica ::"), detail: sanitizeEditorialSpanishGrammar("Los cuerpos técnicos ultiman las rotaciones y los planteamientos de scouting antes de saltar a pista.") },
           { title: sanitizeEditorialSpanishGrammar("Seguimiento en vivo ::"), detail: sanitizeEditorialSpanishGrammar("Utiliza el marcador en tiempo real y el analizador de partidos para seguir cada enfrentamiento segundo a segundo.") },
           { title: sanitizeEditorialSpanishGrammar("Informes oficiales ::"), detail: sanitizeEditorialSpanishGrammar("El motor generará la revista automática con todas las estadísticas avanzadas y de PBP al completarse las actas.") }
@@ -4405,7 +4796,8 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
     const editorialCfg = await loadEditorialConfig(forceRefresh);
     const dailyVersion: "v1_classic" | "v2_tactical" =
       editorialCfg.dailyChronicleVersion === "v1_classic" ? "v1_classic" : "v2_tactical";
-    const cacheKey = `gameday_chronicle_v18:${dailyVersion}:e${editorialCfg.cacheEpoch}:${gd.selectedDate}`;
+    const cacheSchemaTag = dailyVersion === "v2_tactical" ? "gameday_chronicle_v21" : "gameday_chronicle_v18";
+    const cacheKey = `${cacheSchemaTag}:${dailyVersion}:e${editorialCfg.cacheEpoch}:${gd.selectedDate}`;
     if (!forceRefresh) {
       const persisted = await readSharedPersistedNarrative(cacheKey);
       if (persisted) {
@@ -4423,7 +4815,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       const pressWithTimeout = Promise.race([
         fetchLivePressContext(gd.selectedDate, forceRefresh),
         new Promise((resolve) =>
-          setTimeout(() => resolve({ byMatchup: new Map(), dayNotes: [], daySources: [] }), 3500)
+          setTimeout(() => resolve({ byMatchup: new Map(), dayNotes: [], daySources: [] }), 3000)
         ),
       ]);
       const [full, biosMap, pressCtx, heroicSnapshotResp] = await Promise.all([
@@ -4792,14 +5184,14 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         ].filter(Boolean).join("\n");
 
         const v2CapitulosInstruction = totalGamesCount >= 3
-          ? `(Exactamente 3 capítulos separados por una línea con --- cubriendo el 100% de los ${totalGamesCount} partidos del CHECKLIST. Ritmo MÁS CONCISO Y ESCANEABLE que una crónica larga: párrafos directos de 3-4 líneas, cero relleno y cero repetición de lo ya dicho en RADAR_TACTICO. Formato obligatorio: "Título concreto del capítulo :: Párrafo 1\\n\\nPárrafo 2".\n- CAPÍTULO 1 (Foco Principal, 2 párrafos densos y afilados): guion del partido eje, ajuste defensivo/táctico o quiebre PBP y duelos individuales decisivos.\n- CAPÍTULO 2 (Segundo Foco, 2 párrafos ágiles): gran contraste táctico, sorpresa o segundo choque destacado de la noche explicando por qué se ganó o perdió.\n- CAPÍTULO 3 (Panorama Completo del Resto de la Cartelera — OBLIGATORIO reseñar TODOS Y CADA UNO de los ${totalGamesCount - 2} partidos restantes del CHECKLIST en 2 párrafos cohesivos): 1-2 frases precisas por partido con marcador exacto, factor táctico decisivo y protagonista con 2 cifras reales).`
-          : `(Exactamente ${totalGamesCount === 1 ? "2 capítulos sobre el único duelo disputado" : "2 capítulos concisos"} separados por una línea con --- cubriendo el 100% de los ${totalGamesCount} partidos. Formato: "Título :: Párrafo 1\\n\\nPárrafo 2". Cada párrafo de 3-4 líneas, ágil y causal, sin repetir cifras ya expuestas en RADAR_TACTICO).`;
+          ? `(Exactamente 3 capítulos separados por una línea con --- cubriendo el 100% de los ${totalGamesCount} partidos del CHECKLIST. Cero relleno y cero repetición de lo ya dicho en RADAR_TACTICO. Formato obligatorio en cada capítulo: "Título concreto del capítulo :: Párrafo 1\\n\\nPárrafo 2...".\n- CAPÍTULO 1 (Foco Principal, 2 párrafos densos y afilados de 3-4 líneas): guion del partido eje, ajuste defensivo/táctico o quiebre PBP y duelos individuales decisivos.\n- CAPÍTULO 2 (Segundo Foco, 2 párrafos ágiles de 3-4 líneas): gran contraste táctico, sorpresa o segundo choque destacado de la noche explicando por qué se ganó o perdió.\n- CAPÍTULO 3 (Panorama Completo del Resto de la Cartelera — OBLIGATORIO cubrir TODOS Y CADA UNO de los ${totalGamesCount - 2} partidos restantes del CHECKLIST, PROHIBIDO quedarse en solo 2 o 3 partidos): escribe exactamente ${totalGamesCount - 2} párrafos separados por una línea en blanco (\\n\\n), UN PÁRRAFO EXCLUSIVO POR PARTIDO (prohibido juntar dos partidos en el mismo párrafo y prohibido usar viñetas). Cada párrafo debe ocupar 4 a 5 líneas completas (~70-90 palabras) desarrollando ambos equipos, marcador exacto, la clave táctica o defensiva que explicó el resultado (Four Factors, ajuste defensivo, parcial o cierre) y los referentes individuales de ambos bandos con 2-3 cifras reales).`
+          : `(Exactamente ${totalGamesCount === 1 ? "2 capítulos sobre el único duelo disputado" : "2 capítulos concisos"} separados por una línea con --- cubriendo el 100% de los ${totalGamesCount} partidos. Formato: "Título :: Párrafo 1\\n\\nPárrafo 2". Cada párrafo de 4-5 líneas, ágil y causal, sin repetir cifras ya expuestas en RADAR_TACTICO).`;
 
         const v2SystemInstruction = [
           "Eres el analista táctico jefe de RadarNBA en España. Escribes la Revista Táctica Híbrida de la jornada NBA: más concisa, directa y escaneable que una crónica larga, pero con verdadera profundidad de pizarra sobre POR QUÉ ganó y perdió cada equipo, emparejamientos defensivos clave y declaraciones reales post-partido.",
           "REGLAS INQUEBRANTABLES DE RIGOR, CONCISIÓN Y FUENTES HÍBRIDAS:",
           "1. JERARQUÍA DE FUENTES Y CERO INVENCIÓN: (a) En marcadores, puntos, series de tiro, porcentajes, Four Factors, rebotes, pérdidas, faltas y rachas MANDA SIEMPRE el acta oficial del dossier. (b) Usa `<cronicas_ap_espn_cartelera_completa>` y tu búsqueda web en vivo sobre los partidos de esta fecha para identificar esquemas defensivos concretos (zona, cambios, ayudas, drop, blitz, emparejamientos sobre la estrella), lesiones ocurridas durante el choque y citas textuales reales post-partido. (c) Solo menciona el nombre propio de un entrenador si aparece textualmente en `<cronicas_ap_espn_cartelera_completa>` o en un resultado verificado de búsqueda web de esta jornada; en caso contrario usa 'el cuerpo técnico de [Equipo]'. Jamás inventes citas, esquemas, Career Highs ni Buzzer Beaters/Game Winners que no figuren verificados.",
-          "2. RITMO CONCISO Y ESCANEABLE (CERO REPETICIÓN): Párrafos limpios de 3 a 4 líneas máximo. Selecciona solo 2 o 3 datos decisivos por idea e intégralos con naturalidad. Si un dato ya abrió el RADAR_TACTICO, no repitas el mismo párrafo en PIZARRAS o CLAVES: aporta un ángulo nuevo en cada bloque.",
+          "2. RITMO ÁGIL Y ESCANEABLE (CERO REPETICIÓN): Párrafos limpios de 3 a 4 líneas en los Capítulos 1-2, Pizarras y Hitos, y párrafos independientes de 4 a 5 líneas (~70-90 palabras) por cada partido restante en el Capítulo 3. Selecciona solo 2 o 3 datos decisivos por idea e intégralos con naturalidad. Si un dato ya abrió el RADAR_TACTICO, no repitas el mismo párrafo en PIZARRAS o CLAVES: aporta un ángulo nuevo en cada bloque.",
           `3. COBERTURA INTEGRAL OBLIGATORIA: Debes reseñar TODOS Y CADA UNO de los ${totalGamesCount} partidos del CHECKLIST en CAPITULOS_DINAMICOS sin omitir ninguno. Evita tópicos gastados ("En conclusión", "Cabe destacar", "Sin lugar a dudas", "arma de destrucción masiva", "el reverso de la moneda", "dar un golpe sobre la mesa").`,
           '4. GRAMÁTICA ESPAÑOLA Y NEGRITAS (**...**): Jamás escribas "los Los Angeles Lakers" (escribe "**Los Angeles Lakers**" o "los **Lakers**") ni "espalda con espalda" (usa "en back-to-back"). En el cuerpo usa **texto** SOLO para jugadores, equipos y UNA sola idea táctica breve por párrafo. PROHIBIDO poner ** en TITULAR, títulos de capítulo, títulos antes de || o antes de ::.',
           "5. FORMATO EXACTO CON ESTAS 9 ETIQUETAS EN MAYÚSCULAS:",
@@ -4825,7 +5217,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         ].filter(Boolean).join("\n");
 
         try {
-          const cascadeBudgetMs = 54000;
+          const cascadeBudgetMs = 52000;
           const geminiCall = generateWithGeminiCascade({
             systemInstruction: v2SystemInstruction,
             contents: v2DayDossier,
@@ -4860,6 +5252,98 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           );
           const radarKeys = parseTacticalKeys(parsed.RADAR_TACTICO, slateRadar.keys);
           const nightQuotes = parseNightQuotes(parsed.VOCES_NOCHE);
+          const parsedChapters = parseDynamicChapters(parsed.CAPITULOS_DINAMICOS, fallback.dynamicSections);
+
+          // Completeness safeguard: ensure every matchup on a 3+ game slate is covered in its own paragraph in Chapter 3
+          if (totalGamesCount >= 3 && parsedChapters.length >= 2) {
+            const combinedChaptersLower = parsedChapters
+              .map((c) => `${c.title} ${c.body}`)
+              .join("\n")
+              .toLowerCase();
+            const missingGameParagraphs: string[] = [];
+            for (const m of gd.matchups) {
+              const winner = m.away.isWinner ? m.away : m.home;
+              const loser = m.away.isWinner ? m.home : m.away;
+              const scoreA = `${winner.score}-${loser.score}`;
+              const scoreB = `${m.away.score}-${m.home.score}`;
+              const hasScore = combinedChaptersLower.includes(scoreA) || combinedChaptersLower.includes(scoreB);
+              const hasAway =
+                combinedChaptersLower.includes(String(m.away.shortName || "").toLowerCase()) ||
+                combinedChaptersLower.includes(String(m.away.name || "").toLowerCase());
+              const hasHome =
+                combinedChaptersLower.includes(String(m.home.shortName || "").toLowerCase()) ||
+                combinedChaptersLower.includes(String(m.home.name || "").toLowerCase());
+              if (hasScore || (hasAway && hasHome)) continue;
+
+              const enr = matchEnrichments.get(m.eventId);
+              const wLog = enr?.winnerLog;
+              const lLog = enr?.loserLog;
+              const wTop = winner.topPlayer;
+              const lTop = loser.topPlayer;
+              const pbp = enr?.pbp;
+              const s1 = `En el duelo ${m.away.abbr} @ ${m.home.abbr}, **${winner.name}** se impuso ${winner.score}-${loser.score} a **${loser.name}** en un choque disputado a ${m.pace.toFixed(1)} posesiones.`;
+              const s2 =
+                wLog && lLog
+                  ? `La pizarra se decantó por **${
+                      wLog.efgPct >= lLog.efgPct + 4
+                        ? "la superioridad en eficacia de tiro"
+                        : wLog.tov < lLog.tov
+                        ? "el cuidado mucho más limpio del balón"
+                        : "la consistencia en las posesiones decisivas"
+                    }**, combinando un ${wLog.efgPct.toFixed(1)}% de eFG frente al ${lLog.efgPct.toFixed(1)}% rival con ${wLog.tov} pérdidas por ${lLog.tov} del adversario y un balance en el rebote de ${wLog.reb}-${lLog.reb}.`
+                  : `El conjunto vencedor abrió una diferencia de ${m.margin} puntos apoyado en **mayor continuidad defensiva y disciplina colectiva**, desactivando la reacción final de **${loser.shortName}**.`;
+              const s3 = wTop
+                ? `En pista, **${wTop.playerName}** marcó el paso de **${winner.shortName}** con ${wTop.points} puntos, ${wTop.rebounds} rebotes y ${wTop.assists} asistencias (${wTop.fgm}/${wTop.fga} TC)${
+                    lTop
+                      ? `, imponiéndose al intento de respuesta de **${lTop.playerName}** (${lTop.points} puntos y ${lTop.assists} asistencias) en el lado contrario`
+                      : ""
+                  }.`
+                : "";
+              const s4 = pbp?.keyRun?.summary
+                ? `El punto de inflexión llegó con el ${pbp.keyRun.summary}, parcial que selló el guion del encuentro.`
+                : "";
+              missingGameParagraphs.push(sanitizeEditorialSpanishGrammar([s1, s2, s3, s4].filter(Boolean).join(" ")));
+            }
+
+            const lastIdx = parsedChapters.length - 1;
+            const lastParaCount = parsedChapters[lastIdx].body
+              .split(/\n{2,}/)
+              .map((p) => p.trim())
+              .filter(Boolean).length;
+            if (parsedChapters.length >= 3) {
+              // Ensure each line-separated game inside Chapter 3 renders as a separate paragraph
+              const normalizedCh3 = parsedChapters[2].body.replace(/([^\n])\n([^\n])/g, "$1\n\n$2").trim();
+              parsedChapters[2] = {
+                ...parsedChapters[2],
+                body:
+                  missingGameParagraphs.length > 0
+                    ? `${normalizedCh3}\n\n${missingGameParagraphs.join("\n\n")}`
+                    : normalizedCh3,
+              };
+            } else if (parsedChapters.length === 2 && lastParaCount >= 4) {
+              // Gemini placed the full slate recap in Chapter 2; label it cleanly as Panorama and append any missing game
+              const normalizedCh2 = parsedChapters[1].body.replace(/([^\n])\n([^\n])/g, "$1\n\n$2").trim();
+              parsedChapters[1] = {
+                ...parsedChapters[1],
+                kicker: "Panorama de la Cartelera",
+                title:
+                  parsedChapters[1].title === "Segundo foco táctico"
+                    ? "Resumen del resto de la cartelera"
+                    : parsedChapters[1].title,
+                body:
+                  missingGameParagraphs.length > 0
+                    ? `${normalizedCh2}\n\n${missingGameParagraphs.join("\n\n")}`
+                    : normalizedCh2,
+              };
+            } else if (missingGameParagraphs.length > 0) {
+              parsedChapters.push({
+                kicker: "Panorama de la Cartelera",
+                title: "Resumen del resto de la cartelera",
+                body: missingGameParagraphs.join("\n\n"),
+              });
+            }
+          }
+
           const payload = {
             date: gd.selectedDate,
             seasonLabel: gd.seasonLabel,
@@ -4877,7 +5361,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
               extremes: slateRadar.extremes,
               defensiveDuels: slateRadar.defensiveDuels,
             },
-            dynamicSections: parseDynamicChapters(parsed.CAPITULOS_DINAMICOS, fallback.dynamicSections),
+            dynamicSections: parsedChapters,
             pizarrasSection: parsed.PIZARRAS && parsed.PIZARRAS.length > 60 ? parsed.PIZARRAS : fallback.pizarrasSection,
             hitosSection: parsed.HITOS && parsed.HITOS.length > 60 ? parsed.HITOS : fallback.hitosSection,
             espanolesSection: parsed.ESPANOLES && parsed.ESPANOLES.length > 12 ? parsed.ESPANOLES : fallback.espanolesSection,
@@ -4921,7 +5405,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
             ? `overload_503 (${cleanReason})`
             : cleanReason;
           reportMemoryCache.set(cacheKey, {
-            expiresAt: Date.now() + (isQuota ? 5 * 60 * 1e3 : isOverload ? 30 * 1e3 : 2 * 60 * 1e3),
+            expiresAt: Date.now() + (isQuota ? 2 * 60 * 1e3 : 20 * 1e3),
             data: fallback,
           });
           return fallback;
@@ -4969,7 +5453,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           ? `overload_503 (${cleanReason})`
           : cleanReason;
         reportMemoryCache.set(cacheKey, {
-          expiresAt: Date.now() + (isQuota ? 5 * 60 * 1e3 : isOverload ? 30 * 1e3 : 2 * 60 * 1e3),
+          expiresAt: Date.now() + (isQuota ? 2 * 60 * 1e3 : 20 * 1e3),
           data: fallback,
         });
         return fallback;

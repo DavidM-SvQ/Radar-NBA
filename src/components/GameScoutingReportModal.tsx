@@ -36,6 +36,7 @@ import {
 } from '../utils/tableSort';
 import { MetricInfoTooltip, SortableTh } from './MetricUiHelpers';
 import { PlayerAvatar, TeamLogo } from './NbaVisuals';
+import { NbaBlueprintTrackingPanel } from './NbaBlueprintTrackingPanel';
 import { useThemeStyle } from '../context/ThemeStyleContext';
 
 type TeamStatsSortCol = 'label' | 'away' | 'home' | 'diff' | 'pulse';
@@ -3034,188 +3035,210 @@ export function GameScoutingReportModal({
                         </section>
                       )}
 
-                      {/* NEW v2 SECTION 02B: EMPAREJAMIENTOS, PIZARRA DEFENSIVA & FOUR FACTORS */}
+                      {/* NEW v2 SECTION 02B: EMPAREJAMIENTOS, AJUSTES DE BANQUILLO & FOUR FACTORS */}
                       {narrative &&
-                        (narrative.defensiveMatchupsSection || narrative.tacticalProfile) && (
+                        (narrative.defensiveMatchupsSection ||
+                          narrative.tacticalProfile ||
+                          narrative.officialTracking) && (
                           <section
                             id="match-sec-defensive-matchups"
-                            className="pt-6 border-t border-[#1E293B] grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+                            className="pt-6 border-t border-[#1E293B] space-y-5"
                           >
-                            <div className="lg:col-span-8 space-y-3">
-                              <div className="flex items-center gap-2">
-                                <Shield className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                                <p className="text-[11px] font-medium text-orange-400 tracking-wide">
-                                  02B · Emparejamientos y Pizarra Defensiva
-                                </p>
-                              </div>
-                              <h4 className="font-display text-base sm:text-lg font-bold text-slate-100">
-                                Esquemas Defensivos, Emparejamientos y Quintetos de Cierre
-                              </h4>
-                              {narrative.defensiveMatchupsSection &&
-                                renderEditorialParagraphs(narrative.defensiveMatchupsSection, {
-                                  highlightEntities: gameHighlightEntities,
-                                })}
-
-                              {narrative.tacticalProfile &&
-                                narrative.tacticalProfile.defensiveDuels.length > 0 && (
-                                  <div className="pt-2 border-t border-[#1E293B]/70 space-y-2">
-                                    <p className="text-[11px] font-semibold text-slate-300">
-                                      Duelos defensivos directos detectados en el Play-by-Play
-                                    </p>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                      {narrative.tacticalProfile.defensiveDuels
-                                        .slice(0, 6)
-                                        .map((duel, idx) => (
-                                          <div
-                                            key={`${duel}-${idx}`}
-                                            className="rounded-md bg-[#0B1120]/80 border border-[#1E293B] px-3 py-2 text-[11px] text-slate-300 leading-snug"
-                                          >
-                                            {duel}
-                                          </div>
-                                        ))}
+                            {(narrative.defensiveMatchupsSection || narrative.tacticalProfile) && (
+                              <div
+                                className={
+                                  narrative.defensiveMatchupsSection
+                                    ? 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start'
+                                    : 'space-y-3'
+                                }
+                              >
+                                {narrative.defensiveMatchupsSection && (
+                                  <div className="lg:col-span-8 space-y-3">
+                                    <div className="flex items-center gap-2">
+                                      <Shield className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                                      <p className="text-[11px] font-medium text-orange-400 tracking-wide">
+                                        02B · Emparejamientos y Ajustes de Banquillo
+                                      </p>
                                     </div>
+                                    <h4 className="font-display text-base sm:text-lg font-bold text-slate-100">
+                                      Emparejamientos Defensivos y Ajustes de los Entrenadores
+                                    </h4>
+                                    {renderEditorialParagraphs(narrative.defensiveMatchupsSection, {
+                                      highlightEntities: gameHighlightEntities,
+                                    })}
                                   </div>
                                 )}
-                            </div>
 
-                            {narrative.tacticalProfile && (
-                              <aside className="lg:col-span-4 bg-[#0B1120]/80 border border-[#1E293B] rounded-lg p-4 space-y-3.5">
-                                <div className="flex items-center justify-between gap-2 border-b border-[#1E293B] pb-2">
-                                  <span className="text-xs font-semibold text-slate-100">
-                                    Four Factors y Perfil de Tiro
-                                  </span>
-                                  <span className="font-mono tabular-nums text-[11px] text-slate-400">
-                                    {narrative.tacticalProfile.away.abbr} vs{' '}
-                                    {narrative.tacticalProfile.home.abbr}
-                                  </span>
-                                </div>
-
-                                <div className="divide-y divide-[#1E293B]/70 text-xs">
-                                  {[
-                                    {
-                                      label: 'eFG% (Tiro efectivo)',
-                                      awayVal: narrative.tacticalProfile.away.efgPct,
-                                      homeVal: narrative.tacticalProfile.home.efgPct,
-                                      suffix: '%',
-                                      lowerIsBetter: false,
-                                    },
-                                    {
-                                      label: 'TOV% (% Pérdidas)',
-                                      awayVal: narrative.tacticalProfile.away.tovPct,
-                                      homeVal: narrative.tacticalProfile.home.tovPct,
-                                      suffix: '%',
-                                      lowerIsBetter: true,
-                                    },
-                                    {
-                                      label: 'OREB% (Reb. ofensivo)',
-                                      awayVal: narrative.tacticalProfile.away.orebPct,
-                                      homeVal: narrative.tacticalProfile.home.orebPct,
-                                      suffix: '%',
-                                      lowerIsBetter: false,
-                                    },
-                                    {
-                                      label: 'FTr (Ratio tiro libre)',
-                                      awayVal: narrative.tacticalProfile.away.ftRate,
-                                      homeVal: narrative.tacticalProfile.home.ftRate,
-                                      suffix: '%',
-                                      lowerIsBetter: false,
-                                    },
-                                    {
-                                      label: 'AST% (Canastas asist.)',
-                                      awayVal: narrative.tacticalProfile.away.astPct,
-                                      homeVal: narrative.tacticalProfile.home.astPct,
-                                      suffix: '%',
-                                      lowerIsBetter: false,
-                                    },
-                                    {
-                                      label: '3PAr (Volumen triple)',
-                                      awayVal: narrative.tacticalProfile.away.threePointRatePct,
-                                      homeVal: narrative.tacticalProfile.home.threePointRatePct,
-                                      suffix: '%',
-                                      lowerIsBetter: false,
-                                      neutral: true,
-                                    },
-                                  ].map((row) => {
-                                    const awayBetter =
-                                      !row.neutral &&
-                                      (row.lowerIsBetter
-                                        ? row.awayVal < row.homeVal - 0.05
-                                        : row.awayVal > row.homeVal + 0.05);
-                                    const homeBetter =
-                                      !row.neutral &&
-                                      (row.lowerIsBetter
-                                        ? row.homeVal < row.awayVal - 0.05
-                                        : row.homeVal > row.awayVal + 0.05);
-                                    return (
-                                      <div
-                                        key={row.label}
-                                        className="py-1.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2"
-                                      >
-                                        <span className="text-[11px] text-slate-400">
-                                          {row.label}
+                                {narrative.tacticalProfile && (
+                                  <aside
+                                    className={`${
+                                      narrative.defensiveMatchupsSection ? 'lg:col-span-4' : 'w-full'
+                                    } bg-[#0B1120]/80 border border-[#1E293B] rounded-lg p-4 ${
+                                      narrative.defensiveMatchupsSection
+                                        ? 'space-y-3.5'
+                                        : 'grid grid-cols-1 md:grid-cols-12 gap-5 items-start'
+                                    }`}
+                                  >
+                                    <div
+                                      className={
+                                        narrative.defensiveMatchupsSection
+                                          ? 'space-y-3'
+                                          : 'md:col-span-7 space-y-3'
+                                      }
+                                    >
+                                      <div className="flex items-center justify-between gap-2 border-b border-[#1E293B] pb-2">
+                                        <span className="text-xs font-semibold text-slate-100">
+                                          Four Factors y Perfil de Tiro
                                         </span>
-                                        <div className="flex items-center gap-2 font-mono tabular-nums text-[11px]">
-                                          <span
-                                            className={
-                                              awayBetter
-                                                ? 'text-emerald-300 font-semibold'
-                                                : 'text-slate-300'
-                                            }
-                                          >
-                                            {row.awayVal.toFixed(1)}
-                                            {row.suffix}
-                                          </span>
-                                          <span className="text-slate-600">/</span>
-                                          <span
-                                            className={
-                                              homeBetter
-                                                ? 'text-emerald-300 font-semibold'
-                                                : 'text-slate-300'
-                                            }
-                                          >
-                                            {row.homeVal.toFixed(1)}
-                                            {row.suffix}
-                                          </span>
-                                        </div>
+                                        <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                                          {narrative.tacticalProfile.away.abbr} vs{' '}
+                                          {narrative.tacticalProfile.home.abbr}
+                                        </span>
                                       </div>
-                                    );
-                                  })}
-                                </div>
 
-                                <div className="pt-2 border-t border-[#1E293B] space-y-2 text-[11px]">
-                                  <div>
-                                    <span className="text-slate-400">Factor decisivo: </span>
-                                    <span className="font-semibold text-orange-300">
-                                      {narrative.tacticalProfile.decisiveFactorLabel}
-                                    </span>
-                                  </div>
+                                      <div className="divide-y divide-[#1E293B]/70 text-xs">
+                                        {[
+                                          {
+                                            label: 'eFG% (Tiro efectivo)',
+                                            awayVal: narrative.tacticalProfile.away.efgPct,
+                                            homeVal: narrative.tacticalProfile.home.efgPct,
+                                            suffix: '%',
+                                            lowerIsBetter: false,
+                                          },
+                                          {
+                                            label: 'TOV% (% Pérdidas)',
+                                            awayVal: narrative.tacticalProfile.away.tovPct,
+                                            homeVal: narrative.tacticalProfile.home.tovPct,
+                                            suffix: '%',
+                                            lowerIsBetter: true,
+                                          },
+                                          {
+                                            label: 'OREB% (Reb. ofensivo)',
+                                            awayVal: narrative.tacticalProfile.away.orebPct,
+                                            homeVal: narrative.tacticalProfile.home.orebPct,
+                                            suffix: '%',
+                                            lowerIsBetter: false,
+                                          },
+                                          {
+                                            label: 'FTr (Ratio tiro libre)',
+                                            awayVal: narrative.tacticalProfile.away.ftRate,
+                                            homeVal: narrative.tacticalProfile.home.ftRate,
+                                            suffix: '%',
+                                            lowerIsBetter: false,
+                                          },
+                                          {
+                                            label: 'AST% (Canastas asist.)',
+                                            awayVal: narrative.tacticalProfile.away.astPct,
+                                            homeVal: narrative.tacticalProfile.home.astPct,
+                                            suffix: '%',
+                                            lowerIsBetter: false,
+                                          },
+                                          {
+                                            label: '3PAr (Volumen triple)',
+                                            awayVal: narrative.tacticalProfile.away.threePointRatePct,
+                                            homeVal: narrative.tacticalProfile.home.threePointRatePct,
+                                            suffix: '%',
+                                            lowerIsBetter: false,
+                                            neutral: true,
+                                          },
+                                        ].map((row) => {
+                                          const awayBetter =
+                                            !row.neutral &&
+                                            (row.lowerIsBetter
+                                              ? row.awayVal < row.homeVal - 0.05
+                                              : row.awayVal > row.homeVal + 0.05);
+                                          const homeBetter =
+                                            !row.neutral &&
+                                            (row.lowerIsBetter
+                                              ? row.homeVal < row.awayVal - 0.05
+                                              : row.homeVal > row.awayVal + 0.05);
+                                          return (
+                                            <div
+                                              key={row.label}
+                                              className="py-1.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2"
+                                            >
+                                              <span className="text-[11px] text-slate-400">
+                                                {row.label}
+                                              </span>
+                                              <div className="flex items-center gap-2 font-mono tabular-nums text-[11px]">
+                                                <span
+                                                  className={
+                                                    awayBetter
+                                                      ? 'text-emerald-300 font-semibold'
+                                                      : 'text-slate-300'
+                                                  }
+                                                >
+                                                  {row.awayVal.toFixed(1)}
+                                                  {row.suffix}
+                                                </span>
+                                                <span className="text-slate-600">/</span>
+                                                <span
+                                                  className={
+                                                    homeBetter
+                                                      ? 'text-emerald-300 font-semibold'
+                                                      : 'text-slate-300'
+                                                  }
+                                                >
+                                                  {row.homeVal.toFixed(1)}
+                                                  {row.suffix}
+                                                </span>
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
 
-                                  {(narrative.tacticalProfile.closingLineupAway.length > 0 ||
-                                    narrative.tacticalProfile.closingLineupHome.length > 0) && (
-                                    <div className="space-y-1 pt-1 border-t border-[#1E293B]/60">
-                                      <p className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">
-                                        Quintetos de cierre
-                                      </p>
-                                      {narrative.tacticalProfile.closingLineupAway.length > 0 && (
-                                        <p className="text-slate-300 leading-snug">
-                                          <span className="font-mono font-semibold text-orange-300 mr-1.5">
-                                            {narrative.tacticalProfile.away.abbr}:
-                                          </span>
-                                          {narrative.tacticalProfile.closingLineupAway.join(', ')}
-                                        </p>
-                                      )}
-                                      {narrative.tacticalProfile.closingLineupHome.length > 0 && (
-                                        <p className="text-slate-300 leading-snug">
-                                          <span className="font-mono font-semibold text-sky-300 mr-1.5">
-                                            {narrative.tacticalProfile.home.abbr}:
-                                          </span>
-                                          {narrative.tacticalProfile.closingLineupHome.join(', ')}
-                                        </p>
+                                    <div
+                                      className={`${
+                                        narrative.defensiveMatchupsSection
+                                          ? 'pt-2 border-t border-[#1E293B]'
+                                          : 'md:col-span-5 md:border-l md:border-[#1E293B] md:pl-5'
+                                      } space-y-2.5 text-[11px]`}
+                                    >
+                                      <div>
+                                        <span className="text-slate-400">Factor decisivo: </span>
+                                        <span className="font-semibold text-orange-300">
+                                          {narrative.tacticalProfile.decisiveFactorLabel}
+                                        </span>
+                                      </div>
+
+                                      {(narrative.tacticalProfile.closingLineupAway.length > 0 ||
+                                        narrative.tacticalProfile.closingLineupHome.length > 0) && (
+                                        <div className="space-y-1.5 pt-1.5 border-t border-[#1E293B]/60">
+                                          <p className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">
+                                            Quintetos de cierre
+                                          </p>
+                                          {narrative.tacticalProfile.closingLineupAway.length > 0 && (
+                                            <p className="text-slate-300 leading-snug">
+                                              <span className="font-mono font-semibold text-orange-300 mr-1.5">
+                                                {narrative.tacticalProfile.away.abbr}:
+                                              </span>
+                                              {narrative.tacticalProfile.closingLineupAway.join(', ')}
+                                            </p>
+                                          )}
+                                          {narrative.tacticalProfile.closingLineupHome.length > 0 && (
+                                            <p className="text-slate-300 leading-snug">
+                                              <span className="font-mono font-semibold text-sky-300 mr-1.5">
+                                                {narrative.tacticalProfile.home.abbr}:
+                                              </span>
+                                              {narrative.tacticalProfile.closingLineupHome.join(', ')}
+                                            </p>
+                                          )}
+                                        </div>
                                       )}
                                     </div>
-                                  )}
-                                </div>
-                              </aside>
+                                  </aside>
+                                )}
+                              </div>
+                            )}
+
+                            {narrative.officialTracking && (
+                              <NbaBlueprintTrackingPanel
+                                tracking={narrative.officialTracking}
+                                awayAbbr={report.away.abbr}
+                                homeAbbr={report.home.abbr}
+                              />
                             )}
                           </section>
                         )}

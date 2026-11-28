@@ -1079,6 +1079,87 @@ export interface GamePostgameQuote {
   sourceTitle?: string;
 }
 
+export interface NbaBlueprintDefensiveSpotlight {
+  defTeamAbbr: string;
+  offTeamAbbr: string;
+  defPlayerName: string;
+  offPlayerName: string;
+  matchupTime: string;
+  pointsAllowed: number;
+  fgm: number;
+  fga: number;
+  fgPct: number;
+  fg3m: number;
+  fg3a: number;
+  assists: number;
+  totalDefenseTime?: string;
+}
+
+export interface NbaBlueprintGravitySpotlight {
+  teamAbbr: string;
+  playerName: string;
+  jersey?: string;
+  position?: string;
+  overallGravity: number;
+  onBallPerimeter: number;
+  offBallPerimeter: number;
+  onBallInterior: number;
+  offBallInterior: number;
+}
+
+export interface NbaBlueprintLeverageSpotlight {
+  teamAbbr: string;
+  playerName: string;
+  jersey?: string;
+  position?: string;
+  overall: number;
+  shooting: number;
+  creation: number;
+  onBallDefense: number;
+  rebounding: number;
+  turnovers: number;
+}
+
+export interface NbaBlueprintDefiningMoment {
+  rank: number;
+  title: string;
+  summary: string;
+  category?: string;
+}
+
+export interface NbaMatchupPair {
+  defTeamAbbr: string;
+  offTeamAbbr: string;
+  defenderName: string;
+  defenderJersey?: string;
+  offensiveName: string;
+  offensiveJersey?: string;
+  matchupMinutes: string;
+  matchupSeconds: number;
+  partialPossessions: number;
+  pointsAllowed: number;
+  fgm: number;
+  fga: number;
+  fgPct: number;
+  fg3m: number;
+  fg3a: number;
+  matchupAssists: number;
+  matchupTurnovers: number;
+  switchesOn: number;
+}
+
+export interface NbaOfficialTrackingData {
+  sourceSeason: string;
+  blueprintUrl?: string;
+  blueprintAvailable: boolean;
+  matchupsAvailable: boolean;
+  defensiveSpotlights: NbaBlueprintDefensiveSpotlight[];
+  gravitySpotlights: NbaBlueprintGravitySpotlight[];
+  leverageSpotlights: NbaBlueprintLeverageSpotlight[];
+  definingMoments: NbaBlueprintDefiningMoment[];
+  topMatchups: NbaMatchupPair[];
+}
+
 export interface GameNarrativePayload {
   eventId: string;
   generatedAt: string;
@@ -1092,6 +1173,7 @@ export interface GameNarrativePayload {
   chalkboardSection: string;
   defensiveMatchupsSection?: string;
   tacticalProfile?: GameTacticalProfile;
+  officialTracking?: NbaOfficialTrackingData;
   postgameQuotes?: GamePostgameQuote[];
   dynamicSpotlight: {
     kicker?: string;

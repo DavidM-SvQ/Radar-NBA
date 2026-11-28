@@ -255,13 +255,13 @@ export function GameDayAnalyzerView({
   const fetchDailyChronicle = useCallback(
     async (targetDate: string, forceRefresh = false) => {
       if (!targetDate) return;
-      if (!forceRefresh && chronicleByDate[targetDate]) {
+      if (!forceRefresh && chronicleByDate[targetDate]?.engineMode === 'gemini_search') {
         return;
       }
       setLoadingChronicle(true);
       setChronicleError(null);
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 65000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 75000);
       try {
         const params = new URLSearchParams({ date: targetDate });
         if (forceRefresh) params.set('refresh', '1');
@@ -316,9 +316,6 @@ export function GameDayAnalyzerView({
           ...ch.tacticalRadar.keys.map((k, idx) => `${idx + 1}. **${k.title}**: ${k.summary}`),
           ch.tacticalRadar.extremes.length > 0
             ? `Extremos Four Factors: ${ch.tacticalRadar.extremes.map((e) => `${e.label}: ${e.teamAbbr} (${e.valueDisplay}, ${e.matchupLabel})`).join(' · ')}`
-            : '',
-          ch.tacticalRadar.defensiveDuels.length > 0
-            ? `Duelos defensivos PBP: ${ch.tacticalRadar.defensiveDuels.join(' · ')}`
             : '',
         ]
           .filter(Boolean)
@@ -1577,17 +1574,29 @@ export function GameDayAnalyzerView({
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold ${
                             ch.engineMode === 'gemini_search'
                               ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                              : ch.engineMode === 'upcoming_not_played'
+                              ? 'bg-slate-800/80 text-slate-300 border border-slate-700/70'
                               : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
                           }`}
                         >
-                          <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          <Sparkles
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              ch.engineMode === 'gemini_search'
+                                ? 'text-cyan-400'
+                                : ch.engineMode === 'upcoming_not_played'
+                                ? 'text-slate-400'
+                                : 'text-amber-400'
+                            }`}
+                          />
                           <span>
                             {ch.engineMode === 'gemini_search'
                               ? 'Crónica Periodística con IA (Gemini)'
+                              : ch.engineMode === 'upcoming_not_played'
+                              ? 'Jornada Pendiente de Disputa'
                               : 'Crónica Determinista de Emergencia'}
                           </span>
 
-                          {ch.engineMode !== 'gemini_search' && (
+                          {ch.engineMode !== 'gemini_search' && ch.engineMode !== 'upcoming_not_played' && (
                             <span
                               className="group/diag relative inline-flex items-center ml-0.5 cursor-help"
                               tabIndex={0}
@@ -1620,7 +1629,7 @@ export function GameDayAnalyzerView({
                           )}
                         </span>
 
-                        {ch.engineMode !== 'gemini_search' && (
+                        {ch.engineMode !== 'gemini_search' && ch.engineMode !== 'upcoming_not_played' && (
                           <button
                             type="button"
                             disabled={loadingChronicle}
@@ -1707,7 +1716,7 @@ export function GameDayAnalyzerView({
                             </h4>
                           </div>
                           <span className="text-[11px] font-mono text-slate-400">
-                            Four Factors · Duelos PBP · Cartelera completa
+                            Four Factors · Cartelera completa
                           </span>
                         </div>
 
@@ -1764,22 +1773,6 @@ export function GameDayAnalyzerView({
                                 </div>
                               </button>
                             ))}
-                          </div>
-                        )}
-
-                        {/* Verified Direct PBP Defensive Duels */}
-                        {ch.tacticalRadar.defensiveDuels.length > 0 && (
-                          <div className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-3.5 space-y-2">
-                            <p className="text-[11px] font-mono text-slate-400">
-                              Duelos defensivos directos verificados en Play-by-Play (robos y tapones)
-                            </p>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-1.5 text-xs text-slate-300">
-                              {ch.tacticalRadar.defensiveDuels.map((duel, dIdx) => (
-                                <p key={dIdx} className="leading-snug tabular-nums">
-                                  {renderHighlightedInline(duel, chronicleHighlightEntities)}
-                                </p>
-                              ))}
-                            </div>
                           </div>
                         )}
                       </section>

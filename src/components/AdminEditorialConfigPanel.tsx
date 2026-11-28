@@ -56,9 +56,9 @@ const GAME_VERSION_OPTIONS: {
     tag: 'Por defecto',
     desc: 'Mantiene la estructura actual afinada y añade análisis táctico causal, emparejamientos defensivos y citas verificadas.',
     highlights: [
-      'Four Factors + perfil de tiro + duelos defensivos PBP',
-      'Crónica completa AP/ESPN + Búsqueda Web en vivo',
-      'Bloques nuevos: 3 Claves Tácticas, Pizarra Defensiva y Voces del Vestuario',
+      'Four Factors, perfil de tiro y quintetos de cierre',
+      'NBA Blueprint + Matchups oficiales (temporada 2026-27+)',
+      'Crónica AP/ESPN + Búsqueda Web: ajustes de entrenadores y Voces del vestuario',
     ],
   },
   {
@@ -88,11 +88,11 @@ const DAILY_VERSION_OPTIONS: {
     code: 'v2',
     label: 'v2 · Revista Táctica Híbrida',
     tag: 'Por defecto',
-    desc: 'Combina Radar Táctico de la Noche (Four Factors + duelos PBP), cobertura total AP/ESPN de toda la cartelera y búsqueda web en vivo con prosa más concisa y escaneable.',
+    desc: 'Combina Radar Táctico de la Noche (Four Factors), panorama detallado con un párrafo por partido, cobertura total AP/ESPN y búsqueda web en vivo.',
     highlights: [
-      'Bloque Radar Táctico (3 ejes causales + 4 extremos clicables + duelos PBP)',
-      'Crónicas AP/ESPN de toda la cartelera en paralelo + Búsqueda Web',
-      'Voces de la Noche verificadas (solo si existen citas reales) y lectura ágil',
+      'Bloque Radar Táctico (3 ejes causales + 4 extremos Four Factors clicables)',
+      'Panorama de la cartelera con un párrafo táctico de 4–5 líneas por partido',
+      'Crónicas AP/ESPN de toda la cartelera + Voces verificadas (solo si existen citas reales)',
     ],
   },
   {
