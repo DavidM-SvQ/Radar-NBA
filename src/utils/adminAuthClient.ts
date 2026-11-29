@@ -5,8 +5,10 @@ import type {
   AutoStreaksConfigValues,
   ExperienceMetricsConfig,
   ExperienceMetricsConfigValues,
+  ExplosionCategoryId,
   GamedayThresholdsConfig,
   GamedayThresholdsConfigValues,
+  GamedayThresholdsNumericKey,
   InspectorDefaultKpisConfig,
   MilestoneNotificationCountsPreview,
   MilestoneNotificationsConfig,
@@ -595,6 +597,86 @@ export async function fetchAdminTelemetry(): Promise<{
 
 const GAMEDAY_THRESHOLDS_BACKUP_KEY = 'radarnba_gameday_thresholds_v1';
 
+export const DEFAULT_EXPLOSION_CATEGORY_ORDER: ExplosionCategoryId[] = [
+  'career_high',
+  'scoring',
+  'shooting',
+  'threes',
+  'rebounds',
+  'assists',
+  'stocks',
+];
+
+export const EXPLOSION_CATEGORY_META: Record<
+  ExplosionCategoryId,
+  { label: string; shortLabel: string; description: string }
+> = {
+  career_high: {
+    label: 'Récord personal de carrera (Career High)',
+    shortLabel: 'Career High',
+    description:
+      'Máximo histórico NBA verificado (≥15 PJ de carrera) en puntos (≥20), rebotes (≥12), asistencias (≥9), triples (≥5), robos (≥4) o tapones (≥4).',
+  },
+  scoring: {
+    label: 'Exhibición anotadora (PTS)',
+    shortLabel: 'Anotación',
+    description:
+      'Salto acusado de anotación por encima de su promedio previo con impacto estadístico (Z-Score).',
+  },
+  shooting: {
+    label: 'Explosión de puntería (TS%)',
+    shortLabel: 'Puntería (TS%)',
+    description:
+      'Noche de eficacia extraordinaria en True Shooting (≥6 TCI y ≥12 PTS), sin penalizar si jugó más minutos.',
+  },
+  threes: {
+    label: 'Explosión desde el triple (3PM)',
+    shortLabel: 'Triples (3PM)',
+    description:
+      'Volumen de triples anotados muy superior a su media habitual.',
+  },
+  rebounds: {
+    label: 'Dominio en el rebote (REB)',
+    shortLabel: 'Rebotes',
+    description:
+      'Producción excepcional en el cristal por encima de su estándar habitual.',
+  },
+  assists: {
+    label: 'Recital en la dirección (AST)',
+    shortLabel: 'Asistencias',
+    description:
+      'Generación sobresaliente de juego y pases de canasta frente a su media.',
+  },
+  stocks: {
+    label: 'Muralla defensiva (Robos + Tapones)',
+    shortLabel: 'Stocks (ROB+TAP)',
+    description:
+      'Impacto defensivo determinante combinando robos y tapones.',
+  },
+};
+
+export function normalizeExplosionCategoryOrder(
+  raw?: unknown
+): ExplosionCategoryId[] {
+  const validSet = new Set<string>(DEFAULT_EXPLOSION_CATEGORY_ORDER);
+  const out: ExplosionCategoryId[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (
+        typeof item === 'string' &&
+        validSet.has(item) &&
+        !out.includes(item as ExplosionCategoryId)
+      ) {
+        out.push(item as ExplosionCategoryId);
+      }
+    }
+  }
+  for (const fallback of DEFAULT_EXPLOSION_CATEGORY_ORDER) {
+    if (!out.includes(fallback)) out.push(fallback);
+  }
+  return out;
+}
+
 export const DEFAULT_GAMEDAY_THRESHOLDS_VALUES: GamedayThresholdsConfigValues = {
   // 03A. Noches de Explosión
   explosionShootingTsDiff: 10.0,
@@ -606,9 +688,9 @@ export const DEFAULT_GAMEDAY_THRESHOLDS_VALUES: GamedayThresholdsConfigValues = 
   explosionAstDelta: 4.0,
   explosionStocksMinTotal: 5,
   explosionStocksDelta: 2.5,
-  explosionMinutesDelta: 5.0,
   explosionScoringPtsDelta: 8.0,
   explosionZScoreThreshold: 1.8,
+  explosionCategoryOrder: [...DEFAULT_EXPLOSION_CATEGORY_ORDER],
 
   // 03B. Batacazos de Titulares
   starterMinMinutesAvg: 24.0,
@@ -630,7 +712,7 @@ export const DEFAULT_GAMEDAY_THRESHOLDS_VALUES: GamedayThresholdsConfigValues = 
 };
 
 export const GAMEDAY_THRESHOLDS_BOUNDS: Record<
-  keyof GamedayThresholdsConfigValues,
+  GamedayThresholdsNumericKey,
   { min: number; max: number; step: number; label: string; group: '03A' | '03B'; unit: string; description: string }
 > = {
   // 03A Explosiones
@@ -715,23 +797,14 @@ export const GAMEDAY_THRESHOLDS_BOUNDS: Record<
     unit: 'Stocks',
     description: 'Superávit de stocks en la noche respecto a su media habitual.',
   },
-  explosionMinutesDelta: {
-    min: 2.0,
-    max: 12.0,
-    step: 0.5,
-    label: 'Salto de Minutos en Pista (Expansión)',
-    group: '03A',
-    unit: 'MIN',
-    description: 'Minutos adicionales jugados respecto a la media para calificar Expansión de Rol.',
-  },
   explosionScoringPtsDelta: {
     min: 4.0,
     max: 16.0,
     step: 0.5,
-    label: 'Salto Anotador Despliegue (PTS)',
+    label: 'Salto Anotador (Exhibición Anotadora)',
     group: '03A',
     unit: 'PTS',
-    description: 'Puntos por encima de su media para Despliegue Estadístico Sobresaliente.',
+    description: 'Puntos por encima de su media habitual para activar la categoría Exhibición Anotadora.',
   },
   explosionZScoreThreshold: {
     min: 1.2,
@@ -890,6 +963,23 @@ export const GAMEDAY_THRESHOLDS_BOUNDS: Record<
   },
 };
 
+export const GAMEDAY_THRESHOLDS_NUMERIC_KEYS = Object.keys(
+  GAMEDAY_THRESHOLDS_BOUNDS
+) as GamedayThresholdsNumericKey[];
+
+function normalizeThresholdsConfig(
+  raw: Partial<GamedayThresholdsConfig> | null | undefined
+): GamedayThresholdsConfig {
+  return {
+    ...DEFAULT_GAMEDAY_THRESHOLDS_VALUES,
+    ...(raw || {}),
+    explosionCategoryOrder: normalizeExplosionCategoryOrder(
+      raw?.explosionCategoryOrder
+    ),
+    updatedAt: typeof raw?.updatedAt === 'number' ? raw.updatedAt : 0,
+  };
+}
+
 export interface AdminGamedayThresholdsResponse {
   ok: boolean;
   config?: GamedayThresholdsConfig;
@@ -905,7 +995,7 @@ function readLocalThresholdsBackup(): GamedayThresholdsConfig | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed.explosionShootingTsDiff === 'number') {
-      return parsed as GamedayThresholdsConfig;
+      return normalizeThresholdsConfig(parsed);
     }
   } catch {
     // Ignore parse error
@@ -935,11 +1025,20 @@ export async function fetchAdminGamedayThresholds(): Promise<AdminGamedayThresho
     }
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.config) {
-      writeLocalThresholdsBackup(data.config);
+      const normalized = normalizeThresholdsConfig(data.config);
+      writeLocalThresholdsBackup(normalized);
       return {
         ok: true,
-        config: data.config,
-        defaults: data.defaults || DEFAULT_GAMEDAY_THRESHOLDS_VALUES,
+        config: normalized,
+        defaults: data.defaults
+          ? {
+              ...DEFAULT_GAMEDAY_THRESHOLDS_VALUES,
+              ...data.defaults,
+              explosionCategoryOrder: normalizeExplosionCategoryOrder(
+                data.defaults.explosionCategoryOrder
+              ),
+            }
+          : DEFAULT_GAMEDAY_THRESHOLDS_VALUES,
       };
     }
   } catch {
@@ -965,23 +1064,38 @@ export async function fetchAdminGamedayThresholds(): Promise<AdminGamedayThresho
 export async function updateAdminGamedayThresholds(
   values: GamedayThresholdsConfigValues
 ): Promise<AdminGamedayThresholdsResponse> {
+  const payload: GamedayThresholdsConfigValues = {
+    ...values,
+    explosionCategoryOrder: normalizeExplosionCategoryOrder(
+      values.explosionCategoryOrder
+    ),
+  };
   try {
     const res = await fetch('/api/admin/gameday-thresholds', {
       method: 'PUT',
       credentials: 'same-origin',
       headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(values),
+      body: JSON.stringify(payload),
     });
     if (res.status === 401 || res.status === 403 || res.status === 503) {
       return { ok: false, unauthorized: true };
     }
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.config) {
-      writeLocalThresholdsBackup(data.config);
+      const normalized = normalizeThresholdsConfig(data.config);
+      writeLocalThresholdsBackup(normalized);
       return {
         ok: true,
-        config: data.config,
-        defaults: data.defaults || DEFAULT_GAMEDAY_THRESHOLDS_VALUES,
+        config: normalized,
+        defaults: data.defaults
+          ? {
+              ...DEFAULT_GAMEDAY_THRESHOLDS_VALUES,
+              ...data.defaults,
+              explosionCategoryOrder: normalizeExplosionCategoryOrder(
+                data.defaults.explosionCategoryOrder
+              ),
+            }
+          : DEFAULT_GAMEDAY_THRESHOLDS_VALUES,
       };
     }
     return {
@@ -989,7 +1103,10 @@ export async function updateAdminGamedayThresholds(
       error: data.error || 'No se pudieron guardar los criterios de jornada.',
     };
   } catch {
-    const fallbackConfig: GamedayThresholdsConfig = { ...values, updatedAt: Date.now() };
+    const fallbackConfig: GamedayThresholdsConfig = {
+      ...payload,
+      updatedAt: Date.now(),
+    };
     writeLocalThresholdsBackup(fallbackConfig);
     return {
       ok: true,
@@ -1011,10 +1128,11 @@ export async function resetAdminGamedayThresholdsDefaults(): Promise<AdminGameda
     }
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.config) {
-      writeLocalThresholdsBackup(data.config);
+      const normalized = normalizeThresholdsConfig(data.config);
+      writeLocalThresholdsBackup(normalized);
       return {
         ok: true,
-        config: data.config,
+        config: normalized,
         defaults: DEFAULT_GAMEDAY_THRESHOLDS_VALUES,
       };
     }
@@ -2111,7 +2229,7 @@ export async function purgeAdminChronicleCache(payload: {
 
 const AUTO_STREAKS_CONFIG_BACKUP_KEY = 'radarnba_auto_streaks_config_v2';
 
-function readLocalAutoStreaksConfig(): AutoStreaksConfig | null {
+export function readLocalAutoStreaksConfig(): AutoStreaksConfig | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = localStorage.getItem(AUTO_STREAKS_CONFIG_BACKUP_KEY);

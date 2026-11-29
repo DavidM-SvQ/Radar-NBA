@@ -200,6 +200,17 @@ export function GameDayAnalyzerView({
       ? selectedReportEventIdProp
       : selectedReportEventId;
 
+  const [expandedExplosionIds, setExpandedExplosionIds] = useState<
+    Record<string, boolean>
+  >({});
+
+  const toggleExplosionDetails = useCallback((playerId: string) => {
+    setExpandedExplosionIds((prev) => ({
+      ...prev,
+      [playerId]: !prev[playerId],
+    }));
+  }, []);
+
   const handleSetReportEventId = useCallback(
     (nextEventId: string | null) => {
       setSelectedReportEventId(nextEventId);
@@ -226,7 +237,9 @@ export function GameDayAnalyzerView({
         if (targetDate) params.set('date', targetDate);
         if (forceRefresh) params.set('refresh', '1');
         const qs = params.toString();
-        const res = await fetch(`/api/nba/gameday${qs ? `?${qs}` : ''}`);
+        const res = await fetch(`/api/nba/gameday${qs ? `?${qs}` : ''}`, {
+          cache: 'no-store',
+        });
         if (!res.ok) {
           throw new Error(
             'No se pudo obtener la radiografía de la jornada seleccionada.'
@@ -493,9 +506,18 @@ export function GameDayAnalyzerView({
 
   const allowedExplosions = useMemo(() => {
     if (!data) return [];
-    return data.explosions.filter((item: any) =>
-      !item.triggerMetricKey ? true : isMetricAllowed(item.triggerMetricKey)
-    );
+    return data.explosions.filter((item: any) => {
+      if (item.triggerCategoryId === 'career_high') return true;
+      if (!item.triggerMetricKey || isMetricAllowed(item.triggerMetricKey)) {
+        return true;
+      }
+      if (Array.isArray(item.triggeredMetrics) && item.triggeredMetrics.length > 0) {
+        return item.triggeredMetrics.some(
+          (m: any) => m.id === 'career_high' || !m.metricKey || isMetricAllowed(m.metricKey)
+        );
+      }
+      return false;
+    });
   }, [data, isMetricAllowed]);
 
   const allowedSlumps = useMemo(() => {
@@ -1341,12 +1363,19 @@ export function GameDayAnalyzerView({
                 {data.topExplosion
                   ? `▲ ${data.topExplosion.triggerNightDisplay || `${data.topExplosion.points} PTS`} (${
                       data.topExplosion.triggerDeltaDisplay
-                        ? (data.topExplosion.triggerDeltaNumeric >= 0 ? '+' : '') +
-                          data.topExplosion.triggerDeltaDisplay
+                        ? data.topExplosion.triggerDeltaDisplay.startsWith('+') ||
+                          data.topExplosion.triggerDeltaDisplay.startsWith('-')
+                          ? data.topExplosion.triggerDeltaDisplay
+                          : (data.topExplosion.triggerDeltaNumeric >= 0 ? '+' : '') +
+                            data.topExplosion.triggerDeltaDisplay
                         : formatSigned(data.topExplosion.ptsDelta, 1)
-                    } vs media 26-27: ${
-                      data.topExplosion.triggerBaselineDisplay ||
-                      data.topExplosion.ptsAvg.toFixed(1)
+                    } vs ${
+                      data.topExplosion.triggerCategoryId === 'career_high'
+                        ? data.topExplosion.triggerBaselineDisplay
+                        : `media 26-27: ${
+                            data.topExplosion.triggerBaselineDisplay ||
+                            data.topExplosion.ptsAvg.toFixed(1)
+                          }`
                     })`
                   : 'Sin explosiones atípicas'}
               </p>
@@ -2515,70 +2544,213 @@ export function GameDayAnalyzerView({
                     Ningún jugador superó el umbral de explosión atípica en esta jornada.
                   </div>
                 ) : (
-                  allowedExplosions.map((item) => (
-                    <div
-                      key={item.playerId}
-                      onClick={() => onInspectEntity('player', item.playerId)}
-                      className="p-2.5 sm:px-3.5 sm:py-2.5 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors space-y-1.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <PlayerAvatar
-                            playerId={item.playerId}
-                            name={item.playerName}
-                            teamAbbr={item.teamAbbr}
-                            showTeamBadge
-                            size="sm"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                              <span className="font-semibold text-sm text-slate-100 truncate">
-                                {item.playerName}
-                              </span>
-                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 whitespace-nowrap shrink-0">
-                                {item.driverTag}
-                              </span>
+                  allowedExplosions.map((item) => {
+                    const isCareerHigh = item.triggerCategoryId === 'career_high';
+                    const rawTriggered = Array.isArray(item.triggeredMetrics)
+                      ? item.triggeredMetrics
+                      : [];
+                    const visibleTriggered = rawTriggered.filter(
+                      (m: any) =>
+                        m.id === 'career_high' ||
+                        !m.metricKey ||
+                        isMetricAllowed(m.metricKey)
+                    );
+                    const rawSecondary = Array.isArray(item.secondaryHighlights)
+                      ? item.secondaryHighlights
+                      : [];
+                    const visibleSecondary = rawSecondary.filter(
+                      (m: any) =>
+                        m.id === 'career_high' ||
+                        !m.metricKey ||
+                        isMetricAllowed(m.metricKey)
+                    );
+                    const isExpanded = Boolean(expandedExplosionIds[item.playerId]);
+
+                    return (
+                      <div
+                        key={item.playerId}
+                        onClick={() => onInspectEntity('player', item.playerId)}
+                        className="p-2.5 sm:px-3.5 sm:py-2.5 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <PlayerAvatar
+                              playerId={item.playerId}
+                              name={item.playerName}
+                              teamAbbr={item.teamAbbr}
+                              showTeamBadge
+                              size="sm"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                <span className="font-semibold text-sm text-slate-100 truncate">
+                                  {item.playerName}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap shrink-0 border ${
+                                    isCareerHigh
+                                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                      : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                  }`}
+                                >
+                                  {isCareerHigh && (
+                                    <Trophy className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+                                  )}
+                                  <span>{item.driverTag}</span>
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-xs text-slate-400 whitespace-nowrap truncate">
+                                {item.teamAbbr} · {item.position} ·{' '}
+                                {item.isHome ? 'vs' : '@'} {item.opponentAbbr} ({item.result})
+                              </div>
                             </div>
-                            <div className="mt-0.5 text-xs text-slate-400 whitespace-nowrap truncate">
-                              {item.teamAbbr} · {item.position} ·{' '}
-                              {item.isHome ? 'vs' : '@'} {item.opponentAbbr} ({item.result})
+                          </div>
+
+                          <div className="text-right font-mono tabular-nums shrink-0">
+                            <div
+                              className={`text-sm font-bold whitespace-nowrap ${
+                                isCareerHigh ? 'text-amber-300' : 'text-emerald-400'
+                              }`}
+                            >
+                              {item.triggerNightDisplay || `${item.points} PTS`}
+                            </div>
+                            <div
+                              className={`text-[11px] font-semibold whitespace-nowrap ${
+                                isCareerHigh
+                                  ? 'text-amber-200/90'
+                                  : 'text-emerald-300/90'
+                              }`}
+                            >
+                              ▲{' '}
+                              {item.triggerDeltaDisplay?.startsWith('+')
+                                ? item.triggerDeltaDisplay
+                                : `+${item.triggerDeltaDisplay || formatSigned(item.ptsDelta, 1)}`}{' '}
+                              <span className="text-slate-400 font-normal hidden sm:inline">
+                                vs {item.triggerBaselineDisplay || item.ptsAvg.toFixed(1)}
+                              </span>
                             </div>
                           </div>
                         </div>
 
-                        <div className="text-right font-mono tabular-nums shrink-0">
-                          <div className="text-sm font-bold text-emerald-400 whitespace-nowrap">
-                            {item.triggerNightDisplay || `${item.points} PTS`}
-                          </div>
-                          <div className="text-[11px] font-semibold text-emerald-300/90 whitespace-nowrap">
-                            ▲ {item.triggerDeltaDisplay?.startsWith('+') ? item.triggerDeltaDisplay : `+${item.triggerDeltaDisplay || formatSigned(item.ptsDelta, 1)}`}{' '}
-                            <span className="text-slate-400 font-normal hidden sm:inline">
-                              vs {item.triggerBaselineDisplay || item.ptsAvg.toFixed(1)}
+                        {/* Fila compacta de estadísticas de partido sin solapamiento */}
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-300 bg-[#0B1120]/70 px-2.5 py-1 rounded border border-[#1E293B]/80 font-mono tabular-nums">
+                          <div className="flex items-center gap-1.5 min-w-0 truncate">
+                            <span className="font-semibold text-slate-100 whitespace-nowrap">
+                              {item.points} PTS · {item.rebounds} REB · {item.assists} AST
                             </span>
+                            {item.fgm !== undefined && item.fga !== undefined && (
+                              <span className="text-slate-400 text-[11px] whitespace-nowrap hidden sm:inline">
+                                ({item.fgm}/{item.fga} TC)
+                              </span>
+                            )}
                           </div>
-                        </div>
-                      </div>
-
-                      {/* Fila compacta de estadísticas de partido sin solapamiento */}
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-300 bg-[#0B1120]/70 px-2.5 py-1 rounded border border-[#1E293B]/80 font-mono tabular-nums">
-                        <div className="flex items-center gap-1.5 min-w-0 truncate">
-                          <span className="font-semibold text-slate-100 whitespace-nowrap">
-                            {item.points} PTS · {item.rebounds} REB · {item.assists} AST
-                          </span>
-                          {item.fgm !== undefined && item.fga !== undefined && (
-                            <span className="text-slate-400 text-[11px] whitespace-nowrap hidden sm:inline">
-                              ({item.fgm}/{item.fga} TC)
-                            </span>
+                          {allowGmSc && item.gameScore !== undefined && (
+                            <div className="text-[11px] text-slate-400 shrink-0 font-sans whitespace-nowrap">
+                              GmSc{' '}
+                              <span className="font-semibold font-mono text-slate-200">
+                                {item.gameScore.toFixed(1)}
+                              </span>
+                            </div>
                           )}
                         </div>
-                        {allowGmSc && item.gameScore !== undefined && (
-                          <div className="text-[11px] text-slate-400 shrink-0 font-sans whitespace-nowrap">
-                            GmSc <span className="font-semibold font-mono text-slate-200">{item.gameScore.toFixed(1)}</span>
+
+                        {/* Indicador multi-métrica cuando el jugador explotó en varias facetas */}
+                        {visibleSecondary.length > 0 && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="bg-[#0B1120]/50 border border-[#1E293B]/70 rounded px-2.5 py-1.5 space-y-1.5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-[11px] text-slate-300 leading-snug min-w-0">
+                                <span className="text-emerald-400/90 font-semibold">
+                                  También destacó en (+{visibleSecondary.length}):{' '}
+                                </span>
+                                {visibleSecondary.map((sec: any, idx: number) => (
+                                  <span key={sec.id}>
+                                    {idx > 0 && (
+                                      <span className="text-slate-500"> · </span>
+                                    )}
+                                    <span className="text-slate-200 font-medium">
+                                      {sec.shortLabel || sec.metricLabel}
+                                    </span>{' '}
+                                    <span className="font-mono tabular-nums text-slate-300">
+                                      {sec.nightDisplay} ({sec.deltaDisplay})
+                                    </span>
+                                  </span>
+                                ))}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleExplosionDetails(item.playerId);
+                                }}
+                                className="inline-flex items-center gap-0.5 text-[10px] font-medium text-slate-400 hover:text-emerald-300 transition-colors shrink-0 whitespace-nowrap pt-0.5"
+                                title="Ver todas las métricas destacadas de esta noche"
+                              >
+                                <span>
+                                  {isExpanded
+                                    ? 'Ocultar'
+                                    : `Ver todas (${visibleTriggered.length})`}
+                                </span>
+                                <ChevronDown
+                                  className={`w-3 h-3 transition-transform ${
+                                    isExpanded ? 'rotate-180' : ''
+                                  }`}
+                                />
+                              </button>
+                            </div>
+
+                            {isExpanded && visibleTriggered.length > 0 && (
+                              <div className="pt-1.5 border-t border-[#1E293B]/80 space-y-1">
+                                {visibleTriggered.map((m: any, idx: number) => {
+                                  const isMain = idx === 0;
+                                  const isCh = m.id === 'career_high';
+                                  return (
+                                    <div
+                                      key={m.id}
+                                      className="flex items-center justify-between gap-2 text-[11px] py-0.5"
+                                    >
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="font-mono text-[10px] text-slate-500 shrink-0 tabular-nums">
+                                          #{idx + 1}
+                                        </span>
+                                        <span
+                                          className={`font-medium truncate ${
+                                            isCh
+                                              ? 'text-amber-300'
+                                              : isMain
+                                              ? 'text-emerald-300'
+                                              : 'text-slate-200'
+                                          }`}
+                                        >
+                                          {m.tag}
+                                        </span>
+                                      </div>
+                                      <div className="font-mono tabular-nums text-right shrink-0 whitespace-nowrap">
+                                        <span
+                                          className={`font-semibold ${
+                                            isCh
+                                              ? 'text-amber-300'
+                                              : 'text-emerald-300'
+                                          }`}
+                                        >
+                                          {m.nightDisplay}
+                                        </span>{' '}
+                                        <span className="text-slate-400">
+                                          ({m.deltaDisplay} vs {m.baselineDisplay})
+                                        </span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -2944,7 +3116,7 @@ export function GameDayAnalyzerView({
             <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-y-auto max-h-[580px] flex-1 divide-y divide-[#1E293B]">
               {filteredStreaks.length === 0 ? (
                 <div className="p-8 text-center text-xs text-slate-400">
-                  Sin rachas de 4+ partidos seguidos alteradas con este filtro en la jornada seleccionada.
+                  Sin rachas activas alteradas con este filtro según los umbrales de Zona Admin.
                 </div>
               ) : (
                 filteredStreaks.map((st) => {

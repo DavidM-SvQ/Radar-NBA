@@ -423,6 +423,7 @@ import {
   fetchPublicWebFeatureFlags,
   loginAdminWithPasscode,
   logoutAdminSession,
+  readLocalAutoStreaksConfig,
   verifyStoredAdminSession,
 } from './utils/adminAuthClient';
 import { DEFAULT_AUTO_STREAKS_CONFIG } from './utils/autoStreaksConfig';
@@ -768,7 +769,7 @@ export default function App() {
   const [milestoneNotifications, setMilestoneNotifications] =
     useState<MilestoneNotificationsPayload | null>(null);
   const [autoStreaksConfig, setAutoStreaksConfig] = useState<AutoStreaksConfig>(
-    DEFAULT_AUTO_STREAKS_CONFIG
+    () => readLocalAutoStreaksConfig() || DEFAULT_AUTO_STREAKS_CONFIG
   );
   const [experienceMetricsConfig, setExperienceMetricsConfig] =
     useState<ExperienceMetricsConfig>(DEFAULT_EXPERIENCE_METRICS_CONFIG);
@@ -3647,7 +3648,11 @@ export default function App() {
                         teams={teams}
                         seasonReferenceSlices={seasonReferenceSlices}
                         currentConfig={autoStreaksConfig}
-                        onConfigSaved={(saved) => setAutoStreaksConfig(saved)}
+                        onConfigSaved={(saved) => {
+                          setAutoStreaksConfig(saved);
+                          setGamedayRefreshCounter((c) => c + 1);
+                          void refreshMilestoneNotifications(true);
+                        }}
                         onLockSession={handleLockAdminSession}
                       />
                     ) : adminZoneSection === 'experience_metrics' ? (

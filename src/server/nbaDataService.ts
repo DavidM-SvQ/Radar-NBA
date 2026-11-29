@@ -41,8 +41,13 @@ import { buildFutureDraftPicksPayload } from "./futureDraftPicksService.ts";
 import {
   DEFAULT_AUTO_STREAKS_CONFIG,
   DEFAULT_AUTO_STREAKS_CONFIG_VALUES,
+  compareRuleThreshold,
+  formatDynamicNumericValue,
+  isBinaryStreakMetric,
   normalizeAutoStreaksConfig,
+  quantizeDynamicThreshold,
 } from "../utils/autoStreaksConfig.ts";
+import { STREAK_METRIC_OPTIONS } from "../utils/streakMetricsCatalog.ts";
 import {
   DEFAULT_SIDEBAR_MENU_CONFIG,
   DEFAULT_SIDEBAR_MENU_CONFIG_VALUES,
@@ -119,6 +124,34 @@ function resetAutoStreaksConfigDefaults() {
   return getAutoStreaksConfig();
 }
 
+export const DEFAULT_EXPLOSION_CATEGORY_ORDER = [
+  "career_high",
+  "scoring",
+  "shooting",
+  "threes",
+  "rebounds",
+  "assists",
+  "stocks",
+];
+
+function normalizeExplosionCategoryOrder(raw) {
+  const validSet = new Set(DEFAULT_EXPLOSION_CATEGORY_ORDER);
+  const out = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "string" && validSet.has(item) && !out.includes(item)) {
+        out.push(item);
+      }
+    }
+  }
+  for (const fallback of DEFAULT_EXPLOSION_CATEGORY_ORDER) {
+    if (!out.includes(fallback)) out.push(fallback);
+  }
+  return out;
+}
+
+const GAMEDAY_THRESHOLDS_TMP_FILE = path.resolve("/tmp", "radarnba-gameday-thresholds.json");
+
 export const DEFAULT_GAMEDAY_THRESHOLDS = {
   // 03A. Noches de Explosión
   explosionShootingTsDiff: 10.0,
@@ -133,6 +166,7 @@ export const DEFAULT_GAMEDAY_THRESHOLDS = {
   explosionMinutesDelta: 5.0,
   explosionScoringPtsDelta: 8.0,
   explosionZScoreThreshold: 1.8,
+  explosionCategoryOrder: [...DEFAULT_EXPLOSION_CATEGORY_ORDER],
 
   // 03B. Batacazos de Titulares
   starterMinMinutesAvg: 24.0,
@@ -153,58 +187,88 @@ export const DEFAULT_GAMEDAY_THRESHOLDS = {
   slumpMinutesCutDelta: 8.0,
 };
 
-let activeGamedayThresholds = { ...DEFAULT_GAMEDAY_THRESHOLDS, updatedAt: 0 };
+let activeGamedayThresholds = {
+  ...DEFAULT_GAMEDAY_THRESHOLDS,
+  explosionCategoryOrder: [...DEFAULT_EXPLOSION_CATEGORY_ORDER],
+  updatedAt: 0,
+};
 
 function initGamedayThresholdsFromDisk() {
-  try {
-    if (fs.existsSync(GAMEDAY_THRESHOLDS_FILE)) {
-      const raw = fs.readFileSync(GAMEDAY_THRESHOLDS_FILE, "utf-8");
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.explosionShootingTsDiff === "number") {
-        activeGamedayThresholds = { ...DEFAULT_GAMEDAY_THRESHOLDS, ...parsed };
+  for (const candidate of [GAMEDAY_THRESHOLDS_FILE, GAMEDAY_THRESHOLDS_TMP_FILE]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const raw = fs.readFileSync(candidate, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.explosionShootingTsDiff === "number") {
+          activeGamedayThresholds = {
+            ...DEFAULT_GAMEDAY_THRESHOLDS,
+            ...parsed,
+            explosionCategoryOrder: normalizeExplosionCategoryOrder(parsed.explosionCategoryOrder),
+          };
+          return;
+        }
       }
+    } catch {
+      // Ignore disk read errors
     }
-  } catch {
-    // Ignore disk read errors
   }
 }
 initGamedayThresholdsFromDisk();
 
 function getGamedayThresholdsConfig() {
-  return { ...activeGamedayThresholds };
+  return {
+    ...activeGamedayThresholds,
+    explosionCategoryOrder: normalizeExplosionCategoryOrder(activeGamedayThresholds.explosionCategoryOrder),
+  };
 }
 
 function updateGamedayThresholdsConfig(values) {
   const updated = {
     ...activeGamedayThresholds,
     ...values,
+    explosionCategoryOrder: normalizeExplosionCategoryOrder(
+      values?.explosionCategoryOrder ?? activeGamedayThresholds.explosionCategoryOrder
+    ),
     updatedAt: Date.now(),
   };
   activeGamedayThresholds = updated;
+  const serialized = JSON.stringify(updated, null, 2);
+  let wrotePrimary = false;
   try {
     const dir = path.dirname(GAMEDAY_THRESHOLDS_FILE);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(GAMEDAY_THRESHOLDS_FILE, JSON.stringify(updated, null, 2), "utf-8");
+    fs.writeFileSync(GAMEDAY_THRESHOLDS_FILE, serialized, "utf-8");
+    wrotePrimary = true;
   } catch {
     // Ignore disk write errors in read-only runtimes
   }
-  return { ...activeGamedayThresholds };
+  if (!wrotePrimary) {
+    try {
+      fs.writeFileSync(GAMEDAY_THRESHOLDS_TMP_FILE, serialized, "utf-8");
+    } catch {
+      // Ignore fallback write errors
+    }
+  }
+  return getGamedayThresholdsConfig();
 }
 
 function resetGamedayThresholdsConfigDefaults() {
   const reset = {
     ...DEFAULT_GAMEDAY_THRESHOLDS,
+    explosionCategoryOrder: [...DEFAULT_EXPLOSION_CATEGORY_ORDER],
     updatedAt: Date.now(),
   };
   activeGamedayThresholds = reset;
-  try {
-    if (fs.existsSync(GAMEDAY_THRESHOLDS_FILE)) {
-      fs.unlinkSync(GAMEDAY_THRESHOLDS_FILE);
+  for (const target of [GAMEDAY_THRESHOLDS_FILE, GAMEDAY_THRESHOLDS_TMP_FILE]) {
+    try {
+      if (fs.existsSync(target)) {
+        fs.unlinkSync(target);
+      }
+    } catch {
+      // Ignore unlink errors
     }
-  } catch {
-    // Ignore unlink errors
   }
-  return { ...activeGamedayThresholds };
+  return getGamedayThresholdsConfig();
 }
 
 const WEB_FEATURE_FLAGS_FILE = path.resolve(process.cwd(), "data", "web-feature-flags.json");
@@ -1971,6 +2035,90 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
   const slumps = [];
   const roleShifts = [];
   const streakShifts = [];
+  const playerStreakMetricMap = new Map(STREAK_METRIC_OPTIONS.map((m) => [m.id, m]));
+  const gamedayStreakPriority = [
+    "tripleDouble",
+    "doubleDouble",
+    "points",
+    "pra",
+    "ptsReb",
+    "ptsAst",
+    "fg3m",
+    "assists",
+    "rebounds",
+    "stocks",
+  ];
+  const gamedayPriorityRank = new Map(gamedayStreakPriority.map((id, idx) => [id, idx]));
+  const activeStreaksCfg = getAutoStreaksConfig();
+  const compiledGamedayStreakRules = activeStreaksCfg.rules
+    .filter(
+      (r) =>
+        r.enabled &&
+        r.entityType === "player" &&
+        r.isPositive &&
+        (gamedayPriorityRank.has(r.metricId) || r.isCustom)
+    )
+    .map((rule) => {
+      const metricDef = playerStreakMetricMap.get(rule.metricId);
+      if (!metricDef) return null;
+      const requiredGames =
+        rule.minGamesOverride && rule.minGamesOverride >= 2
+          ? rule.minGamesOverride
+          : activeStreaksCfg.minStreakGames;
+      const cleanUnit = (rule.unit || metricDef.unit || "").trim();
+      const passesGuards = (game: any) => {
+        if (rule.minMinutes && rule.minMinutes > 0 && Number(game.minutes || 0) < rule.minMinutes) {
+          return false;
+        }
+        if (rule.minAttempts && rule.minAttempts > 0) {
+          if (rule.metricId === "fg3Pct" || rule.metricId === "fg3m") {
+            if (Number(game.fg3a || 0) < rule.minAttempts) return false;
+          } else if (rule.metricId === "ftPct" || rule.metricId === "ftm") {
+            if (Number(game.fta || 0) < rule.minAttempts) return false;
+          } else if (rule.metricId === "fg2Pct" || rule.metricId === "fg2m") {
+            if (Math.max(0, Number(game.fga || 0) - Number(game.fg3a || 0)) < rule.minAttempts) return false;
+          } else if (Number(game.fga || 0) < rule.minAttempts) {
+            return false;
+          }
+        } else if (metricDef.qualifies && !metricDef.qualifies(game)) {
+          return false;
+        }
+        return true;
+      };
+      const valFn = (game: any) => metricDef.getValue(game);
+      const checkFn = (game: any) => {
+        if (!passesGuards(game)) return false;
+        const v = valFn(game);
+        return Number.isFinite(v) && compareRuleThreshold(v, rule.operator, rule.threshold);
+      };
+      const formatCompactLabel = (exactThr: number) => {
+        if (rule.metricId === "tripleDouble") return "Triple-Doble";
+        if (rule.metricId === "doubleDouble") return "Doble-Doble";
+        const isSigned = rule.metricId === "plusMinus";
+        const valStr = formatDynamicNumericValue(exactThr, isSigned);
+        if (cleanUnit === "%") {
+          const sym = rule.operator === "lte" || rule.operator === "lt" ? "≤" : "≥";
+          return `${sym}${valStr}% ${rule.metricLabel}`;
+        }
+        if (rule.operator === "lte") return `≤${valStr} ${cleanUnit || rule.metricLabel}`;
+        if (rule.operator === "lt") return `<${valStr} ${cleanUnit || rule.metricLabel}`;
+        if (rule.operator === "gt") return `>${valStr} ${cleanUnit || rule.metricLabel}`;
+        return `${valStr}+ ${cleanUnit || rule.metricLabel}`;
+      };
+      return {
+        rule,
+        unit: cleanUnit || rule.metricLabel,
+        requiredGames,
+        priority: gamedayPriorityRank.get(rule.metricId) ?? 50,
+        isUpperBound: rule.operator === "lte" || rule.operator === "lt",
+        isBinary: isBinaryStreakMetric(rule.metricId),
+        val: valFn,
+        check: checkFn,
+        formatCompactLabel,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .sort((a, b) => a.priority - b.priority);
   for (const p of full.allPlayers) {
     const nightIdx = p.games.findIndex((g2) => eventIdsSet.has(g2.eventId) || g2.date.slice(0, 10) === selectedDate);
     if (nightIdx === -1) continue;
@@ -2059,16 +2207,223 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
       const tsDiff = round1(g.tsPct - tsAvg);
 
       const cfg = activeGamedayThresholds;
+      const categoryOrder = normalizeExplosionCategoryOrder(cfg.explosionCategoryOrder);
+      const orderRank = new Map(categoryOrder.map((id, idx) => [id, idx]));
 
       const isPtsExplosion = zPts >= (cfg.explosionZScoreThreshold - 0.45) && ptsDelta >= (cfg.explosionScoringPtsDelta - 1.5);
       const isGmScExplosion = zGmSc >= (cfg.explosionZScoreThreshold - 0.4) && (g.gameScore - gmScAvg) >= 6.0;
+      const isShootingExplosion = tsDiff >= cfg.explosionShootingTsDiff && g.fga >= 6 && g.points >= 12;
       const isRebExplosion = zReb >= cfg.explosionZScoreThreshold && (g.rebounds - rebAvg) >= cfg.explosionRebDelta && g.rebounds >= cfg.explosionRebMinTotal;
       const isAstExplosion = zAst >= cfg.explosionZScoreThreshold && (g.assists - astAvg) >= cfg.explosionAstDelta && g.assists >= cfg.explosionAstMinTotal;
       const is3pExplosion = z3PM >= cfg.explosionZScoreThreshold && (g.fg3m - fg3mAvg) >= cfg.explosion3pDelta && g.fg3m >= cfg.explosion3pMinMade;
       const isStocksExplosion = (nightStocks >= cfg.explosionStocksMinTotal && (nightStocks - stocksAvg) >= cfg.explosionStocksDelta) || (nightStocks >= (cfg.explosionStocksMinTotal + 1) && zStocks >= 1.6);
 
-      if (isPtsExplosion || isGmScExplosion || isRebExplosion || isAstExplosion || is3pExplosion || isStocksExplosion) {
+      // Evaluar Récord Personal de Carrera (Career High histórico verificado en temporada 2026-27)
+      const brokenCareerHighs = [];
+      if (seasonLabel === "2026-27") {
+        const chrono27 = p.games
+          .filter((x) => !x.seasonLabel || x.seasonLabel === "2026-27")
+          .slice()
+          .reverse();
+        const gIdx27 = chrono27.findIndex((x) => x.eventId === g.eventId);
+        if (gIdx27 >= 0) {
+          const chBase = getPlayerPriorCareerBaseline(p.id, chrono27, gIdx27);
+          if (chBase.hasHistoricalSnapshot && chBase.priorCareerGp >= 15) {
+            const nightStl = Number(g.steals || 0);
+            const nightBlk = Number(g.blocks || 0);
+            if (g.points >= 20 && g.points > chBase.priorHighs.pts) {
+              brokenCareerHighs.push({
+                label: "PTS",
+                metricKey: "points",
+                val: g.points,
+                prev: chBase.priorHighs.pts,
+                name: "puntos",
+              });
+            }
+            if (g.rebounds >= 12 && g.rebounds > chBase.priorHighs.reb) {
+              brokenCareerHighs.push({
+                label: "REB",
+                metricKey: "rebounds",
+                val: g.rebounds,
+                prev: chBase.priorHighs.reb,
+                name: "rebotes",
+              });
+            }
+            if (g.assists >= 9 && g.assists > chBase.priorHighs.ast) {
+              brokenCareerHighs.push({
+                label: "AST",
+                metricKey: "assists",
+                val: g.assists,
+                prev: chBase.priorHighs.ast,
+                name: "asistencias",
+              });
+            }
+            if (g.fg3m >= 5 && g.fg3m > chBase.priorHighs.fg3m) {
+              brokenCareerHighs.push({
+                label: "3PM",
+                metricKey: "fg3m",
+                val: g.fg3m,
+                prev: chBase.priorHighs.fg3m,
+                name: "triples",
+              });
+            }
+            if (nightStl >= 4 && nightStl > chBase.priorHighs.stl) {
+              brokenCareerHighs.push({
+                label: "ROB",
+                metricKey: "stocks",
+                val: nightStl,
+                prev: chBase.priorHighs.stl,
+                name: "robos",
+              });
+            }
+            if (nightBlk >= 4 && nightBlk > chBase.priorHighs.blk) {
+              brokenCareerHighs.push({
+                label: "TAP",
+                metricKey: "stocks",
+                val: nightBlk,
+                prev: chBase.priorHighs.blk,
+                name: "tapones",
+              });
+            }
+          }
+        }
+      }
+      const isCareerHighExplosion = brokenCareerHighs.length > 0;
+
+      // Evaluar todas las categorías de explosión de forma independiente (sin "Expansión de minutos y rol", ya cubierta en 04A)
+      const triggeredMetrics = [];
+
+      if (isCareerHighExplosion) {
+        const mainCh = brokenCareerHighs[0];
+        const chDiff = mainCh.val - mainCh.prev;
+        const chSummary = brokenCareerHighs
+          .map((b) => `${b.val} ${b.label} (antes: ${b.prev})`)
+          .join(" · ");
+        triggeredMetrics.push({
+          id: "career_high",
+          tag: "Récord personal de carrera",
+          shortLabel: "Career High",
+          metricKey: mainCh.metricKey,
+          metricLabel: `Récord de Carrera (${mainCh.label})`,
+          nightDisplay: `${mainCh.val} ${mainCh.label}`,
+          baselineDisplay: `récord previo ${mainCh.prev}`,
+          deltaDisplay: `+${chDiff} ${mainCh.label}`,
+          deltaNumeric: chDiff,
+          detailSimple: `Firmó un nuevo récord personal de carrera: ${chSummary}.`,
+        });
+      }
+
+      if (isPtsExplosion) {
+        triggeredMetrics.push({
+          id: "scoring",
+          tag: "Exhibición anotadora",
+          shortLabel: "Anotación",
+          metricKey: "points",
+          metricLabel: "Puntos",
+          nightDisplay: `${g.points} PTS`,
+          baselineDisplay: `${ptsAvg.toFixed(1)} PTS`,
+          deltaDisplay: `+${ptsDelta.toFixed(1)}`,
+          deltaNumeric: ptsDelta,
+          detailSimple: `Anotó ${g.points} PTS (+${ptsDelta.toFixed(1)} vs media de ${ptsAvg.toFixed(1)} en 2026-27) con ${g.fgm}/${g.fga} TC.`,
+        });
+      }
+
+      if (isShootingExplosion) {
+        triggeredMetrics.push({
+          id: "shooting",
+          tag: "Explosión de puntería",
+          shortLabel: "Puntería (TS%)",
+          metricKey: "tsPct",
+          metricLabel: "Puntería (TS%)",
+          nightDisplay: `${g.tsPct.toFixed(1)}% TS`,
+          baselineDisplay: `${tsAvg.toFixed(1)}%`,
+          deltaDisplay: `+${tsDiff.toFixed(1)} pp`,
+          deltaNumeric: tsDiff,
+          detailSimple: `Anotó ${g.points} PTS con una puntería sobresaliente del ${g.tsPct.toFixed(1)}% TS (+${tsDiff.toFixed(1)} pp respecto a su media de ${tsAvg.toFixed(1)}% en 2026-27, con ${g.fgm}/${g.fga} TC).`,
+        });
+      }
+
+      if (is3pExplosion) {
+        const diff3p = round1(g.fg3m - fg3mAvg);
+        triggeredMetrics.push({
+          id: "threes",
+          tag: "Explosión desde el triple",
+          shortLabel: "Triples",
+          metricKey: "fg3m",
+          metricLabel: "Triples (3PM)",
+          nightDisplay: `${g.fg3m} Triples (${g.fg3m}/${g.fg3a})`,
+          baselineDisplay: `${fg3mAvg.toFixed(1)} 3PM`,
+          deltaDisplay: `+${diff3p.toFixed(1)}`,
+          deltaNumeric: diff3p,
+          detailSimple: `Anotó ${g.fg3m} triples (${g.fg3m}/${g.fg3a}) sumando ${g.points} PTS (+${diff3p.toFixed(1)} triples respecto a su media de ${fg3mAvg.toFixed(1)} en 2026-27).`,
+        });
+      }
+
+      if (isRebExplosion) {
+        const diffReb = round1(g.rebounds - rebAvg);
+        triggeredMetrics.push({
+          id: "rebounds",
+          tag: "Dominio en el rebote",
+          shortLabel: "Rebotes",
+          metricKey: "rebounds",
+          metricLabel: "Rebotes",
+          nightDisplay: `${g.rebounds} REB`,
+          baselineDisplay: `${rebAvg.toFixed(1)} REB`,
+          deltaDisplay: `+${diffReb.toFixed(1)}`,
+          deltaNumeric: diffReb,
+          detailSimple: `Capturó ${g.rebounds} REB (+${diffReb.toFixed(1)} respecto a su media de ${rebAvg.toFixed(1)} en 2026-27) y sumó ${g.points} PTS.`,
+        });
+      }
+
+      if (isAstExplosion) {
+        const diffAst = round1(g.assists - astAvg);
+        triggeredMetrics.push({
+          id: "assists",
+          tag: "Recital en la dirección",
+          shortLabel: "Asistencias",
+          metricKey: "assists",
+          metricLabel: "Asistencias",
+          nightDisplay: `${g.assists} AST`,
+          baselineDisplay: `${astAvg.toFixed(1)} AST`,
+          deltaDisplay: `+${diffAst.toFixed(1)}`,
+          deltaNumeric: diffAst,
+          detailSimple: `Repartió ${g.assists} AST (+${diffAst.toFixed(1)} respecto a su media de ${astAvg.toFixed(1)} en 2026-27) y anotó ${g.points} PTS.`,
+        });
+      }
+
+      if (isStocksExplosion) {
+        const diffStocks = round1(nightStocks - stocksAvg);
+        triggeredMetrics.push({
+          id: "stocks",
+          tag: "Muralla defensiva (Stocks)",
+          shortLabel: "Stocks",
+          metricKey: "stocks",
+          metricLabel: "Robos + Tapones (Stocks)",
+          nightDisplay: `${nightStocks} STOCKS (${g.steals || 0} ROB / ${g.blocks || 0} TAP)`,
+          baselineDisplay: `${stocksAvg.toFixed(1)} Stocks`,
+          deltaDisplay: `+${diffStocks.toFixed(1)}`,
+          deltaNumeric: diffStocks,
+          detailSimple: `Despliegue defensivo de impacto con ${nightStocks} stocks (${g.steals || 0} robos y ${g.blocks || 0} tapones, +${diffStocks.toFixed(1)} vs media de ${stocksAvg.toFixed(1)} en 2026-27), aportando además ${g.points} PTS.`,
+        });
+      }
+
+      const qualifiesExplosion =
+        isCareerHighExplosion ||
+        isPtsExplosion ||
+        isGmScExplosion ||
+        isRebExplosion ||
+        isAstExplosion ||
+        is3pExplosion ||
+        isStocksExplosion;
+
+      if (qualifiesExplosion) {
+        // Ordenar las categorías activadas según la jerarquía inteligente configurada en Admin
+        triggeredMetrics.sort(
+          (a, b) => (orderRank.get(a.id) ?? 99) - (orderRank.get(b.id) ?? 99)
+        );
+
         let driverTag = "Despliegue estadístico sobresaliente";
+        let triggerCategoryId = "overall";
         let triggerMetricKey = "points";
         let triggerMetricLabel = "Puntos";
         let triggerNightDisplay = `${g.points} PTS`;
@@ -2077,68 +2432,24 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
         let triggerDeltaNumeric = ptsDelta;
         let driverDetailSimple = `Anotó ${g.points} PTS (+${ptsDelta.toFixed(1)} vs media de ${ptsAvg.toFixed(1)} en 2026-27) con ${g.fgm}/${g.fga} TC.`;
 
-        if (priorGames.length === 0) {
+        if (triggeredMetrics.length > 0) {
+          const primary = triggeredMetrics[0];
+          driverTag = primary.tag;
+          triggerCategoryId = primary.id;
+          triggerMetricKey = primary.metricKey;
+          triggerMetricLabel = primary.metricLabel;
+          triggerNightDisplay = primary.nightDisplay;
+          triggerBaselineDisplay = primary.baselineDisplay;
+          triggerDeltaDisplay = primary.deltaDisplay;
+          triggerDeltaNumeric = primary.deltaNumeric;
+          driverDetailSimple = primary.detailSimple;
+        } else if (priorGames.length === 0) {
           driverTag = "Reaparición / Debut de temporada";
+          triggerCategoryId = "debut";
           driverDetailSimple = `Debutó en la temporada sumando ${g.points} PTS (+${ptsDelta.toFixed(1)} vs su media anterior de ${ptsAvg.toFixed(1)} en 2026-27) en ${g.minutes.toFixed(0)} MIN.`;
-        } else if (is3pExplosion && g.fg3m >= cfg.explosion3pMinMade) {
-          driverTag = "Explosión desde el triple";
-          triggerMetricKey = "fg3m";
-          triggerMetricLabel = "Triples (3PM)";
-          triggerNightDisplay = `${g.fg3m} Triples (${g.fg3m}/${g.fg3a})`;
-          triggerBaselineDisplay = `${fg3mAvg.toFixed(1)} 3PM`;
-          const diff3p = round1(g.fg3m - fg3mAvg);
-          triggerDeltaDisplay = `+${diff3p.toFixed(1)}`;
-          triggerDeltaNumeric = diff3p;
-          driverDetailSimple = `Anotó ${g.fg3m} triples (${g.fg3m}/${g.fg3a}) sumando ${g.points} PTS (+${diff3p.toFixed(1)} triples respecto a su media de ${fg3mAvg.toFixed(1)} en 2026-27).`;
-        } else if (tsDiff >= cfg.explosionShootingTsDiff && minDiff < 4) {
-          driverTag = "Explosión de puntería";
-          triggerMetricKey = "tsPct";
-          triggerMetricLabel = "Puntería (TS%)";
-          triggerNightDisplay = `${g.tsPct.toFixed(1)}% TS`;
-          triggerBaselineDisplay = `${tsAvg.toFixed(1)}%`;
-          triggerDeltaDisplay = `+${tsDiff.toFixed(1)} pp`;
-          triggerDeltaNumeric = tsDiff;
-          driverDetailSimple = `Anotó ${g.points} PTS con una puntería sobresaliente del ${g.tsPct.toFixed(1)}% TS (+${tsDiff.toFixed(1)} pp respecto a su media de ${tsAvg.toFixed(1)}% en 2026-27, con ${g.fgm}/${g.fga} TC).`;
-        } else if (isRebExplosion) {
-          driverTag = "Dominio en el rebote";
-          triggerMetricKey = "rebounds";
-          triggerMetricLabel = "Rebotes";
-          triggerNightDisplay = `${g.rebounds} REB`;
-          triggerBaselineDisplay = `${rebAvg.toFixed(1)} REB`;
-          const diffReb = round1(g.rebounds - rebAvg);
-          triggerDeltaDisplay = `+${diffReb.toFixed(1)}`;
-          triggerDeltaNumeric = diffReb;
-          driverDetailSimple = `Capturó ${g.rebounds} REB (+${diffReb.toFixed(1)} respecto a su media de ${rebAvg.toFixed(1)} en 2026-27) y sumó ${g.points} PTS.`;
-        } else if (isAstExplosion) {
-          driverTag = "Recital en la dirección";
-          triggerMetricKey = "assists";
-          triggerMetricLabel = "Asistencias";
-          triggerNightDisplay = `${g.assists} AST`;
-          triggerBaselineDisplay = `${astAvg.toFixed(1)} AST`;
-          const diffAst = round1(g.assists - astAvg);
-          triggerDeltaDisplay = `+${diffAst.toFixed(1)}`;
-          triggerDeltaNumeric = diffAst;
-          driverDetailSimple = `Repartió ${g.assists} AST (+${diffAst.toFixed(1)} respecto a su media de ${astAvg.toFixed(1)} en 2026-27) y anotó ${g.points} PTS.`;
-        } else if (isStocksExplosion) {
-          driverTag = "Muralla defensiva e impacto en 'stocks'";
-          triggerMetricKey = "stocks";
-          triggerMetricLabel = "Robos + Tapones (Stocks)";
-          triggerNightDisplay = `${nightStocks} STOCKS (${g.steals || 0} STL / ${g.blocks || 0} BLK)`;
-          triggerBaselineDisplay = `${stocksAvg.toFixed(1)} Stocks`;
-          const diffStocks = round1(nightStocks - stocksAvg);
-          triggerDeltaDisplay = `+${diffStocks.toFixed(1)}`;
-          triggerDeltaNumeric = diffStocks;
-          driverDetailSimple = `Despliegue defensivo de impacto con ${nightStocks} stocks (${g.steals || 0} robos y ${g.blocks || 0} tapones, +${diffStocks.toFixed(1)} vs media de ${stocksAvg.toFixed(1)} en 2026-27), aportando además ${g.points} PTS.`;
-        } else if (minDiff >= cfg.explosionMinutesDelta) {
-          driverTag = "Expansión de minutos y rol";
-          triggerMetricKey = "minutes";
-          triggerMetricLabel = "Minutos en Pista";
-          triggerNightDisplay = `${g.minutes.toFixed(0)} MIN`;
-          triggerBaselineDisplay = `${minAvg.toFixed(0)} MIN`;
-          triggerDeltaDisplay = `+${minDiff.toFixed(0)} MIN`;
-          triggerDeltaNumeric = minDiff;
-          driverDetailSimple = `Disfrutó de una ampliación notable de minutos con ${g.minutes.toFixed(0)} MIN (+${minDiff.toFixed(0)}m vs media de ${minAvg.toFixed(0)}m en 2026-27) y sumó ${g.points} PTS.`;
         }
+
+        const secondaryHighlights = triggeredMetrics.slice(1);
 
         explosions.push({
           playerId: p.id,
@@ -2174,6 +2485,7 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
           gmScAvg,
           singleNightZ: maxZ,
           driverTag,
+          triggerCategoryId,
           triggerMetricKey,
           triggerMetricLabel,
           triggerNightDisplay,
@@ -2182,6 +2494,9 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
           triggerDeltaNumeric,
           triggerIsPositive: true,
           triggerSeasonScope: "2026-27",
+          triggeredMetrics,
+          secondaryHighlights,
+          careerHighBroken: brokenCareerHighs.length > 0 ? brokenCareerHighs : undefined,
           driverDetailSimple,
           driverDetailAdvanced: `Z +${maxZ.toFixed(1)}σ · TS% ${g.tsPct.toFixed(1)}% (base 2026-27: ${tsAvg.toFixed(1)}%) · USG ${g.usgEst.toFixed(1)}% · GmSc ${g.gameScore.toFixed(1)}.`
         });
@@ -2329,20 +2644,11 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
       }
     }
     const olderChrono = p.games.slice(nightIdx + 1);
-    const streakRules = [
-      { id: "pts25", label: "25+ PTS", unit: "PTS", minCount: 3, check: (x: any) => x.points >= 25, val: (x: any) => x.points },
-      { id: "pts20", label: "20+ PTS", unit: "PTS", minCount: 4, check: (x: any) => x.points >= 20, val: (x: any) => x.points },
-      { id: "pts_reb25", label: "25+ PTS+REB", unit: "P+R", minCount: 3, check: (x: any) => x.points + x.rebounds >= 25, val: (x: any) => x.points + x.rebounds },
-      { id: "pts_ast24", label: "24+ PTS+AST", unit: "P+A", minCount: 3, check: (x: any) => x.points + x.assists >= 24, val: (x: any) => x.points + x.assists },
-      { id: "pra30", label: "30+ PRA", unit: "PRA", minCount: 3, check: (x: any) => x.pra >= 30, val: (x: any) => x.pra },
-      { id: "3pm3", label: "3+ 3PM", unit: "3PM", minCount: 4, check: (x: any) => x.fg3m >= 3, val: (x: any) => x.fg3m },
-      { id: "3pm2", label: "2+ 3PM", unit: "3PM", minCount: 6, check: (x: any) => x.fg3m >= 2, val: (x: any) => x.fg3m },
-      { id: "ast8", label: "8+ AST", unit: "AST", minCount: 3, check: (x: any) => x.assists >= 8, val: (x: any) => x.assists },
-      { id: "reb10", label: "10+ REB", unit: "REB", minCount: 3, check: (x: any) => x.rebounds >= 10, val: (x: any) => x.rebounds }
-    ];
-    for (const sr of streakRules) {
+    let bestPlayerShift: any = null;
+    let bestPlayerPriority = 999;
+    for (const sr of compiledGamedayStreakRules) {
       let priorCount = 0;
-      const vals = [];
+      const vals: number[] = [];
       for (const og of olderChrono) {
         if (sr.check(og)) {
           priorCount++;
@@ -2352,17 +2658,83 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
         }
       }
       const hitTonight = sr.check(g);
-      if (hitTonight && priorCount + 1 >= sr.minCount) {
-        vals.unshift(sr.val(g));
-        streakShifts.push({ id: `${p.id}-${sr.id}-ext`, playerId: p.id, playerName: p.name, teamAbbr: nightTeamAbbr, position: p.position, opponentAbbr: g.opponentAbbr, isHome: g.isHome, status: "extended", thresholdLabel: sr.label, streakCount: priorCount + 1, nightValueDisplay: `${sr.val(g)} ${sr.unit}`, avgDuringStreak: round1(meanNums(vals)), unit: sr.unit });
-        break;
-      } else if (!hitTonight && priorCount >= sr.minCount) {
-        streakShifts.push({ id: `${p.id}-${sr.id}-brk`, playerId: p.id, playerName: p.name, teamAbbr: nightTeamAbbr, position: p.position, opponentAbbr: g.opponentAbbr, isHome: g.isHome, status: "broken", thresholdLabel: sr.label, streakCount: priorCount, nightValueDisplay: `${sr.val(g)} ${sr.unit}`, avgDuringStreak: round1(meanNums(vals)), unit: sr.unit });
-        break;
+      let candidateShift: any = null;
+      if (hitTonight && priorCount + 1 >= sr.requiredGames) {
+        const allVals = [sr.val(g), ...vals];
+        const rawExt = sr.isUpperBound ? Math.max(...allVals) : Math.min(...allVals);
+        const exactThr = sr.isBinary
+          ? sr.rule.threshold
+          : sr.isUpperBound
+          ? Math.min(sr.rule.threshold, quantizeDynamicThreshold(rawExt, sr.rule.metricId, sr.rule.operator))
+          : Math.max(sr.rule.threshold, quantizeDynamicThreshold(rawExt, sr.rule.metricId, sr.rule.operator));
+        const tonightVal = sr.val(g);
+        const tonightDisplay = sr.isBinary
+          ? `${tonightVal >= 1 ? "Sí" : "No"}`
+          : `${Number.isInteger(tonightVal) ? tonightVal : round1(tonightVal)} ${sr.unit}`;
+        candidateShift = {
+          id: `${p.id}-${sr.rule.id}-ext`,
+          playerId: p.id,
+          playerName: p.name,
+          teamAbbr: nightTeamAbbr,
+          position: p.position,
+          opponentAbbr: g.opponentAbbr,
+          isHome: g.isHome,
+          status: "extended",
+          thresholdLabel: sr.formatCompactLabel(exactThr),
+          streakCount: priorCount + 1,
+          nightValueDisplay: tonightDisplay,
+          avgDuringStreak: round1(meanNums(allVals)),
+          unit: sr.unit,
+        };
+      } else if (!hitTonight && priorCount >= sr.requiredGames) {
+        const rawExt = sr.isUpperBound ? Math.max(...vals) : Math.min(...vals);
+        const exactThr = sr.isBinary
+          ? sr.rule.threshold
+          : sr.isUpperBound
+          ? Math.min(sr.rule.threshold, quantizeDynamicThreshold(rawExt, sr.rule.metricId, sr.rule.operator))
+          : Math.max(sr.rule.threshold, quantizeDynamicThreshold(rawExt, sr.rule.metricId, sr.rule.operator));
+        const tonightVal = sr.val(g);
+        const tonightDisplay = sr.isBinary
+          ? "No"
+          : `${Number.isInteger(tonightVal) ? tonightVal : round1(tonightVal)} ${sr.unit}`;
+        candidateShift = {
+          id: `${p.id}-${sr.rule.id}-brk`,
+          playerId: p.id,
+          playerName: p.name,
+          teamAbbr: nightTeamAbbr,
+          position: p.position,
+          opponentAbbr: g.opponentAbbr,
+          isHome: g.isHome,
+          status: "broken",
+          thresholdLabel: sr.formatCompactLabel(exactThr),
+          streakCount: priorCount,
+          nightValueDisplay: tonightDisplay,
+          avgDuringStreak: round1(meanNums(vals)),
+          unit: sr.unit,
+        };
+      }
+      if (candidateShift) {
+        if (
+          !bestPlayerShift ||
+          candidateShift.streakCount > bestPlayerShift.streakCount ||
+          (candidateShift.streakCount === bestPlayerShift.streakCount && sr.priority < bestPlayerPriority)
+        ) {
+          bestPlayerShift = candidateShift;
+          bestPlayerPriority = sr.priority;
+        }
       }
     }
+    if (bestPlayerShift) {
+      streakShifts.push(bestPlayerShift);
+    }
   }
-  explosions.sort((a, b) => b.ptsDelta - a.ptsDelta);
+  explosions.sort((a, b) => {
+    const scoreOf = (x) =>
+      (x.ptsDelta || 0) +
+      (x.triggerCategoryId === "career_high" ? 2.5 : 0) +
+      Math.max(0, ((x.singleNightZ || 0) - 2.0) * 2.0);
+    return scoreOf(b) - scoreOf(a);
+  });
   slumps.sort((a, b) => a.ptsDelta - b.ptsDelta);
   roleShifts.sort((a, b) => b.minutesDelta + b.usgDelta * 0.6 - (a.minutesDelta + a.usgDelta * 0.6));
   streakShifts.sort((a, b) => b.streakCount - a.streakCount);
@@ -3514,12 +3886,25 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
       const latestG = gamesDesc[0];
       const latestGDate = String(latestG.date || "").slice(0, 10);
       if (activeDatesSet.has(latestGDate)) {
+        const autoStreaksNow = getAutoStreaksConfig();
+        const rule3pm = autoStreaksNow.rules.find((r) => r.entityType === "player" && r.metricId === "fg3m" && r.isPositive);
+        const ruleReb = autoStreaksNow.rules.find((r) => r.entityType === "player" && r.metricId === "rebounds" && r.isPositive);
+        const ruleAst = autoStreaksNow.rules.find((r) => r.entityType === "player" && r.metricId === "assists" && r.isPositive);
+        const rebThr = ruleReb ? Math.max(8, ruleReb.threshold) : 10;
+        const astThr = ruleAst ? Math.max(6, ruleAst.threshold) : 10;
+        const fg3Thr = rule3pm ? rule3pm.threshold : 3;
         const streakCheckers = [
           { id: "ptsHigh", label: `${cfg.streakPtsThreshold + 10}+ PTS`, check: (x) => x.points >= cfg.streakPtsThreshold + 10 },
           { id: "ptsBase", label: `${cfg.streakPtsThreshold}+ PTS`, check: (x) => x.points >= cfg.streakPtsThreshold },
-          { id: "reb10", label: "10+ REB", check: (x) => x.rebounds >= 10 },
-          { id: "ast10", label: "10+ AST", check: (x) => x.assists >= 10 },
-          { id: "3pm3", label: "3+ Triples", check: (x) => x.fg3m >= 3 },
+          ...(!ruleReb || ruleReb.enabled
+            ? [{ id: "rebDyn", label: `${rebThr}+ REB`, check: (x) => x.rebounds >= rebThr }]
+            : []),
+          ...(!ruleAst || ruleAst.enabled
+            ? [{ id: "astDyn", label: `${astThr}+ AST`, check: (x) => x.assists >= astThr }]
+            : []),
+          ...(!rule3pm || rule3pm.enabled
+            ? [{ id: "3pmDyn", label: `${fg3Thr}+ Triples`, check: (x) => compareRuleThreshold(x.fg3m, rule3pm?.operator || "gte", fg3Thr) }]
+            : []),
         ];
         for (const sc of streakCheckers) {
           let activeRun = 0;
@@ -4127,12 +4512,19 @@ async function getMilestoneNotificationsSeasonCounts(rawConfig) {
       }
 
       // Season episodes reaching streakMinGames
+      const autoStreaksCountCfg = getAutoStreaksConfig();
+      const countRule3pm = autoStreaksCountCfg.rules.find((r) => r.entityType === "player" && r.metricId === "fg3m" && r.isPositive);
+      const countRuleReb = autoStreaksCountCfg.rules.find((r) => r.entityType === "player" && r.metricId === "rebounds" && r.isPositive);
+      const countRuleAst = autoStreaksCountCfg.rules.find((r) => r.entityType === "player" && r.metricId === "assists" && r.isPositive);
+      const countRebThr = countRuleReb ? Math.max(8, countRuleReb.threshold) : 10;
+      const countAstThr = countRuleAst ? Math.max(6, countRuleAst.threshold) : 10;
+      const count3pmThr = countRule3pm ? countRule3pm.threshold : 3;
       const hits = {
         ptsHigh: pts >= cfg.streakPtsThreshold + 10,
         ptsBase: pts >= cfg.streakPtsThreshold,
-        reb10: reb >= 10,
-        ast10: ast >= 10,
-        three3: fg3m >= 3,
+        reb10: (!countRuleReb || countRuleReb.enabled) && reb >= countRebThr,
+        ast10: (!countRuleAst || countRuleAst.enabled) && ast >= countAstThr,
+        three3: (!countRule3pm || countRule3pm.enabled) && compareRuleThreshold(fg3m, countRule3pm?.operator || "gte", count3pmThr),
       };
       for (const k of Object.keys(hits)) {
         if (hits[k]) {
@@ -4158,12 +4550,19 @@ async function getMilestoneNotificationsSeasonCounts(rawConfig) {
       const latestG = gamesDesc[0];
       const latestGDate = String(latestG.date || "").slice(0, 10);
       if (activeDatesSet.has(latestGDate)) {
+        const autoStreaksRecentCfg = getAutoStreaksConfig();
+        const recentRule3pm = autoStreaksRecentCfg.rules.find((r) => r.entityType === "player" && r.metricId === "fg3m" && r.isPositive);
+        const recentRuleReb = autoStreaksRecentCfg.rules.find((r) => r.entityType === "player" && r.metricId === "rebounds" && r.isPositive);
+        const recentRuleAst = autoStreaksRecentCfg.rules.find((r) => r.entityType === "player" && r.metricId === "assists" && r.isPositive);
+        const recentRebThr = recentRuleReb ? Math.max(8, recentRuleReb.threshold) : 10;
+        const recentAstThr = recentRuleAst ? Math.max(6, recentRuleAst.threshold) : 10;
+        const recent3pmThr = recentRule3pm ? recentRule3pm.threshold : 3;
         const scList = [
           (x) => x.points >= cfg.streakPtsThreshold + 10,
           (x) => x.points >= cfg.streakPtsThreshold,
-          (x) => x.rebounds >= 10,
-          (x) => x.assists >= 10,
-          (x) => x.fg3m >= 3,
+          ...(!recentRuleReb || recentRuleReb.enabled ? [(x) => x.rebounds >= recentRebThr] : []),
+          ...(!recentRuleAst || recentRuleAst.enabled ? [(x) => x.assists >= recentAstThr] : []),
+          ...(!recentRule3pm || recentRule3pm.enabled ? [(x) => compareRuleThreshold(x.fg3m, recentRule3pm?.operator || "gte", recent3pmThr)] : []),
         ];
         for (const fn of scList) {
           let activeRun = 0;

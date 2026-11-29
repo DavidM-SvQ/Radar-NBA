@@ -2188,11 +2188,11 @@ export const COLUMN_HELP: Record<string, ColumnHelpEntry> = {
   gamedayExplosions: {
     title: '03A. Noches de Explosión vs Media Previa 25 PJ (▲)',
     simpleDesc:
-      'Jugadores con actuación extraordinaria frente a su referencia comparativa habitual. Clasifica la causa mediante 8 etiquetas especializadas: Explosión de puntería (TS%), Explosión desde el triple (3PM), Dominio en el rebote (REB), Recital en la dirección (AST), Muralla defensiva e impacto en stocks (STL+BLK), Expansión de minutos y rol, Reaparición / Debut y Despliegue estadístico sobresaliente.',
+      'Evalúa de forma independiente las 7 categorías de explosión (Récord personal de carrera, Exhibición anotadora, Explosión de puntería TS%, Explosión desde el triple, Dominio en el rebote, Recital en la dirección y Muralla defensiva en stocks). Muestra la etiqueta más relevante según la jerarquía configurada en Administración y lista aparte cualquier otra métrica en la que el jugador también haya destacado. Los picos de minutos y rol se analizan aparte en 04A.',
     calculation:
-      'Referencia comparativa: media móvil de los últimos hasta 25 partidos previos del jugador (excluyendo el partido de esta jornada). Si acumula <25 PJ previos en 2026-27, completa la ventana con sus partidos más recientes de 2025-26 (y si suma <15 PJ totales, completa con 2024-25 o estándar NBA de su posición). Filtra ≥16 MIN en pista y Z-Score puntual ≥ +1.8σ (o +10 PTS / hitos por faceta).',
+      'Referencia comparativa: media móvil de los últimos hasta 25 partidos previos del jugador (excluyendo el partido evaluado; completa con 2025-26/2024-25 o estándar NBA si acumula <15 PJ). Los Career Highs se verifican contra el historial completo NBA (≥15 PJ de carrera). Si se activan varias métricas en una misma noche, la tarjeta destaca la de mayor prioridad y agrupa el resto bajo el desglose multi-métrica.',
     benchmarkText:
-      'Al excluir el partido evaluado (ej. hoy) coincide en la ventana del jugador con "25 PJ previos (sin último)" en "Su media habitual". Las explosiones por rol suelen sostenerse mejor que las de TS%.',
+      'El orden de prioridad entre las 7 categorías es personalizable desde Zona Admin → Criterios de Jornada.',
   },
   gamedaySlumps: {
     title: '03B. Batacazos de Titulares vs Media Previa 25 PJ (▼)',
@@ -2215,11 +2215,11 @@ export const COLUMN_HELP: Record<string, ColumnHelpEntry> = {
   gamedayStreakShift: {
     title: 'Termómetro de Rachas: Prolongadas y Rotas',
     simpleDesc:
-      'Rastrea entre todos los protagonistas de la jornada quién alargó una racha vigente de 4+ partidos seguidos y quién vio cortada su serie esa noche.',
+      'Rastrea entre todos los protagonistas de la jornada quién alargó una racha vigente y quién vio cortada su serie esa noche según los umbrales configurados en Zona Admin.',
     calculation:
-      'Escanea el historial cronológico hasta la fecha elegida en 6 hitos (25+ PTS, 20+ PTS, 10+ REB, 8+ AST, 3+ 3PM, 2+ Robos/Tapones). Marca "Prolongada" si cumple y alcanza ≥4 PJ seguidos; marca "Racha rota" si llegaba con ≥4 PJ previos seguidos y falló (con ≥14 MIN en pista).',
+      'Escanea el historial cronológico hasta la fecha elegida aplicando las reglas activas, umbrales y mínimo de partidos de Zona Admin → Rachas Automáticas. Marca "Racha activa" si cumple y alcanza el mínimo consecutivo; marca "Racha rota" si llegaba con esa serie vigente y se cortó esa noche.',
     benchmarkText:
-      'Permite ver de un vistazo qué dinámicas siguen vivas y qué rachas históricas cayeron anoche.',
+      'Permite ver de un vistazo qué dinámicas siguen vivas y qué rachas cayeron anoche, siempre sincronizado con tus reglas de rachas activas.',
   },
   gamedayGlobalChronicle: {
     title: 'Crónica Global de Scouting y Actualidad NBA',
@@ -2265,6 +2265,33 @@ export const COLUMN_HELP: Record<string, ColumnHelpEntry> = {
       'Selecciona al líder máximo de cada plantilla en cada apartado (desempatando por Game Score y menor minutaje). En "Pérdidas" muestra al jugador con más balones perdidos de cada equipo y otorga la ventaja al registro más bajo.',
     benchmarkText:
       'Incluye retrato oficial, dorsal, dato destacado, ventaja diferencial y pulso comparativo. Pulsa cualquier jugador para abrir su ficha.',
+  },
+  blueprintDefensiveFocus: {
+    title: 'Foco Defensivo (NBA Blueprint)',
+    simpleDesc:
+      'Destaca al defensor de cada equipo con mayor protagonismo en el marcaje clave del partido, mostrando cuánto tiempo vigiló al referente rival y qué producción le permitió.',
+    calculation:
+      'Extraído del tracking óptico oficial de NBA Blueprint: mide los minutos reales como defensor principal sobre ese atacante, tiros permitidos (TC anotados/intentados y %TC), triples permitidos y puntos totales concedidos.',
+    benchmarkText:
+      'Mantener al atacante por debajo del 42% en tiros de campo o con pocos puntos en varios minutos de emparejamiento indica un marcaje defensivo de élite.',
+  },
+  blueprintOffensiveGravity: {
+    title: 'Gravedad Ofensiva (NBA Blueprint)',
+    simpleDesc:
+      'Mide cuánto atrae y condiciona un jugador a la defensa rival por su amenaza constante: obliga a ayudas cercanas, negación del pase o dobles marcajes, tanto con balón como moviéndose sin él, generando espacios para sus compañeros.',
+    calculation:
+      'Índice posicional oficial de NBA Blueprint que cuantifica la atención defensiva atraída y desglosa en qué zona alcanzó su pico principal: Perímetro con balón, Perímetro sin balón, Interior con balón o Interior sin balón.',
+    benchmarkText:
+      'Cuanto mayor es la puntuación global y el pico zonal, más desequilibró la estructura defensiva rival incluso en jugadas donde no lanzó a canasta.',
+  },
+  blueprintNetLeverage: {
+    title: 'Impacto Neto (Leverage · NBA Blueprint)',
+    simpleDesc:
+      'Cuantifica el peso real de un jugador para inclinar el resultado del partido a favor o en contra de su equipo, combinando su producción individual con el impacto en sus posesiones.',
+    calculation:
+      'Índice oficial Leverage de NBA Blueprint (escalado ×10) que evalúa la contribución neta global y destaca los dos pilares más determinantes del encuentro entre: Tiro, Creación, Defensa sobre balón, Rebote y Control de pérdidas.',
+    benchmarkText:
+      'Valores positivos (+) reflejan un impacto neto ganador en pista; valores negativos (-) señalan áreas donde el balance jugó en contra de su equipo.',
   },
   threeRatio: {
     title: 'Ratio de Tiros de Tres (3PAr %)',

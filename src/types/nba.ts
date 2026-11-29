@@ -63,7 +63,29 @@ export interface AdminSecurityConfig extends AdminSecurityConfigValues {
   updatedAt: number;
 }
 
-export interface GamedayThresholdsConfigValues {
+export type ExplosionCategoryId =
+  | 'career_high'
+  | 'scoring'
+  | 'shooting'
+  | 'threes'
+  | 'rebounds'
+  | 'assists'
+  | 'stocks';
+
+export interface ExplosionMetricHighlight {
+  id: ExplosionCategoryId;
+  tag: string;
+  shortLabel: string;
+  metricKey: string;
+  metricLabel: string;
+  nightDisplay: string;
+  baselineDisplay: string;
+  deltaDisplay: string;
+  deltaNumeric: number;
+  detailSimple: string;
+}
+
+export interface GamedayThresholdsNumericValues {
   // 03A. Noches de Explosión
   explosionShootingTsDiff: number;
   explosion3pMinMade: number;
@@ -74,7 +96,6 @@ export interface GamedayThresholdsConfigValues {
   explosionAstDelta: number;
   explosionStocksMinTotal: number;
   explosionStocksDelta: number;
-  explosionMinutesDelta: number;
   explosionScoringPtsDelta: number;
   explosionZScoreThreshold: number;
 
@@ -95,6 +116,15 @@ export interface GamedayThresholdsConfigValues {
   slumpRebInteriorAvg: number;
   slumpRebDropDelta: number;
   slumpMinutesCutDelta: number;
+}
+
+export type GamedayThresholdsNumericKey = keyof GamedayThresholdsNumericValues;
+
+export interface GamedayThresholdsConfigValues extends GamedayThresholdsNumericValues {
+  /** Jerarquía configurable de prioridad para las categorías de 03A Explosiones */
+  explosionCategoryOrder: ExplosionCategoryId[];
+  /** @deprecated Conservado solo por retrocompatibilidad; los picos de minutos viven en 04A */
+  explosionMinutesDelta?: number;
 }
 
 export interface GamedayThresholdsConfig extends GamedayThresholdsConfigValues {

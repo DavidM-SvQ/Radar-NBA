@@ -95,14 +95,25 @@ export function buildWeeklyWindowsFromSchedule(
   const nowMs = Date.now();
   const isLiveToday = referenceTodayIso === getEasternTodayIso();
 
+  // Deduplicate strictly by gameId (and sort chronologically) so flexed games can never double-count or trigger phantom B2Bs
+  const dedupMap = new Map<string, StaticScheduledGame>();
+  for (const g of scheduleGames) {
+    const key = g.gameId || `${g.dateIso}:${g.awayAbbr}:${g.homeAbbr}`;
+    dedupMap.set(key, g);
+  }
+  const cleanScheduleGames = [...dedupMap.values()].sort((a, b) =>
+    `${a.dateIso}T${a.dateTimeUtc || ''}`.localeCompare(`${b.dateIso}T${b.dateTimeUtc || ''}`)
+  );
+
   // Fantasy Pivot Logic (Monday Lock Deadline):
   // - Monday before first tip-off: Actionable week is the one starting today.
   // - Monday after first tip-off & Tuesday-Sunday: Actionable week pivots to NEXT Monday's week.
-  let pivotMonday = getMondayOfWeekIso(referenceTodayIso);
+  const calendarMonday = getMondayOfWeekIso(referenceTodayIso);
+  let pivotMonday = calendarMonday;
   if (dow !== 1) {
     pivotMonday = addDaysIso(pivotMonday, 7);
   } else if (isLiveToday) {
-    const mondayFirstGame = scheduleGames
+    const mondayFirstGame = cleanScheduleGames
       .filter(
         (g) =>
           g.dateIso === pivotMonday && g.dateTimeUtc && g.dateTimeUtc.includes('T')
@@ -116,16 +127,27 @@ export function buildWeeklyWindowsFromSchedule(
     }
   }
 
+  const pivotedToNextMonday = pivotMonday > calendarMonday;
   const currentMonday = pivotMonday;
   const specs: Array<{
     id: FantasyWeekWindow['id'];
     offsetWeeks: number;
     label: string;
   }> = [
-    { id: 'prev', offsetWeeks: -1, label: 'Semana Anterior' },
-    { id: 'current', offsetWeeks: 0, label: 'Semana Actual' },
-    { id: 'next', offsetWeeks: 1, label: 'Próxima Semana' },
+    {
+      id: 'prev',
+      offsetWeeks: -1,
+      label: pivotedToNextMonday ? 'Semana en Curso' : 'Semana Anterior',
+    },
+    {
+      id: 'current',
+      offsetWeeks: 0,
+      label: pivotedToNextMonday ? 'Próximo Cierre' : 'Semana Actual',
+    },
+    { id: 'next', offsetWeeks: 1, label: 'Semana +1' },
     { id: 'next2', offsetWeeks: 2, label: 'Semana +2' },
+    { id: 'next3', offsetWeeks: 3, label: 'Semana +3' },
+    { id: 'next4', offsetWeeks: 4, label: 'Semana +4' },
   ];
 
   const allTeamAbbrs = Object.keys(NBA_TEAMS_MAP);
@@ -134,7 +156,7 @@ export function buildWeeklyWindowsFromSchedule(
     const startIso = addDaysIso(currentMonday, spec.offsetWeeks * 7);
     const endIso = addDaysIso(startIso, 6);
 
-    const weekGames = scheduleGames.filter(
+    const weekGames = cleanScheduleGames.filter(
       (g) => g.dateIso >= startIso && g.dateIso <= endIso
     );
 

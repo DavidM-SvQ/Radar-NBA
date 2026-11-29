@@ -619,16 +619,7 @@ app.get("/api/nba/awards", validateRequest({ query: awardsQuerySchema }), async 
 app.get("/api/nba/gameday", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
   try {
     const { query } = getValidated(req);
-    const todayIso = getEasternTodayIso();
-    const isPastDate = query.date && query.date < todayIso;
-    res.setHeader(
-      "Cache-Control",
-      query.refresh
-        ? "no-store"
-        : isPastDate
-        ? "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
-        : "public, max-age=30, s-maxage=90, stale-while-revalidate=300"
-    );
+    res.setHeader("Cache-Control", "no-store");
     const payload = await getGameDayPayload(query.date, Boolean(query.refresh));
     res.json(payload);
   } catch (err) {

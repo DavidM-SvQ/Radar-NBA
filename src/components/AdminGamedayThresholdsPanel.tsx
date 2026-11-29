@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowUpDown,
   Check,
   ChevronDown,
   ChevronUp,
@@ -9,20 +10,26 @@ import {
   Plus,
   RotateCcw,
   Save,
-  ShieldAlert,
   Sparkles,
   TrendingDown,
   TrendingUp,
-  SlidersHorizontal,
+  Trophy,
 } from 'lucide-react';
 import type {
+  ExplosionCategoryId,
   GamedayThresholdsConfig,
   GamedayThresholdsConfigValues,
+  GamedayThresholdsNumericKey,
+  GamedayThresholdsNumericValues,
 } from '../types/nba';
 import {
+  DEFAULT_EXPLOSION_CATEGORY_ORDER,
   DEFAULT_GAMEDAY_THRESHOLDS_VALUES,
+  EXPLOSION_CATEGORY_META,
   GAMEDAY_THRESHOLDS_BOUNDS,
+  GAMEDAY_THRESHOLDS_NUMERIC_KEYS,
   fetchAdminGamedayThresholds,
+  normalizeExplosionCategoryOrder,
   resetAdminGamedayThresholdsDefaults,
   updateAdminGamedayThresholds,
 } from '../utils/adminAuthClient';
@@ -31,16 +38,25 @@ interface AdminGamedayThresholdsPanelProps {
   onLockSession?: () => void;
 }
 
-type DraftValues = Record<keyof GamedayThresholdsConfigValues, string>;
+type DraftValues = Record<GamedayThresholdsNumericKey, string>;
 
 function valuesToDraft(values: GamedayThresholdsConfigValues): DraftValues {
   const result: Partial<DraftValues> = {};
-  for (const key of Object.keys(DEFAULT_GAMEDAY_THRESHOLDS_VALUES) as Array<
-    keyof GamedayThresholdsConfigValues
-  >) {
+  for (const key of GAMEDAY_THRESHOLDS_NUMERIC_KEYS) {
     result[key] = String(values[key] ?? DEFAULT_GAMEDAY_THRESHOLDS_VALUES[key]);
   }
   return result as DraftValues;
+}
+
+function areOrdersEqual(
+  a: ExplosionCategoryId[],
+  b: ExplosionCategoryId[]
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 export function AdminGamedayThresholdsPanel({
@@ -53,13 +69,18 @@ export function AdminGamedayThresholdsPanel({
 
   const [savedConfig, setSavedConfig] = useState<GamedayThresholdsConfig>({
     ...DEFAULT_GAMEDAY_THRESHOLDS_VALUES,
+    explosionCategoryOrder: [...DEFAULT_EXPLOSION_CATEGORY_ORDER],
     updatedAt: 0,
   });
-  const [defaults, setDefaults] = useState<GamedayThresholdsConfigValues>(
-    DEFAULT_GAMEDAY_THRESHOLDS_VALUES
-  );
+  const [defaults, setDefaults] = useState<GamedayThresholdsConfigValues>({
+    ...DEFAULT_GAMEDAY_THRESHOLDS_VALUES,
+    explosionCategoryOrder: [...DEFAULT_EXPLOSION_CATEGORY_ORDER],
+  });
   const [draft, setDraft] = useState<DraftValues>(() =>
     valuesToDraft(DEFAULT_GAMEDAY_THRESHOLDS_VALUES)
+  );
+  const [categoryOrder, setCategoryOrder] = useState<ExplosionCategoryId[]>(
+    () => [...DEFAULT_EXPLOSION_CATEGORY_ORDER]
   );
 
   const [feedback, setFeedback] = useState<{
@@ -76,9 +97,23 @@ export function AdminGamedayThresholdsPanel({
       return;
     }
     if (res.ok && res.config) {
-      setSavedConfig(res.config);
-      if (res.defaults) setDefaults(res.defaults);
+      const normalizedOrder = normalizeExplosionCategoryOrder(
+        res.config.explosionCategoryOrder
+      );
+      setSavedConfig({
+        ...res.config,
+        explosionCategoryOrder: normalizedOrder,
+      });
+      if (res.defaults) {
+        setDefaults({
+          ...res.defaults,
+          explosionCategoryOrder: normalizeExplosionCategoryOrder(
+            res.defaults.explosionCategoryOrder
+          ),
+        });
+      }
       setDraft(valuesToDraft(res.config));
+      setCategoryOrder(normalizedOrder);
     } else if (res.error) {
       setFeedback({ kind: 'error', text: res.error });
     }
@@ -88,16 +123,13 @@ export function AdminGamedayThresholdsPanel({
     void loadConfig();
   }, [loadConfig]);
 
-  // Validation
+  // Validation for numeric thresholds
   const fieldValidation = useMemo(() => {
-    const errors: Partial<Record<keyof GamedayThresholdsConfigValues, string>> =
-      {};
-    const parsedValues: Partial<GamedayThresholdsConfigValues> = {};
+    const errors: Partial<Record<GamedayThresholdsNumericKey, string>> = {};
+    const parsedValues: Partial<GamedayThresholdsNumericValues> = {};
     let hasErrors = false;
 
-    for (const key of Object.keys(DEFAULT_GAMEDAY_THRESHOLDS_VALUES) as Array<
-      keyof GamedayThresholdsConfigValues
-    >) {
+    for (const key of GAMEDAY_THRESHOLDS_NUMERIC_KEYS) {
       const bound = GAMEDAY_THRESHOLDS_BOUNDS[key];
       const rawStr = draft[key]?.trim();
       const num = Number(rawStr);
@@ -113,13 +145,34 @@ export function AdminGamedayThresholdsPanel({
       }
     }
 
-    return { errors, parsedValues: parsedValues as GamedayThresholdsConfigValues, hasErrors };
+    return {
+      errors,
+      parsedValues: parsedValues as GamedayThresholdsNumericValues,
+      hasErrors,
+    };
   }, [draft]);
 
+  const isOrderDirty = useMemo(
+    () =>
+      !areOrdersEqual(
+        categoryOrder,
+        normalizeExplosionCategoryOrder(savedConfig.explosionCategoryOrder)
+      ),
+    [categoryOrder, savedConfig.explosionCategoryOrder]
+  );
+
+  const isOrderDefault = useMemo(
+    () =>
+      areOrdersEqual(
+        categoryOrder,
+        normalizeExplosionCategoryOrder(defaults.explosionCategoryOrder)
+      ),
+    [categoryOrder, defaults.explosionCategoryOrder]
+  );
+
   const hasDirtyFields = useMemo(() => {
-    for (const key of Object.keys(DEFAULT_GAMEDAY_THRESHOLDS_VALUES) as Array<
-      keyof GamedayThresholdsConfigValues
-    >) {
+    if (isOrderDirty) return true;
+    for (const key of GAMEDAY_THRESHOLDS_NUMERIC_KEYS) {
       const currentParsed = Number(draft[key]);
       const saved = savedConfig[key];
       if (Number.isNaN(currentParsed) || Math.abs(currentParsed - saved) > 0.001) {
@@ -127,20 +180,17 @@ export function AdminGamedayThresholdsPanel({
       }
     }
     return false;
-  }, [draft, savedConfig]);
+  }, [draft, savedConfig, isOrderDirty]);
 
   const handleFieldChange = (
-    key: keyof GamedayThresholdsConfigValues,
+    key: GamedayThresholdsNumericKey,
     value: string
   ) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
     setFeedback(null);
   };
 
-  const handleStep = (
-    key: keyof GamedayThresholdsConfigValues,
-    delta: number
-  ) => {
+  const handleStep = (key: GamedayThresholdsNumericKey, delta: number) => {
     const bound = GAMEDAY_THRESHOLDS_BOUNDS[key];
     const current = Number(draft[key]) || defaults[key];
     const nextVal = Math.min(
@@ -148,6 +198,25 @@ export function AdminGamedayThresholdsPanel({
       Math.max(bound.min, Math.round((current + delta) * 10) / 10)
     );
     handleFieldChange(key, String(nextVal));
+  };
+
+  const handleMoveCategory = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= categoryOrder.length) return;
+    setCategoryOrder((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+    setFeedback(null);
+  };
+
+  const handleRestoreDefaultOrder = () => {
+    setCategoryOrder(
+      normalizeExplosionCategoryOrder(defaults.explosionCategoryOrder)
+    );
+    setFeedback(null);
   };
 
   const handleSave = async () => {
@@ -161,7 +230,10 @@ export function AdminGamedayThresholdsPanel({
 
     setSaving(true);
     setFeedback(null);
-    const res = await updateAdminGamedayThresholds(fieldValidation.parsedValues);
+    const res = await updateAdminGamedayThresholds({
+      ...fieldValidation.parsedValues,
+      explosionCategoryOrder: normalizeExplosionCategoryOrder(categoryOrder),
+    });
     setSaving(false);
 
     if (res.unauthorized && onLockSession) {
@@ -170,11 +242,15 @@ export function AdminGamedayThresholdsPanel({
     }
 
     if (res.ok && res.config) {
-      setSavedConfig(res.config);
+      const nextOrder = normalizeExplosionCategoryOrder(
+        res.config.explosionCategoryOrder
+      );
+      setSavedConfig({ ...res.config, explosionCategoryOrder: nextOrder });
       setDraft(valuesToDraft(res.config));
+      setCategoryOrder(nextOrder);
       setFeedback({
         kind: 'success',
-        text: 'Criterios analíticos actualizados. Se aplicarán de inmediato en los cálculos de jornada.',
+        text: 'Criterios y jerarquía de prioridades actualizados. Se aplicarán de inmediato en 03A Explosiones y 03B Batacazos.',
       });
     } else {
       setFeedback({
@@ -196,11 +272,15 @@ export function AdminGamedayThresholdsPanel({
     }
 
     if (res.ok && res.config) {
-      setSavedConfig(res.config);
+      const nextOrder = normalizeExplosionCategoryOrder(
+        res.config.explosionCategoryOrder
+      );
+      setSavedConfig({ ...res.config, explosionCategoryOrder: nextOrder });
       setDraft(valuesToDraft(res.config));
+      setCategoryOrder(nextOrder);
       setFeedback({
         kind: 'success',
-        text: 'Criterios restablecidos a los valores base recomendados de RadarNBA.',
+        text: 'Criterios y jerarquía restablecidos a los valores recomendados de RadarNBA.',
       });
     } else {
       setFeedback({
@@ -210,19 +290,15 @@ export function AdminGamedayThresholdsPanel({
     }
   };
 
-  const keys03A = (
-    Object.keys(DEFAULT_GAMEDAY_THRESHOLDS_VALUES) as Array<
-      keyof GamedayThresholdsConfigValues
-    >
-  ).filter((k) => GAMEDAY_THRESHOLDS_BOUNDS[k].group === '03A');
+  const keys03A = GAMEDAY_THRESHOLDS_NUMERIC_KEYS.filter(
+    (k) => GAMEDAY_THRESHOLDS_BOUNDS[k].group === '03A'
+  );
 
-  const keys03B = (
-    Object.keys(DEFAULT_GAMEDAY_THRESHOLDS_VALUES) as Array<
-      keyof GamedayThresholdsConfigValues
-    >
-  ).filter((k) => GAMEDAY_THRESHOLDS_BOUNDS[k].group === '03B');
+  const keys03B = GAMEDAY_THRESHOLDS_NUMERIC_KEYS.filter(
+    (k) => GAMEDAY_THRESHOLDS_BOUNDS[k].group === '03B'
+  );
 
-  const renderThresholdControl = (key: keyof GamedayThresholdsConfigValues) => {
+  const renderThresholdControl = (key: GamedayThresholdsNumericKey) => {
     const bound = GAMEDAY_THRESHOLDS_BOUNDS[key];
     const error = fieldValidation.errors[key];
     const rawVal = draft[key] ?? '';
@@ -242,7 +318,7 @@ export function AdminGamedayThresholdsPanel({
             <h4 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5 flex-wrap">
               <span>{bound.label}</span>
               {isDirty && (
-                <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-orange-500/15 text-orange-400 border border-orange-500/30">
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-orange-500/15 text-orange-400 border border-orange-500/30">
                   Modificado
                 </span>
               )}
@@ -329,7 +405,7 @@ export function AdminGamedayThresholdsPanel({
             </h2>
           </div>
           <p className="text-xs text-slate-400">
-            Ajusta los umbrales mínimos, deltas estadísticos y filtros de titular para los 8 arquetipos positivos y 8 negativos.
+            Configura la jerarquía inteligente multi-métrica y los umbrales mínimos de detección para 03A (7 categorías) y 03B (8 arquetipos).
           </p>
         </div>
 
@@ -404,7 +480,7 @@ export function AdminGamedayThresholdsPanel({
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            Todos los criterios (16)
+            Todos ({GAMEDAY_THRESHOLDS_NUMERIC_KEYS.length} umbrales + jerarquía)
           </button>
           <button
             type="button"
@@ -456,18 +532,123 @@ export function AdminGamedayThresholdsPanel({
         <div className="p-4 sm:p-5 space-y-6">
           {/* Section 03A: Explosiones */}
           {(activeGroup === 'all' || activeGroup === '03A') && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2 border-b border-[#1E293B] pb-2">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] pb-2">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-400" />
                   <h3 className="text-xs sm:text-sm font-bold text-slate-100 uppercase tracking-wider">
-                    03A. Noches de Explosión vs Media 2026-27 (▲) — Los 8 Arquetipos
+                    03A. Noches de Explosión vs Media 2026-27 (▲) — 7 Categorías Inteligentes
                   </h3>
                 </div>
                 <span className="text-[11px] font-mono text-emerald-400">
-                  8 etiquetas activas
+                  Evaluación multi-métrica · Minutos en 04A
                 </span>
               </div>
+
+              {/* Priority Hierarchy Reorder Block */}
+              <div className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-3.5 sm:p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <ArrowUpDown className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <h4 className="text-xs sm:text-sm font-semibold text-slate-100">
+                        Jerarquía de prioridad para la etiqueta principal
+                      </h4>
+                      {isOrderDirty && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-orange-500/15 text-orange-400 border border-orange-500/30">
+                          Orden modificado
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Cuando un jugador explota en varias métricas a la vez, la tarjeta destacará la de mayor prioridad en esta lista y mostrará el resto en el bloque «También destacó en».
+                    </p>
+                  </div>
+                  {!isOrderDefault && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreDefaultOrder}
+                      className="px-2.5 py-1 text-[11px] font-mono text-slate-300 hover:text-orange-300 bg-[#131C2E] hover:bg-[#182338] rounded-md border border-[#1E293B] transition-colors shrink-0"
+                    >
+                      Restaurar orden
+                    </button>
+                  )}
+                </div>
+
+                <div className="divide-y divide-[#1E293B] border border-[#1E293B] rounded-lg bg-[#131C2E]/60 overflow-hidden">
+                  {categoryOrder.map((catId, index) => {
+                    const meta = EXPLOSION_CATEGORY_META[catId];
+                    const isCareerHigh = catId === 'career_high';
+                    return (
+                      <div
+                        key={catId}
+                        className="px-3 py-2 flex items-center justify-between gap-3 hover:bg-[#182338]/70 transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-6 h-6 rounded-md font-mono text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums ${
+                              index === 0
+                                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                : 'bg-[#0B1120] text-slate-300 border border-[#1E293B]'
+                            }`}
+                          >
+                            #{index + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {isCareerHigh && (
+                                <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                              )}
+                              <span className="text-xs font-semibold text-slate-100">
+                                {meta.label}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                              {meta.description}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleMoveCategory(index, -1)}
+                            disabled={index === 0}
+                            className="w-7 h-7 rounded-md bg-[#0B1120] hover:bg-[#1E293B] disabled:opacity-30 text-slate-300 hover:text-white border border-[#1E293B] flex items-center justify-center transition-colors"
+                            title="Subir prioridad"
+                            aria-label={`Subir prioridad de ${meta.label}`}
+                          >
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveCategory(index, 1)}
+                            disabled={index === categoryOrder.length - 1}
+                            className="w-7 h-7 rounded-md bg-[#0B1120] hover:bg-[#1E293B] disabled:opacity-30 text-slate-300 hover:text-white border border-[#1E293B] flex items-center justify-center transition-colors"
+                            title="Bajar prioridad"
+                            aria-label={`Bajar prioridad de ${meta.label}`}
+                          >
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-start gap-2 text-[11px] text-slate-400 bg-[#131C2E]/50 border border-[#1E293B]/80 rounded-md px-3 py-2">
+                  <Info className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                  <span>
+                    La antigua categoría «Expansión de minutos y rol» se ha retirado de 03A para evitar redundancia con la sección dedicada{' '}
+                    <strong className="text-slate-200 font-medium">
+                      04A. Picos de Minutos y Nuevos Roles en Pista
+                    </strong>
+                    .
+                  </span>
+                </div>
+              </div>
+
+              {/* Numeric Thresholds for 03A */}
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                 {keys03A.map(renderThresholdControl)}
               </div>

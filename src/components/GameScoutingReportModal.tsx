@@ -3039,7 +3039,10 @@ export function GameScoutingReportModal({
                       {narrative &&
                         (narrative.defensiveMatchupsSection ||
                           narrative.tacticalProfile ||
-                          narrative.officialTracking) && (
+                          (narrative.officialTracking &&
+                            (narrative.officialTracking.defensiveSpotlights.length > 0 ||
+                              narrative.officialTracking.gravitySpotlights.length > 0 ||
+                              narrative.officialTracking.leverageSpotlights.length > 0))) && (
                           <section
                             id="match-sec-defensive-matchups"
                             className="pt-6 border-t border-[#1E293B] space-y-5"
@@ -3236,8 +3239,6 @@ export function GameScoutingReportModal({
                             {narrative.officialTracking && (
                               <NbaBlueprintTrackingPanel
                                 tracking={narrative.officialTracking}
-                                awayAbbr={report.away.abbr}
-                                homeAbbr={report.home.abbr}
                               />
                             )}
                           </section>
