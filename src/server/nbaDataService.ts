@@ -1347,10 +1347,117 @@ async function getFullLeagueMemory(forceRefresh = false) {
   });
   return { teams, allPlayers, s2027, s2026 };
 }
-async function fetchLiveScoreboardGames(dateIso, forceRefresh = false) {
+function formatUtcToEasternDateIso(utcIso?: string): string {
+  if (!utcIso) return "";
+  const dt = new Date(utcIso);
+  if (Number.isNaN(dt.getTime())) return "";
   try {
-    const qs = dateIso ? `?dates=${dateIso.replace(/-/g, "")}` : "";
-    const raw = await cachedFetchJson(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard${qs}`, 2 * 60 * 1e3, {}, isSnapshotOnlyRuntime() ? 3500 : 7e3, forceRefresh);
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/New_York",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(dt);
+  } catch {
+    return "";
+  }
+}
+function formatUtcToMadridTime(utcIso?: string): string | undefined {
+  if (!utcIso) return undefined;
+  const dt = new Date(utcIso);
+  if (Number.isNaN(dt.getTime())) return undefined;
+  try {
+    return new Intl.DateTimeFormat("es-ES", {
+      timeZone: "Europe/Madrid",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(dt);
+  } catch {
+    return undefined;
+  }
+}
+async function fetchLiveScoreboardGames(dateIso?: string, forceRefresh = false) {
+  const cleanDateIso = dateIso && /^\d{4}-\d{2}-\d{2}$/.test(dateIso) ? dateIso : "";
+
+  // 1) Primary source when fetching current NBA slate: official NBA CDN todaysScoreboard
+  // Gives official 10-digit NBA gameId, exact NBA Eastern slate date, live period/clock, and zero UTC midnight drift.
+  if (!cleanDateIso) {
+    try {
+      const cdnRaw = await cachedFetchJson(
+        "https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json",
+        2 * 60 * 1e3,
+        {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          Referer: "https://www.nba.com/",
+          Origin: "https://www.nba.com",
+        },
+        isSnapshotOnlyRuntime() ? 2500 : 3800,
+        forceRefresh
+      );
+      const sb = cdnRaw?.scoreboard;
+      const cdnSlateDate = /^\d{4}-\d{2}-\d{2}$/.test(String(sb?.gameDate || "").slice(0, 10))
+        ? String(sb.gameDate).slice(0, 10)
+        : "";
+      const cdnGames = Array.isArray(sb?.games) ? sb.games : [];
+      if (cdnGames.length > 0) {
+        const list = [];
+        for (const g of cdnGames) {
+          const awayAbbr = String(g?.awayTeam?.teamTricode || "").trim().toUpperCase();
+          const homeAbbr = String(g?.homeTeam?.teamTricode || "").trim().toUpperCase();
+          if (!NBA_TEAMS_MAP[awayAbbr] || !NBA_TEAMS_MAP[homeAbbr]) continue;
+          const gameStatus = Number(g?.gameStatus) || 0;
+          const rawStatusText = String(g?.gameStatusText || "").trim();
+          const isLive = gameStatus === 2;
+          const isCompleted = gameStatus === 3 || /^final/i.test(rawStatusText);
+          const utcStr = String(g?.gameTimeUTC || "").trim();
+          const gameSlateDate =
+            cdnSlateDate || formatUtcToEasternDateIso(utcStr) || String(g?.gameEt || "").slice(0, 10);
+          const startTimeEs = formatUtcToMadridTime(utcStr);
+          list.push({
+            id: String(g?.gameId || `${gameSlateDate}-${awayAbbr}-${homeAbbr}`),
+            date: gameSlateDate,
+            statusText: isCompleted
+              ? rawStatusText || "Final"
+              : isLive
+              ? rawStatusText || "En vivo"
+              : startTimeEs
+              ? `${startTimeEs}h`
+              : rawStatusText || "Programado",
+            isLive,
+            isCompleted,
+            startTimeEs,
+            awayAbbr,
+            awayName: NBA_TEAMS_MAP[awayAbbr]?.name || awayAbbr,
+            awayScore: Number(g?.awayTeam?.score) || 0,
+            homeAbbr,
+            homeName: NBA_TEAMS_MAP[homeAbbr]?.name || homeAbbr,
+            homeScore: Number(g?.homeTeam?.score) || 0,
+          });
+        }
+        if (list.length > 0) {
+          return list;
+        }
+      }
+    } catch {
+      // Fall through silently to ESPN fallback
+    }
+  }
+
+  // 2) Fallback (or explicit historical/future date query): ESPN scoreboard normalized to NBA Eastern date
+  try {
+    const qs = cleanDateIso ? `?dates=${cleanDateIso.replace(/-/g, "")}` : "";
+    const raw = await cachedFetchJson(
+      `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard${qs}`,
+      2 * 60 * 1e3,
+      {},
+      isSnapshotOnlyRuntime() ? 3500 : 7e3,
+      forceRefresh
+    );
+    const espnDayDate = /^\d{4}-\d{2}-\d{2}$/.test(String(raw?.day?.date || "").slice(0, 10))
+      ? String(raw.day.date).slice(0, 10)
+      : "";
     const events = Array.isArray(raw?.events) ? raw.events : [];
     const list = [];
     for (const ev of events) {
@@ -1361,18 +1468,46 @@ async function fetchLiveScoreboardGames(dateIso, forceRefresh = false) {
       if (!awayC || !homeC) continue;
       const awayAbbr = normalizeEspnAbbr(awayC?.team?.abbreviation || "");
       const homeAbbr = normalizeEspnAbbr(homeC?.team?.abbreviation || "");
+      if (!NBA_TEAMS_MAP[awayAbbr] || !NBA_TEAMS_MAP[homeAbbr]) continue;
       const stateStr = String(ev?.status?.type?.state || "").toLowerCase();
-      list.push({ id: String(ev?.id || ""), date: String(ev?.date || "").slice(0, 10), statusText: String(ev?.status?.type?.shortDetail || ev?.status?.type?.detail || "Programado"), isLive: stateStr === "in", isCompleted: stateStr === "post", awayAbbr, awayName: NBA_TEAMS_MAP[awayAbbr]?.name || String(awayC?.team?.displayName || awayAbbr), awayScore: Number(awayC?.score) || 0, homeAbbr, homeName: NBA_TEAMS_MAP[homeAbbr]?.name || String(homeC?.team?.displayName || homeAbbr), homeScore: Number(homeC?.score) || 0 });
+      const isLive = stateStr === "in";
+      const isCompleted = stateStr === "post";
+      const gameSlateDate =
+        cleanDateIso ||
+        espnDayDate ||
+        formatUtcToEasternDateIso(ev?.date) ||
+        String(ev?.date || "").slice(0, 10);
+      const startTimeEs = formatUtcToMadridTime(ev?.date);
+      list.push({
+        id: String(ev?.id || ""),
+        date: gameSlateDate,
+        statusText: isCompleted
+          ? String(ev?.status?.type?.shortDetail || "Final")
+          : isLive
+          ? String(ev?.status?.type?.shortDetail || ev?.status?.type?.detail || "En vivo")
+          : startTimeEs
+          ? `${startTimeEs}h`
+          : String(ev?.status?.type?.shortDetail || "Programado"),
+        isLive,
+        isCompleted,
+        startTimeEs,
+        awayAbbr,
+        awayName: NBA_TEAMS_MAP[awayAbbr]?.name || String(awayC?.team?.displayName || awayAbbr),
+        awayScore: Number(awayC?.score) || 0,
+        homeAbbr,
+        homeName: NBA_TEAMS_MAP[homeAbbr]?.name || String(homeC?.team?.displayName || homeAbbr),
+        homeScore: Number(homeC?.score) || 0,
+      });
     }
     return list;
   } catch {
     return [];
   }
 }
-async function getScoreboardDeltaPayload(clientSinceHash?: string, forceRefresh = false) {
-  const games = await fetchLiveScoreboardGames(void 0, forceRefresh);
+async function getScoreboardDeltaPayload(dateIso?: string, forceRefresh = false, clientSinceHash?: string) {
+  const games = await fetchLiveScoreboardGames(dateIso, forceRefresh);
   const scoreFingerprint = games
-    .map((g) => `${g.id}:${g.statusText}:${g.isLive ? 1 : 0}:${g.isCompleted ? 1 : 0}:${g.awayScore}:${g.homeScore}`)
+    .map((g) => `${g.id}:${g.date}:${g.statusText}:${g.isLive ? 1 : 0}:${g.isCompleted ? 1 : 0}:${g.awayScore}:${g.homeScore}`)
     .join("|");
   const serverHash = crypto.createHash("md5").update(scoreFingerprint || "empty").digest("hex").slice(0, 16);
   const liveCount = games.filter((g) => g.isLive).length;

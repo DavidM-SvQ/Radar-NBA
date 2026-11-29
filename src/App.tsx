@@ -657,9 +657,17 @@ export default function App() {
   const recentCompletedScoreboard = useMemo(() => {
     const liveCompleted = scoreboard.filter((g) => Boolean(g.isCompleted));
     if (liveCompleted.length > 0) {
+      let latestCompletedDate = '';
+      for (const g of liveCompleted) {
+        const d = String(g.date || '').slice(0, 10);
+        if (d > latestCompletedDate) latestCompletedDate = d;
+      }
+      const sameDateGames = latestCompletedDate
+        ? liveCompleted.filter((g) => String(g.date || '').slice(0, 10) === latestCompletedDate)
+        : liveCompleted;
       return {
-        date: liveCompleted[0].date || '',
-        games: liveCompleted,
+        date: latestCompletedDate || liveCompleted[0].date || '',
+        games: sameDateGames,
       };
     }
 

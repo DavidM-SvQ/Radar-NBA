@@ -39,18 +39,47 @@ export function BroadcastScoreboardRibbon({
 }: BroadcastScoreboardRibbonProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const mergedGames = useMemo(() => {
-    const map = new Map<string, ScoreboardGame>();
-    for (const g of liveGames) {
-      map.set(g.id, g);
+  const displayDate = useMemo(() => {
+    if (liveGames.length > 0 && liveGames[0].date) {
+      return liveGames[0].date.slice(0, 10);
     }
-    for (const g of recentGames) {
-      if (!map.has(g.id)) {
-        map.set(g.id, g);
+    return recentDate ? recentDate.slice(0, 10) : '';
+  }, [liveGames, recentDate]);
+
+  const mergedGames = useMemo(() => {
+    const byId = new Map<string, ScoreboardGame>();
+    const seenMatchups = new Set<string>();
+    const addIfUnique = (g: ScoreboardGame) => {
+      const mKey = `${g.awayAbbr}@${g.homeAbbr}`;
+      if (byId.has(g.id) || seenMatchups.has(mKey)) return;
+      byId.set(g.id, g);
+      seenMatchups.add(mKey);
+    };
+
+    if (liveGames.length > 0) {
+      const activeDate = liveGames[0].date ? liveGames[0].date.slice(0, 10) : '';
+      for (const g of liveGames) {
+        addIfUnique(g);
+      }
+      // Only include already-completed games from the EXACT same NBA slate date (never yesterday's slate)
+      for (const g of recentGames) {
+        const gd = g.date ? g.date.slice(0, 10) : '';
+        if (!activeDate || !gd || gd === activeDate) {
+          addIfUnique(g);
+        }
+      }
+    } else {
+      const targetDate = recentDate ? recentDate.slice(0, 10) : '';
+      for (const g of recentGames) {
+        const gd = g.date ? g.date.slice(0, 10) : '';
+        if (!targetDate || !gd || gd === targetDate) {
+          addIfUnique(g);
+        }
       }
     }
-    return Array.from(map.values()).slice(0, 18);
-  }, [liveGames, recentGames]);
+
+    return Array.from(byId.values()).slice(0, 18);
+  }, [liveGames, recentGames, recentDate]);
 
   const activeLiveCount = useMemo(
     () => mergedGames.filter((g) => g.isLive).length,
@@ -79,9 +108,9 @@ export function BroadcastScoreboardRibbon({
             <Tv className="w-3.5 h-3.5 text-sky-400" />
             <span>Marcadores NBA</span>
           </span>
-          {recentDate && (
+          {displayDate && (
             <span className="font-mono tabular-nums text-slate-400 shrink-0">
-              {formatShortEsDate(recentDate)}
+              {formatShortEsDate(displayDate)}
             </span>
           )}
           <span className="text-slate-600 shrink-0" aria-hidden="true">
@@ -109,7 +138,7 @@ export function BroadcastScoreboardRibbon({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => (recentDate ? onOpenDate(recentDate) : onOpenGameday())}
+            onClick={() => (displayDate ? onOpenDate(displayDate) : onOpenGameday())}
             className="hidden sm:inline-flex items-center text-[11px] font-medium text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap"
           >
             Analizar jornada →
