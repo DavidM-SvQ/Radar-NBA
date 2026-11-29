@@ -644,9 +644,10 @@ app.get("/api/nba/gameday/chronicle", validateRequest({ query: gamedayQuerySchem
     const targetDate = query.date || payload?.date;
     const isPastDate = Boolean(targetDate && targetDate < todayIso);
     const isAi = payload?.engineMode === "gemini_search";
+    const isUpcomingOrWaiting = payload?.engineMode === "upcoming_not_played";
     res.setHeader(
       "Cache-Control",
-      query.refresh
+      query.refresh || isUpcomingOrWaiting
         ? "no-store"
         : !isAi
         ? "public, max-age=15, s-maxage=30, must-revalidate"
@@ -988,5 +989,6 @@ app.use((err, req, res, next) => {
 var apiApp_default = app;
 export {
   app,
+  scoutingEngine,
   apiApp_default as default
 };

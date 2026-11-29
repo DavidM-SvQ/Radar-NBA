@@ -3,7 +3,7 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { app } from './src/server/apiApp.ts';
+import { app, scoutingEngine } from './src/server/apiApp.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,6 +31,9 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀 RadarNBA Server running on http://0.0.0.0:${PORT}`);
+    if (typeof scoutingEngine?.startAutoDailyChronicleScheduler === 'function') {
+      scoutingEngine.startAutoDailyChronicleScheduler();
+    }
   });
 }
 

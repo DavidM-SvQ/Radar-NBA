@@ -3,7 +3,7 @@ const __name = (fn, _n) => fn;
 import fs from "fs";
 import path from "path";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
-import { STATIC_SCHEDULE_2027 } from "../utils/staticSchedule.ts";
+import { STATIC_SCHEDULE_2027, addDaysIso, getEasternTodayIso } from "../utils/staticSchedule.ts";
 import { ESPN_TEAM_IDS, NBA_TEAMS_MAP } from "../utils/teamLogos.ts";
 import { executeUpstashCommand, getRedisRestConfig } from "./upstashRedis.ts";
 import { analyzeGamePlayByPlayHeroicShots, getLeagueHeroicShots } from "./nbaAdvancedStatsService.ts";
@@ -160,9 +160,11 @@ async function purgeSharedPersistedNarrativeCache(opts: {
   const targetKeys: string[] = [];
   if (scope === "date" && opts.date) {
     targetKeys.push(
+      `gameday_chronicle_v22:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v21:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v20:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v19:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
+      `gameday_chronicle_v19:v1_classic:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v18:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v18:v1_classic:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v18:e${currentCfg.cacheEpoch}:${opts.date}`,
@@ -4744,66 +4746,396 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       sources: [],
     };
   }
-  async function buildGameDayChroniclePayload(requestedDate, forceRefresh = false) {
-    const gd = await deps.getGameDayPayload(requestedDate, forceRefresh);
+  const CHRONICLE_POST_SLATE_DELAY_MS = 60 * 60 * 1000;
+  const DEFAULT_NBA_GAME_DURATION_MS = 155 * 60 * 1000;
+  const POSTPONED_GAME_SAFETY_WINDOW_MS = 6 * 60 * 60 * 1000;
+  const slateGameTimingCache = /* @__PURE__ */ new Map();
 
-    const hasPlayedMatchupsForDate =
-      Array.isArray(gd.matchups) &&
-      gd.matchups.length > 0 &&
-      gd.matchups.some((m) => Number(m?.away?.score || 0) > 0 || Number(m?.home?.score || 0) > 0);
-    const liveGamesForSelectedDate = Array.isArray(gd.liveOrScheduledToday)
-      ? gd.liveOrScheduledToday.filter((g) => !g?.date || String(g.date).slice(0, 10) === gd.selectedDate)
+  async function fetchGameEndTimingFromNbaCdn(gameId, scheduledTipUtcIso) {
+    const cleanId = String(gameId || "").trim();
+    const fallbackTipMs = Date.parse(String(scheduledTipUtcIso || ""));
+    const safeTipMs = Number.isFinite(fallbackTipMs) ? fallbackTipMs : Date.now();
+    const cached = slateGameTimingCache.get(cleanId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+    const fallback = {
+      gameId: cleanId,
+      gameStatus: 0,
+      isFinal: false,
+      tipMs: safeTipMs,
+      endedAtMs: null,
+      estimatedEndMs: safeTipMs + DEFAULT_NBA_GAME_DURATION_MS,
+      source: "schedule_estimate",
+    };
+    if (!cleanId) return fallback;
+    try {
+      const resp = await fetch(
+        `https://cdn.nba.com/static/json/liveData/boxscore/boxscore_${cleanId}.json`,
+        { headers: NBA_LIVE_HEADERS, signal: AbortSignal.timeout(2200) }
+      );
+      if (!resp.ok) {
+        slateGameTimingCache.set(cleanId, { expiresAt: Date.now() + 90 * 1000, data: fallback });
+        return fallback;
+      }
+      const json = await resp.json();
+      const g = json?.game || {};
+      const status = Number(g.gameStatus || 0);
+      const parsedTip = Date.parse(String(g.gameTimeUTC || scheduledTipUtcIso || ""));
+      const tipMs = Number.isFinite(parsedTip) ? parsedTip : safeTipMs;
+      const durationMin = Number(g.duration || 0);
+      const validDurationMin = durationMin >= 95 && durationMin <= 300 ? durationMin : 0;
+      const isFinal = status === 3 || /^final/i.test(String(g.gameStatusText || "").trim());
+      // NBA games tip ~10 min after listed UTC time and duration covers tip-to-buzzer
+      const endedAtMs = isFinal
+        ? tipMs + (validDurationMin > 0 ? (validDurationMin + 10) * 60 * 1000 : DEFAULT_NBA_GAME_DURATION_MS)
+        : null;
+      const result = {
+        gameId: cleanId,
+        gameStatus: isFinal ? 3 : status,
+        isFinal,
+        tipMs,
+        endedAtMs,
+        estimatedEndMs: endedAtMs || tipMs + DEFAULT_NBA_GAME_DURATION_MS,
+        hasOfficialDuration: validDurationMin > 0,
+        source: "nba_boxscore",
+      };
+      slateGameTimingCache.set(cleanId, {
+        expiresAt: Date.now() + (isFinal ? 7 * 24 * 60 * 60 * 1000 : 2 * 60 * 1000),
+        data: result,
+      });
+      return result;
+    } catch {
+      slateGameTimingCache.set(cleanId, { expiresAt: Date.now() + 60 * 1000, data: fallback });
+      return fallback;
+    }
+  }
+
+  function formatMadridDateTimeEs(isoString) {
+    try {
+      const dt = new Date(isoString);
+      if (Number.isNaN(dt.getTime())) return "";
+      const dateStr = new Intl.DateTimeFormat("es-ES", {
+        timeZone: "Europe/Madrid",
+        day: "2-digit",
+        month: "2-digit",
+      }).format(dt);
+      const timeStr = new Intl.DateTimeFormat("es-ES", {
+        timeZone: "Europe/Madrid",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(dt);
+      return `${dateStr} a las ${timeStr} h`;
+    } catch {
+      return "";
+    }
+  }
+
+  async function evaluateSlateChronicleReadiness(gd, nowMs = Date.now(), explicitRequestedDate = "") {
+    const cleanReq = String(explicitRequestedDate || "").slice(0, 10);
+    const hasExplicitDate = /^\d{4}-\d{2}-\d{2}$/.test(cleanReq);
+    const todayEt = getEasternTodayIso();
+    const twoDaysAgoEt = addDaysIso(todayEt, -2);
+
+    // If caller explicitly requested an upcoming/unplayed slate date not yet in availableDates
+    if (hasExplicitDate && cleanReq !== gd.selectedDate) {
+      const reqScheduled = STATIC_SCHEDULE_2027.filter((s) => s.dateIso === cleanReq).sort(
+        (a, b) => Date.parse(a.dateTimeUtc) - Date.parse(b.dateTimeUtc)
+      );
+      if (reqScheduled.length > 0 && cleanReq >= addDaysIso(todayEt, -1)) {
+        const lastTipMs = Date.parse(reqScheduled[reqScheduled.length - 1].dateTimeUtc);
+        const estimatedSlateEndMs = Number.isFinite(lastTipMs)
+          ? lastTipMs + DEFAULT_NBA_GAME_DURATION_MS
+          : nowMs + DEFAULT_NBA_GAME_DURATION_MS;
+        const readyAtMs = estimatedSlateEndMs + CHRONICLE_POST_SLATE_DELAY_MS;
+        return {
+          isReady: false,
+          reason: "upcoming",
+          targetDate: cleanReq,
+          expectedGamesCount: reqScheduled.length,
+          finishedGamesCount: 0,
+          slateEndIso: new Date(estimatedSlateEndMs).toISOString(),
+          readyAtIso: new Date(readyAtMs).toISOString(),
+          minutesRemaining: Math.max(1, Math.ceil((readyAtMs - nowMs) / 60000)),
+          isHistorical: false,
+        };
+      }
+    }
+
+    const selectedDate = gd.selectedDate;
+    const matchupsWithScore = Array.isArray(gd.matchups)
+      ? gd.matchups.filter((m) => Number(m?.away?.score || 0) > 0 || Number(m?.home?.score || 0) > 0)
       : [];
-    const hasFinishedOrLiveGames =
-      hasPlayedMatchupsForDate ||
-      liveGamesForSelectedDate.some(
-        (g) =>
-          Boolean(g.isCompleted) ||
-          Boolean(g.isLive) ||
-          g.gameStatus === 3 ||
-          g.status === 3 ||
-          g.gameStatus === 2 ||
-          g.status === 2 ||
-          (Number(g.homeScore) > 0 && g.gameStatus !== 1) ||
-          (Number(g.awayScore) > 0 && g.gameStatus !== 1)
+
+    // Historical slates (prior seasons or >= 2 Eastern days old): always ready without extra network calls
+    if (gd.seasonLabel !== "2026-27" || selectedDate <= twoDaysAgoEt) {
+      return {
+        isReady: matchupsWithScore.length > 0,
+        reason: matchupsWithScore.length > 0 ? "ready" : "upcoming",
+        targetDate: selectedDate,
+        expectedGamesCount: matchupsWithScore.length,
+        finishedGamesCount: matchupsWithScore.length,
+        slateEndIso: undefined,
+        readyAtIso: undefined,
+        minutesRemaining: 0,
+        isHistorical: true,
+      };
+    }
+
+    const scheduledGames = STATIC_SCHEDULE_2027.filter((s) => s.dateIso === selectedDate).sort(
+      (a, b) => Date.parse(a.dateTimeUtc) - Date.parse(b.dateTimeUtc)
+    );
+    const liveGamesForDate = Array.isArray(gd.liveOrScheduledToday)
+      ? gd.liveOrScheduledToday.filter((g) => String(g?.date || "").slice(0, 10) === selectedDate)
+      : [];
+    const expectedGamesCount = Math.max(scheduledGames.length, liveGamesForDate.length, matchupsWithScore.length);
+    const finishedFromLive = liveGamesForDate.filter(
+      (g) => Boolean(g.isCompleted) || g.gameStatus === 3 || g.status === 3
+    ).length;
+    const finishedGamesCount = Math.max(matchupsWithScore.length, finishedFromLive);
+    const hasLiveOrScheduledInScoreboard = liveGamesForDate.some(
+      (g) =>
+        !g.isCompleted &&
+        g.gameStatus !== 3 &&
+        g.status !== 3 &&
+        (Boolean(g.isLive) || g.gameStatus === 1 || g.gameStatus === 2 || g.status === 1 || g.status === 2)
+    );
+
+    if (scheduledGames.length > 0) {
+      const firstTipMs = Date.parse(scheduledGames[0].dateTimeUtc);
+      const lastTipMs = Date.parse(scheduledGames[scheduledGames.length - 1].dateTimeUtc);
+      const fallbackSlateEndMs = lastTipMs + DEFAULT_NBA_GAME_DURATION_MS;
+
+      // Case 1: Slate hasn't even tipped off yet (zero CDN calls needed)
+      if (matchupsWithScore.length === 0 && !liveGamesForDate.some((g) => g.isLive || g.isCompleted) && Number.isFinite(firstTipMs) && nowMs < firstTipMs) {
+        const readyAtMs = fallbackSlateEndMs + CHRONICLE_POST_SLATE_DELAY_MS;
+        return {
+          isReady: false,
+          reason: "upcoming",
+          targetDate: selectedDate,
+          expectedGamesCount,
+          finishedGamesCount: 0,
+          slateEndIso: new Date(fallbackSlateEndMs).toISOString(),
+          readyAtIso: new Date(readyAtMs).toISOString(),
+          minutesRemaining: Math.max(1, Math.ceil((readyAtMs - nowMs) / 60000)),
+          isHistorical: false,
+        };
+      }
+
+      // Check the last 2 scheduled games (handles OT finishing after the latest tip-off) + up to 1 unrecorded game
+      const recordedIds = new Set(matchupsWithScore.map((m) => String(m.eventId || "")));
+      const gamesToProbe = [];
+      const seenProbe = new Set();
+      for (const s of scheduledGames.slice(-2)) {
+        if (!seenProbe.has(s.gameId)) {
+          seenProbe.add(s.gameId);
+          gamesToProbe.push(s);
+        }
+      }
+      for (const s of scheduledGames) {
+        if (gamesToProbe.length >= 3) break;
+        if (!recordedIds.has(s.gameId) && !seenProbe.has(s.gameId)) {
+          seenProbe.add(s.gameId);
+          gamesToProbe.push(s);
+        }
+      }
+
+      const probeResults = await Promise.all(
+        gamesToProbe.map((s) => fetchGameEndTimingFromNbaCdn(s.gameId, s.dateTimeUtc))
+      );
+      const anyProbedNotFinal = probeResults.some((r) => r.gameStatus === 1 || r.gameStatus === 2);
+      const allProbedFinal = probeResults.length > 0 && probeResults.every((r) => r.isFinal);
+      const withinPostponedSafetyWindow = Number.isFinite(lastTipMs) && nowMs < lastTipMs + POSTPONED_GAME_SAFETY_WINDOW_MS;
+      const missingScheduledBoxscores = matchupsWithScore.length < scheduledGames.length && withinPostponedSafetyWindow;
+
+      const latestEstimatedEndMs = Math.max(
+        fallbackSlateEndMs,
+        ...probeResults.map((r) => r.estimatedEndMs || 0)
       );
 
-    if (!hasFinishedOrLiveGames) {
+      // Case 2: Slate still in progress or awaiting remaining final boxscores
+      if (
+        matchupsWithScore.length === 0 ||
+        hasLiveOrScheduledInScoreboard ||
+        anyProbedNotFinal ||
+        missingScheduledBoxscores ||
+        (!allProbedFinal && Number.isFinite(lastTipMs) && nowMs < lastTipMs + 90 * 60 * 1000)
+      ) {
+        const readyAtMs = latestEstimatedEndMs + CHRONICLE_POST_SLATE_DELAY_MS;
+        return {
+          isReady: false,
+          reason: matchupsWithScore.length === 0 && !liveGamesForDate.some((g) => g.isLive) ? "upcoming" : "in_progress",
+          targetDate: selectedDate,
+          expectedGamesCount,
+          finishedGamesCount,
+          slateEndIso: new Date(latestEstimatedEndMs).toISOString(),
+          readyAtIso: new Date(readyAtMs).toISOString(),
+          minutesRemaining: Math.max(1, Math.ceil((readyAtMs - nowMs) / 60000)),
+          isHistorical: false,
+        };
+      }
+
+      // Case 3: All scheduled games finished — compute exact slate end timestamp & enforce +1 hour consolidation window
+      const officialEnds = probeResults
+        .filter((r) => r.isFinal && Number.isFinite(r.endedAtMs))
+        .map((r) => r.endedAtMs);
+      let slateEndMs = officialEnds.length > 0 ? Math.max(...officialEnds) : fallbackSlateEndMs;
+      // If all games are already confirmed Final, never claim the slate finished in the future
+      if (slateEndMs > nowMs) {
+        slateEndMs = nowMs;
+      }
+      const readyAtMs = slateEndMs + CHRONICLE_POST_SLATE_DELAY_MS;
+
+      if (nowMs < readyAtMs) {
+        return {
+          isReady: false,
+          reason: "cooldown_1h",
+          targetDate: selectedDate,
+          expectedGamesCount,
+          finishedGamesCount: matchupsWithScore.length,
+          slateEndIso: new Date(slateEndMs).toISOString(),
+          readyAtIso: new Date(readyAtMs).toISOString(),
+          minutesRemaining: Math.max(1, Math.ceil((readyAtMs - nowMs) / 60000)),
+          isHistorical: false,
+        };
+      }
+
       return {
-        date: gd.selectedDate,
-        seasonLabel: gd.seasonLabel,
-        gamesCount: gd.pulse.gamesCount || liveGamesForSelectedDate.length || 0,
-        generatedAt: new Date().toISOString(),
-        engineMode: "upcoming_not_played",
-        missingApiKey: !getGeminiClient(),
-        headline: sanitizeEditorialSpanishGrammar(`Jornada NBA del ${gd.selectedDate} · Partidos programados`),
-        lead: sanitizeEditorialSpanishGrammar(`Los ${gd.pulse.gamesCount || liveGamesForSelectedDate.length || 0} encuentros correspondientes a la jornada del ${gd.selectedDate} aún no se han disputado. La crónica editorial y el análisis de scouting detallado estarán disponibles una vez finalicen los partidos y se procesen las actas oficiales.`),
-        dynamicSections: [],
-        pizarrasSection: sanitizeEditorialSpanishGrammar("Los análisis tácticos, comparativas de pizarras y métricas de posesión se activarán en tiempo real conforme concluyan los encuentros de la fecha."),
-        hitosSection: sanitizeEditorialSpanishGrammar("Las actuaciones estelares, triples-dobles y récords de la noche se registrarán y contrastarán con las medias de la temporada tras el cierre oficial de la jornada."),
-        espanolesSection: sanitizeEditorialSpanishGrammar("La participación de los jugadores españoles se actualizará al término de sus respectivos partidos."),
-        clavesList: [
-          { title: sanitizeEditorialSpanishGrammar("Estado de la cartelera ::"), detail: sanitizeEditorialSpanishGrammar(`Hay ${gd.pulse.gamesCount || liveGamesForSelectedDate.length || 0} partidos programados para la fecha ${gd.selectedDate} que se encuentran pendientes de disputa.`) },
-          { title: sanitizeEditorialSpanishGrammar("Previa táctica ::"), detail: sanitizeEditorialSpanishGrammar("Los cuerpos técnicos ultiman las rotaciones y los planteamientos de scouting antes de saltar a pista.") },
-          { title: sanitizeEditorialSpanishGrammar("Seguimiento en vivo ::"), detail: sanitizeEditorialSpanishGrammar("Utiliza el marcador en tiempo real y el analizador de partidos para seguir cada enfrentamiento segundo a segundo.") },
-          { title: sanitizeEditorialSpanishGrammar("Informes oficiales ::"), detail: sanitizeEditorialSpanishGrammar("El motor generará la revista automática con todas las estadísticas avanzadas y de PBP al completarse las actas.") }
-        ],
-        spanishPlayersSummary: sanitizeEditorialSpanishGrammar("La participación de los jugadores españoles se actualizará al término de los partidos de la jornada."),
-        sources: [],
+        isReady: true,
+        reason: "ready",
+        targetDate: selectedDate,
+        expectedGamesCount,
+        finishedGamesCount: matchupsWithScore.length,
+        slateEndIso: new Date(slateEndMs).toISOString(),
+        readyAtIso: new Date(readyAtMs).toISOString(),
+        minutesRemaining: 0,
+        isHistorical: false,
       };
+    }
+
+    // Fallback for dates outside regular-season static schedule (Play-In / Playoffs / Cup Final)
+    if (hasLiveOrScheduledInScoreboard) {
+      const readyAtMs = nowMs + CHRONICLE_POST_SLATE_DELAY_MS;
+      return {
+        isReady: false,
+        reason: matchupsWithScore.length > 0 || liveGamesForDate.some((g) => g.isLive) ? "in_progress" : "upcoming",
+        targetDate: selectedDate,
+        expectedGamesCount,
+        finishedGamesCount,
+        slateEndIso: undefined,
+        readyAtIso: new Date(readyAtMs).toISOString(),
+        minutesRemaining: 60,
+        isHistorical: false,
+      };
+    }
+
+    return {
+      isReady: matchupsWithScore.length > 0,
+      reason: matchupsWithScore.length > 0 ? "ready" : "upcoming",
+      targetDate: selectedDate,
+      expectedGamesCount,
+      finishedGamesCount: matchupsWithScore.length,
+      slateEndIso: undefined,
+      readyAtIso: undefined,
+      minutesRemaining: 0,
+      isHistorical: false,
+    };
+  }
+
+  function buildWaitingChroniclePayload(gd, readiness) {
+    const targetDate = readiness.targetDate || gd.selectedDate;
+    const totalGames = readiness.expectedGamesCount || gd.pulse?.gamesCount || 0;
+    const doneGames = readiness.finishedGamesCount || 0;
+    const readyLabelEs = readiness.readyAtIso ? formatMadridDateTimeEs(readiness.readyAtIso) : "";
+    const endLabelEs = readiness.slateEndIso ? formatMadridDateTimeEs(readiness.slateEndIso) : "";
+
+    let headline = `Jornada NBA del ${targetDate} · Partidos programados`;
+    let lead = `Los ${totalGames} encuentros correspondientes a la jornada del ${targetDate} aún no se han disputado. La crónica editorial se autogenerará automáticamente 1 hora después de finalizar el último partido${readyLabelEs ? ` (estimado: ${readyLabelEs})` : ""}.`;
+    let statusDetail = `Hay ${totalGames} partidos programados para la fecha ${targetDate} pendientes de disputa.`;
+
+    if (readiness.reason === "in_progress") {
+      headline = `Jornada NBA del ${targetDate} · Cartelera en disputa (${doneGames}/${totalGames} finalizados)`;
+      lead = `La jornada del ${targetDate} sigue en curso (${doneGames} de ${totalGames} encuentros completados). Para garantizar rigor editorial completo y no redactar crónicas incompletas, la crónica de la jornada se autogenerará 1 hora después de concluir el último partido${readyLabelEs ? ` (previsto: ${readyLabelEs})` : ""}.`;
+      statusDetail = `${doneGames} de ${totalGames} encuentros cerrados; esperando el final del resto de la cartelera.`;
+    } else if (readiness.reason === "cooldown_1h") {
+      headline = `Jornada NBA del ${targetDate} · Consolidando actas oficiales (+1 h)`;
+      lead = `Todos los encuentros de la jornada (${doneGames}/${totalGames}) han finalizado${endLabelEs ? ` (cierre estimado: ${endLabelEs})` : ""}. La crónica táctica se autogenerará automáticamente el ${readyLabelEs || "próximo bloque horario"} (1 hora tras el último partido) para incorporar actas definitivas, crónicas AP/ESPN, declaraciones post-partido y tracking oficial NBA Blueprint.`;
+      statusDetail = `Ventana oficial de consolidación post-partido activa (~${readiness.minutesRemaining || 1} min restantes hasta la auto-generación).`;
+    }
+
+    return {
+      date: targetDate,
+      seasonLabel: gd.seasonLabel,
+      gamesCount: totalGames,
+      generatedAt: new Date().toISOString(),
+      engineMode: "upcoming_not_played",
+      slateStatus: readiness.reason,
+      slateFinishedAt: readiness.slateEndIso,
+      chronicleReadyAt: readiness.readyAtIso,
+      expectedGamesCount: totalGames,
+      finishedGamesCount: doneGames,
+      missingApiKey: !getGeminiClient(),
+      headline: sanitizeEditorialSpanishGrammar(headline),
+      lead: sanitizeEditorialSpanishGrammar(lead),
+      dynamicSections: [],
+      pizarrasSection: sanitizeEditorialSpanishGrammar("Los análisis tácticos, comparativas de pizarras y métricas Four Factors de la jornada se redactarán automáticamente 1 hora después de finalizar el último partido."),
+      hitosSection: sanitizeEditorialSpanishGrammar("Las actuaciones estelares, triples-dobles y récords de la noche se contrastarán con las medias de la temporada una vez cerrada por completo la cartelera."),
+      espanolesSection: sanitizeEditorialSpanishGrammar("La participación de los jugadores españoles se consolidará automáticamente tras el cierre oficial de todos los partidos de la fecha."),
+      clavesList: [
+        { title: sanitizeEditorialSpanishGrammar("Estado de la cartelera ::"), detail: sanitizeEditorialSpanishGrammar(statusDetail) },
+        { title: sanitizeEditorialSpanishGrammar("Ventana de auto-generación (+1h) ::"), detail: sanitizeEditorialSpanishGrammar(readyLabelEs ? `Programada automáticamente para el ${readyLabelEs} (hora peninsular española), una hora después del final del último encuentro.` : "La crónica se autogenerará 1 hora después del final del último partido de la jornada.") },
+        { title: sanitizeEditorialSpanishGrammar("Cobertura íntegra ::"), detail: sanitizeEditorialSpanishGrammar("Al esperar el cierre total más 1 hora se consolidan boxscores finales, crónicas AP/ESPN, voces de vestuario y tracking avanzado sin versiones parciales.") },
+        { title: sanitizeEditorialSpanishGrammar("Seguimiento en vivo ::"), detail: sanitizeEditorialSpanishGrammar("Puedes consultar los marcadores y abrir el informe individual de cualquier partido ya finalizado desde el tablero de la jornada.") }
+      ],
+      spanishPlayersSummary: sanitizeEditorialSpanishGrammar("La participación de los jugadores españoles se actualizará al consolidarse el cierre oficial de la jornada."),
+      sources: [],
+    };
+  }
+
+  function isPersistedChronicleValidForSlate(persisted, gd, readiness, nowMs = Date.now()) {
+    if (!persisted || typeof persisted !== "object") return false;
+    if (persisted.engineMode !== "gemini_search" && getGeminiClient()) return false;
+    const persistedGames = Number(persisted.gamesCount || 0);
+    const currentGames = Array.isArray(gd.matchups) ? gd.matchups.length : 0;
+    if (currentGames > 0 && persistedGames < currentGames) return false;
+    const genMs = persisted.generatedAt ? Date.parse(String(persisted.generatedAt)) : NaN;
+    const slateEndMs = readiness.slateEndIso ? Date.parse(readiness.slateEndIso) : NaN;
+    if (Number.isFinite(genMs) && Number.isFinite(slateEndMs) && genMs < slateEndMs) {
+      return false;
+    }
+    const readyAtMs = readiness.readyAtIso ? Date.parse(readiness.readyAtIso) : NaN;
+    if (Number.isFinite(genMs) && Number.isFinite(readyAtMs) && genMs < readyAtMs) {
+      // Once the +1h window has opened, any earlier manual draft must be superseded by the definitive post-1h chronicle
+      if (nowMs >= readyAtMs || !persisted.manualEarlyGeneration) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function buildGameDayChroniclePayload(requestedDate, forceRefresh = false, opts: { autoGenerated?: boolean } = {}) {
+    const gd = await deps.getGameDayPayload(requestedDate, forceRefresh);
+    const readiness = await evaluateSlateChronicleReadiness(gd, Date.now(), requestedDate);
+
+    // Strictly gate premature generation:
+    // - Never generate when upcoming or still in progress (even on refresh)
+    // - During the 1-hour post-slate consolidation window, wait unless explicitly forced
+    if (!readiness.isReady) {
+      const allowManualEarlyDraft = Boolean(forceRefresh && readiness.reason === "cooldown_1h");
+      if (!allowManualEarlyDraft) {
+        return buildWaitingChroniclePayload(gd, readiness);
+      }
     }
 
     const editorialCfg = await loadEditorialConfig(forceRefresh);
     const dailyVersion: "v1_classic" | "v2_tactical" =
       editorialCfg.dailyChronicleVersion === "v1_classic" ? "v1_classic" : "v2_tactical";
-    const cacheSchemaTag = dailyVersion === "v2_tactical" ? "gameday_chronicle_v21" : "gameday_chronicle_v18";
+    const cacheSchemaTag = dailyVersion === "v2_tactical" ? "gameday_chronicle_v22" : "gameday_chronicle_v19";
     const cacheKey = `${cacheSchemaTag}:${dailyVersion}:e${editorialCfg.cacheEpoch}:${gd.selectedDate}`;
     if (!forceRefresh) {
       const persisted = await readSharedPersistedNarrative(cacheKey);
-      if (persisted) {
-        if (persisted.engineMode === 'gemini_search' || !getGeminiClient()) {
-          return persisted;
-        }
+      if (isPersistedChronicleValidForSlate(persisted, gd, readiness)) {
+        return persisted;
       }
     }
     const existing = reportInflight.get(cacheKey);
@@ -5344,6 +5676,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
             }
           }
 
+          const isEarlyManualDraft = Boolean(forceRefresh && !readiness.isReady);
           const payload = {
             date: gd.selectedDate,
             seasonLabel: gd.seasonLabel,
@@ -5351,6 +5684,13 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
             generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
             generationTimeMs: Date.now() - startTime,
             engineMode: "gemini_search",
+            slateStatus: readiness.reason,
+            slateFinishedAt: readiness.slateEndIso,
+            chronicleReadyAt: readiness.readyAtIso,
+            expectedGamesCount: readiness.expectedGamesCount,
+            finishedGamesCount: readiness.finishedGamesCount,
+            autoGenerated: Boolean(opts?.autoGenerated),
+            manualEarlyGeneration: isEarlyManualDraft,
             modelUsed,
             chronicleVersion: "v2_tactical",
             groundingUsed: Boolean(groundingUsed),
@@ -5373,7 +5713,11 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
                 : "Sin minutos en pista de jugadores españoles en los encuentros disputados esta fecha.",
             sources: Array.isArray(sources) ? sources.slice(0, 8) : v2SeedSources,
           };
-          const persistTtlMs = 7 * 24 * 60 * 60 * 1e3;
+          const readyAtMs = readiness.readyAtIso ? Date.parse(readiness.readyAtIso) : NaN;
+          const persistTtlMs =
+            isEarlyManualDraft && Number.isFinite(readyAtMs)
+              ? Math.max(60 * 1000, readyAtMs - Date.now())
+              : 7 * 24 * 60 * 60 * 1e3;
           await writeSharedPersistedNarrative(cacheKey, payload, persistTtlMs);
           return payload;
         } catch (err) {
@@ -5428,8 +5772,13 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         const safeRawText = reconcileVerifiedFoulOutTimings(sanitizeUnverifiedCoachClaims(rawText, verifiedNightPlayerNames), nightVerifiedFoulOuts);
         const parsed = parseDelimitedSections(safeRawText, ["TITULAR", "ENTRADILLA", "CAPITULOS_DINAMICOS", "PIZARRAS", "HITOS", "ESPANOLES", "CLAVES"]);
         const fallback = buildDeterministicDailyChronicle(gd, spanishNightNotes, matchEnrichments, tripleDoublesNight, dailyHeroicClinchers, careerHighsNight, "v1_classic");
-        const payload = { date: gd.selectedDate, seasonLabel: gd.seasonLabel, gamesCount: gd.pulse.gamesCount, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), generationTimeMs: Date.now() - startTime, engineMode: "gemini_search", modelUsed, chronicleVersion: "v1_classic", groundingUsed: false, headline: parsed.TITULAR && parsed.TITULAR.length > 12 ? stripInlineWrapper(parsed.TITULAR) : fallback.headline, lead: parsed.ENTRADILLA && parsed.ENTRADILLA.length > 25 ? parsed.ENTRADILLA : fallback.lead, dynamicSections: parseDynamicChapters(parsed.CAPITULOS_DINAMICOS, fallback.dynamicSections), pizarrasSection: parsed.PIZARRAS && parsed.PIZARRAS.length > 60 ? parsed.PIZARRAS : fallback.pizarrasSection, hitosSection: parsed.HITOS && parsed.HITOS.length > 60 ? parsed.HITOS : fallback.hitosSection, espanolesSection: parsed.ESPANOLES && parsed.ESPANOLES.length > 12 ? parsed.ESPANOLES : fallback.espanolesSection, clavesList: parseClavesList(parsed.CLAVES, fallback.clavesList), spanishPlayersSummary: spanishNightNotes.length > 0 ? spanishNightNotes.join(" · ") : "Sin minutos en pista de jugadores españoles en los encuentros disputados esta fecha.", sources };
-        const persistTtlMs = 7 * 24 * 60 * 60 * 1e3;
+        const isEarlyManualDraft = Boolean(forceRefresh && !readiness.isReady);
+        const payload = { date: gd.selectedDate, seasonLabel: gd.seasonLabel, gamesCount: gd.pulse.gamesCount, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), generationTimeMs: Date.now() - startTime, engineMode: "gemini_search", slateStatus: readiness.reason, slateFinishedAt: readiness.slateEndIso, chronicleReadyAt: readiness.readyAtIso, expectedGamesCount: readiness.expectedGamesCount, finishedGamesCount: readiness.finishedGamesCount, autoGenerated: Boolean(opts?.autoGenerated), manualEarlyGeneration: isEarlyManualDraft, modelUsed, chronicleVersion: "v1_classic", groundingUsed: false, headline: parsed.TITULAR && parsed.TITULAR.length > 12 ? stripInlineWrapper(parsed.TITULAR) : fallback.headline, lead: parsed.ENTRADILLA && parsed.ENTRADILLA.length > 25 ? parsed.ENTRADILLA : fallback.lead, dynamicSections: parseDynamicChapters(parsed.CAPITULOS_DINAMICOS, fallback.dynamicSections), pizarrasSection: parsed.PIZARRAS && parsed.PIZARRAS.length > 60 ? parsed.PIZARRAS : fallback.pizarrasSection, hitosSection: parsed.HITOS && parsed.HITOS.length > 60 ? parsed.HITOS : fallback.hitosSection, espanolesSection: parsed.ESPANOLES && parsed.ESPANOLES.length > 12 ? parsed.ESPANOLES : fallback.espanolesSection, clavesList: parseClavesList(parsed.CLAVES, fallback.clavesList), spanishPlayersSummary: spanishNightNotes.length > 0 ? spanishNightNotes.join(" · ") : "Sin minutos en pista de jugadores españoles en los encuentros disputados esta fecha.", sources };
+        const readyAtMs = readiness.readyAtIso ? Date.parse(readiness.readyAtIso) : NaN;
+        const persistTtlMs =
+          isEarlyManualDraft && Number.isFinite(readyAtMs)
+            ? Math.max(60 * 1000, readyAtMs - Date.now())
+            : 7 * 24 * 60 * 60 * 1e3;
         await writeSharedPersistedNarrative(cacheKey, payload, persistTtlMs);
         return payload;
       } catch (err) {
@@ -5466,7 +5815,105 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       reportInflight.delete(cacheKey);
     }
   }
-  return { buildGameOfficialReportData, buildGameNarrativePayload, buildDeterministicGameNarrative, buildGameDayChroniclePayload, fetchLeagueScheduleGames, fetchEspnInjuriesByName, purgeNarrativeCache: purgeSharedPersistedNarrativeCache };
+  let autoChronicleSchedulerStarted = false;
+  let autoChronicleTimer: ReturnType<typeof setTimeout> | null = null;
+  let autoChronicleRunning = false;
+
+  async function runAutoDailyChronicleCheck(): Promise<number> {
+    const DEFAULT_POLL_MS = 15 * 60 * 1000;
+    if (autoChronicleRunning || !getGeminiClient()) return DEFAULT_POLL_MS;
+    autoChronicleRunning = true;
+    let nextDelayMs = DEFAULT_POLL_MS;
+    try {
+      const nowMs = Date.now();
+      const todayEt = getEasternTodayIso();
+      const candidateDates = [todayEt, addDaysIso(todayEt, -1)];
+      const editorialCfg = await loadEditorialConfig(false);
+      const dailyVersion: "v1_classic" | "v2_tactical" =
+        editorialCfg.dailyChronicleVersion === "v1_classic" ? "v1_classic" : "v2_tactical";
+      const cacheSchemaTag = dailyVersion === "v2_tactical" ? "gameday_chronicle_v22" : "gameday_chronicle_v19";
+
+      for (const dateIso of candidateDates) {
+        const scheduledForDate = STATIC_SCHEDULE_2027.filter((s) => s.dateIso === dateIso).sort(
+          (a, b) => Date.parse(a.dateTimeUtc) - Date.parse(b.dateTimeUtc)
+        );
+        if (scheduledForDate.length === 0) continue;
+
+        let gd = await deps.getGameDayPayload(dateIso, false);
+        const lastTipMs = Date.parse(scheduledForDate[scheduledForDate.length - 1].dateTimeUtc);
+        const likelyEnded = Number.isFinite(lastTipMs) && nowMs >= lastTipMs + DEFAULT_NBA_GAME_DURATION_MS;
+
+        // If the slate likely finished but memory snapshot is still missing games for dateIso, sync fresh boxscores once
+        if (
+          likelyEnded &&
+          (gd.selectedDate !== dateIso || (Array.isArray(gd.matchups) ? gd.matchups.length : 0) < scheduledForDate.length)
+        ) {
+          gd = await deps.getGameDayPayload(dateIso, true);
+        }
+
+        const readiness = await evaluateSlateChronicleReadiness(gd, Date.now(), dateIso);
+        if (!readiness.isReady) {
+          if (readiness.readyAtIso) {
+            const readyAtMs = Date.parse(readiness.readyAtIso);
+            if (Number.isFinite(readyAtMs) && readyAtMs > Date.now()) {
+              const targetWait = readyAtMs - Date.now() + 30 * 1000;
+              nextDelayMs = Math.min(nextDelayMs, Math.max(60 * 1000, targetWait));
+            }
+          }
+          continue;
+        }
+
+        const cacheKey = `${cacheSchemaTag}:${dailyVersion}:e${editorialCfg.cacheEpoch}:${gd.selectedDate}`;
+        const persisted = await readSharedPersistedNarrative(cacheKey);
+        if (isPersistedChronicleValidForSlate(persisted, gd, readiness)) {
+          continue;
+        }
+
+        console.info(
+          `[RadarNBA AutoChronicle] Autogenerando crónica de la jornada ${gd.selectedDate} (ventana +1h post-partido activa desde ${readiness.readyAtIso || "cierre oficial"})`
+        );
+        await buildGameDayChroniclePayload(gd.selectedDate, false, { autoGenerated: true });
+        // Generate at most 1 slate per tick to keep Gemini quota smooth
+        break;
+      }
+    } catch (err) {
+      console.warn(
+        "[RadarNBA AutoChronicle] Error en comprobación periódica:",
+        err instanceof Error ? err.message : String(err)
+      );
+    } finally {
+      autoChronicleRunning = false;
+    }
+    return nextDelayMs;
+  }
+
+  function startAutoDailyChronicleScheduler() {
+    if (autoChronicleSchedulerStarted || process.env.VERCEL) return;
+    autoChronicleSchedulerStarted = true;
+    const scheduleNext = (delayMs: number) => {
+      if (autoChronicleTimer) clearTimeout(autoChronicleTimer);
+      autoChronicleTimer = setTimeout(async () => {
+        const nextDelay = await runAutoDailyChronicleCheck();
+        scheduleNext(nextDelay);
+      }, delayMs);
+      if (typeof autoChronicleTimer.unref === "function") {
+        autoChronicleTimer.unref();
+      }
+    };
+    scheduleNext(20 * 1000);
+  }
+
+  return {
+    buildGameOfficialReportData,
+    buildGameNarrativePayload,
+    buildDeterministicGameNarrative,
+    buildGameDayChroniclePayload,
+    evaluateSlateChronicleReadiness,
+    startAutoDailyChronicleScheduler,
+    fetchLeagueScheduleGames,
+    fetchEspnInjuriesByName,
+    purgeNarrativeCache: purgeSharedPersistedNarrativeCache,
+  };
 }
 export {
   createScoutingEngine,

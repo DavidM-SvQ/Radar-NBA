@@ -1592,7 +1592,11 @@ export function GameDayAnalyzerView({
                             {ch.engineMode === 'gemini_search'
                               ? 'Crónica Periodística con IA (Gemini)'
                               : ch.engineMode === 'upcoming_not_played'
-                              ? 'Jornada Pendiente de Disputa'
+                              ? ch.slateStatus === 'cooldown_1h'
+                                ? 'Jornada Finalizada · Cierre Oficial (1h)'
+                                : ch.slateStatus === 'in_progress'
+                                ? 'Jornada en Curso · Esperando Final'
+                                : 'Jornada Pendiente de Disputa'
                               : 'Crónica Determinista de Emergencia'}
                           </span>
 
@@ -1641,19 +1645,49 @@ export function GameDayAnalyzerView({
                           </button>
                         )}
 
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs bg-slate-800/80 text-slate-300 border border-slate-700/60 font-mono">
-                          <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          Hora: {new Date(ch.generatedAt).toLocaleTimeString('es-ES', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            second: '2-digit',
-                          })}
-                        </span>
+                        {ch.engineMode === 'upcoming_not_played' &&
+                          (ch.slateStatus === 'cooldown_1h' || ch.slateStatus === 'in_progress') && (
+                            <button
+                              type="button"
+                              disabled={loadingChronicle}
+                              onClick={() => void fetchDailyChronicle(data.selectedDate, false)}
+                              className="inline-flex items-center gap-1.5 min-h-[30px] px-3 py-1 rounded-md text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700/70 disabled:opacity-60 transition-colors whitespace-nowrap"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loadingChronicle ? 'animate-spin' : ''}`} />
+                              <span>{loadingChronicle ? 'Comprobando...' : 'Comprobar estado'}</span>
+                            </button>
+                          )}
 
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs bg-slate-800/80 text-slate-300 border border-slate-700/60 font-mono">
-                          <Zap className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                          Tiempo de Redacción: {ch.generationTimeMs ? `${(ch.generationTimeMs / 1000).toFixed(1)}s` : '0.8s'}
-                        </span>
+                        {ch.engineMode === 'upcoming_not_played' && ch.chronicleReadyAt ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs bg-slate-800/80 text-slate-300 border border-slate-700/60 font-mono">
+                            <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                            Auto-generación:{' '}
+                            {new Date(ch.chronicleReadyAt).toLocaleString('es-ES', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs bg-slate-800/80 text-slate-300 border border-slate-700/60 font-mono">
+                            <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            Elaborada:{' '}
+                            {new Date(ch.generatedAt).toLocaleString('es-ES', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        )}
+
+                        {ch.engineMode !== 'upcoming_not_played' && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs bg-slate-800/80 text-slate-300 border border-slate-700/60 font-mono">
+                            <Zap className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                            Tiempo de Redacción: {ch.generationTimeMs ? `${(ch.generationTimeMs / 1000).toFixed(1)}s` : '0.8s'}
+                          </span>
+                        )}
                       </div>
 
                       <h3 className="font-display text-xl sm:text-2xl lg:text-[28px] font-bold text-slate-100 leading-tight text-balance max-w-4xl">
