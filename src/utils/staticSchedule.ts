@@ -8,6 +8,8 @@ export interface StaticScheduledGame {
   dateTimeUtc: string;
   awayAbbr: string;
   homeAbbr: string;
+  gameLabel?: string;
+  isCupPending?: boolean;
 }
 
 const MONTHS_SHORT_ES = [
@@ -51,6 +53,13 @@ export function getEasternTodayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function getActiveNbaSeasonLabel(dateIso = getEasternTodayIso()): string {
+  const y = Number(dateIso.slice(0, 4));
+  const m = Number(dateIso.slice(5, 7));
+  const startYear = m >= 9 ? y : y - 1;
+  return `${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`;
+}
+
 export function addDaysIso(dateIso: string, deltaDays: number): string {
   const [y, m, d] = dateIso.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
@@ -84,6 +93,131 @@ export function formatRangeLabelEs(startIso: string, endIso: string): string {
   return `Lun ${d1} ${mo1} – Dom ${d2} ${mo2}`;
 }
 
+function isPlaceholderTeamAbbr(abbr: string | undefined): boolean {
+  const clean = String(abbr || '').trim().toUpperCase();
+  return !clean || clean === 'TBD' || clean === 'COPA';
+}
+
+function isDynamicCupPostGroupGameId(gameId: string | undefined): boolean {
+  const m = String(gameId || '').trim().match(/^002\d{2}0(\d{4})$/);
+  return m ? Number(m[1]) > 1200 : false;
+}
+
+function populateWeekTeamSchedules(
+  allTeamAbbrs: string[],
+  weekGames: StaticScheduledGame[],
+  allCleanGames: StaticScheduledGame[],
+  pendingTbdGames: StaticScheduledGame[],
+  startIso: string,
+  endIso: string
+): {
+  teamSchedules: FantasyWeekWindow['teamSchedules'];
+  hasPendingCupGames: boolean;
+  pendingCupGamesCount: number;
+} {
+  const teamSchedules: FantasyWeekWindow['teamSchedules'] = {};
+  for (const abbr of allTeamAbbrs) {
+    teamSchedules[abbr] = {
+      gamesCount: 0,
+      b2bCount: 0,
+      games: [],
+    };
+  }
+
+  for (const g of weekGames) {
+    for (const side of ['away', 'home'] as const) {
+      const teamAbbr = side === 'away' ? g.awayAbbr : g.homeAbbr;
+      const oppAbbr = side === 'away' ? g.homeAbbr : g.awayAbbr;
+      const bucket = teamSchedules[teamAbbr];
+      if (!bucket) continue;
+
+      const prevSlot = bucket.games[bucket.games.length - 1];
+      const isBackToBack = prevSlot
+        ? addDaysIso(prevSlot.dateIso, 1) === g.dateIso
+        : false;
+
+      const slot: FantasyTeamGameSlot = {
+        gameId: g.gameId,
+        dateIso: g.dateIso,
+        dayShortEs: formatDayShortEs(g.dateIso),
+        opponentAbbr: oppAbbr,
+        isHome: side === 'home',
+        isBackToBack,
+        ...(g.gameLabel ? { cupLabel: g.gameLabel } : {}),
+      };
+      bucket.games.push(slot);
+      bucket.gamesCount = bucket.games.length;
+      if (isBackToBack) bucket.b2bCount += 1;
+    }
+  }
+
+  // Detect unassigned TBD regular-season Cup games inside [startIso .. endIso]
+  const pendingInWeek = pendingTbdGames.filter(
+    (g) => g.dateIso >= startIso && g.dateIso <= endIso
+  );
+  const pendingSemifinals = pendingInWeek.filter((g) =>
+    /semifinal/i.test(g.gameLabel || '')
+  );
+
+  let injectedCupSlotsCount = 0;
+
+  if (pendingSemifinals.length > 0) {
+    // Any team playing in an Emirates NBA Cup Quarterfinal in the preceding 10 days is
+    // guaranteed +1 official Regular Season game in this Semifinal week (either the Semifinal
+    // itself if they win, or the QF-losers regular-season replacement game later in the week).
+    const qfLookbackStart = addDaysIso(startIso, -10);
+    const qfLookbackEnd = addDaysIso(startIso, -1);
+    const qfTeams = new Set<string>();
+    for (const g of allCleanGames) {
+      if (
+        g.dateIso >= qfLookbackStart &&
+        g.dateIso <= qfLookbackEnd &&
+        /quarterfinal|cuartos/i.test(g.gameLabel || '')
+      ) {
+        if (!isPlaceholderTeamAbbr(g.awayAbbr)) qfTeams.add(g.awayAbbr);
+        if (!isPlaceholderTeamAbbr(g.homeAbbr)) qfTeams.add(g.homeAbbr);
+      }
+    }
+
+    const semiDateIso = pendingSemifinals
+      .map((g) => g.dateIso)
+      .sort()[0];
+
+    for (const qfTeam of qfTeams) {
+      const bucket = teamSchedules[qfTeam];
+      if (!bucket) continue;
+
+      const alreadyHasResolvedCupRound = bucket.games.some(
+        (slot) =>
+          /semifinal/i.test(String(slot.cupLabel || '')) ||
+          (slot.dateIso >= semiDateIso && isDynamicCupPostGroupGameId(slot.gameId))
+      );
+
+      if (!alreadyHasResolvedCupRound) {
+        bucket.games.push({
+          gameId: `cup_pending_${qfTeam}_${semiDateIso}`,
+          dateIso: semiDateIso,
+          dayShortEs: formatDayShortEs(semiDateIso),
+          opponentAbbr: 'COPA',
+          isHome: false,
+          isBackToBack: false,
+          isPendingCup: true,
+          cupLabel: 'Copa NBA (Semifinal o repesca por definir)',
+        });
+        bucket.games.sort((a, b) => a.dateIso.localeCompare(b.dateIso));
+        bucket.gamesCount = bucket.games.length;
+        injectedCupSlotsCount += 1;
+      }
+    }
+  }
+
+  return {
+    teamSchedules,
+    hasPendingCupGames: pendingInWeek.length > 0 || injectedCupSlotsCount > 0,
+    pendingCupGamesCount: Math.max(pendingInWeek.length, injectedCupSlotsCount),
+  };
+}
+
 export function buildWeeklyWindowsFromSchedule(
   scheduleGames: StaticScheduledGame[],
   referenceTodayIso = getEasternTodayIso()
@@ -95,13 +229,21 @@ export function buildWeeklyWindowsFromSchedule(
   const nowMs = Date.now();
   const isLiveToday = referenceTodayIso === getEasternTodayIso();
 
-  // Deduplicate strictly by gameId (and sort chronologically) so flexed games can never double-count or trigger phantom B2Bs
+  // Deduplicate strictly by gameId (and separate confirmed matchups vs TBD regular-season Cup placeholders)
   const dedupMap = new Map<string, StaticScheduledGame>();
+  const pendingTbdMap = new Map<string, StaticScheduledGame>();
   for (const g of scheduleGames) {
     const key = g.gameId || `${g.dateIso}:${g.awayAbbr}:${g.homeAbbr}`;
-    dedupMap.set(key, g);
+    if (g.isCupPending || isPlaceholderTeamAbbr(g.awayAbbr) || isPlaceholderTeamAbbr(g.homeAbbr)) {
+      pendingTbdMap.set(key, g);
+    } else {
+      dedupMap.set(key, g);
+    }
   }
   const cleanScheduleGames = [...dedupMap.values()].sort((a, b) =>
+    `${a.dateIso}T${a.dateTimeUtc || ''}`.localeCompare(`${b.dateIso}T${b.dateTimeUtc || ''}`)
+  );
+  const pendingTbdGames = [...pendingTbdMap.values()].sort((a, b) =>
     `${a.dateIso}T${a.dateTimeUtc || ''}`.localeCompare(`${b.dateIso}T${b.dateTimeUtc || ''}`)
   );
 
@@ -199,40 +341,15 @@ export function buildWeeklyWindowsFromSchedule(
       }
     }
 
-    const teamSchedules: FantasyWeekWindow['teamSchedules'] = {};
-    for (const abbr of allTeamAbbrs) {
-      teamSchedules[abbr] = {
-        gamesCount: 0,
-        b2bCount: 0,
-        games: [],
-      };
-    }
-
-    for (const g of weekGames) {
-      for (const side of ['away', 'home'] as const) {
-        const teamAbbr = side === 'away' ? g.awayAbbr : g.homeAbbr;
-        const oppAbbr = side === 'away' ? g.homeAbbr : g.awayAbbr;
-        const bucket = teamSchedules[teamAbbr];
-        if (!bucket) continue;
-
-        const prevSlot = bucket.games[bucket.games.length - 1];
-        const isBackToBack = prevSlot
-          ? addDaysIso(prevSlot.dateIso, 1) === g.dateIso
-          : false;
-
-        const slot: FantasyTeamGameSlot = {
-          gameId: g.gameId,
-          dateIso: g.dateIso,
-          dayShortEs: formatDayShortEs(g.dateIso),
-          opponentAbbr: oppAbbr,
-          isHome: side === 'home',
-          isBackToBack,
-        };
-        bucket.games.push(slot);
-        bucket.gamesCount = bucket.games.length;
-        if (isBackToBack) bucket.b2bCount += 1;
-      }
-    }
+    const { teamSchedules, hasPendingCupGames, pendingCupGamesCount } =
+      populateWeekTeamSchedules(
+        allTeamAbbrs,
+        weekGames,
+        cleanScheduleGames,
+        pendingTbdGames,
+        startIso,
+        endIso
+      );
 
     return {
       id: spec.id,
@@ -242,6 +359,8 @@ export function buildWeeklyWindowsFromSchedule(
       endIso,
       lockDeadlineLabel,
       isLocked,
+      hasPendingCupGames,
+      pendingCupGamesCount,
       teamSchedules,
     };
   });
@@ -255,13 +374,15 @@ export function buildStaticFantasyWeeks(
 
 export function countRemainingGamesForTeam(
   teamAbbr: string,
-  fromDateIso: string
+  fromDateIso: string,
+  scheduleGames: StaticScheduledGame[] = STATIC_SCHEDULE_2027
 ): number {
   if (!teamAbbr) return 0;
   const cleanTeam = teamAbbr.trim().toUpperCase();
   const cleanFrom = fromDateIso.slice(0, 10);
-  return STATIC_SCHEDULE_2027.filter(
+  return scheduleGames.filter(
     (g) =>
+      !g.isCupPending &&
       g.dateIso >= cleanFrom &&
       (g.awayAbbr === cleanTeam || g.homeAbbr === cleanTeam)
   ).length;
@@ -269,11 +390,44 @@ export function countRemainingGamesForTeam(
 
 export function buildAllSeasonFantasyWeeks(
   referenceWeeks: FantasyWeekWindow[] = [],
-  referenceTodayIso = getEasternTodayIso()
+  referenceTodayIso = getEasternTodayIso(),
+  scheduleGames?: StaticScheduledGame[]
 ): FantasyWeekWindow[] {
-  const seasonStartMonday = '2026-10-19';
+  const sourceGames =
+    scheduleGames && scheduleGames.length > 0
+      ? scheduleGames
+      : STATIC_SCHEDULE_2027;
+
+  const cleanGames: StaticScheduledGame[] = [];
+  const pendingTbdGames: StaticScheduledGame[] = [];
+  for (const g of sourceGames) {
+    if (g.isCupPending || isPlaceholderTeamAbbr(g.awayAbbr) || isPlaceholderTeamAbbr(g.homeAbbr)) {
+      pendingTbdGames.push(g);
+    } else {
+      cleanGames.push(g);
+    }
+  }
+  cleanGames.sort((a, b) =>
+    `${a.dateIso}T${a.dateTimeUtc || ''}`.localeCompare(`${b.dateIso}T${b.dateTimeUtc || ''}`)
+  );
+
+  // Derive season start/end dynamically from the active schedule (and ref weeks) so future seasons work seamlessly
+  const candidateDates: string[] = [];
+  if (cleanGames.length > 0) {
+    candidateDates.push(cleanGames[0].dateIso, cleanGames[cleanGames.length - 1].dateIso);
+  }
+  for (const rw of referenceWeeks) {
+    if (rw?.startIso) candidateDates.push(rw.startIso);
+    if (rw?.endIso) candidateDates.push(rw.endIso);
+  }
+  candidateDates.sort();
+
+  const seasonStartMonday = candidateDates[0]
+    ? getMondayOfWeekIso(candidateDates[0])
+    : '2026-10-19';
   const lastScheduledDate =
-    STATIC_SCHEDULE_2027[STATIC_SCHEDULE_2027.length - 1]?.dateIso || '2027-04-11';
+    candidateDates[candidateDates.length - 1] || '2027-04-11';
+
   const refByStartIso = new Map<string, FantasyWeekWindow>();
   for (const rw of referenceWeeks) {
     if (rw?.startIso) refByStartIso.set(rw.startIso, rw);
@@ -284,7 +438,7 @@ export function buildAllSeasonFantasyWeeks(
   let cursorMonday = seasonStartMonday;
   let weekNum = 1;
 
-  while (cursorMonday <= lastScheduledDate && weekNum <= 30) {
+  while (cursorMonday <= lastScheduledDate && weekNum <= 35) {
     const startIso = cursorMonday;
     const endIso = addDaysIso(startIso, 6);
     const matchedRef = refByStartIso.get(startIso);
@@ -296,36 +450,19 @@ export function buildAllSeasonFantasyWeeks(
         label: `J${weekNum} · ${matchedRef.label}`,
       });
     } else {
-      const weekGames = STATIC_SCHEDULE_2027.filter(
+      const weekGames = cleanGames.filter(
         (g) => g.dateIso >= startIso && g.dateIso <= endIso
       );
       if (weekGames.length > 0) {
-        const teamSchedules: FantasyWeekWindow['teamSchedules'] = {};
-        for (const abbr of allTeamAbbrs) {
-          teamSchedules[abbr] = { gamesCount: 0, b2bCount: 0, games: [] };
-        }
-        for (const g of weekGames) {
-          for (const side of ['away', 'home'] as const) {
-            const teamAbbr = side === 'away' ? g.awayAbbr : g.homeAbbr;
-            const oppAbbr = side === 'away' ? g.homeAbbr : g.awayAbbr;
-            const bucket = teamSchedules[teamAbbr];
-            if (!bucket) continue;
-            const prevSlot = bucket.games[bucket.games.length - 1];
-            const isBackToBack = prevSlot
-              ? addDaysIso(prevSlot.dateIso, 1) === g.dateIso
-              : false;
-            bucket.games.push({
-              gameId: g.gameId,
-              dateIso: g.dateIso,
-              dayShortEs: formatDayShortEs(g.dateIso),
-              opponentAbbr: oppAbbr,
-              isHome: side === 'home',
-              isBackToBack,
-            });
-            bucket.gamesCount = bucket.games.length;
-            if (isBackToBack) bucket.b2bCount += 1;
-          }
-        }
+        const { teamSchedules, hasPendingCupGames, pendingCupGamesCount } =
+          populateWeekTeamSchedules(
+            allTeamAbbrs,
+            weekGames,
+            cleanGames,
+            pendingTbdGames,
+            startIso,
+            endIso
+          );
         weeks.push({
           id: `week_${weekNum}_${startIso}`,
           weekNumber: weekNum,
@@ -335,6 +472,8 @@ export function buildAllSeasonFantasyWeeks(
           endIso,
           lockDeadlineLabel: `Lun ${formatDayShortEs(startIso)}`,
           isLocked: referenceTodayIso > startIso,
+          hasPendingCupGames,
+          pendingCupGamesCount,
           teamSchedules,
         });
       }

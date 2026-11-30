@@ -24,7 +24,7 @@ import {
 import { buildSeasonAwardsPayload, enrichBiosWithEspnRosters } from "./seasonAwardsService.ts";
 import { executeWithCircuitBreaker, identifyProviderFromUrl, isCircuitOpen } from "./circuitBreaker.ts";
 import { STATIC_SCHEDULE_2027 } from "../utils/staticSchedule.ts";
-import { getLeagueHeroicShots, syncNbaAdvancedSnapshotToDisk } from "./nbaAdvancedStatsService.ts";
+import { detectHeroicClinchersForMatchups, getLeagueHeroicShots, syncNbaAdvancedSnapshotToDisk } from "./nbaAdvancedStatsService.ts";
 import { translateHeroicShotActionCompactEs } from "../utils/heroicPlayEs.ts";
 import { DEFAULT_PLAYER_NBA_KPI_KEYS, DEFAULT_TEAM_NBA_KPI_KEYS } from "../utils/nbaInspectorAllKpis.ts";
 import { DEFAULT_EXPERIENCE_METRICS_CONFIG, DEFAULT_SIMPLE_METRIC_IDS, normalizeExperienceMetricsConfig } from "../utils/experienceMetricsCatalog.ts";
@@ -2872,8 +2872,64 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
       contextTone = "slate";
     }
     const keys = buildIndividualMatchupKeys({ awaySide, homeSide, winner, loser, winnerLog, loserLog, winnerTeam, loserTeam, winnerPlayers, loserPlayers, roleShifts, streakShifts, usedFamilyCounts });
-    return { eventId, date: selectedDate, seasonLabel, contextTag, contextTone, margin, totalPoints, pace: homeLog.pace, away: awaySide, home: homeSide, keyTakeawaysSimple: keys.simple, keyTakeawaysAdvanced: keys.advanced };
+    return { eventId, date: selectedDate, seasonLabel, contextTag, contextTone, margin, totalPoints, pace: homeLog.pace, away: awaySide, home: homeSide, keyTakeawaysSimple: keys.simple, keyTakeawaysAdvanced: keys.advanced, heroicClinchers: [] };
   });
+  try {
+    const closeMatchups = matchups.filter((m) => m.margin <= 5 && /^002\d{7}$/.test(String(m.eventId || "")));
+    if (closeMatchups.length > 0) {
+      const playerLookupById = new Map();
+      for (const pl of full.allPlayers || []) {
+        playerLookupById.set(String(pl.id), pl);
+      }
+      const clinchersMap = await Promise.race([
+        detectHeroicClinchersForMatchups(
+          closeMatchups.map((m) => ({
+            gameId: m.eventId,
+            date: selectedDate,
+            seasonLabel,
+            homeAbbr: m.home.abbr,
+            awayAbbr: m.away.abbr,
+            homeId: m.home.teamId,
+            awayId: m.away.teamId,
+          }))
+        ),
+        new Promise((resolve) => setTimeout(() => resolve(new Map()), 2500)),
+      ]);
+      if (clinchersMap instanceof Map) {
+        for (const m of matchups) {
+          const rawList = clinchersMap.get(m.eventId);
+          if (!Array.isArray(rawList) || rawList.length === 0) continue;
+          m.heroicClinchers = rawList.map((hc) => {
+            const memPl = hc.playerId ? playerLookupById.get(String(hc.playerId)) : null;
+            return {
+              id: hc.id,
+              eventId: m.eventId,
+              gameId: String(hc.gameId || m.eventId),
+              shotType: hc.shotType === "buzzer_beater" ? "buzzer_beater" : "game_winner",
+              playerId: String(hc.playerId || ""),
+              playerName: memPl?.name || hc.playerName || "Jugador",
+              jersey: memPl?.jersey ? String(memPl.jersey) : "",
+              teamId: String(hc.teamId || ""),
+              teamAbbr: String(hc.teamAbbr || ""),
+              opponentAbbr: String(hc.opponentAbbr || ""),
+              isHome: Boolean(hc.isHome),
+              period: Number(hc.period) || 4,
+              periodLabel: String(hc.periodLabel || "4Q"),
+              clock: String(hc.clock || "0.0s"),
+              clockSeconds: Number(hc.clockSeconds ?? 0),
+              description: String(hc.description || ""),
+              actionEs: translateHeroicShotActionCompactEs(String(hc.description || "")),
+              points: Number(hc.points) || 2,
+              scoreDisplay: `${m.away.abbr} ${m.away.score}-${m.home.score} ${m.home.abbr}`,
+              shotDistance: hc.shotDistance ?? null,
+            };
+          });
+        }
+      }
+    }
+  } catch {
+    // Non-blocking heroic clincher enrichment for close matchups
+  }
   const sortedByGmSc = [...allNightLines].sort((a, b) => b.gameScore - a.gameScore || b.points - a.points);
   const idealFive = sortedByGmSc.slice(0, 5);
   const mvpOfTheNight = idealFive[0] || null;

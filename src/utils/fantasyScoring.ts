@@ -6,6 +6,7 @@ import type {
   PlayerSummary,
   TeamGameLog,
 } from '../types/nba';
+import { getActiveNbaSeasonLabel } from './staticSchedule';
 
 /**
  * REGLAMENTO OFICIAL Y NORMATIVA - LIGA FANTASY NBA (Liga ESPN 445109163)
@@ -299,8 +300,9 @@ export function computePlayerOfficialFantasyStats(
     };
   }
 
-  // Strictly evaluate 2026-27 current season games
-  const g2027 = allGames.filter((g) => g.seasonLabel === '2026-27');
+  // Strictly evaluate current active NBA season games
+  const activeSeason = getActiveNbaSeasonLabel();
+  const g2027 = allGames.filter((g) => g.seasonLabel === activeSeason);
   if (g2027.length === 0) {
     return {
       gamesPlayed: 0,
@@ -433,8 +435,9 @@ export function analyzePlayerAvailabilityContext(
     };
   }
 
-  const teamGames2027 = teamGames.filter((g) => g.seasonLabel === '2026-27');
-  const playerGames2027 = (player.games || []).filter((g) => g.seasonLabel === '2026-27');
+  const activeSeason = getActiveNbaSeasonLabel();
+  const teamGames2027 = teamGames.filter((g) => g.seasonLabel === activeSeason);
+  const playerGames2027 = (player.games || []).filter((g) => g.seasonLabel === activeSeason);
 
   if (teamGames2027.length === 0) {
     return {
@@ -518,8 +521,9 @@ export interface WaiverRoleBreakoutSignal {
 export function evaluateWaiverRoleBreakout(
   player: PlayerSummary
 ): WaiverRoleBreakoutSignal | null {
+  const activeSeason = getActiveNbaSeasonLabel();
   const g2027 = (player.games || []).filter(
-    (g) => g.seasonLabel === '2026-27' && g.minutes > 0
+    (g) => g.seasonLabel === activeSeason && g.minutes > 0
   );
   if (g2027.length < 4) return null;
 

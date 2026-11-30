@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Scale,
   Shield,
+  Target,
   X,
   Zap,
 } from 'lucide-react';
@@ -2738,6 +2739,54 @@ export function GameScoutingReportModal({
                             <h4 className="font-display text-base sm:text-lg font-bold text-slate-100">
                               Guion y Punto de Quiebre
                             </h4>
+                            {Array.isArray(report.heroicClinchers) &&
+                              report.heroicClinchers.length > 0 && (
+                                <div className="space-y-1.5">
+                                  {report.heroicClinchers.map((hc, hcIdx) => {
+                                    const isBB = hc.shotType === 'buzzer_beater';
+                                    return (
+                                      <div
+                                        key={hc.id || `${hc.shotType}-${hcIdx}`}
+                                        className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border px-2.5 py-1.5 text-xs leading-snug ${
+                                          isBB
+                                            ? 'bg-orange-500/10 border-orange-500/35 text-orange-100'
+                                            : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-100'
+                                        }`}
+                                      >
+                                        <span
+                                          className={`inline-flex items-center gap-1.5 font-semibold ${
+                                            isBB ? 'text-orange-300' : 'text-emerald-300'
+                                          }`}
+                                        >
+                                          {isBB ? (
+                                            <Zap className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                                          ) : (
+                                            <Target className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                          )}
+                                          <span>
+                                            {isBB
+                                              ? 'Buzzer Beater sobre la bocina'
+                                              : 'Game Winner decisivo'}
+                                          </span>
+                                        </span>
+                                        <span className="font-mono text-[11px] text-slate-300">
+                                          ({isBB ? `0.0s · reloj ${hc.clock}` : hc.clock} · {hc.periodLabel})
+                                        </span>
+                                        <span className="text-slate-500" aria-hidden="true">
+                                          ·
+                                        </span>
+                                        <span className="font-semibold text-white">
+                                          {hc.jersey ? `#${hc.jersey} ` : ''}
+                                          {hc.playerName} ({hc.teamAbbr})
+                                        </span>
+                                        {hc.actionEs ? (
+                                          <span className="text-slate-300">— {hc.actionEs}</span>
+                                        ) : null}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             {renderEditorialParagraphs(narrative.gameFlowSection, {
                               dropCap: true,
                               highlightEntities: gameHighlightEntities,

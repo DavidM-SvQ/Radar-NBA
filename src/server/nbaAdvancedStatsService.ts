@@ -2926,6 +2926,116 @@ export async function getLeagueHeroicShots(seasonToken?: string, forceRefresh = 
   };
 }
 
+const memoryHeroicClinchersByGameId = new Map<string, any[]>();
+
+export async function detectHeroicClinchersForMatchups(
+  games: Array<{
+    gameId: string;
+    date: string;
+    seasonLabel: string;
+    homeAbbr: string;
+    awayAbbr: string;
+    homeId: string;
+    awayId: string;
+  }>
+): Promise<Map<string, any[]>> {
+  const result = new Map<string, any[]>();
+  if (!Array.isArray(games) || games.length === 0) return result;
+
+  const prevHeroic = readNbaHeroicShotsFromDisk();
+  const scannedSet = new Set<string>(Array.isArray(prevHeroic?.scannedGameIds) ? prevHeroic.scannedGameIds.map(String) : []);
+  const itemsByGameId = new Map<string, any[]>();
+  for (const item of Array.isArray(prevHeroic?.items) ? prevHeroic.items : []) {
+    if (item?.shotType !== "buzzer_beater" && item?.shotType !== "game_winner") continue;
+    const gid = String(item.gameId || "");
+    if (!gid) continue;
+    const list = itemsByGameId.get(gid) || [];
+    list.push(item);
+    itemsByGameId.set(gid, list);
+  }
+
+  const missingGames: typeof games = [];
+  for (const gm of games) {
+    const gid = String(gm.gameId || "").trim();
+    if (!gid) continue;
+    if (memoryHeroicClinchersByGameId.has(gid)) {
+      const cached = memoryHeroicClinchersByGameId.get(gid) || [];
+      if (cached.length > 0) result.set(gid, cached);
+      continue;
+    }
+    const fromDisk = itemsByGameId.get(gid);
+    if (fromDisk && fromDisk.length > 0) {
+      memoryHeroicClinchersByGameId.set(gid, fromDisk);
+      result.set(gid, fromDisk);
+      continue;
+    }
+    if (scannedSet.has(gid)) {
+      memoryHeroicClinchersByGameId.set(gid, []);
+      continue;
+    }
+    if (/^002\d{7}$/.test(gid)) {
+      missingGames.push(gm);
+    }
+  }
+
+  if (missingGames.length > 0) {
+    const newlyFoundAllShots: any[] = [];
+    const newlyScannedIds: string[] = [];
+    await mapWithConcurrency(missingGames, 5, async (gm) => {
+      const pbp = await fetchPlayByPlayFromCdn(gm.gameId);
+      const actions = Array.isArray(pbp?.game?.actions) ? pbp.game.actions : [];
+      if (actions.length === 0) return;
+      const allShots = analyzeGamePlayByPlayHeroicShots(pbp, gm);
+      const clinchers = allShots.filter((s) => s.shotType === "buzzer_beater" || s.shotType === "game_winner");
+      memoryHeroicClinchersByGameId.set(gm.gameId, clinchers);
+      if (clinchers.length > 0) {
+        result.set(gm.gameId, clinchers);
+      }
+      const hasGameEnd = actions.some((a: any) => String(a?.actionType || "").toLowerCase() === "game" && String(a?.subType || "").toLowerCase() === "end");
+      if (hasGameEnd) {
+        newlyScannedIds.push(gm.gameId);
+        if (allShots.length > 0) newlyFoundAllShots.push(...allShots);
+      }
+    });
+
+    if ((newlyFoundAllShots.length > 0 || newlyScannedIds.length > 0) && prevHeroic?.items) {
+      try {
+        const mergedById = new Map<string, any>();
+        for (const it of prevHeroic.items) {
+          if (it?.id) mergedById.set(String(it.id), it);
+        }
+        for (const ns of newlyFoundAllShots) {
+          if (ns?.id) mergedById.set(String(ns.id), ns);
+        }
+        const mergedItems = Array.from(mergedById.values()).sort(
+          (a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.gameId || "").localeCompare(String(a.gameId || ""))
+        );
+        const mergedScanned = Array.from(new Set([...scannedSet, ...newlyScannedIds]));
+        const { playerCounts, teamCounts } = buildHeroicCountsMaps(mergedItems);
+        const updatedPayload = {
+          season: prevHeroic.season || "2026-27",
+          generatedAt: new Date().toISOString(),
+          scannedGameIds: mergedScanned,
+          items: mergedItems,
+          playerCounts,
+          teamCounts,
+        };
+        if (memoryAdvancedSnapshot) {
+          memoryAdvancedSnapshot = { ...memoryAdvancedSnapshot, heroicShots: updatedPayload };
+        }
+        if (memoryAdvancedCoreSnapshot) {
+          memoryAdvancedCoreSnapshot = { ...memoryAdvancedCoreSnapshot, heroicShots: updatedPayload };
+        }
+        writeNbaHeroicShotsToDisk(updatedPayload);
+      } catch {
+        // Non-blocking incremental heroic cache write
+      }
+    }
+  }
+
+  return result;
+}
+
 // =========================================================================
 // 10. TEAM ON/OFF COURT HELPER (live teamplayeronoffsummary)
 // =========================================================================

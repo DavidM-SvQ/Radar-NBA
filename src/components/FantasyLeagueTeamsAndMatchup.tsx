@@ -34,7 +34,12 @@ import {
   type WeeklyLockProjectionResult,
 } from '../utils/fantasyScoring';
 import { normalizeSearchText } from '../utils/analytics';
-import { buildAllSeasonFantasyWeeks } from '../utils/staticSchedule';
+import {
+  addDaysIso,
+  buildAllSeasonFantasyWeeks,
+  getActiveNbaSeasonLabel,
+  getEasternTodayIso,
+} from '../utils/staticSchedule';
 import { PlayerAvatar } from './NbaVisuals';
 import { SortableTh } from './MetricUiHelpers';
 import { ExportImageButton } from './ExportImageButton';
@@ -636,9 +641,10 @@ export function FantasyLeagueTeamsTab({
                       leagueState.gameCorrections
                     );
                     const schedSummary = item.teamSched.games
-                      .map(
-                        (g) =>
-                          `${g.dayShortEs || g.dateIso} ${g.isHome ? 'vs' : '@'}${g.opponentAbbr}`
+                      .map((g) =>
+                        g.isPendingCup
+                          ? `${g.dayShortEs || g.dateIso} Copa (Por def.)`
+                          : `${g.dayShortEs || g.dateIso} ${g.isHome ? 'vs' : '@'}${g.opponentAbbr}`
                       )
                       .join(' · ');
 
@@ -808,6 +814,7 @@ interface FantasyMatchupComparatorTabProps {
   enrichedById: Map<string, FantasyEnrichedPlayerItem>;
   teamsByAbbr: Map<string, TeamSummary>;
   effectiveWeeks: FantasyWeekWindow[];
+  seasonWeeks?: FantasyWeekWindow[];
   projectionMode: FantasyProjectionMode;
   onChangeProjectionMode: (mode: FantasyProjectionMode) => void;
   onInspectEntity: (type: 'player' | 'team', id: string) => void;
@@ -846,6 +853,7 @@ export function FantasyMatchupComparatorTab({
   enrichedById,
   teamsByAbbr,
   effectiveWeeks,
+  seasonWeeks,
   projectionMode,
   onChangeProjectionMode,
   onInspectEntity,
@@ -853,31 +861,36 @@ export function FantasyMatchupComparatorTab({
   requestedPair,
 }: FantasyMatchupComparatorTabProps) {
   const allMatchupWeeks = useMemo(
-    () => buildAllSeasonFantasyWeeks(effectiveWeeks),
-    [effectiveWeeks]
+    () =>
+      seasonWeeks && seasonWeeks.length > 0
+        ? seasonWeeks
+        : buildAllSeasonFantasyWeeks(effectiveWeeks),
+    [seasonWeeks, effectiveWeeks]
   );
 
-  // Latest NBA game date present in the 2026-27 dataset
+  const activeSeasonLabel = useMemo(() => getActiveNbaSeasonLabel(), []);
+
+  // Latest NBA game date present in the active season dataset
   const latestLeagueGameDate2027 = useMemo(() => {
     let maxDate = '';
     for (const item of enrichedCatalog) {
       for (const g of item.player.games || []) {
-        if (g.seasonLabel === '2026-27' && g.date > maxDate) {
+        if (g.seasonLabel === activeSeasonLabel && g.date > maxDate) {
           maxDate = g.date;
         }
       }
     }
-    return maxDate || '2026-11-18';
-  }, [enrichedCatalog]);
+    return maxDate || addDaysIso(getEasternTodayIso(), -1);
+  }, [enrichedCatalog, activeSeasonLabel]);
 
-  // Identify weeks that actually contain played 2026-27 games so default isn't an all-zero unstarted week
+  // Identify weeks that actually contain played active-season games so default isn't an all-zero unstarted week
   const weekPlayedCountMap = useMemo(() => {
     const map = new Map<string, number>();
     for (const wk of allMatchupWeeks) {
       let cnt = 0;
       for (const item of enrichedCatalog) {
         for (const g of item.player.games || []) {
-          if (g.seasonLabel === '2026-27' && g.date >= wk.startIso && g.date <= wk.endIso) {
+          if (g.seasonLabel === activeSeasonLabel && g.date >= wk.startIso && g.date <= wk.endIso) {
             cnt += 1;
           }
         }
@@ -886,7 +899,7 @@ export function FantasyMatchupComparatorTab({
       map.set(wk.id, cnt);
     }
     return map;
-  }, [allMatchupWeeks, enrichedCatalog]);
+  }, [allMatchupWeeks, enrichedCatalog, activeSeasonLabel]);
 
   const defaultMatchupWeekId = useMemo(() => {
     const currentWk = allMatchupWeeks.find((w) => w.id === 'current');
@@ -1165,7 +1178,7 @@ export function FantasyMatchupComparatorTab({
       .filter((x): x is FantasyEnrichedPlayerItem => Boolean(x))
       .map((item) => {
         const g2027 = (item.player.games || []).filter(
-          (g) => g.seasonLabel === '2026-27' && g.date >= weekStart && g.date <= weekEnd
+          (g) => g.seasonLabel === activeSeasonLabel && g.date >= weekStart && g.date <= weekEnd
         );
 
         let correctionsInWeek = 0;
@@ -1199,7 +1212,7 @@ export function FantasyMatchupComparatorTab({
         const teamElapsedDates = new Set<string>();
         const teamSummary = teamsByAbbr.get(item.player.teamAbbr);
         for (const tg of teamSummary?.games || []) {
-          if (tg.seasonLabel === '2026-27' && tg.date >= weekStart && tg.date <= weekEnd) {
+          if (tg.seasonLabel === activeSeasonLabel && tg.date >= weekStart && tg.date <= weekEnd) {
             teamElapsedDates.add(tg.date);
           }
         }

@@ -74,6 +74,7 @@ import {
   buildStaticFantasyWeeks,
   countRemainingGamesForTeam,
   formatDayShortEs,
+  getActiveNbaSeasonLabel,
   getEasternTodayIso,
 } from '../utils/staticSchedule';
 import { UnifiedEntityFilterBar } from './UnifiedEntityFilterBar';
@@ -570,9 +571,12 @@ function renderScheduleInfoIcon(teamSched: { gamesCount: number; b2bCount: numbe
   if (!teamSched || !teamSched.games || teamSched.games.length === 0) {
     return <span className="text-[10px] text-slate-500 font-mono">Sin partidos</span>;
   }
-  const summaryTooltip = teamSched.games
-    .map((g) => `${g.dayShortEs || g.dateIso} ${g.isHome ? 'vs' : '@'}${g.opponentAbbr}`)
-    .join(' · ');
+  const formatGameLabel = (g: FantasyTeamGameSlot) =>
+    g.isPendingCup
+      ? `${g.dayShortEs || g.dateIso} Copa (Por def.)`
+      : `${g.dayShortEs || g.dateIso} ${g.isHome ? 'vs' : '@'}${g.opponentAbbr}`;
+
+  const summaryTooltip = teamSched.games.map(formatGameLabel).join(' · ');
 
   return (
     <div className="relative group/sched inline-flex items-center">
@@ -584,7 +588,7 @@ function renderScheduleInfoIcon(teamSched: { gamesCount: number; b2bCount: numbe
       >
         <Info className="w-3.5 h-3.5" />
       </button>
-      <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 hidden group-hover/sched:flex flex-col z-[80] w-52 p-2.5 rounded-lg bg-[#0F172A] border border-[#1E293B] shadow-2xl text-[11px] pointer-events-none">
+      <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 hidden group-hover/sched:flex flex-col z-[80] w-56 p-2.5 rounded-lg bg-[#0F172A] border border-[#1E293B] shadow-2xl text-[11px] pointer-events-none">
         <div className="flex items-center justify-between pb-1.5 border-b border-[#1E293B] mb-1.5">
           <span className="font-bold text-orange-400 text-xs">Partidos Semana</span>
           <span className="font-mono text-[10px] text-slate-400">
@@ -593,11 +597,17 @@ function renderScheduleInfoIcon(teamSched: { gamesCount: number; b2bCount: numbe
         </div>
         <div className="space-y-1 text-[11px]">
           {teamSched.games.map((g, idx) => (
-            <div key={`${g.gameId || idx}-${g.dateIso}-${g.opponentAbbr}`} className="flex items-center justify-between font-mono">
-              <span className="text-slate-400">{g.dayShortEs || g.dateIso}</span>
-              <span className={g.isHome ? 'text-emerald-400 font-semibold' : 'text-slate-200 font-medium'}>
-                {g.isHome ? 'vs ' : '@ '}{g.opponentAbbr}
-              </span>
+            <div key={`${g.gameId || idx}-${g.dateIso}-${g.opponentAbbr}`} className="flex items-center justify-between font-mono gap-2">
+              <span className="text-slate-400 shrink-0">{g.dayShortEs || g.dateIso}</span>
+              {g.isPendingCup ? (
+                <span className="text-amber-300 font-semibold truncate" title={g.cupLabel || 'Copa NBA por definir'}>
+                  Copa (Por def.)
+                </span>
+              ) : (
+                <span className={g.isHome ? 'text-emerald-400 font-semibold' : 'text-slate-200 font-medium'}>
+                  {g.isHome ? 'vs ' : '@ '}{g.opponentAbbr}
+                </span>
+              )}
             </div>
           ))}
         </div>
@@ -627,7 +637,7 @@ const WAIVER_QUICK_FILTERS = [
   {
     id: 'seasonAvg' as const,
     label: 'Media FPTS/PJ',
-    info: 'Ordena por el promedio oficial de puntos Fantasy por partido disputado a lo largo de toda la temporada 2026-27.',
+    info: 'Ordena por el promedio oficial de puntos Fantasy por partido disputado a lo largo de toda la temporada activa.',
   },
 ] as const;
 
@@ -635,11 +645,13 @@ const round2 = (val: number): number => Math.round(val * 100) / 100;
 
 function computePlayerRecentWindowStats(
   player: PlayerSummary,
-  gameCorrections?: Record<string, { fptsDelta: number; reason?: string }>
+  gameCorrections?: Record<string, { fptsDelta: number; reason?: string }>,
+  leagueLatestDateIso?: string
 ) {
+  const activeSeason = getActiveNbaSeasonLabel();
   const allGames = player.games || [];
-  const g2027 = allGames.filter((g) => g.seasonLabel === '2026-27');
-  const gamesDesc = [...g2027].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const gActive = allGames.filter((g) => g.seasonLabel === activeSeason);
+  const gamesDesc = [...gActive].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
   const evaluatedGames = gamesDesc.map((g) => {
     const base = computeOfficialGameFptsBreakdown(g, 0);
@@ -657,7 +669,13 @@ function computePlayerRecentWindowStats(
     };
   });
 
-  const refDateIso = '2026-11-08';
+  const todayEt = getEasternTodayIso();
+  // Anchor on today if games for today are already in the feed; otherwise anchor on yesterday (the last completed slate)
+  // so 7D/15D/30D always span 7/15/30 full NBA slate days rather than dropping 7-day-old games before tonight's tip-off.
+  const refDateIso =
+    leagueLatestDateIso && leagueLatestDateIso >= todayEt
+      ? todayEt
+      : addDaysIso(todayEt, -1);
   const d7Iso = addDaysIso(refDateIso, -6);
   const d15Iso = addDaysIso(refDateIso, -14);
   const d30Iso = addDaysIso(refDateIso, -29);
@@ -676,20 +694,13 @@ function computePlayerRecentWindowStats(
     arr.reduce((acc, curr) => acc + curr.totalFpts, 0);
 
   const total7d = round2(sumFpts(games7d));
-  const avg7d =
-    games7d.length > 0
-      ? round2(total7d / games7d.length)
-      : evaluatedGames.length > 0
-      ? evaluatedGames[0].totalFpts
-      : 0;
+  const avg7d = games7d.length > 0 ? round2(total7d / games7d.length) : 0;
 
   const total15d = round2(sumFpts(games15d));
-  const avg15d =
-    games15d.length > 0 ? round2(total15d / games15d.length) : avg7d;
+  const avg15d = games15d.length > 0 ? round2(total15d / games15d.length) : 0;
 
   const total30d = round2(sumFpts(games30d));
-  const avg30d =
-    games30d.length > 0 ? round2(total30d / games30d.length) : avg15d;
+  const avg30d = games30d.length > 0 ? round2(total30d / games30d.length) : 0;
 
   return {
     gamesDesc: evaluatedGames,
@@ -728,12 +739,14 @@ export function FantasyEspnAssistantView({
   const [contextRefreshing, setContextRefreshing] = useState<boolean>(false);
   const [selectedWeekId, setSelectedWeekId] = useState<FantasyWeekWindow['id']>('current');
 
-  // Ensure 2026-27 games are always available for Fantasy scoring even if user set global seasonMode='2026'
+  const activeSeasonLabel = useMemo(() => getActiveNbaSeasonLabel(), []);
+
+  // Ensure active season games are always available for Fantasy scoring even if user set a historical seasonMode
   const [fallbackPlayers2027, setFallbackPlayers2027] = useState<PlayerSummary[] | null>(null);
 
   const has2027GamesInProp = useMemo(
-    () => players.some((p) => p.games?.some((g) => g.seasonLabel === '2026-27')),
-    [players]
+    () => players.some((p) => p.games?.some((g) => g.seasonLabel === activeSeasonLabel)),
+    [players, activeSeasonLabel]
   );
 
   useEffect(() => {
@@ -755,6 +768,18 @@ export function FantasyEspnAssistantView({
     if (has2027GamesInProp) return players;
     return fallbackPlayers2027 && fallbackPlayers2027.length > 0 ? fallbackPlayers2027 : players;
   }, [has2027GamesInProp, fallbackPlayers2027, players]);
+
+  const latestActiveSeasonDateIso = useMemo(() => {
+    let maxDate = '';
+    for (const p of effectivePlayers) {
+      for (const g of p.games || []) {
+        if (g.seasonLabel === activeSeasonLabel && g.date && g.date > maxDate) {
+          maxDate = g.date;
+        }
+      }
+    }
+    return maxDate;
+  }, [effectivePlayers, activeSeasonLabel]);
 
   // Permanent Manual League State (Browser LocalStorage + Upstash Redis Cloud / Server Disk)
   const [leagueState, setLeagueState] = useState<FantasyManualLeagueState>(() =>
@@ -1294,7 +1319,10 @@ export function FantasyEspnAssistantView({
     return map;
   }, [effectivePlayers]);
 
-  const staticFallbackWeeks = useMemo(() => buildStaticFantasyWeeks(), []);
+  const staticFallbackWeeks = useMemo(
+    () => (getEasternTodayIso() <= '2027-06-30' ? buildStaticFantasyWeeks() : []),
+    []
+  );
 
   const effectiveWeeks: FantasyWeekWindow[] = useMemo(
     () =>
@@ -1955,7 +1983,11 @@ export function FantasyEspnAssistantView({
     });
 
     const withDeltas = filtered.map((item) => {
-      const recent = computePlayerRecentWindowStats(item.player, leagueState.gameCorrections);
+      const recent = computePlayerRecentWindowStats(
+        item.player,
+        leagueState.gameCorrections,
+        latestActiveSeasonDateIso
+      );
       const nextWeekSched = targetWaiverWeekWindow?.teamSchedules?.[item.player.teamAbbr] || null;
       const nextWeekGamesCount = nextWeekSched?.gamesCount ?? 0;
       const nextWeekGamesList = nextWeekSched?.games ?? [];
@@ -3256,7 +3288,7 @@ export function FantasyEspnAssistantView({
                 {leagueState.myTeamName}
               </span>
               <span aria-hidden="true">·</span>
-              <span>Temporada NBA 2026-27</span>
+              <span>Temporada NBA {activeSeasonLabel}</span>
               <span aria-hidden="true">·</span>
               <span>
                 {activeRivalTeamsCount} equipos rivales registrados ({totalRivalPlayersCount} jug. ocupados)
@@ -3723,6 +3755,14 @@ export function FantasyEspnAssistantView({
                   </div>
                 );
               })()}
+              {activeWeek?.hasPendingCupGames && (
+                <div className="px-4 py-2 bg-amber-500/10 border-t border-amber-500/20 flex items-center gap-2 text-[11px] text-amber-200">
+                  <Info className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>
+                    Semana con eliminatorias de <strong>NBA Cup</strong>: los equipos en cuartos ya suman su partido garantizado (+1 PJ de semifinal o repesca regular) y la tabla se actualiza automáticamente al definirse los cruces.
+                  </span>
+                </div>
+              )}
 
               {/* Daily Coverage & Gap Strip + Streaming Radar Shortcut */}
               {weeklyLineupCoverage.days.length > 0 && (
@@ -4264,6 +4304,7 @@ export function FantasyEspnAssistantView({
           enrichedById={enrichedById}
           teamsByAbbr={teamsByAbbr}
           effectiveWeeks={effectiveWeeks}
+          seasonWeeks={nbaContext?.seasonWeeks}
           projectionMode={projectionMode}
           onChangeProjectionMode={setProjectionMode}
           onInspectEntity={onInspectEntity}
@@ -4978,11 +5019,15 @@ export function FantasyEspnAssistantView({
                                 {item.nextWeekGamesList.length > 0 ? (
                                   <div className="space-y-0.5 font-mono text-[10px] text-slate-300">
                                     {item.nextWeekGamesList.map((g, idx) => (
-                                      <div key={idx} className="flex items-center justify-between">
-                                        <span className="text-slate-400">{g.dayShortEs || g.dateIso}</span>
-                                        <span className={g.isHome ? 'text-emerald-400 font-semibold' : 'text-slate-200'}>
-                                          {g.isHome ? 'vs ' : '@ '}{g.opponentAbbr}
-                                        </span>
+                                      <div key={idx} className="flex items-center justify-between gap-2">
+                                        <span className="text-slate-400 shrink-0">{g.dayShortEs || g.dateIso}</span>
+                                        {g.isPendingCup ? (
+                                          <span className="text-amber-300 font-semibold truncate">Copa (Por def.)</span>
+                                        ) : (
+                                          <span className={g.isHome ? 'text-emerald-400 font-semibold' : 'text-slate-200'}>
+                                            {g.isHome ? 'vs ' : '@ '}{g.opponentAbbr}
+                                          </span>
+                                        )}
                                       </div>
                                     ))}
                                   </div>
@@ -5000,7 +5045,7 @@ export function FantasyEspnAssistantView({
                             className="font-semibold text-slate-100"
                             title={`Últimos 7 días: ${formatFptsExact(item.recentStats.stats7d.total)} FPTS en ${item.recentStats.stats7d.count} PJ`}
                           >
-                            {item.recentStats.stats7d.total > 0
+                            {item.recentStats.stats7d.count > 0
                               ? formatFptsExact(item.recentStats.stats7d.total)
                               : '—'}
                           </span>
@@ -5017,7 +5062,7 @@ export function FantasyEspnAssistantView({
                             className="font-semibold text-slate-100"
                             title={`Últimos 15 días: ${formatFptsExact(item.recentStats.stats15d.total)} FPTS en ${item.recentStats.stats15d.count} PJ`}
                           >
-                            {item.recentStats.stats15d.total > 0
+                            {item.recentStats.stats15d.count > 0
                               ? formatFptsExact(item.recentStats.stats15d.total)
                               : '—'}
                           </span>
@@ -5034,7 +5079,7 @@ export function FantasyEspnAssistantView({
                             className="font-semibold text-slate-100"
                             title={`Últimos 30 días: ${formatFptsExact(item.recentStats.stats30d.total)} FPTS en ${item.recentStats.stats30d.count} PJ`}
                           >
-                            {item.recentStats.stats30d.total > 0
+                            {item.recentStats.stats30d.count > 0
                               ? formatFptsExact(item.recentStats.stats30d.total)
                               : '—'}
                           </span>
@@ -5154,7 +5199,11 @@ export function FantasyEspnAssistantView({
             {hoveredBreakdown && (() => {
               const item = enrichedById.get(hoveredBreakdown.playerId);
               if (!item) return null;
-              const recent = computePlayerRecentWindowStats(item.player, leagueState.gameCorrections);
+              const recent = computePlayerRecentWindowStats(
+                item.player,
+                leagueState.gameCorrections,
+                latestActiveSeasonDateIso
+              );
               const gamesDesc = recent.gamesDesc;
 
               return (
@@ -5197,13 +5246,13 @@ export function FantasyEspnAssistantView({
                   </div>
 
                   <div className="flex items-center justify-between text-[10px] text-slate-400 px-0.5 font-semibold">
-                    <span>Partidos 2026-27 (Descendente)</span>
+                    <span>Partidos {activeSeasonLabel} (Descendente)</span>
                     <span className="text-orange-400 font-mono">{gamesDesc.length} PJ</span>
                   </div>
 
                   <div className="max-h-56 overflow-y-auto divide-y divide-[#1E293B]/60 pr-1 no-scrollbar">
                     {gamesDesc.length === 0 ? (
-                      <div className="py-4 text-center text-slate-500 text-[11px]">Sin partidos 2026-27</div>
+                      <div className="py-4 text-center text-slate-500 text-[11px]">Sin partidos {activeSeasonLabel}</div>
                     ) : (
                       gamesDesc.map(({ game, totalFpts }) => (
                         <div key={game.eventId || game.date} className="py-1.5 flex items-center justify-between font-mono text-[11px]">
@@ -5917,7 +5966,7 @@ export function FantasyEspnAssistantView({
             <div className="p-4 border-b border-[#1E293B] bg-[#0F172A]/70 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-100">
-                  Auditoría Exacta de Puntuación por Partido (Temporada 2026-27)
+                  Auditoría Exacta de Puntuación por Partido (Temporada {activeSeasonLabel})
                 </h3>
                 <p className="text-xs text-slate-400">
                   Fórmula activa: +2 FGM · -1 FGMI · +1 FTM · -1 FTMI · +1 3PM · +0.5 3PMI · +1.5 OREB · +0.75 DREB · +1.5 AST · +2.5 STL · +2.5 BLK · -2 TO · -5 EJ
@@ -5969,7 +6018,7 @@ export function FantasyEspnAssistantView({
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 font-mono tabular-nums">
                     <span className="text-slate-300">
-                      PJ 2026-27:{' '}
+                      PJ {activeSeasonLabel}:{' '}
                       <strong className="text-slate-100">
                         {auditedPlayerItem.stats.currentSeasonGamesPlayed}
                       </strong>
@@ -6117,7 +6166,7 @@ export function FantasyEspnAssistantView({
                         const baseAuditRows = auditedPlayerItem.player.games
                           .filter((g) =>
                             auditedPlayerItem.stats.currentSeasonGamesPlayed > 0
-                              ? g.seasonLabel === '2026-27'
+                              ? g.seasonLabel === activeSeasonLabel
                               : true
                           )
                           .slice(0, 15)
@@ -6271,10 +6320,10 @@ export function FantasyEspnAssistantView({
             {/* 2. COMPROBACIÓN EN VIVO DE PUNTOS */}
             <div className="space-y-3">
               <h3 className="font-semibold text-slate-100 text-sm">
-                02. Comprobación en Vivo sobre Temporada 2026-27
+                02. Comprobación en Vivo sobre Temporada {activeSeasonLabel}
               </h3>
               <p className="text-slate-400 leading-relaxed">
-                Cálculo automático verificado sobre las actas oficiales 2026-27 aplicando exactamente la tabla inferior. Pulsa sobre cualquier jugador para inspeccionar el desglose tiro a tiro de cada noche:
+                Cálculo automático verificado sobre las actas oficiales {activeSeasonLabel} aplicando exactamente la tabla inferior. Pulsa sobre cualquier jugador para inspeccionar el desglose tiro a tiro de cada noche:
               </p>
               <div className="divide-y divide-[#1E293B] border border-[#1E293B] rounded-lg bg-[#0B1120] overflow-hidden">
                 {referenceValidationPlayers.map((item) => (
@@ -6287,7 +6336,7 @@ export function FantasyEspnAssistantView({
                         {item.player.name} ({item.player.teamAbbr})
                       </span>
                       <span className="text-[11px] text-slate-400 font-mono">
-                        {item.stats.currentSeasonGamesPlayed} partidos jugados en 2026-27
+                        {item.stats.currentSeasonGamesPlayed} partidos jugados en {activeSeasonLabel}
                       </span>
                     </div>
                     <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
@@ -8003,7 +8052,7 @@ export function FantasyEspnAssistantView({
       {inspectedPlayerForLogsId && (() => {
         const item = enrichedById.get(inspectedPlayerForLogsId);
         if (!item) return null;
-        const g2027 = (item.player.games || []).filter((g) => g.seasonLabel === '2026-27');
+        const g2027 = (item.player.games || []).filter((g) => g.seasonLabel === activeSeasonLabel);
 
         return (
           <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -8043,7 +8092,7 @@ export function FantasyEspnAssistantView({
                           </span>
                         </h3>
                         <p className="text-xs text-slate-400 font-mono mt-0.5 flex flex-wrap items-center gap-x-2">
-                          <span>{g2027.length} PJ disputados en 2026-27</span>
+                          <span>{g2027.length} PJ disputados en {activeSeasonLabel}</span>
                           <span>·</span>
                           <span>
                             Base NBA.com:{' '}
@@ -8341,7 +8390,7 @@ export function FantasyEspnAssistantView({
               <div className="overflow-auto flex-1 pr-1 space-y-2">
                 {g2027.length === 0 ? (
                   <div className="py-12 text-center text-xs text-slate-400">
-                    No hay partidos oficiales registrados para {item.player.name} en la temporada 2026-27.
+                    No hay partidos oficiales registrados para {item.player.name} en la temporada {activeSeasonLabel}.
                   </div>
                 ) : (
                   <table className="w-full text-left border-collapse text-xs">

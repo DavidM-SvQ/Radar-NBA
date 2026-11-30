@@ -889,6 +889,29 @@ export interface GameDayMatchupSide {
   [key: string]: any;
 }
 
+export interface GameDayHeroicClincher {
+  id?: string;
+  eventId: string;
+  gameId: string;
+  shotType: 'buzzer_beater' | 'game_winner';
+  playerId: string;
+  playerName: string;
+  jersey?: string;
+  teamId: string;
+  teamAbbr: string;
+  opponentAbbr: string;
+  isHome: boolean;
+  period: number;
+  periodLabel: string;
+  clock: string;
+  clockSeconds: number;
+  description: string;
+  actionEs: string;
+  points: number;
+  scoreDisplay?: string;
+  shotDistance?: number | null;
+}
+
 export interface GameDayMatchupCard {
   eventId: string;
   date: string;
@@ -902,6 +925,7 @@ export interface GameDayMatchupCard {
   home: GameDayMatchupSide;
   keyTakeawaysSimple: string[];
   keyTakeawaysAdvanced: string[];
+  heroicClinchers?: GameDayHeroicClincher[];
   [key: string]: any;
 }
 
@@ -961,6 +985,7 @@ export interface GameDayChroniclePayload {
     detail: string;
     body?: string;
   }>;
+  heroicClinchers?: GameDayHeroicClincher[];
   spanishPlayersSummary: string;
   sources: Array<{ uri: string; title: string }>;
   [key: string]: any;
@@ -1258,6 +1283,7 @@ export interface GameOfficialReportData {
   milestonesList: any[];
   teamComparisonRows: any[];
   leaderComparisonRows: any[];
+  heroicClinchers?: GameDayHeroicClincher[];
   [key: string]: any;
 }
 
@@ -1297,6 +1323,8 @@ export interface FantasyTeamGameSlot {
   opponentAbbr: string;
   isHome: boolean;
   isBackToBack?: boolean;
+  isPendingCup?: boolean;
+  cupLabel?: string;
   [key: string]: any;
 }
 
@@ -1310,6 +1338,8 @@ export interface FantasyWeekWindow {
   lockDeadlineLabel: string;
   isLocked: boolean;
   isCurrent?: boolean;
+  hasPendingCupGames?: boolean;
+  pendingCupGamesCount?: number;
   teamSchedules: Record<
     string,
     {
@@ -1352,6 +1382,7 @@ export interface FantasyEspnSyncPayload {
   injuriesByNormName: Record<string, FantasyPlayerInjuryAlert>;
   injuriesByPlayerId: Record<string, FantasyPlayerInjuryAlert>;
   weeks: FantasyWeekWindow[];
+  seasonWeeks?: FantasyWeekWindow[];
   defaultWeekId: string;
   savedState: FantasyManualLeagueState | null;
   storageMode?: FantasyStorageMode;

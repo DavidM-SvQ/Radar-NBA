@@ -2154,13 +2154,28 @@ function createScoutingEngine(deps) {
     return utcTrim.slice(0, 10);
   }
   let cachedScheduleList = null;
+  function getCurrentNbaSeasonLabel(dateIso = getEasternTodayIso()) {
+    const y = Number(dateIso.slice(0, 4));
+    const m = Number(dateIso.slice(5, 7));
+    const startYear = m >= 9 ? y : y - 1;
+    return `${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`;
+  }
   async function fetchLeagueScheduleGames(forceRefresh = false) {
     if (!forceRefresh && cachedScheduleList && cachedScheduleList.expiresAt > Date.now()) {
       return cachedScheduleList.games;
     }
+    const todayEt = getEasternTodayIso();
+    const horizonPlus21 = addDaysIso(todayEt, 21);
+    const horizonMinus2 = addDaysIso(todayEt, -2);
+    const prevHadNearTbd = Boolean(cachedScheduleList?.hasNearTermTbd);
+    const monthDay = todayEt.slice(5, 10);
+    const inAnnualCupKnockoutWindow = monthDay >= "11-20" && monthDay <= "12-18";
+    const cdnTtlMs = prevHadNearTbd || inAnnualCupKnockoutWindow ? 10 * 60 * 1e3 : 6 * 60 * 60 * 1e3;
+
     const liveMap = /* @__PURE__ */ new Map();
+    let hasNearTermTbd = false;
     try {
-      const raw = await deps.cachedFetchJson("https://cdn.nba.com/static/json/staticData/scheduleLeagueV2_1.json", 6 * 60 * 60 * 1e3, NBA_LIVE_HEADERS, 3500, forceRefresh);
+      const raw = await deps.cachedFetchJson("https://cdn.nba.com/static/json/staticData/scheduleLeagueV2_1.json", cdnTtlMs, NBA_LIVE_HEADERS, 8000, forceRefresh);
       const gameDates = Array.isArray(raw?.leagueSchedule?.gameDates) ? raw.leagueSchedule.gameDates : [];
       for (const gd of gameDates) {
         const gamesArr = Array.isArray(gd?.games) ? gd.games : [];
@@ -2168,21 +2183,30 @@ function createScoutingEngine(deps) {
           const gameId = String(g?.gameId || "").trim();
           // Restrict strictly to official Regular Season games (002...); exclude preseason (001) & Cup Championship exhibition (006)
           if (gameId && !/^002\d{7}$/.test(gameId)) continue;
-          const homeAbbr = String(g?.homeTeam?.teamTricode || "").trim().toUpperCase();
-          const awayAbbr = String(g?.awayTeam?.teamTricode || "").trim().toUpperCase();
-          if (!homeAbbr || !awayAbbr) continue;
           const utcStr = String(g?.gameDateTimeUTC || g?.gameDateUTC || "").trim();
           const dateIso = normalizeScheduleDateToEasternIso(g?.gameDateEst, gd?.gameDate, utcStr);
           if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) continue;
-          const fallbackArena = NBA_TEAM_ARENAS[homeAbbr];
-          const dedupKey = gameId || `${dateIso}:${awayAbbr}:${homeAbbr}`;
+          const homeAbbr = String(g?.homeTeam?.teamTricode || "").trim().toUpperCase();
+          const awayAbbr = String(g?.awayTeam?.teamTricode || "").trim().toUpperCase();
+          const isTbdMatchup = !homeAbbr || !awayAbbr || homeAbbr === "TBD" || awayAbbr === "TBD";
+          if (isTbdMatchup && dateIso >= horizonMinus2 && dateIso <= horizonPlus21) {
+            hasNearTermTbd = true;
+          }
+          const gameLabel = [g?.gameLabel, g?.gameSubLabel]
+            .map((part) => String(part || "").trim())
+            .filter(Boolean)
+            .join(" ");
+          const fallbackArena = !isTbdMatchup ? NBA_TEAM_ARENAS[homeAbbr] : null;
+          const dedupKey = gameId || `${dateIso}:${awayAbbr || "TBD"}:${homeAbbr || "TBD"}`;
           liveMap.set(dedupKey, {
             gameId,
             dateIso,
             dateTimeUtc: utcStr,
-            awayAbbr,
-            homeAbbr,
-            arenaName: String(g?.arenaName || "").trim() || fallbackArena?.arenaName || `Pabell\xF3n ${homeAbbr}`,
+            awayAbbr: awayAbbr || "TBD",
+            homeAbbr: homeAbbr || "TBD",
+            ...(gameLabel ? { gameLabel } : {}),
+            ...(isTbdMatchup ? { isCupPending: true } : {}),
+            arenaName: String(g?.arenaName || "").trim() || fallbackArena?.arenaName || (homeAbbr ? `Pabell\xF3n ${homeAbbr}` : "Sede NBA Cup"),
             arenaCity: String(g?.arenaCity || "").trim() || fallbackArena?.arenaCity || "",
           });
         }
@@ -2195,18 +2219,21 @@ function createScoutingEngine(deps) {
     let gameMap = liveMap;
     if (liveMap.size < 500) {
       gameMap = /* @__PURE__ */ new Map();
-      for (const sg of STATIC_SCHEDULE_2027) {
-        const fallbackArena = NBA_TEAM_ARENAS[sg.homeAbbr];
-        const key = sg.gameId || `${sg.dateIso}:${sg.awayAbbr}:${sg.homeAbbr}`;
-        gameMap.set(key, {
-          gameId: sg.gameId,
-          dateIso: sg.dateIso,
-          dateTimeUtc: sg.dateTimeUtc,
-          awayAbbr: sg.awayAbbr,
-          homeAbbr: sg.homeAbbr,
-          arenaName: fallbackArena?.arenaName || `Pabell\xF3n ${sg.homeAbbr}`,
-          arenaCity: fallbackArena?.arenaCity || "",
-        });
+      const canUse2027Fallback = todayEt <= "2027-06-30";
+      if (canUse2027Fallback) {
+        for (const sg of STATIC_SCHEDULE_2027) {
+          const fallbackArena = NBA_TEAM_ARENAS[sg.homeAbbr];
+          const key = sg.gameId || `${sg.dateIso}:${sg.awayAbbr}:${sg.homeAbbr}`;
+          gameMap.set(key, {
+            gameId: sg.gameId,
+            dateIso: sg.dateIso,
+            dateTimeUtc: sg.dateTimeUtc,
+            awayAbbr: sg.awayAbbr,
+            homeAbbr: sg.homeAbbr,
+            arenaName: fallbackArena?.arenaName || `Pabell\xF3n ${sg.homeAbbr}`,
+            arenaCity: fallbackArena?.arenaCity || "",
+          });
+        }
       }
       for (const [k, v] of liveMap.entries()) {
         gameMap.set(k, v);
@@ -2234,7 +2261,8 @@ function createScoutingEngine(deps) {
     }
     const combined = [...gameMap.values()];
     combined.sort((a, b) => (a.dateIso + "T" + (a.dateTimeUtc || "")).localeCompare(b.dateIso + "T" + (b.dateTimeUtc || "")));
-    cachedScheduleList = { expiresAt: Date.now() + 6 * 60 * 60 * 1e3, games: combined };
+    const listTtlMs = hasNearTermTbd || inAnnualCupKnockoutWindow ? 10 * 60 * 1e3 : 6 * 60 * 60 * 1e3;
+    cachedScheduleList = { expiresAt: Date.now() + listTtlMs, hasNearTermTbd, games: combined };
     return combined;
   }
   async function fetchEspnInjuriesByName(forceRefresh = false) {
@@ -3150,7 +3178,7 @@ function createScoutingEngine(deps) {
     let homeLog;
     let awayTeamObj;
     let awayLog;
-    const staticSched = STATIC_SCHEDULE_2027.find((s) => s.gameId === eventId) || scheduleGames.find((s) => s.gameId === eventId);
+    const staticSched = scheduleGames.find((s) => s.gameId === eventId) || STATIC_SCHEDULE_2027.find((s) => s.gameId === eventId);
     for (const t of full.teams) {
       const g = t.games.find((x) => x.eventId === eventId);
       if (g) {
@@ -4158,6 +4186,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           "- Gestión del clutch: Si HITOS PLAY-BY-PLAY incluye el bloque clutch (últimos 2 minutos con margen ≤5 pts), sintetiza con precisión táctica quién asumió los tiros decisivos, qué tipo de acciones ejecutó y qué pérdidas o rebotes condenaron al derrotado en GUION_Y_QUIEBRE o FOCO_ESPECIAL, sin enumerar listas mecánicas ni inventar emparejamientos defensivos no recogidos en el acta.",
           "- Canasta ganadora (BB / GW): Menciona Buzzer Beaters o Game Winners (jugador, dorsal #, acción de tiro y reloj exacto) en TITULAR_PRENSA, ENTRADILLA y GUION_Y_QUIEBRE/FOCO_ESPECIAL ÚNICAMENTE si <dossier_partido_nba> incluye CANASTA DECISIVA VERIFICADA (BUZZER BEATER / GAME WINNER). Si no existe ese bloque, NO hables de buzzer beaters ni de game winners.",
           "- Career Highs verificados: Menciona un récord personal de carrera (Career High) en ENTRADILLA y VEREDICTO_E_HITOS (o FOCO_ESPECIAL) ÚNICAMENTE si <dossier_partido_nba> incluye RÉCORD PERSONAL DE CARRERA VERIFICADO (CAREER HIGH). Si no figura ese bloque, PROHIBIDO afirmar que algún jugador batió su máximo de carrera.",
+          '- Cero hitos históricos vagos ni frases vacías: Cada vez que menciones un récord, marca de franquicia o comparación histórica con una leyenda (ej. igualar o superar a un jugador histórico), es OBLIGATORIO explicitar con total claridad EN QUÉ estadística, umbral exacto, número acumulado y ámbito exacto (distinguiendo fielmente "en su carrera" vs "en la temporada" según la fuente) se produce el hito (ej. "sumó su X.º partido de temporada regular en su carrera con al menos [umbral exacto], igualando a [Leyenda] en el Y.º puesto histórico"). TERMINANTEMENTE PROHIBIDO escribir frases genéricas o sin contexto como "igualando a X en hitos históricos", "alcanzando registros de la franquicia" o "emulando a X" sin concretar el registro exacto; si la fuente verificada no detalla el dato exacto, omite la comparación histórica.',
           "3. ESTILO PERIODÍSTICO, PROSA SELECTIVA Y JERARQUÍA EN NEGRITA (**...**)",
           '- Redacción natural sin volcado telegráfico ni relleno: Escribe en español de España ágil y analítico, con léxico táctico auténtico (espaciado, pintura, bloqueo directo, ajuste tras descanso, transición defensiva, segunda unidad, rebote ofensivo, clutch). El dato sirve al relato: evita atiborrar una misma frase con 6 o 7 métricas seguidas entre paréntesis; selecciona las 2 o 3 cifras más reveladoras por argumento e intégralas con fluidez. Prohibido usar "En conclusión", "Cabe destacar", "Sin lugar a dudas", "Sin duda", "dar un golpe sobre la mesa", "arma de destrucción masiva", listas con viñetas, tablas Markdown o metatexto. Distribuye los datos armónicamente para NO repetir la misma cifra o secuencia exacta en dos secciones distintas.',
           '- Gramática y anglicismos técnicos NBA: Jamás dupliques el artículo delante de franquicias que empiezan por "Los" (escribe siempre **Los Angeles Lakers** o los **Lakers**, nunca "los Los Angeles Lakers"). Nunca traduzcas literalmente anglicismos técnicos: escribe siempre "back-to-back" (jamás "espalda con espalda" ni variantes), "clutch", "pick and roll", "box score" o "play-in".',
@@ -4328,6 +4357,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         "- Autoridad absoluta del acta oficial: Todas las cifras, marcadores, dorsales (#), bajas médicas y expulsiones deben coincidir al 100% con <dossier_partido_nba> y <perfil_tactico_four_factors>. Si una crónica externa o búsqueda web discrepa en un dato numérico, MANDA SIEMPRE el acta oficial.",
         "- Cero invención táctica ni deducciones desde Play-by-Play: TERMINANTEMENTE PROHIBIDO inferir emparejamientos defensivos comparando robos/tapones del Play-by-Play o extrapolándolos del box score. Solo puedes describir emparejamientos defensivos individuales reales si constan en <tracking_oficial_nba_blueprint_y_matchups>, <cronica_oficial_ap_espn> o resultados verificados de la búsqueda web de este partido; y solo puedes describir ajustes tácticos concretos de los entrenadores (zona 2-3, blitz/2x1, switch, drop, ayudas, ajustes de rotación tras el descanso) si están documentados en <cronica_oficial_ap_espn> o en la búsqueda web. Jamás inventes citas ni declaraciones post-partido: si no encuentras citas reales verificadas de jugadores/protagonistas en <cronica_oficial_ap_espn> o en la búsqueda web de este partido, escribe literalmente NINGUNA en ===VOCES_VESTUARIO===.",
         '- Pulcritud en bajas, Career Highs y Buzzer Beaters: Distingue entre bajas médicas, expulsados por 6 faltas (copiando cuarto/reloj literales si constan) y decisión técnica. Menciona Buzzer Beaters/Game Winners SOLO si existe CANASTA DECISIVA VERIFICADA, y Career Highs SOLO si existe RÉCORD PERSONAL DE CARRERA VERIFICADO. No menciones puestos exactos de tabla clasificatoria ni próximos rivales.',
+        '- Cero hitos históricos vagos ni comparaciones vacías: Siempre que cites un récord de franquicia, hito histórico o comparación con una leyenda procedente de <cronica_oficial_ap_espn> o de la búsqueda web, es OBLIGATORIO especificar con precisión exacta QUÉ estadística, umbral, cifra acumulada y ámbito exacto (distinguiendo siempre "en su carrera" vs "en la temporada" según la fuente) iguala o supera (ej. "X.º partido de su carrera con al menos [umbral exacto], igualando a [Leyenda] en el Y.º puesto histórico"). PROHIBIDO redactar expresiones genéricas como "igualando a X en hitos históricos de la franquicia" o "igualando registros de X" sin explicar exactamente en qué consiste el registro; si la fuente no concreta el dato exacto, omite esa referencia histórica.',
         "2. PROFUNDIDAD TÁCTICA CAUSAL Y CONCISIÓN (CERO REPETICIÓN)",
         "- Explica el PORQUÉ de la victoria y de la derrota con claridad para todo público: qué rompió el partido (Four Factors, ritmo, volumen exterior vs pintura, pérdidas castigadas, rebote ofensivo, quintetos de cierre) y cómo respondió o colapsó el rival.",
         "- Prosa más incisiva y concisa: cada sección aporta un ángulo distinto SIN repetir cifras ni frases ya dichas en bloques anteriores. Evita volcar listas telegráficas de 6 números seguidos; integra 2 o 3 datos reveladores por argumento.",
@@ -4494,6 +4524,22 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
 
     const dynamicSections = [];
 
+    const clinchersByEventId = new Map();
+    for (const hc of dailyHeroicClinchers || []) {
+      const eid = String(hc?.eventId || hc?.gameId || "");
+      if (!eid) continue;
+      const list = clinchersByEventId.get(eid) || [];
+      list.push(hc);
+      clinchersByEventId.set(eid, list);
+    }
+    const formatClincherSentence = (hc) => {
+      if (!hc) return "";
+      const tagText = hc.shotType === "buzzer_beater"
+        ? `un **Buzzer Beater sobre la bocina** (0.0s, reloj ${hc.clock}) en el ${hc.periodLabel}`
+        : `un **Game Winner decisivo** a falta de ${hc.clock} del ${hc.periodLabel}`;
+      return `El desenlace llevó la firma de **${hc.playerName}** (${hc.teamAbbr}), quien anotó ${tagText} mediante ${hc.actionEs} para sellar el ${hc.scoreDisplay}.`;
+    };
+
     // Capítulo 1: Foco principal en el partido más dramático / exhibición MVP con narrativa táctica limpia
     const focusMatch = (mvp && gd.matchups.find((m) => m.away.abbr === mvp.teamAbbr || m.home.abbr === mvp.teamAbbr)) || sortedByDrama[0];
     if (focusMatch) {
@@ -4505,10 +4551,14 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       const wTop = winner.topPlayer;
       const lTop = loser.topPlayer;
       const pbp = enr?.pbp;
+      const focusClinchers = clinchersByEventId.get(focusMatch.eventId) || [];
 
       const p1Parts = [
         `El foco principal de la noche se detuvo en el duelo entre **${winner.name}** y **${loser.name}**, cerrado por ${winner.score}-${loser.score} a favor de **${winner.shortName}** tras imponer un ritmo de ${focusMatch.pace.toFixed(1)} posesiones.`
       ];
+      if (focusClinchers.length > 0) {
+        p1Parts.push(formatClincherSentence(focusClinchers[0]));
+      }
       if (wLog && lLog) {
         p1Parts.push(
           `La diferencia estuvo en la claridad con la que **${winner.shortName}** seleccionó sus lanzamientos hasta firmar un ${wLog.efgPct.toFixed(1)}% de acierto efectivo, frente al ${lLog.efgPct.toFixed(1)}% de su rival. A esa ventaja en eficacia se sumó **una gestión mucho más limpia del balón (${wLog.tov} pérdidas por ${lLog.tov} del oponente)** y un pulso en el rebote favorable por ${wLog.reb} a ${lLog.reb} que multiplicó las segundas opciones.`
@@ -4547,10 +4597,12 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       const lLog = enr?.loserLog;
       const lSeasonAvg = enr?.loserAvgPtsFor || 0;
       const lVsAvg = lSeasonAvg > 0 ? loser.score - lSeasonAvg : 0;
+      const stmtClinchers = clinchersByEventId.get(stmtMatch.eventId) || [];
 
-      const c2p1 = wLog && lLog
+      const c2p1Base = wLog && lLog
         ? `Más allá de los marcadores ajustados, la exhibición de solidez atrás llevó la firma de **${winner.name}**, que doblegó a **${loser.name}** por ${winner.score}-${loser.score}. La defensa de **${winner.shortName}** dejó a su adversario en ${loser.score} puntos${lSeasonAvg > 0 ? ` (${lVsAvg < 0 ? `${Math.abs(lVsAvg).toFixed(1)} por debajo` : `${lVsAvg.toFixed(1)} por encima`} de su promedio de ${lSeasonAvg.toFixed(1)})` : ""}, **ahogando sus líneas de tiro hasta un discreto ${lLog.fgPct.toFixed(1)}% de campo** gracias a un despliegue de ${wLog.stl + wLog.blk} acciones defensivas entre robos y tapones.`
         : `En el plano colectivo, **${winner.name}** abrió brecha frente a **${loser.name}** (${winner.score}-${loser.score}) apoyado en un diferencial neto de +${winner.netRtg.toFixed(1)} y **una notable disciplina en ambos tableros**.`;
+      const c2p1 = stmtClinchers.length > 0 ? `${c2p1Base} ${formatClincherSentence(stmtClinchers[0])}` : c2p1Base;
 
       const closeMatches = gd.matchups.filter((m) => m.margin <= 6);
       const avgWinTov = round1(gd.matchups.reduce((acc, m) => acc + (m.away.isWinner ? m.away.tov : m.home.tov), 0) / Math.max(1, gd.matchups.length)).toFixed(1);
@@ -4579,18 +4631,20 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         const wTop = winner.topPlayer;
         const lTop = loser.topPlayer;
         const pbp = enr?.pbp;
+        const mClinchers = clinchersByEventId.get(m.eventId) || [];
 
         const s1 = `En ${m.away.abbr} @ ${m.home.abbr}, **${winner.name}** se impuso ${winner.score}-${loser.score} a **${loser.name}** tras marcar la pauta en un encuentro jugado a ${m.pace.toFixed(1)} posesiones.`;
+        const sClincher = mClinchers.length > 0 ? formatClincherSentence(mClinchers[0]) : "";
         const s2 = wLog && lLog
           ? `La diferencia en la pizarra respondió a **${wLog.efgPct >= lLog.efgPct + 4 ? "su claridad en la eficacia de tiro" : wLog.tov < lLog.tov ? "una protección mucho más limpia del balón" : "su dominio en las posesiones decisivas"}**, combinando un ${wLog.efgPct.toFixed(1)}% de eFG frente al ${lLog.efgPct.toFixed(1)}% rival con ${wLog.tov} pérdidas por ${lLog.tov} del adversario y un pulso en el rebote de ${wLog.reb}-${lLog.reb}.`
           : `El conjunto vencedor abrió una brecha de ${m.margin} puntos apoyado en **mayor continuidad defensiva y disciplina en la circulación**, dejando sin respuesta los intentos de reacción de **${loser.shortName}**.`;
         const s3 = wTop
           ? `Sobre el parqué, **${wTop.playerName}** marcó el pulso para **${winner.shortName}** con ${wTop.points} puntos, ${wTop.rebounds} rebotes y ${wTop.assists} asistencias (${wTop.fgm}/${wTop.fga} TC)${lTop ? `, neutralizando el empuje de **${lTop.playerName}** (${lTop.points} puntos y ${lTop.assists} asistencias) en el bando contrario` : ""}.`
           : "";
-        const s4 = pbp?.keyRun?.summary
+        const s4 = !sClincher && pbp?.keyRun?.summary
           ? `El quiebre definitivo llegó con el ${pbp.keyRun.summary}, tramo que decantó el marcador sin margen para la remontada.`
           : "";
-        return [s1, s2, s3, s4].filter(Boolean).join(" ");
+        return [s1, sClincher, s2, s3, s4].filter(Boolean).join(" ");
       });
       dynamicSections.push({
         kicker: "Panorama de la Cartelera",
@@ -4759,6 +4813,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         title: sanitizeEditorialSpanishGrammar(c.title),
         detail: sanitizeEditorialSpanishGrammar(c.detail),
       })),
+      heroicClinchers: dailyHeroicClinchers,
       spanishPlayersSummary: sanitizeEditorialSpanishGrammar(
         spanishNightNotes.length > 0
           ? spanishNightNotes.join(" · ")
@@ -4933,9 +4988,12 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
     const todayEt = getEasternTodayIso();
     const twoDaysAgoEt = addDaysIso(todayEt, -2);
 
+    const liveSchedule = await fetchLeagueScheduleGames().catch(() => STATIC_SCHEDULE_2027);
+    const activeSchedule = (liveSchedule.length > 0 ? liveSchedule : STATIC_SCHEDULE_2027).filter((s) => !s.isCupPending);
+
     // If caller explicitly requested an upcoming/unplayed slate date not yet in availableDates
     if (hasExplicitDate && cleanReq !== gd.selectedDate) {
-      const reqScheduled = STATIC_SCHEDULE_2027.filter((s) => s.dateIso === cleanReq).sort(
+      const reqScheduled = activeSchedule.filter((s) => s.dateIso === cleanReq).sort(
         (a, b) => Date.parse(a.dateTimeUtc) - Date.parse(b.dateTimeUtc)
       );
       if (reqScheduled.length > 0 && cleanReq >= addDaysIso(todayEt, -1)) {
@@ -4964,7 +5022,8 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       : [];
 
     // Historical slates (prior seasons or >= 2 Eastern days old): always ready without extra network calls
-    if (gd.seasonLabel !== "2026-27" || selectedDate <= twoDaysAgoEt) {
+    const activeSeasonLabel = getCurrentNbaSeasonLabel(todayEt);
+    if ((gd.seasonLabel && gd.seasonLabel !== activeSeasonLabel) || selectedDate <= twoDaysAgoEt) {
       return {
         isReady: matchupsWithScore.length > 0,
         reason: matchupsWithScore.length > 0 ? "ready" : "upcoming",
@@ -4978,7 +5037,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       };
     }
 
-    const scheduledGames = STATIC_SCHEDULE_2027.filter((s) => s.dateIso === selectedDate).sort(
+    const scheduledGames = activeSchedule.filter((s) => s.dateIso === selectedDate).sort(
       (a, b) => Date.parse(a.dateTimeUtc) - Date.parse(b.dateTimeUtc)
     );
     const liveGamesForDate = Array.isArray(gd.liveOrScheduledToday)
@@ -5411,28 +5470,35 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
             });
       const [, espnSlateRecaps] = await Promise.all([pbpTask, espnSlateTask, officialBreakdownTask]);
 
-      // Collect verified Buzzer Beaters & Game Winners for this gameday (snapshot + live PBP fallback)
+      // Collect verified Buzzer Beaters & Game Winners for this gameday (snapshot + matchup enrichment + live PBP)
       const heroicMapToday = new Map();
       const registerHeroicClincher = (hc) => {
         if (!hc || (hc.shotType !== "buzzer_beater" && hc.shotType !== "game_winner")) return;
-        const gid = String(hc.gameId || "");
+        const gid = String(hc.gameId || hc.eventId || "");
         const dedupKey = `${gid}:${hc.shotType}`;
         if (heroicMapToday.has(dedupKey)) return;
         const pid = String(hc.playerId || "");
         const memPl = pid ? playerByIdDay.get(pid) : null;
         const bio = pid ? biosMap.get(pid) : null;
         const matchedGame = gd.matchups.find((m) => m.eventId === gid);
-        const scoreDisplay = matchedGame
+        const scoreDisplay = hc.scoreDisplay || (matchedGame
           ? `${matchedGame.away.abbr} ${matchedGame.away.score}-${matchedGame.home.score} ${matchedGame.home.abbr}`
-          : `${hc.finalScoreTeam}-${hc.finalScoreOpp}`;
+          : `${hc.finalScoreTeam}-${hc.finalScoreOpp}`);
         heroicMapToday.set(dedupKey, {
           ...hc,
+          eventId: matchedGame?.eventId || gid,
+          gameId: gid,
           playerName: memPl?.name || bio?.name || hc.playerName || "Jugador",
           jersey: sanitizeJersey(memPl?.jersey, bio?.jersey),
           scoreDisplay,
-          actionEs: translateHeroicShotActionCompactEs(String(hc.description || "")),
+          actionEs: hc.actionEs || translateHeroicShotActionCompactEs(String(hc.description || "")),
         });
       };
+      for (const m of gd.matchups) {
+        for (const s of (Array.isArray(m?.heroicClinchers) ? m.heroicClinchers : [])) {
+          registerHeroicClincher(s);
+        }
+      }
       for (const s of (Array.isArray(heroicSnapshotResp?.items) ? heroicSnapshotResp.items : [])) {
         if (eventIdsToday.has(String(s?.gameId || "")) || String(s?.date || "").slice(0, 10) === gd.selectedDate) {
           registerHeroicClincher(s);
@@ -5444,6 +5510,14 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         }
       }
       const dailyHeroicClinchers = Array.from(heroicMapToday.values());
+      const dailyHeroicByEventId = new Map();
+      for (const hc of dailyHeroicClinchers) {
+        const eid = String(hc.eventId || hc.gameId || "");
+        if (!eid) continue;
+        const arr = dailyHeroicByEventId.get(eid) || [];
+        arr.push(hc);
+        dailyHeroicByEventId.set(eid, arr);
+      }
 
       if (!getGeminiClient() || gd.matchups.length === 0) {
         const fallback = buildDeterministicDailyChronicle(gd, spanishNightNotes, matchEnrichments, tripleDoublesNight, dailyHeroicClinchers, careerHighsNight, dailyVersion);
@@ -5503,8 +5577,13 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           slateBreakdownRecords.push({ abbr: m.away.abbr, opp: m.home.abbr, mLabel, ...awayBd });
           slateBreakdownRecords.push({ abbr: m.home.abbr, opp: m.away.abbr, mLabel, ...homeBd });
         }
+        const gameClinchers = dailyHeroicByEventId.get(m.eventId) || [];
+        const gameClincherLine = gameClinchers.length > 0
+          ? `  - CANASTA GANADORA DECISIVA DEL PARTIDO (OBLIGATORIO DESTACAR AL HABLAR DE ESTE PARTIDO): ${gameClinchers.map((hc) => `#${hc.jersey} ${hc.playerName} (${hc.teamAbbr}) anotó un ${hc.shotType === "buzzer_beater" ? `Buzzer Beater sobre la bocina (BB · 0.0s, reloj ${hc.clock})` : `Game Winner decisivo (GW · faltando ${hc.clock})`} en el ${hc.periodLabel} con ${hc.actionEs} para cerrar el ${hc.scoreDisplay}`).join(" | ")}`
+          : "";
         return [
           `PARTIDO: ${m.away.name} (${m.away.abbr} ${m.away.recordAfter || ""}${m.away.isBackToBack ? ", en back-to-back" : ""}) ${m.away.score} - ${m.home.score} ${m.home.name} (${m.home.abbr} ${m.home.recordAfter || ""}${m.home.isBackToBack ? ", en back-to-back" : ""}) [${m.contextTag} · Margen ${m.margin} · Pace ${m.pace.toFixed(1)}]`,
+          gameClincherLine,
           `  - ${formatDetailedTeamLine(m.away, enr?.awayLog, enr?.awayAvgPtsFor || 0)}`,
           `  - ${formatDetailedTeamLine(m.home, enr?.homeLog, enr?.homeAvgPtsFor || 0)}`,
           breakdownLine,
@@ -5574,7 +5653,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       const systemInstruction = [
         "Eres el analista jefe y cronista de scouting NBA de referencia en España. Cada mañana escribes la gran revista editorial de la jornada para que un lector exigente entienda con profundidad, buen ritmo periodístico y precisión táctica qué ocurrió exactamente en la pista y por qué se ganaron o perdieron TODOS los partidos de la fecha.",
         "REGLAS INQUEBRANTABLES DE RIGOR, COBERTURA COMPLETA Y LECTURA TÁCTICA:",
-        "1. RIGOR EMPÍRICO TOTAL Y JERARQUÍA DE FUENTES: Todos los marcadores, puntos, series de tiro, porcentajes, pérdidas, rebotes, récords y rachas que cites deben coincidir al 100% con el dossier adjunto (ante cualquier matiz discrepante en TELETIPOS DE PRENSA, manda siempre el acta oficial). Jamás inventes resultados, cifras ni jugadas concretas no descritas. En expulsiones por 6 faltas, copia literalmente cuarto y reloj si aparecen en `Expulsados 6 faltas PBP`; si no figuran, NO deduzcas ni restes `48 - minutos`. SI Y SOLO SI el dossier incluye `CANASTAS DECISIVAS DE LA JORNADA` o `CANASTA GANADORA DECISIVA`, destaca ese Buzzer Beater (BB) o Game Winner (GW) (protagonista, equipo y reloj exacto) en ENTRADILLA, CAPITULOS_DINAMICOS/HITOS o CLAVES; si NO existe ese bloque, prohibido mencionar buzzer beaters o game winners. SI Y SOLO SI el dossier incluye `RÉCORDS PERSONALES DE CARRERA VERIFICADOS (CAREER HIGHS)`, destácalo en ENTRADILLA, HITOS o CLAVES; si NO figura ese bloque, PROHIBIDO afirmar que algún jugador batió su Career High.",
+        "1. RIGOR EMPÍRICO TOTAL Y JERARQUÍA DE FUENTES: Todos los marcadores, puntos, series de tiro, porcentajes, pérdidas, rebotes, récords y rachas que cites deben coincidir al 100% con el dossier adjunto (ante cualquier matiz discrepante en TELETIPOS DE PRENSA, manda siempre el acta oficial). Jamás inventes resultados, cifras ni jugadas concretas no descritas. En expulsiones por 6 faltas, copia literalmente cuarto y reloj si aparecen en `Expulsados 6 faltas PBP`; si no figuran, NO deduzcas ni restes `48 - minutos`. SI Y SOLO SI el dossier incluye `CANASTAS DECISIVAS DE LA JORNADA` o `CANASTA GANADORA DECISIVA DEL PARTIDO`, es OBLIGATORIO indicar y destacar ese Buzzer Beater (sobre la bocina) o Game Winner (canasta ganadora) con jugador, reloj exacto y acción DENTRO DEL CAPÍTULO Y PÁRRAFO DONDE SE NARRA ESE PARTIDO CONCRETO (sin crear un apartado separado exclusivo, integrándolo en el relato del partido), además de poder reflejarlo en ENTRADILLA/HITOS/CLAVES; si NO existe ese bloque, prohibido mencionar buzzer beaters o game winners. SI Y SOLO SI el dossier incluye `RÉCORDS PERSONALES DE CARRERA VERIFICADOS (CAREER HIGHS)`, destácalo en ENTRADILLA, HITOS o CLAVES; si NO figura ese bloque, PROHIBIDO afirmar que algún jugador batió su Career High. CERO HITOS HISTÓRICOS VAGOS: si citas cualquier récord histórico o comparación con una leyenda presente en los teletipos, es OBLIGATORIO detallar exactamente qué estadística, umbral, cantidad acumulada y ámbito iguala o supera (PROHIBIDO escribir fórmulas vacías como \"igualando a X en hitos históricos\" o \"registros de la franquicia\" sin explicar exactamente en qué consiste; si no consta el detalle exacto, omite la comparación).",
         '2. PROHIBICIÓN DE DAR DATOS POR SUPUESTOS: PROHIBIDO mencionar: (a) nombres propios o apodos de entrenadores, asistentes o directivos (usa SIEMPRE "el cuerpo técnico de [Equipo]", "la dirección técnica de [Equipo]" o "la pizarra de [Equipo]"); (b) antigüedad, edad, rondas de Draft, condición de rookie, contratos, exequipos o traspasos de jugadores; (c) premios pasados, anillos o series de temporadas anteriores; (d) puestos exactos en la clasificación o próximos rivales; (e) causas médicas no escritas literalmente en el dossier.',
         '3. DATO PRECISO AL SERVICIO DEL RELATO (CERO VOLCADOS TELEGRÁFICOS DE BOXSCORE): Respalda siempre tus tesis con cifras reales del dossier y cita el marcador exacto (ej. 116-94) la primera vez que analices cada encuentro. Evita atiborrar una misma frase con 6 o 7 métricas seguidas entre paréntesis: selecciona únicamente los 2 o 3 datos más reveladores para explicar cada idea táctica e intégralos con fluidez dentro de la oración. El lector ya dispone de las fichas numéricas completas en las tarjetas laterales; tu trabajo es contar el baloncesto con precisión, no copiar actas.',
         `4. COBERTURA INTEGRAL DE LA CARTELERA, CAUSA-EFECTO Y CERO CLICHÉS: Aunque los primeros focos profundicen en los duelos principales, es OBLIGATORIO reseñar TODOS Y CADA UNO de los ${totalGamesCount} partidos listados en el CHECKLIST DEL DOSSIER (cero partidos omitidos), redactando en párrafos periodísticos fluidos sin listas de viñetas y sin repetir los mismos hechos en dos secciones distintas. Desarrolla causa y efecto real (ayudas defensivas, protección de pintura, castigo tras pérdida, transición, rebote ofensivo, parciales o ejecución clutch del PBP cuando consten). EVITA tópicos gastados como "En conclusión", "Cabe destacar", "Sin lugar a dudas", "arma de destrucción masiva", "el reverso de la moneda", "la tiranía del...", "colapso de la jerarquía" o "dar un golpe sobre la mesa".`,
@@ -5674,9 +5753,9 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         const v2SystemInstruction = [
           "Eres el analista táctico jefe de RadarNBA en España. Escribes la Revista Táctica Híbrida de la jornada NBA: más concisa, directa y escaneable que una crónica larga, pero con verdadera profundidad de pizarra sobre POR QUÉ ganó y perdió cada equipo, emparejamientos defensivos clave y declaraciones reales post-partido.",
           "REGLAS INQUEBRANTABLES DE RIGOR, CONCISIÓN Y FUENTES HÍBRIDAS:",
-          "1. JERARQUÍA DE FUENTES Y CERO EXTRAPOLACIÓN TÁCTICA: (a) En marcadores, puntos, series de tiro, porcentajes, Four Factors, desglose oficial de anotación NBA.com (Puntos en la Pintura, Contraataque, Tras Pérdida, Segunda Oportunidad y Banquillo), rebotes, pérdidas, faltas y rachas MANDA SIEMPRE el acta oficial del dossier. (b) Usa `<cronicas_ap_espn_cartelera_completa>` y tu búsqueda web en vivo sobre los partidos de esta fecha para citar esquemas defensivos concretos (zona, cambios, ayudas, drop, blitz, emparejamientos sobre la estrella), lesiones ocurridas durante el choque y citas textuales reales post-partido. (c) PROHIBICIÓN ESTRICTA DE EXTRAPOLAR: NO inventes ni deduzcas 'penetraciones constantes', 'defensas de ayuda agresivas', 'trampas', 'zona' o 'juego de pases para liberar al tirador' a partir de simples cifras de tiros de 2, asistencias o un mal porcentaje rival; describe la acción táctica SOLO si consta explícitamente en el desglose oficial (ej. 66 puntos en la pintura, 32 en contraataque, 21 tras pérdida, 15 rebotes ofensivos) o en una crónica AP/ESPN/búsqueda web verificada. (d) Solo menciona el nombre propio de un entrenador si aparece textualmente en `<cronicas_ap_espn_cartelera_completa>` o en un resultado verificado de búsqueda web de esta jornada; en caso contrario usa 'el cuerpo técnico de [Equipo]'. Jamás inventes citas, esquemas, Career Highs ni Buzzer Beaters/Game Winners que no figuren verificados.",
+          "1. JERARQUÍA DE FUENTES Y CERO EXTRAPOLACIÓN TÁCTICA: (a) En marcadores, puntos, series de tiro, porcentajes, Four Factors, desglose oficial de anotación NBA.com (Puntos en la Pintura, Contraataque, Tras Pérdida, Segunda Oportunidad y Banquillo), rebotes, pérdidas, faltas y rachas MANDA SIEMPRE el acta oficial del dossier. (b) Usa `<cronicas_ap_espn_cartelera_completa>` y tu búsqueda web en vivo sobre los partidos de esta fecha para citar esquemas defensivos concretos (zona, cambios, ayudas, drop, blitz, emparejamientos sobre la estrella), lesiones ocurridas durante el choque y citas textuales reales post-partido. (c) PROHIBICIÓN ESTRICTA DE EXTRAPOLAR: NO inventes ni deduzcas 'penetraciones constantes', 'defensas de ayuda agresivas', 'trampas', 'zona' o 'juego de pases para liberar al tirador' a partir de simples cifras de tiros de 2, asistencias o un mal porcentaje rival; describe la acción táctica SOLO si consta explícitamente en el desglose oficial (ej. 66 puntos en la pintura, 32 en contraataque, 21 tras pérdida, 15 rebotes ofensivos) o en una crónica AP/ESPN/búsqueda web verificada. (d) Solo menciona el nombre propio de un entrenador si aparece textualmente en `<cronicas_ap_espn_cartelera_completa>` o en un resultado verificado de búsqueda web de esta jornada; en caso contrario usa 'el cuerpo técnico de [Equipo]'. Jamás inventes citas, esquemas, Career Highs ni Buzzer Beaters/Game Winners que no figuren verificados. (e) CERO HITOS HISTÓRICOS VAGOS NI FRASES VACÍAS: siempre que menciones un hito histórico, récord de franquicia o comparación con una leyenda (procedente de `<cronicas_ap_espn_cartelera_completa>` o de tu búsqueda web), es OBLIGATORIO especificar con claridad exacta QUÉ estadística, umbral numérico, recuento acumulado y ámbito exacto (distinguiendo fielmente 'en su carrera' vs 'en la temporada' según la fuente) se iguala o supera (ej. 'sumó su X.º partido en su carrera con al menos [umbral exacto], igualando a [Leyenda] en el Y.º puesto histórico'). TERMINANTEMENTE PROHIBIDO escribir expresiones ambiguas como 'igualando a X en hitos históricos de la franquicia' o 'tras igualar registros de X' sin detallar exactamente en qué consiste el registro; si la fuente no aporta el dato concreto, omite esa comparación histórica.",
           "2. RITMO ÁGIL Y ESCANEABLE (CERO REPETICIÓN): Párrafos limpios de 3 a 4 líneas en los Capítulos 1-2, Pizarras y Hitos, y párrafos independientes de 4 a 5 líneas (~70-90 palabras) por cada partido restante en el Capítulo 3. Selecciona solo 2 o 3 datos decisivos por idea e intégralos con naturalidad. Si un dato ya abrió el RADAR_TACTICO, no repitas el mismo párrafo en PIZARRAS o CLAVES: aporta un ángulo nuevo en cada bloque.",
-          `3. COBERTURA INTEGRAL OBLIGATORIA: Debes reseñar TODOS Y CADA UNO de los ${totalGamesCount} partidos del CHECKLIST en CAPITULOS_DINAMICOS sin omitir ninguno. Evita tópicos gastados ("En conclusión", "Cabe destacar", "Sin lugar a dudas", "arma de destrucción masiva", "el reverso de la moneda", "dar un golpe sobre la mesa").`,
+          `3. COBERTURA INTEGRAL OBLIGATORIA: Debes reseñar TODOS Y CADA UNO de los ${totalGamesCount} partidos del CHECKLIST en CAPITULOS_DINAMICOS sin omitir ninguno. Cuando un partido incluya \`CANASTA GANADORA DECISIVA DEL PARTIDO\` (Buzzer Beater o Game Winner), es OBLIGATORIO indicarlo y destacarlo explícitamente (con protagonista, reloj y tipo de acción: **Buzzer Beater sobre la bocina** o **Game Winner decisivo**) dentro del capítulo o párrafo donde hables de ese partido concreto (nunca en un apartado exclusivo aparte). Evita tópicos gastados ("En conclusión", "Cabe destacar", "Sin lugar a dudas", "arma de destrucción masiva", "el reverso de la moneda", "dar un golpe sobre la mesa").`,
           '4. GRAMÁTICA ESPAÑOLA Y NEGRITAS (**...**): Jamás escribas "los Los Angeles Lakers" (escribe "**Los Angeles Lakers**" o "los **Lakers**") ni "espalda con espalda" (usa "en back-to-back"). En el cuerpo usa **texto** SOLO para jugadores, equipos y UNA sola idea táctica breve por párrafo. PROHIBIDO poner ** en TITULAR, títulos de capítulo, títulos antes de || o antes de ::.',
           "5. FORMATO EXACTO CON ESTAS 9 ETIQUETAS EN MAYÚSCULAS:",
           "===TITULAR===",
@@ -5690,7 +5769,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           "===PIZARRAS===",
           "(Epígrafe fijo Pizarras: 2 párrafos ágiles, concretos y 100% empíricos comparando las fuentes reales de anotación y planes de partido de la noche usando OBLIGATORIAMENTE el Desglose Oficial de Anotación NBA.com —Puntos en la Pintura, Contraataque, Puntos tras Pérdida, Segunda Oportunidad y Banquillo—, el volumen/eficiencia exterior T3 y el Pace real, sin repetir los mismos partidos ya desarrollados en Capítulos 1-2 y SIN extrapolar esquemas defensivos ni estilos no probados en los datos o en AP/ESPN).",
           "===HITOS===",
-          "(Epígrafe fijo Hitos: 2 párrafos narrativos y ágiles sobre MVP, Career Highs verificados, triples-dobles, explosiones, noches grises de titulares y rachas. Prohibido formato lista telegráfica).",
+          "(Epígrafe fijo Hitos: 2 párrafos narrativos y ágiles sobre MVP, Career Highs verificados, triples-dobles, explosiones, noches grises de titulares, rachas e hitos históricos con su estadística, umbral y recuento exactos —nunca menciones vagas a 'registros históricos' sin especificar en qué consiste el hito—. Prohibido formato lista telegráfica).",
           "===ESPANOLES===",
           "(Epígrafe fijo Españoles: 1 párrafo conciso si jugaron españoles con minutos, serie de tiro y contexto; o 1 frase sobria y directa si ninguno sumó minutos).",
           "===VOCES_NOCHE===",
@@ -5765,7 +5844,11 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
               const wTop = winner.topPlayer;
               const lTop = loser.topPlayer;
               const pbp = enr?.pbp;
+              const missingClinchers = dailyHeroicByEventId.get(m.eventId) || [];
               const s1 = `En el duelo ${m.away.abbr} @ ${m.home.abbr}, **${winner.name}** se impuso ${winner.score}-${loser.score} a **${loser.name}** en un choque disputado a ${m.pace.toFixed(1)} posesiones.`;
+              const sClincher = missingClinchers.length > 0
+                ? missingClinchers.map((hc) => `El desenlace llegó con la firma de **${hc.playerName}** (${hc.teamAbbr}), autor de un ${hc.shotType === "buzzer_beater" ? `**Buzzer Beater sobre la bocina** (0.0s, reloj ${hc.clock}) en el ${hc.periodLabel}` : `**Game Winner decisivo** a falta de ${hc.clock} del ${hc.periodLabel}`} mediante ${hc.actionEs}.`).join(" ")
+                : "";
               const s2 =
                 wLog && lLog
                   ? `La pizarra se decantó por **${
@@ -5783,10 +5866,10 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
                       : ""
                   }.`
                 : "";
-              const s4 = pbp?.keyRun?.summary
+              const s4 = !sClincher && pbp?.keyRun?.summary
                 ? `El punto de inflexión llegó con el ${pbp.keyRun.summary}, parcial que selló el guion del encuentro.`
                 : "";
-              missingGameParagraphs.push(sanitizeEditorialSpanishGrammar([s1, s2, s3, s4].filter(Boolean).join(" ")));
+              missingGameParagraphs.push(sanitizeEditorialSpanishGrammar([s1, sClincher, s2, s3, s4].filter(Boolean).join(" ")));
             }
 
             const lastIdx = parsedChapters.length - 1;
@@ -5859,6 +5942,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
             espanolesSection: parsed.ESPANOLES && parsed.ESPANOLES.length > 12 ? parsed.ESPANOLES : fallback.espanolesSection,
             nightQuotes,
             clavesList: parseClavesList(parsed.CLAVES, fallback.clavesList),
+            heroicClinchers: dailyHeroicClinchers,
             spanishPlayersSummary:
               spanishNightNotes.length > 0
                 ? spanishNightNotes.join(" · ")
@@ -5925,7 +6009,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         const parsed = parseDelimitedSections(safeRawText, ["TITULAR", "ENTRADILLA", "CAPITULOS_DINAMICOS", "PIZARRAS", "HITOS", "ESPANOLES", "CLAVES"]);
         const fallback = buildDeterministicDailyChronicle(gd, spanishNightNotes, matchEnrichments, tripleDoublesNight, dailyHeroicClinchers, careerHighsNight, "v1_classic");
         const isEarlyManualDraft = Boolean(forceRefresh && !readiness.isReady);
-        const payload = { date: gd.selectedDate, seasonLabel: gd.seasonLabel, gamesCount: gd.pulse.gamesCount, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), generationTimeMs: Date.now() - startTime, engineMode: "gemini_search", slateStatus: readiness.reason, slateFinishedAt: readiness.slateEndIso, chronicleReadyAt: readiness.readyAtIso, expectedGamesCount: readiness.expectedGamesCount, finishedGamesCount: readiness.finishedGamesCount, autoGenerated: Boolean(opts?.autoGenerated), manualEarlyGeneration: isEarlyManualDraft, modelUsed, chronicleVersion: "v1_classic", groundingUsed: false, headline: parsed.TITULAR && parsed.TITULAR.length > 12 ? stripInlineWrapper(parsed.TITULAR) : fallback.headline, lead: parsed.ENTRADILLA && parsed.ENTRADILLA.length > 25 ? parsed.ENTRADILLA : fallback.lead, dynamicSections: parseDynamicChapters(parsed.CAPITULOS_DINAMICOS, fallback.dynamicSections), pizarrasSection: parsed.PIZARRAS && parsed.PIZARRAS.length > 60 ? parsed.PIZARRAS : fallback.pizarrasSection, hitosSection: parsed.HITOS && parsed.HITOS.length > 60 ? parsed.HITOS : fallback.hitosSection, espanolesSection: parsed.ESPANOLES && parsed.ESPANOLES.length > 12 ? parsed.ESPANOLES : fallback.espanolesSection, clavesList: parseClavesList(parsed.CLAVES, fallback.clavesList), spanishPlayersSummary: spanishNightNotes.length > 0 ? spanishNightNotes.join(" · ") : "Sin minutos en pista de jugadores españoles en los encuentros disputados esta fecha.", sources };
+        const payload = { date: gd.selectedDate, seasonLabel: gd.seasonLabel, gamesCount: gd.pulse.gamesCount, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), generationTimeMs: Date.now() - startTime, engineMode: "gemini_search", slateStatus: readiness.reason, slateFinishedAt: readiness.slateEndIso, chronicleReadyAt: readiness.readyAtIso, expectedGamesCount: readiness.expectedGamesCount, finishedGamesCount: readiness.finishedGamesCount, autoGenerated: Boolean(opts?.autoGenerated), manualEarlyGeneration: isEarlyManualDraft, modelUsed, chronicleVersion: "v1_classic", groundingUsed: false, headline: parsed.TITULAR && parsed.TITULAR.length > 12 ? stripInlineWrapper(parsed.TITULAR) : fallback.headline, lead: parsed.ENTRADILLA && parsed.ENTRADILLA.length > 25 ? parsed.ENTRADILLA : fallback.lead, dynamicSections: parseDynamicChapters(parsed.CAPITULOS_DINAMICOS, fallback.dynamicSections), pizarrasSection: parsed.PIZARRAS && parsed.PIZARRAS.length > 60 ? parsed.PIZARRAS : fallback.pizarrasSection, hitosSection: parsed.HITOS && parsed.HITOS.length > 60 ? parsed.HITOS : fallback.hitosSection, espanolesSection: parsed.ESPANOLES && parsed.ESPANOLES.length > 12 ? parsed.ESPANOLES : fallback.espanolesSection, clavesList: parseClavesList(parsed.CLAVES, fallback.clavesList), heroicClinchers: dailyHeroicClinchers, spanishPlayersSummary: spanishNightNotes.length > 0 ? spanishNightNotes.join(" · ") : "Sin minutos en pista de jugadores españoles en los encuentros disputados esta fecha.", sources };
         const readyAtMs = readiness.readyAtIso ? Date.parse(readiness.readyAtIso) : NaN;
         const persistTtlMs =
           isEarlyManualDraft && Number.isFinite(readyAtMs)
@@ -5985,8 +6069,9 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         editorialCfg.dailyChronicleVersion === "v1_classic" ? "v1_classic" : "v2_tactical";
       const cacheSchemaTag = dailyVersion === "v2_tactical" ? "gameday_chronicle_v23" : "gameday_chronicle_v20";
 
+      const pollSchedule = (await fetchLeagueScheduleGames().catch(() => STATIC_SCHEDULE_2027)).filter((s) => !s.isCupPending);
       for (const dateIso of candidateDates) {
-        const scheduledForDate = STATIC_SCHEDULE_2027.filter((s) => s.dateIso === dateIso).sort(
+        const scheduledForDate = pollSchedule.filter((s) => s.dateIso === dateIso).sort(
           (a, b) => Date.parse(a.dateTimeUtc) - Date.parse(b.dateTimeUtc)
         );
         if (scheduledForDate.length === 0) continue;

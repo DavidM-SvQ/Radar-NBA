@@ -4,7 +4,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { OFFICIAL_LEAGUE_RULES, normalizePlayerLookupKey } from "../utils/fantasyScoring.ts";
-import { STATIC_SCHEDULE_2027, buildWeeklyWindowsFromSchedule, getEasternTodayIso } from "../utils/staticSchedule.ts";
+import { STATIC_SCHEDULE_2027, buildAllSeasonFantasyWeeks, buildWeeklyWindowsFromSchedule, getEasternTodayIso } from "../utils/staticSchedule.ts";
 import { translateMedicalDetailEs } from "./scoutingEngine.ts";
 import { executeUpstashCommand, getRedisRestConfig } from "./upstashRedis.ts";
 const __filename = fileURLToPath(import.meta.url);
@@ -156,8 +156,16 @@ async function writeManualFantasyState(rawState) {
   }
   return toSave;
 }
+function getEffectiveScheduleGames(scheduleGames, referenceTodayIso) {
+  if (Array.isArray(scheduleGames) && scheduleGames.length >= 200) return scheduleGames;
+  // Never serve 2026-27 static fallback in 2027-28+ if live feed happens to be sparse
+  if (referenceTodayIso <= "2027-06-30") {
+    return scheduleGames.length > 0 ? scheduleGames : STATIC_SCHEDULE_2027;
+  }
+  return scheduleGames;
+}
 function buildWeeklyWindows(scheduleGames, referenceTodayIso) {
-  const effectiveGames = scheduleGames.length >= 200 ? scheduleGames : STATIC_SCHEDULE_2027;
+  const effectiveGames = getEffectiveScheduleGames(scheduleGames, referenceTodayIso);
   return buildWeeklyWindowsFromSchedule(effectiveGames, referenceTodayIso);
 }
 function mapInjuryStatusToSpanish(rawStatus, rawDetail) {
@@ -320,7 +328,9 @@ async function buildFantasyEspnSyncPayload(params) {
     return cands.length > 0 ? cands[0].id : null;
   }, "resolveNbaPlayerId");
   const [scheduleGames, rawInjuriesMap] = await Promise.all([fetchLeagueScheduleGames(forceRefresh), fetchEspnInjuriesByName(forceRefresh)]);
-  const weeks = buildWeeklyWindows(scheduleGames, todayIso);
+  const effectiveScheduleGames = getEffectiveScheduleGames(scheduleGames, todayIso);
+  const weeks = buildWeeklyWindowsFromSchedule(effectiveScheduleGames, todayIso);
+  const seasonWeeks = buildAllSeasonFantasyWeeks(weeks, todayIso, effectiveScheduleGames);
   const injuriesByNormName = {};
   const injuriesByPlayerId = {};
   for (const [normKey, rawInj] of rawInjuriesMap.entries()) {
@@ -345,13 +355,13 @@ async function buildFantasyEspnSyncPayload(params) {
   }
   const currentWin = weeks.find((w) => w.id === "current");
   const currentMondayFirstGame = currentWin
-    ? scheduleGames
-        .filter((g) => g.dateIso === currentWin.startIso && g.dateTimeUtc && g.dateTimeUtc.includes("T"))
+    ? effectiveScheduleGames
+        .filter((g) => !g.isCupPending && g.dateIso === currentWin.startIso && g.dateTimeUtc && g.dateTimeUtc.includes("T"))
         .sort((a, b) => a.dateTimeUtc.localeCompare(b.dateTimeUtc))[0]
     : null;
   const parsedLockMs = currentMondayFirstGame ? Date.parse(currentMondayFirstGame.dateTimeUtc) : NaN;
   const nextLockTransitionMs = Number.isFinite(parsedLockMs) && parsedLockMs > Date.now() ? parsedLockMs : null;
-  const payloadBase = { generatedAt: (/* @__PURE__ */ new Date()).toISOString(), injuriesByNormName, injuriesByPlayerId, weeks, defaultWeekId: "current" };
+  const payloadBase = { generatedAt: (/* @__PURE__ */ new Date()).toISOString(), injuriesByNormName, injuriesByPlayerId, weeks, seasonWeeks, defaultWeekId: "current" };
   cachedNbaContext = { expiresAt: Date.now() + 5 * 60 * 1e3, todayIso, nextLockTransitionMs, payloadBase };
   return { ...payloadBase, savedState, ...backendInfo };
 }

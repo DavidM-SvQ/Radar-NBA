@@ -18,6 +18,7 @@ import {
   Shield,
   Sparkles,
   Star,
+  Target,
   TrendingDown,
   TrendingUp,
   Trophy,
@@ -26,6 +27,7 @@ import {
 import type {
   ExperienceMode,
   GameDayChroniclePayload,
+  GameDayHeroicClincher,
   GameDayMatchupCard,
   GameDayPayload,
   GameDayPlayerLine,
@@ -850,6 +852,31 @@ export function GameDayAnalyzerView({
           {/* Top Metadata Line (Zero-Pill clean inline typography) */}
           <div className="px-4 py-2.5 border-b border-[#1E293B] bg-[#0F172A]/60 flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-1.5 min-w-0 truncate">
+              {Array.isArray(m.heroicClinchers) && m.heroicClinchers.length > 0 && (() => {
+                const leadHc = m.heroicClinchers[0];
+                const isBB = leadHc.shotType === 'buzzer_beater';
+                return (
+                  <>
+                    <span
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap shrink-0 ${
+                        isBB
+                          ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
+                          : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      }`}
+                    >
+                      {isBB ? (
+                        <Zap className="w-3 h-3 text-orange-400 shrink-0" />
+                      ) : (
+                        <Target className="w-3 h-3 text-emerald-400 shrink-0" />
+                      )}
+                      <span>{isBB ? 'Buzzer Beater' : 'Game Winner'}</span>
+                    </span>
+                    <span className="text-slate-600" aria-hidden="true">
+                      ·
+                    </span>
+                  </>
+                );
+              })()}
               <span className={`font-semibold whitespace-nowrap ${contextColorClass}`}>
                 {m.contextTag}
               </span>
@@ -1036,6 +1063,61 @@ export function GameDayAnalyzerView({
                   </div>
                 )
               )}
+            </div>
+          )}
+
+          {/* Heroic Clincher Callout (Buzzer Beater / Game Winner) */}
+          {Array.isArray(m.heroicClinchers) && m.heroicClinchers.length > 0 && (
+            <div className="px-4 py-2 border-b border-[#1E293B] bg-[#0B1120]/70 space-y-1.5">
+              {m.heroicClinchers.map((hc, hcIdx) => {
+                const isBB = hc.shotType === 'buzzer_beater';
+                return (
+                  <div
+                    key={hc.id || `${hc.eventId}-${hc.shotType}-${hcIdx}`}
+                    className={`flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
+                      isBB
+                        ? 'bg-orange-500/10 border-orange-500/35 text-orange-100'
+                        : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-100'
+                    }`}
+                  >
+                    {isBB ? (
+                      <Zap className="w-3.5 h-3.5 text-orange-400 shrink-0 mt-0.5" />
+                    ) : (
+                      <Target className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                    )}
+                    <div className="min-w-0 flex-1 leading-snug">
+                      <span
+                        className={`font-semibold ${
+                          isBB ? 'text-orange-300' : 'text-emerald-300'
+                        }`}
+                      >
+                        {isBB ? 'Buzzer Beater sobre la bocina' : 'Game Winner decisivo'}
+                      </span>{' '}
+                      <span className="font-mono text-[11px] text-slate-300">
+                        ({isBB ? `0.0s · reloj ${hc.clock}` : `${hc.clock}`} · {hc.periodLabel})
+                      </span>
+                      <span className="text-slate-400"> · </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (hc.playerId) onInspectEntity('player', hc.playerId);
+                        }}
+                        className="font-semibold text-white hover:text-orange-300 underline-offset-2 hover:underline"
+                      >
+                        {hc.jersey ? `#${hc.jersey} ` : ''}
+                        {hc.playerName}
+                      </button>{' '}
+                      <span className="font-mono text-[11px] text-slate-400">
+                        ({hc.teamAbbr})
+                      </span>
+                      {hc.actionEs ? (
+                        <span className="text-slate-300"> — {hc.actionEs}</span>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -1271,19 +1353,23 @@ export function GameDayAnalyzerView({
       {/* ROW 1: Homogeneous 4-Column KPI Summary Strip (with (i) Info Tooltips) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-hidden [&>*:nth-child(odd)]:border-r [&>*:nth-child(odd)]:border-[#1E293B] [&>*:nth-child(-n+2)]:border-b [&>*:nth-child(-n+2)]:border-[#1E293B] lg:[&>*]:border-b-0 lg:[&>*]:border-r lg:[&>*:last-child]:border-r-0">
         {/* KPI 1: Pulso de la Jornada */}
-        <div className="p-3.5 sm:p-4">
-          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
-            <span className="truncate">Pulso de la jornada</span>
-            <MetricInfoTooltip helpKey="gamedayPulse" />
+        <div className="p-3.5 sm:p-4 min-w-0 flex flex-col">
+          <div className="flex items-start justify-between gap-1.5 text-[11px] sm:text-xs text-slate-400 leading-snug">
+            <span>Pulso de la jornada</span>
+            <div className="shrink-0">
+              <MetricInfoTooltip helpKey="gamedayPulse" />
+            </div>
           </div>
-          <p className="mt-1 text-base sm:text-lg font-semibold font-mono tabular-nums text-slate-100 truncate">
+          <p className="mt-1.5 text-sm sm:text-base font-semibold font-mono tabular-nums text-slate-100 leading-snug">
             {data.pulse.gamesCount} PJ · {data.pulse.avgTotalPoints.toFixed(1)}{' '}
             <span className="text-[11px] font-sans font-normal text-slate-400">
               PTS
             </span>
           </p>
-          <p className="mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-slate-400 truncate">
-            {data.pulse.closeGamesCount} apretados (≤5) ·{' '}
+          <p className="mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-slate-300 leading-snug">
+            {data.pulse.closeGamesCount} apretados (≤5)
+          </p>
+          <p className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-400 leading-snug">
             {formatSigned(ptsDiffVsLeague, 1)} vs media NBA
           </p>
         </div>
@@ -1294,37 +1380,49 @@ export function GameDayAnalyzerView({
             data.mvpOfTheNight &&
             onInspectEntity('player', data.mvpOfTheNight.playerId)
           }
-          className={`p-3.5 sm:p-4 transition-colors ${
+          className={`p-3.5 sm:p-4 min-w-0 flex flex-col transition-colors ${
             data.mvpOfTheNight
               ? 'hover:bg-[#182338] active:bg-[#182338] cursor-pointer'
               : ''
           }`}
         >
-          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
-            <span className="truncate">MVP de la noche</span>
-            <MetricInfoTooltip helpKey="gamedayMvp" />
+          <div className="flex items-start justify-between gap-1.5 text-[11px] sm:text-xs text-slate-400 leading-snug">
+            <span>MVP de la noche</span>
+            <div className="shrink-0">
+              <MetricInfoTooltip helpKey="gamedayMvp" />
+            </div>
           </div>
-          <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
+          <div className="mt-1.5 flex items-start gap-2.5 min-w-0">
             {data.mvpOfTheNight && (
-              <PlayerAvatar
-                playerId={data.mvpOfTheNight.playerId}
-                name={data.mvpOfTheNight.playerName}
-                teamAbbr={data.mvpOfTheNight.teamAbbr}
-                showTeamBadge
-                size="sm"
-              />
+              <div className="shrink-0 pt-0.5">
+                <PlayerAvatar
+                  playerId={data.mvpOfTheNight.playerId}
+                  name={data.mvpOfTheNight.playerName}
+                  teamAbbr={data.mvpOfTheNight.teamAbbr}
+                  showTeamBadge
+                  size="sm"
+                />
+              </div>
             )}
-            <div className="min-w-0">
-              <p className="text-base sm:text-lg font-semibold text-slate-100 truncate leading-tight">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm sm:text-base font-semibold text-slate-100 leading-snug break-words">
                 {data.mvpOfTheNight ? data.mvpOfTheNight.playerName : '—'}
               </p>
-              <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-orange-400 truncate">
-                {data.mvpOfTheNight
-                  ? `${data.mvpOfTheNight.points}P · ${data.mvpOfTheNight.rebounds}R · ${
-                      data.mvpOfTheNight.assists
-                    }A · GmSc ${data.mvpOfTheNight.gameScore.toFixed(1)}`
-                  : 'Sin registros'}
-              </p>
+              {data.mvpOfTheNight ? (
+                <>
+                  <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-orange-400 leading-snug">
+                    {data.mvpOfTheNight.points}P · {data.mvpOfTheNight.rebounds}R ·{' '}
+                    {data.mvpOfTheNight.assists}A
+                  </p>
+                  <p className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-400 leading-snug">
+                    GmSc {data.mvpOfTheNight.gameScore.toFixed(1)}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-slate-400 leading-snug">
+                  Sin registros
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -1335,50 +1433,64 @@ export function GameDayAnalyzerView({
             data.topExplosion &&
             onInspectEntity('player', data.topExplosion.playerId)
           }
-          className={`p-3.5 sm:p-4 transition-colors ${
+          className={`p-3.5 sm:p-4 min-w-0 flex flex-col transition-colors ${
             data.topExplosion
               ? 'hover:bg-[#182338] active:bg-[#182338] cursor-pointer'
               : ''
           }`}
         >
-          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
-            <span className="truncate">Mayor explosión vs media 2026-27</span>
-            <MetricInfoTooltip helpKey="gamedaySingleZ" />
+          <div className="flex items-start justify-between gap-1.5 text-[11px] sm:text-xs text-slate-400 leading-snug">
+            <span>Mayor explosión vs media 2026-27</span>
+            <div className="shrink-0">
+              <MetricInfoTooltip helpKey="gamedaySingleZ" />
+            </div>
           </div>
-          <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
+          <div className="mt-1.5 flex items-start gap-2.5 min-w-0">
             {data.topExplosion && (
-              <PlayerAvatar
-                playerId={data.topExplosion.playerId}
-                name={data.topExplosion.playerName}
-                teamAbbr={data.topExplosion.teamAbbr}
-                showTeamBadge
-                size="sm"
-              />
+              <div className="shrink-0 pt-0.5">
+                <PlayerAvatar
+                  playerId={data.topExplosion.playerId}
+                  name={data.topExplosion.playerName}
+                  teamAbbr={data.topExplosion.teamAbbr}
+                  showTeamBadge
+                  size="sm"
+                />
+              </div>
             )}
-            <div className="min-w-0">
-              <p className="text-base sm:text-lg font-semibold text-slate-100 truncate leading-tight">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm sm:text-base font-semibold text-slate-100 leading-snug break-words">
                 {data.topExplosion ? data.topExplosion.playerName : '—'}
               </p>
-              <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-400 truncate">
-                {data.topExplosion
-                  ? `▲ ${data.topExplosion.triggerNightDisplay || `${data.topExplosion.points} PTS`} (${
-                      data.topExplosion.triggerDeltaDisplay
-                        ? data.topExplosion.triggerDeltaDisplay.startsWith('+') ||
-                          data.topExplosion.triggerDeltaDisplay.startsWith('-')
-                          ? data.topExplosion.triggerDeltaDisplay
-                          : (data.topExplosion.triggerDeltaNumeric >= 0 ? '+' : '') +
-                            data.topExplosion.triggerDeltaDisplay
-                        : formatSigned(data.topExplosion.ptsDelta, 1)
-                    } vs ${
-                      data.topExplosion.triggerCategoryId === 'career_high'
-                        ? data.topExplosion.triggerBaselineDisplay
-                        : `media 26-27: ${
-                            data.topExplosion.triggerBaselineDisplay ||
-                            data.topExplosion.ptsAvg.toFixed(1)
-                          }`
-                    })`
-                  : 'Sin explosiones atípicas'}
-              </p>
+              {data.topExplosion ? (
+                <>
+                  <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-400 leading-snug">
+                    ▲{' '}
+                    {data.topExplosion.triggerNightDisplay ||
+                      `${data.topExplosion.points} PTS`}{' '}
+                    (
+                    {data.topExplosion.triggerDeltaDisplay
+                      ? data.topExplosion.triggerDeltaDisplay.startsWith('+') ||
+                        data.topExplosion.triggerDeltaDisplay.startsWith('-')
+                        ? data.topExplosion.triggerDeltaDisplay
+                        : (data.topExplosion.triggerDeltaNumeric >= 0 ? '+' : '') +
+                          data.topExplosion.triggerDeltaDisplay
+                      : formatSigned(data.topExplosion.ptsDelta, 1)}
+                    )
+                  </p>
+                  <p className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-400 leading-snug break-words">
+                    {data.topExplosion.triggerCategoryId === 'career_high'
+                      ? `vs ${data.topExplosion.triggerBaselineDisplay}`
+                      : `vs media 26-27: ${
+                          data.topExplosion.triggerBaselineDisplay ||
+                          data.topExplosion.ptsAvg.toFixed(1)
+                        }`}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-slate-400 leading-snug">
+                  Sin explosiones atípicas
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -1389,40 +1501,55 @@ export function GameDayAnalyzerView({
             data.statementTeamWin &&
             onInspectEntity('team', data.statementTeamWin.teamId)
           }
-          className={`p-3.5 sm:p-4 transition-colors ${
+          className={`p-3.5 sm:p-4 min-w-0 flex flex-col transition-colors ${
             data.statementTeamWin
               ? 'hover:bg-[#182338] active:bg-[#182338] cursor-pointer'
               : ''
           }`}
         >
-          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
-            <span className="truncate">Golpe en la mesa</span>
-            <MetricInfoTooltip helpKey="gamedayTeamStatement" />
+          <div className="flex items-start justify-between gap-1.5 text-[11px] sm:text-xs text-slate-400 leading-snug">
+            <span>Golpe en la mesa</span>
+            <div className="shrink-0">
+              <MetricInfoTooltip helpKey="gamedayTeamStatement" />
+            </div>
           </div>
-          <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
+          <div className="mt-1.5 flex items-start gap-2.5 min-w-0">
             {data.statementTeamWin && (
-              <TeamLogo
-                abbr={data.statementTeamWin.teamAbbr}
-                teamId={data.statementTeamWin.teamId}
-                size="sm"
-                framed
-              />
+              <div className="shrink-0 pt-0.5">
+                <TeamLogo
+                  abbr={data.statementTeamWin.teamAbbr}
+                  teamId={data.statementTeamWin.teamId}
+                  size="sm"
+                  framed
+                />
+              </div>
             )}
-            <div className="min-w-0">
-              <p className="text-base sm:text-lg font-semibold text-slate-100 truncate leading-tight">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm sm:text-base font-semibold text-slate-100 leading-snug break-words">
                 {data.statementTeamWin ? data.statementTeamWin.teamName : '—'}
               </p>
-              <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-slate-300 truncate">
-                {data.statementTeamWin
-                  ? experienceMode === 'advanced'
-                    ? data.statementTeamWin.summaryAdvanced
-                    : `${
-                        data.statementTeamWin.isHome ? 'vs' : '@'
-                      } ${data.statementTeamWin.opponentAbbr} (${
-                        data.statementTeamWin.scoreDisplay
-                      } · +${data.statementTeamWin.margin})`
-                  : '—'}
-              </p>
+              {data.statementTeamWin ? (
+                <>
+                  <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-slate-200 leading-snug">
+                    {data.statementTeamWin.isHome ? 'vs' : '@'}{' '}
+                    {data.statementTeamWin.opponentAbbr} ·{' '}
+                    {data.statementTeamWin.scoreDisplay} (+
+                    {data.statementTeamWin.margin})
+                  </p>
+                  <p className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-400 leading-snug break-words">
+                    {experienceMode === 'advanced'
+                      ? (data.statementTeamWin.summaryAdvanced || '')
+                          .replace(/\s*\([^)]*\)\s*$/, '')
+                          .trim() ||
+                        `NetRtg +${Number(data.statementTeamWin.netRtg ?? 0).toFixed(1)} · ${Number(data.statementTeamWin.efgPct ?? 0).toFixed(1)}% eFG`
+                      : `${Number(data.statementTeamWin.efgPct ?? 0).toFixed(1)}% eFG`}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-slate-400 leading-snug">
+                  —
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -1556,6 +1683,66 @@ export function GameDayAnalyzerView({
                   .slice(0, 3);
 
                 const hasNightQuotes = Boolean(ch.nightQuotes && ch.nightQuotes.length > 0);
+                const clincherMap = new Map<string, GameDayHeroicClincher>();
+                const addClincherItem = (hc: GameDayHeroicClincher | undefined | null) => {
+                  if (!hc || (hc.shotType !== 'buzzer_beater' && hc.shotType !== 'game_winner')) return;
+                  const eid = String(hc.eventId || hc.gameId || '');
+                  const key = `${eid}:${hc.shotType}`;
+                  if (!eid || clincherMap.has(key)) return;
+                  clincherMap.set(key, { ...hc, eventId: eid });
+                };
+                for (const hc of ch.heroicClinchers || []) addClincherItem(hc);
+                for (const m of data.matchups) {
+                  for (const hc of m.heroicClinchers || []) addClincherItem(hc);
+                }
+                const effectiveClinchers = Array.from(clincherMap.values());
+                const clinchersByEvent = new Map<string, GameDayHeroicClincher[]>();
+                for (const hc of effectiveClinchers) {
+                  const arr = clinchersByEvent.get(hc.eventId) || [];
+                  arr.push(hc);
+                  clinchersByEvent.set(hc.eventId, arr);
+                }
+                const matchCardByEvent = new Map(data.matchups.map((m) => [m.eventId, m]));
+                const renderedClincherKeysInChapters = new Set<string>();
+                const matchParagraphClinchers = (paraText: string): GameDayHeroicClincher[] => {
+                  if (effectiveClinchers.length === 0) return [];
+                  const low = paraText.toLowerCase();
+                  const hasTerm = (term: string | undefined | null) => {
+                    const clean = String(term || '').trim().toLowerCase();
+                    if (!clean || clean.length < 2) return false;
+                    if (clean.length <= 3) {
+                      const esc = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                      return new RegExp(`(^|[^a-z0-9])${esc}([^a-z0-9]|$)`).test(low);
+                    }
+                    return low.includes(clean);
+                  };
+                  const matched: GameDayHeroicClincher[] = [];
+                  for (const hc of effectiveClinchers) {
+                    const dedupKey = `${hc.eventId}:${hc.shotType}`;
+                    if (renderedClincherKeysInChapters.has(dedupKey)) continue;
+                    const mc = matchCardByEvent.get(hc.eventId);
+                    const scoreMatch = mc
+                      ? low.includes(`${mc.away.score}-${mc.home.score}`) ||
+                        low.includes(`${mc.home.score}-${mc.away.score}`)
+                      : false;
+                    const teamA = mc
+                      ? hasTerm(mc.away.abbr) || hasTerm(mc.away.shortName) || hasTerm(mc.away.name)
+                      : hasTerm(hc.teamAbbr);
+                    const teamB = mc
+                      ? hasTerm(mc.home.abbr) || hasTerm(mc.home.shortName) || hasTerm(mc.home.name)
+                      : hasTerm(hc.opponentAbbr);
+                    const fullPlayer = String(hc.playerName || '').trim();
+                    const surname = fullPlayer.split(/\s+/).slice(-1)[0] || '';
+                    const playerMentioned =
+                      hasTerm(fullPlayer) || (surname.length >= 4 && hasTerm(surname));
+                    if (scoreMatch || (teamA && teamB) || (playerMentioned && (teamA || teamB))) {
+                      renderedClincherKeysInChapters.add(dedupKey);
+                      matched.push(hc);
+                    }
+                  }
+                  return matched;
+                };
+
                 const jumpAnchors = [
                   ...(ch.tacticalRadar ? [{ id: 'chron-sec-radar', label: 'Radar Táctico' }] : []),
                   ...ch.dynamicSections.map((sec, i) => ({
@@ -1813,29 +2000,41 @@ export function GameDayAnalyzerView({
                         {/* 4 Clickable Four Factors & Defensive Extremes */}
                         {ch.tacticalRadar.extremes.length > 0 && (
                           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-                            {ch.tacticalRadar.extremes.map((ext, eIdx) => (
-                              <button
-                                key={`${ext.eventId}-${eIdx}`}
-                                type="button"
-                                onClick={() => setSelectedReportEventId(ext.eventId)}
-                                className="text-left bg-[#0B1120] hover:bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/50 rounded-lg p-3 transition-colors group"
-                              >
-                                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                                  <span className="truncate">{ext.label}</span>
-                                  <span className="font-mono font-bold text-orange-400 group-hover:text-orange-300">
-                                    {ext.teamAbbr}
-                                  </span>
-                                </div>
-                                <div className="mt-1 flex items-baseline justify-between gap-2">
-                                  <span className="font-mono tabular-nums text-base sm:text-lg font-bold text-slate-100">
-                                    {ext.valueDisplay}
-                                  </span>
-                                  <span className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
-                                    {ext.matchupLabel}
-                                  </span>
-                                </div>
-                              </button>
-                            ))}
+                            {ch.tacticalRadar.extremes.map((ext, eIdx) => {
+                              const extClincher = (clinchersByEvent.get(ext.eventId) || [])[0];
+                              return (
+                                <button
+                                  key={`${ext.eventId}-${eIdx}`}
+                                  type="button"
+                                  onClick={() => setSelectedReportEventId(ext.eventId)}
+                                  className="text-left bg-[#0B1120] hover:bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/50 rounded-lg p-3 transition-colors group"
+                                >
+                                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                                    <span className="truncate inline-flex items-center gap-1">
+                                      {extClincher && (
+                                        extClincher.shotType === 'buzzer_beater' ? (
+                                          <Zap className="w-3 h-3 text-orange-400 shrink-0" />
+                                        ) : (
+                                          <Target className="w-3 h-3 text-emerald-400 shrink-0" />
+                                        )
+                                      )}
+                                      <span className="truncate">{ext.label}</span>
+                                    </span>
+                                    <span className="font-mono font-bold text-orange-400 group-hover:text-orange-300">
+                                      {ext.teamAbbr}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1 flex items-baseline justify-between gap-2">
+                                    <span className="font-mono tabular-nums text-base sm:text-lg font-bold text-slate-100">
+                                      {ext.valueDisplay}
+                                    </span>
+                                    <span className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
+                                      {ext.matchupLabel}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
                       </section>
@@ -1865,10 +2064,88 @@ export function GameDayAnalyzerView({
                           <h4 className="font-display text-base sm:text-lg font-bold text-slate-100 text-balance">
                             {sec.title}
                           </h4>
-                          {renderEditorialParagraphs(sec.body, {
-                            dropCap: idx === 0,
-                            highlightEntities: chronicleHighlightEntities,
-                          })}
+                          <div className="space-y-3.5 text-[14px] sm:text-[15px] leading-[1.76] text-slate-300 w-full">
+                            {String(sec.body || '')
+                              .split(/\n{2,}/)
+                              .map((b) => b.trim())
+                              .filter(Boolean)
+                              .map((para, pIdx) => {
+                                const paraClinchers = matchParagraphClinchers(para);
+                                return (
+                                  <div key={pIdx} className="space-y-2">
+                                    {paraClinchers.map((hc, hcIdx) => {
+                                      const isBB = hc.shotType === 'buzzer_beater';
+                                      return (
+                                        <div
+                                          key={hc.id || `${hc.eventId}-${hc.shotType}-${hcIdx}`}
+                                          className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border px-2.5 py-1.5 text-xs leading-snug ${
+                                            isBB
+                                              ? 'bg-orange-500/10 border-orange-500/35 text-orange-100'
+                                              : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-100'
+                                          }`}
+                                        >
+                                          <span
+                                            className={`inline-flex items-center gap-1.5 font-semibold ${
+                                              isBB ? 'text-orange-300' : 'text-emerald-300'
+                                            }`}
+                                          >
+                                            {isBB ? (
+                                              <Zap className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                                            ) : (
+                                              <Target className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                            )}
+                                            <span>
+                                              {isBB
+                                                ? 'Buzzer Beater sobre la bocina'
+                                                : 'Game Winner decisivo'}
+                                            </span>
+                                          </span>
+                                          <span className="font-mono text-[11px] text-slate-300">
+                                            ({isBB ? `0.0s · reloj ${hc.clock}` : hc.clock} · {hc.periodLabel})
+                                          </span>
+                                          <span className="text-slate-500" aria-hidden="true">
+                                            ·
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              hc.playerId && onInspectEntity('player', hc.playerId)
+                                            }
+                                            className="font-semibold text-white hover:text-orange-300 hover:underline underline-offset-2"
+                                          >
+                                            {hc.playerName} ({hc.teamAbbr})
+                                          </button>
+                                          {hc.actionEs ? (
+                                            <span className="text-slate-300">— {hc.actionEs}</span>
+                                          ) : null}
+                                          {hc.scoreDisplay ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => setSelectedReportEventId(hc.eventId)}
+                                              className="ml-auto font-mono text-[11px] text-orange-300 hover:text-orange-200 underline-offset-2 hover:underline"
+                                            >
+                                              {hc.scoreDisplay} →
+                                            </button>
+                                          ) : null}
+                                        </div>
+                                      );
+                                    })}
+                                    <p
+                                      className={`text-justify hyphens-auto ${
+                                        idx === 0 && pIdx === 0
+                                          ? 'first-letter:float-left first-letter:font-display first-letter:text-3xl sm:first-letter:text-4xl first-letter:font-bold first-letter:leading-none first-letter:mr-2.5 first-letter:mt-1 first-letter:text-orange-400'
+                                          : ''
+                                      }`.trim()}
+                                    >
+                                      {renderHighlightedInline(
+                                        para.replace(/\n/g, ' '),
+                                        chronicleHighlightEntities
+                                      )}
+                                    </p>
+                                  </div>
+                                );
+                              })}
+                          </div>
                         </div>
 
                         {/* Embedded Proof Card on Chapter 1: Quinteto Ideal de la Noche */}
@@ -1954,37 +2231,49 @@ export function GameDayAnalyzerView({
                         </div>
 
                         <div className="divide-y divide-[#1E293B]/80">
-                          {topChalkboardMatchups.map(({ m, winner, loser }) => (
-                            <button
-                              key={m.eventId}
-                              type="button"
-                              onClick={() => setSelectedReportEventId(m.eventId)}
-                              className="w-full py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2 text-left hover:text-orange-300 transition-colors"
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <TeamLogo
-                                  abbr={winner.abbr}
-                                  teamId={winner.teamId}
-                                  size="xs"
-                                />
-                                <div className="min-w-0">
-                                  <p className="text-xs font-semibold text-slate-100 truncate">
-                                    <span className="font-mono text-orange-400 mr-1">
-                                      {winner.abbr}
-                                    </span>
-                                    {winner.score}-{loser.score} vs {loser.abbr}
-                                  </p>
-                                  <p className="font-mono tabular-nums text-[11px] text-slate-400">
-                                    OffRtg {winner.offRtg.toFixed(1)} ·{' '}
-                                    {winner.efgPct.toFixed(1)}% eFG · {winner.fg3m} T3
-                                  </p>
+                          {topChalkboardMatchups.map(({ m, winner, loser }) => {
+                            const pizClincher = (clinchersByEvent.get(m.eventId) || [])[0];
+                            return (
+                              <button
+                                key={m.eventId}
+                                type="button"
+                                onClick={() => setSelectedReportEventId(m.eventId)}
+                                className="w-full py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2 text-left hover:text-orange-300 transition-colors"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <TeamLogo
+                                    abbr={winner.abbr}
+                                    teamId={winner.teamId}
+                                    size="xs"
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-semibold text-slate-100 truncate flex items-center gap-1">
+                                      <span className="font-mono text-orange-400">
+                                        {winner.abbr}
+                                      </span>
+                                      <span>
+                                        {winner.score}-{loser.score} vs {loser.abbr}
+                                      </span>
+                                      {pizClincher && (
+                                        pizClincher.shotType === 'buzzer_beater' ? (
+                                          <Zap className="w-3 h-3 text-orange-400 shrink-0" />
+                                        ) : (
+                                          <Target className="w-3 h-3 text-emerald-400 shrink-0" />
+                                        )
+                                      )}
+                                    </p>
+                                    <p className="font-mono tabular-nums text-[11px] text-slate-400">
+                                      OffRtg {winner.offRtg.toFixed(1)} ·{' '}
+                                      {winner.efgPct.toFixed(1)}% eFG · {winner.fg3m} T3
+                                    </p>
+                                  </div>
                                 </div>
-                              </div>
-                              <span className="text-[11px] text-orange-400 font-medium shrink-0">
-                                Informe →
-                              </span>
-                            </button>
-                          ))}
+                                <span className="text-[11px] text-orange-400 font-medium shrink-0">
+                                  Informe →
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </aside>
                     </section>
