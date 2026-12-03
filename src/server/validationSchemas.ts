@@ -190,10 +190,11 @@ const milestoneNotificationsBodySchema = z.strictObject({
   imminentPtsWithin: z.coerce.number().int().min(5).max(60),
   imminentOtherWithin: z.coerce.number().int().min(1).max(15),
   streakMilestoneEnabled: z.boolean(),
-  streakMinGames: z.coerce.number().int().min(3).max(20),
-  streakPtsThreshold: z.coerce.number().int().min(15).max(35),
+  streakBrokenEnabled: z.boolean().optional(),
+  streakMinGames: z.coerce.number().int().min(0).max(25),
+  streakPtsThreshold: z.coerce.number().int().min(0).max(100).optional(),
   teamWinStreakEnabled: z.boolean(),
-  teamWinStreakMin: z.coerce.number().int().min(2).max(20),
+  teamWinStreakMin: z.coerce.number().int().min(0).max(25),
 });
 const kpiKeyStringSchema = z.string().trim().min(1, "La clave del KPI no puede estar vacía.").max(60, "Clave de KPI demasiado larga.").regex(/^[a-zA-Z0-9_]+$/, "Clave de KPI con formato no válido.");
 const inspectorKpiDefaultsBodySchema = z.strictObject({

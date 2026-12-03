@@ -226,6 +226,17 @@ app.put("/api/admin/gameday-thresholds", requireAdminCsrfProtection, requireAdmi
     res.status(500).json({ ok: false, error: "No se pudieron guardar los criterios de jornada." });
   }
 });
+app.post("/api/admin/gameday-thresholds/preview-counts", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema, body: gamedayThresholdsBodySchema }), async (req, res) => {
+  try {
+    const { body } = getValidated(req);
+    const preview = await getGamedayThresholdsSeasonCounts(body);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, ...preview });
+  } catch (err) {
+    console.error("Error in POST /api/admin/gameday-thresholds/preview-counts:", err);
+    res.status(500).json({ ok: false, error: "No se pudo calcular la simulación de criterios." });
+  }
+});
 app.post("/api/admin/gameday-thresholds/reset-defaults", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
   try {
     const restored = resetGamedayThresholdsConfigDefaults();

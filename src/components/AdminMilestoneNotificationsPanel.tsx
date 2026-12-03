@@ -18,11 +18,13 @@ import {
   Sparkles,
   Target,
   TrendingUp,
+  Undo2,
   User,
   Users,
   Zap,
 } from 'lucide-react';
 import type {
+  AutoStreaksConfig,
   MilestoneNotificationCountsPreview,
   MilestoneNotificationMinSeverity,
   MilestoneNotificationsConfig,
@@ -40,6 +42,8 @@ import type { ColumnHelpEntry } from '../utils/humanize';
 import { MetricInfoTooltip } from './MetricUiHelpers';
 
 interface AdminMilestoneNotificationsPanelProps {
+  autoStreaksConfig?: AutoStreaksConfig;
+  onOpenStreaksConfig?: () => void;
   onLockSession?: () => void;
   onConfigSaved?: () => void;
 }
@@ -53,7 +57,7 @@ type NotificationGroupTab =
   | 'streaks';
 
 type EntityScopeFilter = 'all' | 'player' | 'team';
-type TriggerStatusFilter = 'all' | 'active' | 'off' | 'noisy';
+type TriggerStatusFilter = 'all' | 'firing' | 'active' | 'off' | 'noisy';
 
 const TEAM_ONLY_TRIGGER_KEYS = new Set<string>([
   'teamBlowoutEnabled',
@@ -74,12 +78,15 @@ function getTriggerEntityScope(
 }
 
 type BooleanTriggerKey = {
-  [K in keyof MilestoneNotificationsConfigValues]: MilestoneNotificationsConfigValues[K] extends boolean
+  [K in keyof MilestoneNotificationsConfigValues]-?: MilestoneNotificationsConfigValues[K] extends boolean
     ? K
     : never;
 }[keyof MilestoneNotificationsConfigValues];
 
-type TriggerToggleKey = Exclude<BooleanTriggerKey, 'enabled' | 'dedupePlayerGame'>;
+type TriggerToggleKey = Exclude<
+  BooleanTriggerKey,
+  'enabled' | 'dedupePlayerGame' | 'streakBrokenEnabled'
+>;
 
 type NumericTriggerKey = keyof typeof MILESTONE_NOTIFICATIONS_BOUNDS;
 
@@ -215,11 +222,11 @@ const TRIGGER_ITEMS: TriggerCardMeta[] = [
     toggleKey: 'careerHighEnabled',
     group: 'gameday',
     title: 'Máximo de Carrera (Career High)',
-    description: 'Alerta épica verificada contra toda la carrera NBA del jugador (desde 2003-04) en PTS, REB, AST, 3PM, ROB o TAP.',
+    description: 'Alerta épica verificada contra toda la carrera NBA del jugador. Sus baremos son únicos y también rigen en 03A Explosiones (Análisis de Jornada).',
     badgePreview: 'CAREER HIGH',
     help: makeHelp(
-      'Disparador #31 · Máximo de Carrera Histórico',
-      'Contrasta cada actuación de 2026-27 frente al histórico completo de carrera NBA del jugador.',
+      'Disparador #31 · Máximo de Carrera Histórico (Unificado)',
+      'Contrasta cada actuación frente al histórico completo de carrera NBA del jugador. Los baremos que fijes aquí se comparten 1:1 con 03A Explosiones.',
       'Exige un mínimo de partidos acumulados en carrera para evitar récords triviales de debutantes y umbrales destacados por estadística.'
     ),
     baremos: [
@@ -582,11 +589,11 @@ const TRIGGER_ITEMS: TriggerCardMeta[] = [
     toggleKey: 'heroicGameWinnerEnabled',
     group: 'heroic',
     title: 'Game Winners en Cierre',
-    description: 'Canastas definitivas que ponen por delante al ganador dentro de los últimos segundos.',
+    description: 'Canastas definitivas que ponen por delante al ganador dentro de los últimos segundos. Esta ventana también rige en Partidos y Crónicas.',
     badgePreview: '🎯 GW ≤10s',
     help: makeHelp(
-      'Disparador #18 · Game Winners (Ventana Configurable)',
-      'Detecta la acción ganadora cuando el rival ya no vuelve a anotar por delante.',
+      'Disparador #18 · Game Winners (Ventana Compartida)',
+      'Detecta la acción ganadora cuando el rival ya no vuelve a anotar por delante. Sincronizado con los destacados de partidos y crónicas de jornada.',
       'Puedes ajustar cuántos segundos finales consideras cierre heroico (por defecto ≤10 segundos).'
     ),
     baremos: [
@@ -810,24 +817,23 @@ const TRIGGER_ITEMS: TriggerCardMeta[] = [
     index: 29,
     toggleKey: 'streakMilestoneEnabled',
     group: 'streaks',
-    title: 'Rachas Individuales Activas (Jugadores)',
-    description: 'Salta cuando un jugador encadena partidos consecutivos anotando, reboteando o asistiendo.',
-    badgePreview: 'RACHA JUGADOR',
+    title: 'Rachas Individuales (Jugadores)',
+    description: 'Hereda al 100% las reglas, métricas y umbrales activos de «Rachas Automáticas» para que la campana nunca contradiga a la web.',
+    badgePreview: 'HEREDA RACHAS',
     help: makeHelp(
-      'Disparador #29 · Rachas Activas de Jugadores',
-      'Detecta series consecutivas vigentes (y rupturas de racha) de X+ PTS, 10+ REB, 10+ AST o 3+ Triples.',
-      'Ambos parámetros (partidos mínimos y umbral de puntos) son ajustables.'
+      'Disparador #29 · Rachas Individuales (Sincronizado)',
+      'Usa exactamente las reglas activas de «Rachas Automáticas» (PTS, REB, AST, 3PM, Doble-Doble, Triple-Doble, Stocks, combinadas y personalizadas).',
+      'Deja el filtro opcional de campana en 0 para heredar el mínimo exacto de PJ, o fíjalo en un número superior (ej. 7 PJ) si solo quieres avisos en rachas largas.'
     ),
     baremos: [
       {
         key: 'streakMinGames',
-        label: 'Partidos consecutivos mínimos',
-        help: makeHelp('Longitud mínima de racha', 'Número mínimo de partidos seguidos cumpliendo la condición estadística.', 'Por defecto: 7 PJ.'),
-      },
-      {
-        key: 'streakPtsThreshold',
-        label: 'Umbral base de puntos para rachas anotadoras',
-        help: makeHelp('Puntos por partido en la racha', 'Define la marca mínima de PTS consecutivos (también vigila el escalón +10 superior).', 'Por defecto: 20+ PTS.'),
+        label: 'Filtro campana: avisar solo si ≥ PJ (0 = heredar)',
+        help: makeHelp(
+          'Filtro opcional de campana (PJ mínimos)',
+          'En 0 hereda exactamente el mínimo configurado en Rachas Automáticas. Si pones un valor mayor (ej. 7), la campana solo avisa a partir de ese mínimo sin alterar lo mostrado en Rachas.',
+          'Nunca puede ser más laxo que Rachas Automáticas: aplica siempre el mayor entre ambos valores.'
+        ),
       },
     ],
   },
@@ -835,19 +841,23 @@ const TRIGGER_ITEMS: TriggerCardMeta[] = [
     index: 30,
     toggleKey: 'teamWinStreakEnabled',
     group: 'streaks',
-    title: 'Racha de Victorias Consecutivas (Equipos)',
-    description: 'Alerta exclusivamente cuando una franquicia encadena triunfos seguidos sin perder (o se corta la serie).',
-    badgePreview: '5V SEGUIDAS',
+    title: 'Rachas de Equipo (Victorias / Derrotas)',
+    description: 'Hereda directamente las reglas de victorias y derrotas consecutivas activadas en «Rachas Automáticas».',
+    badgePreview: 'HEREDA RACHAS',
     help: makeHelp(
-      'Disparador #30 · Victorias Consecutivas de Equipo',
-      'Cuenta estrictamente partidos seguidos ganados ordenados por fecha desde el último encuentro disputado (ej. 7V seguidas de Miami o 5V de NYK/PHI).',
-      'También notifica si se rompe una racha activa de al menos este mínimo.'
+      'Disparador #30 · Rachas Consecutivas de Equipo (Sincronizado)',
+      'Respeta las reglas de equipo (Victorias y Derrotas consecutivas) activadas en «Rachas Automáticas». Si apagas una regla allí, tampoco notificará aquí.',
+      'Deja el filtro en 0 para usar exactamente el mínimo de Rachas Automáticas, o súbelo si en la campana solo quieres rachas más largas.'
     ),
     baremos: [
       {
         key: 'teamWinStreakMin',
-        label: 'Victorias consecutivas mínimas',
-        help: makeHelp('Racha mínima de triunfos seguidos', 'A partir de cuántas victorias seguidas sin derrota aparece la alerta de racha de equipo.', 'Por defecto: 5 V seguidas (rango 2–20).'),
+        label: 'Filtro campana: avisar solo si ≥ PJ (0 = heredar)',
+        help: makeHelp(
+          'Filtro opcional de campana para equipos',
+          'En 0 hereda el mínimo exacto de Rachas Automáticas. Si fijas un valor mayor (ej. 6), la campana solo avisa a partir de ese mínimo.',
+          'Rango: 0 (heredar) a 25 partidos seguidos.'
+        ),
       },
     ],
   },
@@ -856,7 +866,8 @@ const TRIGGER_ITEMS: TriggerCardMeta[] = [
 function getLiveBadgePreview(
   toggleKey: TriggerToggleKey,
   cfg: MilestoneNotificationsConfigValues,
-  fallback: string
+  fallback: string,
+  autoStreaksConfig?: AutoStreaksConfig
 ): string {
   switch (toggleKey) {
     case 'scoringMilestoneEnabled':
@@ -913,10 +924,21 @@ function getLiveBadgePreview(
       return `c/${cfg.teamSeasonWinsStep}V temp.`;
     case 'imminentMilestonesEnabled':
       return `≤${cfg.imminentPtsWithin}P / ≤${cfg.imminentOtherWithin}`;
-    case 'streakMilestoneEnabled':
-      return `${cfg.streakMinGames} PJ · ${cfg.streakPtsThreshold}+P`;
-    case 'teamWinStreakEnabled':
-      return `${cfg.teamWinStreakMin}V SEGUIDAS`;
+    case 'streakMilestoneEnabled': {
+      const baseMin = autoStreaksConfig?.minStreakGames ?? 5;
+      return cfg.streakMinGames > 0
+        ? `Campana ≥${Math.max(baseMin, cfg.streakMinGames)} PJ`
+        : `Hereda (${baseMin}+ PJ)`;
+    }
+    case 'teamWinStreakEnabled': {
+      const winRule = autoStreaksConfig?.rules.find(
+        (r) => r.entityType === 'team' && r.metricId === 'team_win'
+      );
+      const baseMin = winRule?.minGamesOverride ?? autoStreaksConfig?.minStreakGames ?? 5;
+      return cfg.teamWinStreakMin > 0
+        ? `Campana ≥${Math.max(baseMin, cfg.teamWinStreakMin)} PJ`
+        : `Hereda (${baseMin}+ PJ)`;
+    }
     default:
       return fallback;
   }
@@ -1003,6 +1025,8 @@ function stripUpdatedAt(
 }
 
 export function AdminMilestoneNotificationsPanel({
+  autoStreaksConfig,
+  onOpenStreaksConfig,
   onLockSession,
   onConfigSaved,
 }: AdminMilestoneNotificationsPanelProps) {
@@ -1022,6 +1046,8 @@ export function AdminMilestoneNotificationsPanel({
   );
   const [updatedAt, setUpdatedAt] = useState<number>(0);
   const [previewCounts, setPreviewCounts] =
+    useState<MilestoneNotificationCountsPreview | null>(null);
+  const [baselinePreview, setBaselinePreview] =
     useState<MilestoneNotificationCountsPreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -1052,6 +1078,10 @@ export function AdminMilestoneNotificationsPanel({
     void loadConfig();
   }, [loadConfig]);
 
+  const isDirty = useMemo(() => {
+    return JSON.stringify(draft) !== JSON.stringify(savedConfig);
+  }, [draft, savedConfig]);
+
   useEffect(() => {
     if (loading) return;
     const controller = new AbortController();
@@ -1073,7 +1103,7 @@ export function AdminMilestoneNotificationsPanel({
       } else if (res.error) {
         setPreviewError(res.error);
       }
-    }, 120);
+    }, 100);
 
     return () => {
       clearTimeout(timer);
@@ -1081,24 +1111,149 @@ export function AdminMilestoneNotificationsPanel({
     };
   }, [draft, loading, onLockSession]);
 
-  const isDirty = useMemo(() => {
-    return JSON.stringify(draft) !== JSON.stringify(savedConfig);
-  }, [draft, savedConfig]);
+  useEffect(() => {
+    if (!loadingPreview && previewCounts && !isDirty) {
+      setBaselinePreview(previewCounts);
+    }
+  }, [previewCounts, isDirty, loadingPreview]);
 
   const activeTriggersCount = useMemo(() => {
     return TRIGGER_ITEMS.filter((item) => draft[item.toggleKey]).length;
   }, [draft]);
+
+  const liveSummary = useMemo(() => {
+    if (!previewCounts) {
+      return {
+        bellTotal: null as number | null,
+        netRecentTotal: null as number | null,
+        rawRecentTotal: null as number | null,
+        seasonActiveTotal: null as number | null,
+        deltaBell: 0,
+        deltaNet: 0,
+        deltaSeason: 0,
+        fillPct: 0,
+        overflowCount: 0,
+      };
+    }
+    const netRecentTotal =
+      previewCounts.estimatedFinalAlerts ?? previewCounts.totalEnabledRecentAlerts;
+    const bellTotal =
+      previewCounts.cappedBellTotal ??
+      Math.min(netRecentTotal, draft.maxNotifications);
+    const rawRecentTotal = previewCounts.totalEnabledRecentAlerts;
+    let seasonActiveTotal = 0;
+    for (const item of TRIGGER_ITEMS) {
+      if (draft[item.toggleKey]) {
+        seasonActiveTotal += Number(previewCounts.seasonCounts?.[item.toggleKey] || 0);
+      }
+    }
+
+    let deltaBell = 0;
+    let deltaNet = 0;
+    let deltaSeason = 0;
+    if (baselinePreview) {
+      const baseNet =
+        baselinePreview.estimatedFinalAlerts ??
+        baselinePreview.totalEnabledRecentAlerts;
+      const baseBell =
+        baselinePreview.cappedBellTotal ??
+        Math.min(baseNet, savedConfig.maxNotifications);
+      let baseSeason = 0;
+      for (const item of TRIGGER_ITEMS) {
+        if (savedConfig[item.toggleKey]) {
+          baseSeason += Number(baselinePreview.seasonCounts?.[item.toggleKey] || 0);
+        }
+      }
+      deltaBell = bellTotal - baseBell;
+      deltaNet = netRecentTotal - baseNet;
+      deltaSeason = seasonActiveTotal - baseSeason;
+    }
+
+    const fillPct =
+      draft.maxNotifications > 0
+        ? Math.min(100, Math.round((bellTotal / draft.maxNotifications) * 100))
+        : 0;
+    const overflowCount = Math.max(0, netRecentTotal - draft.maxNotifications);
+
+    return {
+      bellTotal,
+      netRecentTotal,
+      rawRecentTotal,
+      seasonActiveTotal,
+      deltaBell,
+      deltaNet,
+      deltaSeason,
+      fillPct,
+      overflowCount,
+    };
+  }, [previewCounts, baselinePreview, draft, savedConfig]);
+
+  const groupLiveCounts = useMemo(() => {
+    const map: Record<
+      NotificationGroupTab,
+      { bell: number; recent: number; season: number }
+    > = {
+      all: { bell: 0, recent: 0, season: 0 },
+      gameday: { bell: 0, recent: 0, season: 0 },
+      defense_team: { bell: 0, recent: 0, season: 0 },
+      heroic: { bell: 0, recent: 0, season: 0 },
+      cumulative: { bell: 0, recent: 0, season: 0 },
+      streaks: { bell: 0, recent: 0, season: 0 },
+    };
+    if (!previewCounts) return map;
+    for (const item of TRIGGER_ITEMS) {
+      if (!draft[item.toggleKey]) continue;
+      const bell = Number(
+        previewCounts.bellCounts?.[item.toggleKey] ??
+          previewCounts.recentCounts?.[item.toggleKey] ??
+          0
+      );
+      const recent = Number(previewCounts.recentCounts?.[item.toggleKey] ?? 0);
+      const season = Number(previewCounts.seasonCounts?.[item.toggleKey] ?? 0);
+      map[item.group].bell += bell;
+      map[item.group].recent += recent;
+      map[item.group].season += season;
+      map.all.bell += bell;
+      map.all.recent += recent;
+      map.all.season += season;
+    }
+    return map;
+  }, [draft, previewCounts]);
+
+  const statusCounts = useMemo(() => {
+    let firing = 0;
+    let active = 0;
+    let off = 0;
+    let noisy = 0;
+    for (const item of TRIGGER_ITEMS) {
+      const isOn = draft[item.toggleKey];
+      if (isOn) active += 1;
+      else off += 1;
+      const sCount = previewCounts?.seasonCounts?.[item.toggleKey] ?? 0;
+      const rCount = previewCounts?.recentCounts?.[item.toggleKey] ?? 0;
+      const bCount = previewCounts?.bellCounts?.[item.toggleKey] ?? 0;
+      if (isOn && (bCount > 0 || rCount > 0)) firing += 1;
+      const threshold = item.toggleKey === 'imminentMilestonesEnabled' ? 12 : 40;
+      if (sCount > threshold || rCount >= 4) noisy += 1;
+    }
+    return { all: TRIGGER_ITEMS.length, firing, active, off, noisy };
+  }, [draft, previewCounts]);
 
   const topNoiseTriggers = useMemo(() => {
     if (!previewCounts?.recentCounts) return [];
     return TRIGGER_ITEMS.filter((item) => draft[item.toggleKey])
       .map((item) => ({
         item,
+        bell: Number(
+          previewCounts.bellCounts?.[item.toggleKey] ??
+            previewCounts.recentCounts?.[item.toggleKey] ??
+            0
+        ),
         recent: Number(previewCounts.recentCounts[item.toggleKey] || 0),
         season: Number(previewCounts.seasonCounts[item.toggleKey] || 0),
       }))
-      .filter((entry) => entry.recent > 0)
-      .sort((a, b) => b.recent - a.recent || b.season - a.season)
+      .filter((entry) => entry.recent > 0 || entry.bell > 0)
+      .sort((a, b) => b.bell - a.bell || b.recent - a.recent || b.season - a.season)
       .slice(0, 4);
   }, [draft, previewCounts]);
 
@@ -1114,6 +1269,12 @@ export function AdminMilestoneNotificationsPanel({
       }
       if (statusFilter === 'active' && !draft[item.toggleKey]) return false;
       if (statusFilter === 'off' && draft[item.toggleKey]) return false;
+      if (statusFilter === 'firing') {
+        if (!draft[item.toggleKey]) return false;
+        const rCount = previewCounts?.recentCounts?.[item.toggleKey] ?? 0;
+        const bCount = previewCounts?.bellCounts?.[item.toggleKey] ?? 0;
+        if (rCount <= 0 && bCount <= 0) return false;
+      }
       if (statusFilter === 'noisy') {
         const sCount = previewCounts?.seasonCounts?.[item.toggleKey] ?? 0;
         const rCount = previewCounts?.recentCounts?.[item.toggleKey] ?? 0;
@@ -1123,6 +1284,40 @@ export function AdminMilestoneNotificationsPanel({
       return true;
     });
   }, [activeGroup, entityScopeFilter, statusFilter, draft, previewCounts]);
+
+  const isCardModified = useCallback(
+    (item: TriggerCardMeta) => {
+      if (draft[item.toggleKey] !== savedConfig[item.toggleKey]) return true;
+      for (const bar of item.baremos) {
+        if (draft[bar.key] !== savedConfig[bar.key]) return true;
+      }
+      if (
+        item.toggleKey === 'streakMilestoneEnabled' &&
+        draft.streakBrokenEnabled !== savedConfig.streakBrokenEnabled
+      ) {
+        return true;
+      }
+      return false;
+    },
+    [draft, savedConfig]
+  );
+
+  const resetSingleCardToSaved = useCallback(
+    (item: TriggerCardMeta) => {
+      setDraft((prev) => {
+        const next = { ...prev, [item.toggleKey]: savedConfig[item.toggleKey] };
+        for (const bar of item.baremos) {
+          next[bar.key] = savedConfig[bar.key];
+        }
+        if (item.toggleKey === 'streakMilestoneEnabled') {
+          next.streakBrokenEnabled = savedConfig.streakBrokenEnabled;
+        }
+        return next;
+      });
+      setFeedback(null);
+    },
+    [savedConfig]
+  );
 
   const toggleBool = (key: BooleanTriggerKey) => {
     setDraft((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -1192,6 +1387,7 @@ export function AdminMilestoneNotificationsPanel({
         seasonBlkStep: 50,
         teamSeasonWinsStep: 20,
         imminentMilestonesEnabled: false,
+        streakBrokenEnabled: false,
         streakMinGames: 10,
         teamWinStreakMin: 7,
       });
@@ -1207,8 +1403,9 @@ export function AdminMilestoneNotificationsPanel({
         plusMinusMilestoneEnabled: true,
         scoringThreshold: 35,
         threePointThreshold: 7,
-        streakMinGames: 5,
-        teamWinStreakMin: 4,
+        streakBrokenEnabled: true,
+        streakMinGames: 0,
+        teamWinStreakMin: 0,
       };
       for (const t of TRIGGER_ITEMS) {
         next[t.toggleKey] = true;
@@ -1344,20 +1541,20 @@ export function AdminMilestoneNotificationsPanel({
                 <BellOff className="w-4 h-4 text-slate-500 shrink-0" />
               )}
               <h2 className="text-base font-display font-semibold text-slate-100">
-                Notificaciones Inteligentes de Hitos (31 Disparadores)
+                Notificaciones (31 Disparadores)
               </h2>
               <MetricInfoTooltip
                 customHelp={makeHelp(
-                  'Motor de Notificaciones Inteligentes',
-                  'Permite controlar de forma centralizada si se muestran avisos de hitos en la web y personalizar cada uno de los 31 disparadores con sus propios baremos y reglas anti-ruido.',
-                  'Al pulsar Guardar cambios la nueva configuración se aplica al instante en la campana superior.'
+                  'Centro de Notificaciones',
+                  'Controla los avisos de la campana: hitos absolutos, barreras de temporada, Clutch y avisos sincronizados con Rachas Automáticas.',
+                  'Los umbrales de rachas viven exclusivamente en Rachas Automáticas; aquí solo decides qué entra en la campana y, si quieres, un mínimo de PJ adicional.'
                 )}
                 align="left"
               />
             </div>
             <p className="text-xs text-slate-400 leading-relaxed max-w-2xl">
-              Activa o desactiva la campana pública, ajusta los baremos destacados de Career High y
-              Season High y controla el volumen de avisos con filtros anti-ruido.
+              Activa o desactiva la campana, configura hitos absolutos, Career High (compartido con 03A)
+              y filtra qué rachas de «Rachas Automáticas» llegan como aviso.
             </p>
           </div>
 
@@ -1572,7 +1769,171 @@ export function AdminMilestoneNotificationsPanel({
         )}
       </section>
 
-      {/* Entity Split (Jugador / Equipos) + Status Filter + Live Simulation Summary */}
+      {/* Sticky Real-Time Notification Counter HUD */}
+      <div className="sticky top-2 z-30 bg-[#0B1120]/95 backdrop-blur-md border border-[#283548] rounded-lg px-3.5 py-2.5 shadow-xl space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <div className="inline-flex items-center gap-2">
+              {loadingPreview ? (
+                <Loader2 className="w-4 h-4 text-orange-400 animate-spin shrink-0" />
+              ) : (
+                <Activity className="w-4 h-4 text-orange-400 shrink-0" />
+              )}
+              <span className="text-xs font-semibold text-slate-100">
+                Contador en tiempo real
+              </span>
+              {!draft.enabled && (
+                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300">
+                  Campana apagada (simulación)
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
+              <div className="inline-flex items-center gap-1.5 bg-[#131C2E] border border-[#1E293B] rounded-md px-2.5 py-1">
+                <Bell className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                <span className="font-sans text-[11px] text-slate-400">
+                  En campana ({draft.lookbackDays}d):
+                </span>
+                <strong
+                  className={`text-sm font-bold ${
+                    liveSummary.overflowCount > 0
+                      ? 'text-amber-300'
+                      : liveSummary.bellTotal === 0
+                        ? 'text-slate-400'
+                        : 'text-emerald-300'
+                  }`}
+                >
+                  {liveSummary.bellTotal !== null ? liveSummary.bellTotal : '—'}
+                </strong>
+                <span className="text-slate-500">/ {draft.maxNotifications}</span>
+                {liveSummary.deltaBell !== 0 && (
+                  <span
+                    className={`text-[10px] font-semibold px-1 py-0.5 rounded ${
+                      liveSummary.deltaBell > 0
+                        ? 'bg-amber-500/15 text-amber-300'
+                        : 'bg-emerald-500/15 text-emerald-300'
+                    }`}
+                  >
+                    {liveSummary.deltaBell > 0
+                      ? `+${liveSummary.deltaBell}`
+                      : liveSummary.deltaBell}
+                  </span>
+                )}
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 bg-[#131C2E] border border-[#1E293B] rounded-md px-2.5 py-1">
+                <span className="font-sans text-[11px] text-slate-400">
+                  Netas sin tope:
+                </span>
+                <strong className="text-slate-100">
+                  {liveSummary.netRecentTotal !== null ? liveSummary.netRecentTotal : '—'}
+                </strong>
+                {liveSummary.deltaNet !== 0 && (
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      liveSummary.deltaNet > 0 ? 'text-amber-300' : 'text-emerald-300'
+                    }`}
+                  >
+                    ({liveSummary.deltaNet > 0 ? `+${liveSummary.deltaNet}` : liveSummary.deltaNet})
+                  </span>
+                )}
+                {liveSummary.rawRecentTotal !== null &&
+                  liveSummary.netRecentTotal !== null &&
+                  liveSummary.rawRecentTotal > liveSummary.netRecentTotal && (
+                    <span className="font-sans text-[10px] text-slate-500">
+                      · {liveSummary.rawRecentTotal} brutos
+                    </span>
+                  )}
+                {liveSummary.overflowCount > 0 && (
+                  <span className="font-sans text-[10px] text-amber-300 font-medium">
+                    · +{liveSummary.overflowCount} fuera de tope
+                  </span>
+                )}
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 bg-[#131C2E] border border-[#1E293B] rounded-md px-2.5 py-1">
+                <span className="font-sans text-[11px] text-slate-400">
+                  Temp. 26-27 (activos):
+                </span>
+                <strong className="text-sky-300">
+                  {liveSummary.seasonActiveTotal !== null
+                    ? liveSummary.seasonActiveTotal.toLocaleString('es-ES')
+                    : '—'}
+                </strong>
+                {liveSummary.deltaSeason !== 0 && (
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      liveSummary.deltaSeason > 0 ? 'text-amber-300' : 'text-emerald-300'
+                    }`}
+                  >
+                    ({liveSummary.deltaSeason > 0
+                      ? `+${liveSummary.deltaSeason}`
+                      : liveSummary.deltaSeason})
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-[11px] font-mono tabular-nums text-slate-400">
+              <strong className="text-slate-200">{activeTriggersCount}</strong>/
+              {TRIGGER_ITEMS.length} activos
+            </span>
+            {isDirty && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(savedConfig);
+                    setFeedback(null);
+                  }}
+                  disabled={saving || resetting}
+                  className="h-7 px-2.5 rounded-md bg-[#131C2E] hover:bg-[#182338] border border-[#283548] text-[11px] font-medium text-slate-300 inline-flex items-center gap-1 transition-colors"
+                  title="Descartar cambios sin guardar"
+                >
+                  <Undo2 className="w-3 h-3" />
+                  <span>Descartar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={saving || resetting}
+                  className="h-7 px-3 rounded-md bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-slate-950 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
+                >
+                  <Save className="w-3 h-3" />
+                  <span>{saving ? 'Guardando...' : 'Guardar'}</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Live capacity progress bar */}
+        <div className="flex items-center gap-2.5">
+          <div className="flex-1 h-1.5 bg-[#131C2E] rounded-full overflow-hidden border border-[#1E293B]">
+            <div
+              className={`h-full transition-all duration-300 ${
+                liveSummary.overflowCount > 0
+                  ? 'bg-amber-400'
+                  : liveSummary.fillPct >= 80
+                    ? 'bg-orange-400'
+                    : 'bg-emerald-400'
+              }`}
+              style={{ width: `${liveSummary.fillPct}%` }}
+            />
+          </div>
+          <span className="text-[10px] font-mono tabular-nums text-slate-500 shrink-0">
+            {liveSummary.fillPct}% capacidad campana
+            {updatedAt > 0
+              ? ` · Guardado ${new Date(updatedAt).toLocaleDateString('es-ES')}`
+              : ''}
+          </span>
+        </div>
+      </div>
+
+      {/* Entity Split (Jugador / Equipos) + Status Filter */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -1613,88 +1974,32 @@ export function AdminMilestoneNotificationsPanel({
               />
             </div>
 
-            <div className="inline-flex items-center gap-0.5 bg-[#131C2E] border border-[#1E293B] p-1 rounded-lg">
+            <div className="inline-flex flex-wrap items-center gap-0.5 bg-[#131C2E] border border-[#1E293B] p-1 rounded-lg">
               {(
                 [
-                  { id: 'all', label: 'Todos' },
-                  { id: 'active', label: 'Activos' },
-                  { id: 'off', label: 'Apagados' },
-                  { id: 'noisy', label: 'Muy frecuentes' },
+                  { id: 'all', label: 'Todos', count: statusCounts.all },
+                  { id: 'firing', label: 'Con avisos', count: statusCounts.firing },
+                  { id: 'active', label: 'Activos', count: statusCounts.active },
+                  { id: 'off', label: 'Apagados', count: statusCounts.off },
+                  { id: 'noisy', label: 'Muy frecuentes', count: statusCounts.noisy },
                 ] as const
               ).map((st) => (
                 <button
                   key={st.id}
                   type="button"
                   onClick={() => setStatusFilter(st.id)}
-                  className={`min-h-[28px] px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  className={`min-h-[28px] px-2 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
                     statusFilter === st.id
                       ? 'bg-[#1E293B] text-sky-300 border border-sky-500/40 font-semibold'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'
                   }`}
                 >
-                  {st.label}
+                  <span>{st.label}</span>
+                  <span className="font-mono tabular-nums text-[10px] opacity-80">
+                    ({st.count})
+                  </span>
                 </button>
               ))}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
-            <div className="inline-flex items-center gap-1.5 bg-[#0B1120] border border-[#1E293B] rounded-md px-2.5 py-1">
-              {loadingPreview ? (
-                <Loader2 className="w-3.5 h-3.5 text-orange-400 animate-spin shrink-0" />
-              ) : (
-                <Activity className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-              )}
-              <span className="font-sans text-[11px] text-slate-300">
-                Bandeja estimada ({draft.lookbackDays}d):{' '}
-                <strong
-                  className={`font-mono ${
-                    previewCounts &&
-                    (previewCounts.estimatedFinalAlerts ?? previewCounts.totalEnabledRecentAlerts) >
-                      draft.maxNotifications
-                      ? 'text-amber-300'
-                      : 'text-emerald-300'
-                  }`}
-                >
-                  {previewCounts
-                    ? `${previewCounts.estimatedFinalAlerts ?? previewCounts.totalEnabledRecentAlerts}`
-                    : '—'}
-                </strong>{' '}
-                alertas netas
-              </span>
-              {previewCounts &&
-                typeof previewCounts.estimatedFinalAlerts === 'number' &&
-                previewCounts.totalEnabledRecentAlerts > previewCounts.estimatedFinalAlerts && (
-                  <span className="font-sans text-[10px] text-slate-500">
-                    (de {previewCounts.totalEnabledRecentAlerts} brutos)
-                  </span>
-                )}
-              {previewCounts &&
-                (previewCounts.estimatedFinalAlerts ?? previewCounts.totalEnabledRecentAlerts) >
-                  draft.maxNotifications && (
-                  <span className="font-sans text-[10px] text-amber-300">
-                    · tope {draft.maxNotifications}
-                  </span>
-                )}
-              <MetricInfoTooltip
-                customHelp={makeHelp(
-                  'Simulación en vivo de temporada 2026-27',
-                  'Calcula exactamente cuántas alertas netas aparecerán en la campana pública tras aplicar agrupación por partido y relevancia mínima.',
-                  'Si el número supera tu tope de bandeja, silencia alguno de los disparadores más ruidosos o sube sus baremos.'
-                )}
-                align="right"
-                iconClassName="w-3.5 h-3.5"
-              />
-            </div>
-
-            <div>
-              <span className="text-slate-200 font-semibold">{activeTriggersCount}</span> /{' '}
-              {TRIGGER_ITEMS.length} activos
-              {updatedAt > 0 && (
-                <span className="text-slate-500 ml-2">
-                  · Guardado {new Date(updatedAt).toLocaleDateString('es-ES')}
-                </span>
-              )}
             </div>
           </div>
         </div>
@@ -1716,14 +2021,20 @@ export function AdminMilestoneNotificationsPanel({
               />
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {topNoiseTriggers.map(({ item, recent }) => (
+              {topNoiseTriggers.map(({ item, bell, recent }) => (
                 <div
                   key={item.toggleKey}
                   className="inline-flex items-center gap-1.5 bg-[#131C2E] border border-[#1E293B] rounded-md px-2 py-0.5 text-[11px]"
                 >
                   <span className="text-slate-200 truncate max-w-[170px]">{item.title}</span>
-                  <span className="font-mono tabular-nums font-semibold text-amber-300">
-                    {recent}
+                  <span
+                    className="font-mono tabular-nums font-semibold text-amber-300"
+                    title={`${bell} en campana · ${recent} en ventana de ${draft.lookbackDays}d`}
+                  >
+                    {bell}
+                    {recent > bell ? (
+                      <span className="text-slate-500 font-normal">/{recent}</span>
+                    ) : null}
                   </span>
                   <button
                     type="button"
@@ -1752,6 +2063,7 @@ export function AdminMilestoneNotificationsPanel({
           ).map((tab) => {
             const Icon = tab.icon;
             const active = activeGroup === tab.id;
+            const grpCount = groupLiveCounts[tab.id];
             return (
               <div key={tab.id} className="inline-flex items-center">
                 <button
@@ -1765,6 +2077,20 @@ export function AdminMilestoneNotificationsPanel({
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{tab.label}</span>
+                  {previewCounts && (
+                    <span
+                      title={`${grpCount.bell} en campana · ${grpCount.recent} en ${draft.lookbackDays}d · ${grpCount.season} en temporada`}
+                      className={`px-1.5 py-0.5 rounded font-mono tabular-nums text-[10px] leading-none font-semibold ${
+                        active
+                          ? 'bg-slate-950/20 text-slate-950'
+                          : grpCount.bell > 0
+                            ? 'bg-orange-500/15 text-orange-300'
+                            : 'bg-[#0B1120] text-slate-500'
+                      }`}
+                    >
+                      {grpCount.bell}
+                    </span>
+                  )}
                 </button>
                 <MetricInfoTooltip
                   customHelp={MENU_TAB_HELP[tab.id]}
@@ -1786,7 +2112,7 @@ export function AdminMilestoneNotificationsPanel({
       {/* Granular Triggers Grid */}
       <div
         className={`grid grid-cols-1 md:grid-cols-2 gap-3 transition-opacity ${
-          draft.enabled ? 'opacity-100' : 'opacity-60'
+          draft.enabled ? 'opacity-100' : 'opacity-70'
         }`}
       >
         {filteredItems.map((item) => {
@@ -1794,11 +2120,48 @@ export function AdminMilestoneNotificationsPanel({
           const isImminentItem = item.toggleKey === 'imminentMilestonesEnabled';
           const seasonHitCount = previewCounts?.seasonCounts?.[item.toggleKey];
           const recentHitCount = previewCounts?.recentCounts?.[item.toggleKey];
+          const seasonRawCount = previewCounts?.seasonRawCounts?.[item.toggleKey];
+          const bellHitCount = previewCounts?.bellCounts?.[item.toggleKey];
+          const absorbedHitCount = previewCounts?.absorbedCounts?.[item.toggleKey] ?? 0;
           const hasCounts = typeof seasonHitCount === 'number';
+
+          const baseSeasonCount = baselinePreview?.seasonCounts?.[item.toggleKey];
+          const baseBellCount = baselinePreview?.bellCounts?.[item.toggleKey];
+          const deltaSeason =
+            hasCounts && typeof baseSeasonCount === 'number'
+              ? seasonHitCount - baseSeasonCount
+              : 0;
+          const effectiveBell = isOn
+            ? (typeof bellHitCount === 'number' ? bellHitCount : (recentHitCount ?? 0))
+            : 0;
+          const baseEffectiveBell = savedConfig[item.toggleKey]
+            ? (typeof baseBellCount === 'number'
+                ? baseBellCount
+                : (baselinePreview?.recentCounts?.[item.toggleKey] ?? 0))
+            : 0;
+          const deltaBell =
+            hasCounts && baselinePreview ? effectiveBell - baseEffectiveBell : 0;
+
+          const severityFilteredOut =
+            hasCounts && typeof seasonRawCount === 'number'
+              ? Math.max(0, seasonRawCount - seasonHitCount)
+              : 0;
+          const trimmedByCapCount =
+            isOn &&
+            typeof recentHitCount === 'number' &&
+            typeof bellHitCount === 'number'
+              ? Math.max(0, recentHitCount - bellHitCount - absorbedHitCount)
+              : 0;
+          const avgPerDate =
+            hasCounts && !isImminentItem && previewCounts && previewCounts.totalDates > 0
+              ? seasonHitCount / previewCounts.totalDates
+              : null;
+          const cardModified = isCardModified(item);
+
           const freqMeta = !hasCounts
             ? { label: 'Calculando…', cls: 'text-slate-400 border-[#1E293B] bg-[#0B1120]' }
             : seasonHitCount === 0
-              ? { label: '0 veces', cls: 'text-slate-400 border-[#1E293B] bg-[#0B1120]' }
+              ? { label: '0 avisos', cls: 'text-slate-400 border-[#1E293B] bg-[#0B1120]' }
               : seasonHitCount <= 12
                 ? {
                     label: 'Selectivo',
@@ -1832,7 +2195,8 @@ export function AdminMilestoneNotificationsPanel({
           const liveBadge = getLiveBadgePreview(
             item.toggleKey,
             draft,
-            item.badgePreview
+            item.badgePreview,
+            autoStreaksConfig
           );
           const itemEntityScope = getTriggerEntityScope(item.toggleKey);
 
@@ -1840,7 +2204,11 @@ export function AdminMilestoneNotificationsPanel({
             <article
               key={item.toggleKey}
               className={`bg-[#131C2E] border rounded-lg p-4 flex flex-col justify-between gap-3 transition-colors ${
-                isOn ? 'border-[#283548]' : 'border-[#1E293B] opacity-75'
+                cardModified
+                  ? 'border-orange-500/50 ring-1 ring-orange-500/20'
+                  : isOn
+                    ? 'border-[#283548]'
+                    : 'border-[#1E293B] opacity-75'
               }`}
             >
               <div className="flex items-start justify-between gap-3">
@@ -1874,6 +2242,17 @@ export function AdminMilestoneNotificationsPanel({
                     <span className="text-[10px] font-mono text-orange-300 bg-[#0B1120] border border-[#1E293B] px-1.5 py-0.5 rounded">
                       {liveBadge}
                     </span>
+                    {cardModified && (
+                      <button
+                        type="button"
+                        onClick={() => resetSingleCardToSaved(item)}
+                        className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/35 text-orange-300 inline-flex items-center gap-1 transition-colors"
+                        title="Revertir solo esta tarjeta al valor guardado"
+                      >
+                        <Undo2 className="w-2.5 h-2.5" />
+                        <span>Revertir</span>
+                      </button>
+                    )}
                   </div>
                   <p className="text-xs text-slate-400 leading-relaxed">{item.description}</p>
                 </div>
@@ -1897,45 +2276,248 @@ export function AdminMilestoneNotificationsPanel({
               </div>
 
               <div className="space-y-2 pt-2 border-t border-[#1E293B]/80">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <div className="inline-flex items-center gap-1.5 text-slate-300 font-mono tabular-nums">
-                    <span className="text-slate-400 font-sans">2026-27:</span>
-                    <strong className="text-slate-100">
-                      {hasCounts
-                        ? isImminentItem
-                          ? `${seasonHitCount} vigentes ahora`
-                          : `${seasonHitCount} ${seasonHitCount === 1 ? 'vez' : 'veces'}`
-                        : '—'}
-                    </strong>
-                    {hasCounts && !isImminentItem && typeof recentHitCount === 'number' && (
-                      <span className="text-slate-500 font-sans">
-                        · {recentHitCount} en {draft.lookbackDays}d
+                {/* Real-Time Per-Card Notification Counter Strip */}
+                <div className="bg-[#0B1120] border border-[#1E293B] rounded-md px-2.5 py-2 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        {loadingPreview ? (
+                          <Loader2 className="w-3 h-3 text-orange-400 animate-spin shrink-0" />
+                        ) : (
+                          <Bell
+                            className={`w-3 h-3 shrink-0 ${
+                              isOn && effectiveBell > 0
+                                ? 'text-orange-400'
+                                : 'text-slate-500'
+                            }`}
+                          />
+                        )}
+                        <span className="font-sans text-slate-400">Campana:</span>
+                        <strong
+                          className={`text-xs font-bold ${
+                            !isOn
+                              ? 'text-slate-500'
+                              : effectiveBell > 0
+                                ? 'text-orange-300'
+                                : 'text-slate-300'
+                          }`}
+                        >
+                          {hasCounts ? effectiveBell : '—'}
+                        </strong>
+                        {deltaBell !== 0 && (
+                          <span
+                            className={`text-[10px] font-semibold px-1 rounded ${
+                              deltaBell > 0
+                                ? 'bg-amber-500/15 text-amber-300'
+                                : 'bg-emerald-500/15 text-emerald-300'
+                            }`}
+                          >
+                            {deltaBell > 0 ? `+${deltaBell}` : deltaBell}
+                          </span>
+                        )}
+                      </span>
+
+                      {!isOn && hasCounts && typeof recentHitCount === 'number' && (
+                        <span className="font-sans text-[10px] text-slate-500">
+                          (apagado · sim: {recentHitCount} en {draft.lookbackDays}d)
+                        </span>
+                      )}
+
+                      {isOn && absorbedHitCount > 0 && (
+                        <span
+                          className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/30 text-sky-300"
+                          title="Alertas de este disparador agrupadas dentro de otra alerta más épica del mismo jugador y partido"
+                        >
+                          +{absorbedHitCount} agrup.
+                        </span>
+                      )}
+
+                      {isOn && trimmedByCapCount > 0 && (
+                        <span
+                          className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300"
+                          title="Alertas recientes de este disparador que quedan fuera por el límite máximo de la bandeja"
+                        >
+                          +{trimmedByCapCount} fuera tope
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="inline-flex items-center gap-1.5">
+                      <span
+                        className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${freqMeta.cls}`}
+                      >
+                        {freqMeta.label}
+                      </span>
+                      <MetricInfoTooltip
+                        customHelp={makeHelp(
+                          'Contador en tiempo real de esta tarjeta',
+                          '«Campana» indica cuántas alertas visibles aporta ahora mismo este disparador en la bandeja (tras agrupar por partido, aplicar relevancia mínima y respetar el tope).',
+                          '«Temp. 26-27» muestra cuántas veces habría saltado en toda la temporada con los criterios actuales de la tarjeta, incluso si está apagada, para que calibres cada umbral al detalle.'
+                        )}
+                        align="right"
+                        iconClassName="w-3 h-3"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400 font-mono tabular-nums pt-1 border-t border-[#1E293B]/60">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>
+                        <span className="font-sans text-slate-500">Temp. 26-27: </span>
+                        <strong className="text-slate-200">
+                          {hasCounts
+                            ? isImminentItem
+                              ? `${seasonHitCount} vigentes`
+                              : `${seasonHitCount} ${seasonHitCount === 1 ? 'aviso' : 'avisos'}`
+                            : '—'}
+                        </strong>
+                        {deltaSeason !== 0 && (
+                          <span
+                            className={`ml-1 font-semibold ${
+                              deltaSeason > 0 ? 'text-amber-300' : 'text-emerald-300'
+                            }`}
+                          >
+                            ({deltaSeason > 0 ? `+${deltaSeason}` : deltaSeason})
+                          </span>
+                        )}
+                      </span>
+                      {hasCounts && !isImminentItem && typeof recentHitCount === 'number' && (
+                        <span className="text-slate-500">
+                          · {recentHitCount} en {draft.lookbackDays}d
+                        </span>
+                      )}
+                      {avgPerDate !== null && avgPerDate > 0 && (
+                        <span className="text-slate-500">
+                          · ~{avgPerDate.toFixed(1)}/jorn.
+                        </span>
+                      )}
+                    </div>
+                    {severityFilteredOut > 0 && (
+                      <span className="font-sans text-[10px] text-amber-300/90">
+                        {severityFilteredOut} filtr. por relevancia
                       </span>
                     )}
-                    <MetricInfoTooltip
-                      customHelp={makeHelp(
-                        'Conteo real en la temporada 2026-27',
-                        'Muestra cuántas veces habría saltado este disparador con los valores que estás probando ahora mismo sobre toda la temporada 2026-27 (y en la ventana reciente de jornadas).',
-                        'Se calcula incluso si el interruptor está apagado para ayudarte a calibrar cada límite sin quedarte corto ni pasarte.'
-                      )}
-                      align="left"
-                      iconClassName="w-3 h-3"
-                    />
                   </div>
-                  <span
-                    className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${freqMeta.cls}`}
-                  >
-                    {freqMeta.label}
-                  </span>
                 </div>
 
                 {item.baremos.map((bar) =>
                   renderNumericControl(bar.key, bar.label, bar.help)
                 )}
+
+                {item.toggleKey === 'streakMilestoneEnabled' && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between gap-2 bg-[#0B1120] border border-[#1E293B] rounded-md px-2.5 py-1.5">
+                      <span className="text-[11px] text-slate-300">
+                        Notificar también rachas rotas en la campana
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.streakBrokenEnabled}
+                        aria-label="Notificar también rachas rotas en la campana"
+                        onClick={() => toggleBool('streakBrokenEnabled')}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none ${
+                          draft.streakBrokenEnabled ? 'bg-orange-500' : 'bg-[#131C2E] border-[#283548]'
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            draft.streakBrokenEnabled ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-sky-500/5 border border-sky-500/20 rounded-md px-2.5 py-1.5 text-slate-300">
+                      <span>
+                        Reglas heredadas:{' '}
+                        <strong className="text-sky-300 font-mono">
+                          {autoStreaksConfig?.minStreakGames ?? 5}+ PJ base
+                        </strong>
+                        {draft.streakMinGames > 0 ? (
+                          <span className="text-orange-300">
+                            {' '}· Campana exige ≥{Math.max(autoStreaksConfig?.minStreakGames ?? 5, draft.streakMinGames)} PJ
+                          </span>
+                        ) : (
+                          <span className="text-emerald-300"> · Exacto 1:1</span>
+                        )}
+                      </span>
+                      {onOpenStreaksConfig && (
+                        <button
+                          type="button"
+                          onClick={onOpenStreaksConfig}
+                          className="text-orange-400 hover:text-orange-300 font-medium underline underline-offset-2 shrink-0"
+                        >
+                          Editar en Rachas Automáticas →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {item.toggleKey === 'teamWinStreakEnabled' && (() => {
+                  const winRule = autoStreaksConfig?.rules.find(
+                    (r) => r.entityType === 'team' && r.metricId === 'team_win'
+                  );
+                  const lossRule = autoStreaksConfig?.rules.find(
+                    (r) => r.entityType === 'team' && r.metricId === 'team_loss'
+                  );
+                  const baseMin = winRule?.minGamesOverride ?? autoStreaksConfig?.minStreakGames ?? 5;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-emerald-500/5 border border-emerald-500/20 rounded-md px-2.5 py-1.5 text-slate-300">
+                      <span>
+                        Victorias:{' '}
+                        <strong className={winRule?.enabled === false ? 'text-slate-500' : 'text-emerald-300'}>
+                          {winRule?.enabled === false ? 'apagada' : 'activa'}
+                        </strong>
+                        {' · '}Derrotas:{' '}
+                        <strong className={lossRule?.enabled ? 'text-rose-300' : 'text-slate-500'}>
+                          {lossRule?.enabled ? 'activa' : 'apagada'}
+                        </strong>
+                        {' · '}
+                        {draft.teamWinStreakMin > 0 ? (
+                          <span className="text-orange-300 font-mono">
+                            Campana ≥{Math.max(baseMin, draft.teamWinStreakMin)} PJ
+                          </span>
+                        ) : (
+                          <span className="text-emerald-300 font-mono">
+                            Hereda ({baseMin}+ PJ)
+                          </span>
+                        )}
+                      </span>
+                      {onOpenStreaksConfig && (
+                        <button
+                          type="button"
+                          onClick={onOpenStreaksConfig}
+                          className="text-orange-400 hover:text-orange-300 font-medium underline underline-offset-2 shrink-0"
+                        >
+                          Editar en Rachas Automáticas →
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </article>
           );
         })}
+        {filteredItems.length === 0 && (
+          <div className="md:col-span-2 bg-[#131C2E] border border-[#1E293B] rounded-lg p-6 text-center space-y-2">
+            <p className="text-xs font-medium text-slate-300">
+              Ningún disparador coincide con los filtros activos.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveGroup('all');
+                setEntityScopeFilter('all');
+                setStatusFilter('all');
+              }}
+              className="px-3 py-1.5 rounded-md bg-[#0B1120] hover:bg-[#182338] border border-[#283548] text-xs font-medium text-orange-300 transition-colors"
+            >
+              Ver los 31 disparadores
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

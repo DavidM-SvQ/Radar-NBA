@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
-const outFile = path.join(rootDir, 'src', 'server', 'compiledApiApp.mjs');
+const outFile = path.join(rootDir, 'api', '_compiledApiApp.mjs');
 
 await build({
   entryPoints: [path.join(rootDir, 'src', 'server', 'apiApp.ts')],

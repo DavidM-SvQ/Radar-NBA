@@ -1,58 +1,39 @@
 import {
   Suspense,
-  lazy,
   useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ComponentType,
-  type LazyExoticComponent,
 } from 'react';
 import {
   Activity,
   ArrowLeftRight,
   Award,
-  Bell,
   BookOpen,
   CalendarDays,
-  Check,
-  ChevronDown,
   Compass,
-  Database,
   DollarSign,
-  FileText,
   Flame,
   GraduationCap,
   HeartPulse,
   LayoutGrid,
-  LayoutList,
-  Link2,
   Lock,
-  Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
   RefreshCw,
-  Search,
   Shield,
-  SlidersHorizontal,
   Sparkles,
-  Star,
   Swords,
   Trophy,
   Users,
-  X,
   Zap,
 } from 'lucide-react';
 import type {
   ActiveSection,
-  AnomalySignal,
   AutoStreaksConfig,
   AwardCategoryId,
   AwardSeasonScope,
   BootstrapPayload,
-  ConsistencyEntry,
   DraftHistoryPayload,
   ExperienceMetricsConfig,
   ExperienceMode,
@@ -67,10 +48,8 @@ import type {
   SearchPlayerResult,
   SeasonAwardsPayload,
   SeasonMode,
-  StreakEntry,
   TeamSummary,
   ThresholdSettings,
-  TrendBreakoutAlert,
   TrendBreakoutAxis,
   WindowSize,
 } from './types/nba';
@@ -81,18 +60,13 @@ import {
   detectTrendBreakouts,
 } from './utils/analytics';
 import {
-  FILTER_PRESETS,
   computeLeagueBenchmarks,
-  describeSliderSurpriseLevel,
   detectActivePreset,
   type LeagueBenchmarks,
 } from './utils/humanize';
 import { LiveGamedayBanner } from './components/LiveGamedayBanner';
 import { BroadcastScoreboardRibbon } from './components/BroadcastScoreboardRibbon';
-import { MetricInfoTooltip } from './components/MetricUiHelpers';
-import { TeamLogo } from './components/NbaVisuals';
 import { GuidedHomeView } from './components/GuidedHomeView';
-import { NotificationCenterPopover } from './components/NotificationCenterPopover';
 import { useThemeStyle } from './context/ThemeStyleContext';
 import { ExperienceMetricsProvider } from './context/ExperienceMetricsContext';
 import { DEFAULT_EXPERIENCE_METRICS_CONFIG } from './utils/experienceMetricsCatalog';
@@ -101,304 +75,6 @@ import {
   readLocalSidebarMenuConfig,
   type SidebarMenuConfig,
 } from './utils/sidebarMenuConfig';
-
-type PreloadableLazyComponent<T extends ComponentType<any>> =
-  LazyExoticComponent<T> & {
-    preload: () => Promise<{ default: T }>;
-  };
-
-function lazyWithPreload<T extends ComponentType<any>>(
-  factory: () => Promise<{ default: T }>
-): PreloadableLazyComponent<T> {
-  let cachedPromise: Promise<{ default: T }> | null = null;
-  const load = () => {
-    if (!cachedPromise) {
-      cachedPromise = factory().catch((err) => {
-        // Attempt a retry after a short delay to survive transient network / dev server chunk reloads
-        return new Promise<{ default: T }>((resolve) => setTimeout(resolve, 250))
-          .then(() => factory())
-          .catch((retryErr) => {
-            cachedPromise = null;
-            throw retryErr;
-          });
-      });
-    }
-    return cachedPromise;
-  };
-  const LazyComp = lazy(load) as PreloadableLazyComponent<T>;
-  LazyComp.preload = load;
-  return LazyComp;
-}
-
-const GameDayAnalyzerView = lazyWithPreload(() =>
-  import('./components/GameDayAnalyzerView').then((m) => ({
-    default: m.GameDayAnalyzerView,
-  }))
-);
-const InjuriesRotationView = lazyWithPreload(() =>
-  import('./components/InjuriesRotationView').then((m) => ({
-    default: m.InjuriesRotationView,
-  }))
-);
-const ContractsHubView = lazyWithPreload(() =>
-  import('./components/ContractsHubView').then((m) => ({
-    default: m.ContractsHubView,
-  }))
-);
-const DraftHubView = lazyWithPreload(() =>
-  import('./components/DraftHubView').then((m) => ({
-    default: m.DraftHubView,
-  }))
-);
-const AnomalyRadarView = lazyWithPreload(() =>
-  import('./components/AnomalyRadarView').then((m) => ({
-    default: m.AnomalyRadarView,
-  }))
-);
-const StreaksConsistencyView = lazyWithPreload(() =>
-  import('./components/StreaksConsistencyView').then((m) => ({
-    default: m.StreaksConsistencyView,
-  }))
-);
-const HeadToHeadBattleView = lazyWithPreload(() =>
-  import('./components/HeadToHeadBattleView').then((m) => ({
-    default: m.HeadToHeadBattleView,
-  }))
-);
-const RangeComparatorView = lazyWithPreload(() =>
-  import('./components/RangeComparatorView').then((m) => ({
-    default: m.RangeComparatorView,
-  }))
-);
-const TeamsExplorerView = lazyWithPreload(() =>
-  import('./components/TeamsExplorerView').then((m) => ({
-    default: m.TeamsExplorerView,
-  }))
-);
-const PlayersExplorerView = lazyWithPreload(() =>
-  import('./components/PlayersExplorerView').then((m) => ({
-    default: m.PlayersExplorerView,
-  }))
-);
-const LineupsExplorerView = lazyWithPreload(() =>
-  import('./components/LineupsExplorerView').then((m) => ({
-    default: m.LineupsExplorerView,
-  }))
-);
-const SeasonMilestonesView = lazyWithPreload(() =>
-  import('./components/SeasonMilestonesView').then((m) => ({
-    default: m.SeasonMilestonesView,
-  }))
-);
-const HeroicShotsView = lazyWithPreload(() =>
-  import('./components/HeroicShotsView').then((m) => ({
-    default: m.HeroicShotsView,
-  }))
-);
-const SeasonAwardsView = lazyWithPreload(() =>
-  import('./components/SeasonAwardsView').then((m) => ({
-    default: m.SeasonAwardsView,
-  }))
-);
-const GlossaryView = lazyWithPreload(() =>
-  import('./components/GlossaryView').then((m) => ({
-    default: m.GlossaryView,
-  }))
-);
-const ScatterAnalyticsView = lazyWithPreload(() =>
-  import('./components/ScatterAnalyticsView').then((m) => ({
-    default: m.ScatterAnalyticsView,
-  }))
-);
-const FantasyEspnAssistantView = lazyWithPreload(() =>
-  import('./components/FantasyEspnAssistantView').then((m) => ({
-    default: m.FantasyEspnAssistantView,
-  }))
-);
-const AdminSecurityConfigPanel = lazyWithPreload(() =>
-  import('./components/AdminSecurityConfigPanel').then((m) => ({
-    default: m.AdminSecurityConfigPanel,
-  }))
-);
-const AdminGamedayThresholdsPanel = lazyWithPreload(() =>
-  import('./components/AdminGamedayThresholdsPanel').then((m) => ({
-    default: m.AdminGamedayThresholdsPanel,
-  }))
-);
-const AdminMilestoneNotificationsPanel = lazyWithPreload(() =>
-  import('./components/AdminMilestoneNotificationsPanel').then((m) => ({
-    default: m.AdminMilestoneNotificationsPanel,
-  }))
-);
-const AdminEditorialConfigPanel = lazyWithPreload(() =>
-  import('./components/AdminEditorialConfigPanel').then((m) => ({
-    default: m.AdminEditorialConfigPanel,
-  }))
-);
-const AdminStreaksConfigPanel = lazyWithPreload(() =>
-  import('./components/AdminStreaksConfigPanel').then((m) => ({
-    default: m.AdminStreaksConfigPanel,
-  }))
-);
-const AdminExperienceMetricsPanel = lazyWithPreload(() =>
-  import('./components/AdminExperienceMetricsPanel').then((m) => ({
-    default: m.AdminExperienceMetricsPanel,
-  }))
-);
-const AdminDataSourcesPanel = lazyWithPreload(() =>
-  import('./components/AdminDataSourcesPanel').then((m) => ({
-    default: m.AdminDataSourcesPanel,
-  }))
-);
-const AdminSidebarMenuPanel = lazyWithPreload(() =>
-  import('./components/AdminSidebarMenuPanel').then((m) => ({
-    default: m.AdminSidebarMenuPanel,
-  }))
-);
-const EntityInspectorDrawer = lazyWithPreload(() =>
-  import('./components/EntityInspectorDrawer').then((m) => ({
-    default: m.EntityInspectorDrawer,
-  }))
-);
-const GlobalCommandPalette = lazyWithPreload(() =>
-  import('./components/GlobalCommandPalette').then((m) => ({
-    default: m.GlobalCommandPalette,
-  }))
-);
-
-function preloadSectionChunk(section: ActiveSection): void {
-  switch (section) {
-    case 'home':
-      break;
-    case 'gameday':
-      void GameDayAnalyzerView.preload();
-      break;
-    case 'injuries':
-      void InjuriesRotationView.preload();
-      break;
-    case 'contracts':
-      void ContractsHubView.preload();
-      break;
-    case 'draft':
-      void DraftHubView.preload();
-      break;
-    case 'anomalies':
-      void AnomalyRadarView.preload();
-      break;
-    case 'streaks':
-      void StreaksConsistencyView.preload();
-      break;
-    case 'duel':
-      void HeadToHeadBattleView.preload();
-      break;
-    case 'comparator':
-      void RangeComparatorView.preload();
-      break;
-    case 'teams':
-      void TeamsExplorerView.preload();
-      break;
-    case 'players':
-      void PlayersExplorerView.preload();
-      break;
-    case 'lineups':
-      void LineupsExplorerView.preload();
-      break;
-    case 'milestones':
-      void SeasonMilestonesView.preload();
-      break;
-    case 'heroic':
-      void HeroicShotsView.preload();
-      break;
-    case 'awards':
-      void SeasonAwardsView.preload();
-      break;
-    case 'glossary':
-      void GlossaryView.preload();
-      break;
-    case 'fantasy_espn':
-      void FantasyEspnAssistantView.preload();
-      void AdminSecurityConfigPanel.preload();
-      void AdminMilestoneNotificationsPanel.preload();
-      void AdminEditorialConfigPanel.preload();
-      void AdminExperienceMetricsPanel.preload();
-      void AdminDataSourcesPanel.preload();
-      void AdminSidebarMenuPanel.preload();
-      break;
-  }
-}
-
-const EMPTY_STREAKS: StreakEntry[] = [];
-const EMPTY_ANOMALIES: AnomalySignal[] = [];
-const EMPTY_BREAKOUTS: TrendBreakoutAlert[] = [];
-const EMPTY_CONSISTENCY: ConsistencyEntry[] = [];
-const EMPTY_SLICE_REFS: {
-  players2027?: PlayerSummary[];
-  players2026?: PlayerSummary[];
-  teams2027?: TeamSummary[];
-  teams2026?: TeamSummary[];
-} = {};
-const EMPTY_BENCHMARKS = computeLeagueBenchmarks([], []);
-
-function areDepsIdentical(
-  prev: readonly unknown[],
-  next: readonly unknown[]
-): boolean {
-  if (prev.length !== next.length) return false;
-  for (let i = 0; i < prev.length; i++) {
-    if (!Object.is(prev[i], next[i])) return false;
-  }
-  return true;
-}
-
-function useOnDemandMemo<T>(
-  enabled: boolean,
-  emptyFallback: T,
-  factory: () => T,
-  deps: readonly unknown[]
-): { value: T; hasComputed: boolean } {
-  const cacheRef = useRef<{ deps: readonly unknown[]; value: T } | null>(null);
-  return useMemo(() => {
-    if (cacheRef.current && areDepsIdentical(cacheRef.current.deps, deps)) {
-      return { value: cacheRef.current.value, hasComputed: true };
-    }
-    if (!enabled) {
-      return { value: emptyFallback, hasComputed: false };
-    }
-    const computedValue = factory();
-    cacheRef.current = { deps, value: computedValue };
-    return { value: computedValue, hasComputed: true };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, ...deps]);
-}
-
-function SectionViewSkeleton() {
-  return (
-    <div className="space-y-5">
-      <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#1E293B]">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="p-4 space-y-2 animate-pulse">
-            <div className="h-3 w-28 bg-[#1E293B] rounded" />
-            <div className="h-7 w-16 bg-[#1E293B] rounded" />
-            <div className="h-3 w-36 bg-[#1E293B] rounded" />
-          </div>
-        ))}
-      </div>
-      <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden divide-y divide-[#1E293B]">
-        {Array.from({ length: 9 }).map((_, idx) => (
-          <div
-            key={idx}
-            className="h-11 px-4 flex items-center justify-between gap-4 animate-pulse"
-          >
-            <div className="h-3.5 w-44 bg-[#1E293B] rounded" />
-            <div className="h-3.5 w-28 bg-[#1E293B] rounded" />
-            <div className="h-3.5 w-16 bg-[#1E293B] rounded" />
-            <div className="h-3.5 w-52 bg-[#1E293B] rounded hidden md:block" />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
 import {
   parseRouteFromSearch,
   readRadarHistoryMeta,
@@ -421,7 +97,6 @@ import {
   fetchPublicMilestoneNotifications,
   fetchPublicSidebarMenuConfig,
   fetchPublicWebFeatureFlags,
-  loginAdminWithPasscode,
   logoutAdminSession,
   readLocalAutoStreaksConfig,
   verifyStoredAdminSession,
@@ -441,119 +116,55 @@ import {
   peekCachedDraftHistoryClient,
   peekCachedFutureDraftPicksClient,
 } from './utils/draftClient';
+import {
+  ALL_AVAILABLE_SEASONS,
+  AnomalyRadarView,
+  ContractsHubView,
+  DEFAULT_THRESHOLDS,
+  DraftHubView,
+  EMPTY_ANOMALIES,
+  EMPTY_BENCHMARKS,
+  EMPTY_BREAKOUTS,
+  EMPTY_CONSISTENCY,
+  EMPTY_SLICE_REFS,
+  EMPTY_STREAKS,
+  EntityInspectorDrawer,
+  GameDayAnalyzerView,
+  GlobalCommandPalette,
+  GlossaryView,
+  HeadToHeadBattleView,
+  HeroicShotsView,
+  InjuriesRotationView,
+  LineupsExplorerView,
+  PlayersExplorerView,
+  RangeComparatorView,
+  STORAGE_EXP_MODE_KEY,
+  STORAGE_SEASON_KEY,
+  STORAGE_THRESHOLDS_KEY,
+  STORAGE_WATCHLIST_KEY,
+  ScatterAnalyticsView,
+  SeasonAwardsView,
+  SeasonMilestonesView,
+  SectionViewSkeleton,
+  StreaksConsistencyView,
+  TeamsExplorerView,
+  loadSavedExperienceMode,
+  loadSavedSeasonMode,
+  loadSavedThresholds,
+  loadSavedWatchlist,
+  preloadSectionChunk,
+  useOnDemandMemo,
+  type AdminZoneSection,
+} from './components/app/appLazyViews';
+import {
+  AppMobileBottomBar,
+  AppSidebarAndMobileDrawer,
+  AppTopHeader,
+} from './components/app/AppNavigationChrome';
+import { AppTemporalControlsBar } from './components/app/AppTemporalControlsBar';
+import { AppAdminWorkspace } from './components/app/AppAdminWorkspace';
 
-const STORAGE_THRESHOLDS_KEY = 'courtpulse_nba_thresholds_v1';
-const STORAGE_WATCHLIST_KEY = 'courtpulse_nba_watchlist_v2';
-const STORAGE_SEASON_KEY = 'courtpulse_nba_season_v1';
-const STORAGE_EXP_MODE_KEY = 'courtpulse_nba_exp_mode_v1';
-
-const DEFAULT_THRESHOLDS: ThresholdSettings = {
-  windowSize: 5,
-  defaultPlayerMatchWindow: 18,
-  minZScore: 1.2,
-  minPctDelta: 16,
-  minMinutes: 22,
-  minStreakGames: 5,
-};
-
-function loadSavedThresholds(): ThresholdSettings {
-  try {
-    const raw = localStorage.getItem(STORAGE_THRESHOLDS_KEY);
-    if (!raw) return DEFAULT_THRESHOLDS;
-    const parsed = JSON.parse(raw) as Partial<ThresholdSettings>;
-    return {
-      windowSize: DEFAULT_THRESHOLDS.windowSize,
-      defaultPlayerMatchWindow:
-        typeof parsed.defaultPlayerMatchWindow === 'number' &&
-        parsed.defaultPlayerMatchWindow >= 1 &&
-        parsed.defaultPlayerMatchWindow <= 82
-          ? parsed.defaultPlayerMatchWindow
-          : DEFAULT_THRESHOLDS.defaultPlayerMatchWindow,
-      minZScore:
-        typeof parsed.minZScore === 'number'
-          ? parsed.minZScore
-          : DEFAULT_THRESHOLDS.minZScore,
-      minPctDelta:
-        typeof parsed.minPctDelta === 'number'
-          ? parsed.minPctDelta
-          : DEFAULT_THRESHOLDS.minPctDelta,
-      minMinutes:
-        typeof parsed.minMinutes === 'number'
-          ? parsed.minMinutes
-          : DEFAULT_THRESHOLDS.minMinutes,
-      minStreakGames:
-        typeof parsed.minStreakGames === 'number'
-          ? parsed.minStreakGames
-          : DEFAULT_THRESHOLDS.minStreakGames,
-    };
-  } catch {
-    return DEFAULT_THRESHOLDS;
-  }
-}
-
-function loadSavedWatchlist(): Set<string> {
-  try {
-    const raw = localStorage.getItem(STORAGE_WATCHLIST_KEY);
-    if (!raw) {
-      // Official NBA.com IDs: Nikola Jokić, Victor Wembanyama, Luka Dončić
-      return new Set(['player:203999', 'player:1641705', 'player:1629029']);
-    }
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? new Set(arr.map(String)) : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-export const ALL_AVAILABLE_SEASONS = [
-  {
-    id: '2027',
-    label: '2026-27 (Actual)',
-    short: '26-27',
-    hint: 'Temporada regular actual en curso 2026-27',
-  },
-  {
-    id: '2026',
-    label: '2025-26',
-    short: '25-26',
-    hint: 'Temporada regular 2025-26 completa (82 PJ)',
-  },
-  {
-    id: '2025',
-    label: '2024-25',
-    short: '24-25',
-    hint: 'Temporada regular 2024-25 completa (82 PJ)',
-  },
-  {
-    id: '2024',
-    label: '2023-24',
-    short: '23-24',
-    hint: 'Temporada regular 2023-24 completa (82 PJ)',
-  },
-] as const;
-
-function loadSavedSeasonMode(): SeasonMode {
-  try {
-    const raw = localStorage.getItem(STORAGE_SEASON_KEY);
-    if (!raw) return '2027';
-    const parts = raw.split(/[,+]/).map((s) => s.trim()).filter(Boolean);
-    const valid = parts.every((p) => p === '2027' || p === '2026' || p === '2025' || p === '2024');
-    if (valid && parts.length > 0) return raw as SeasonMode;
-    return '2027';
-  } catch {
-    return '2027';
-  }
-}
-
-function loadSavedExperienceMode(): ExperienceMode {
-  try {
-    const raw = localStorage.getItem(STORAGE_EXP_MODE_KEY);
-    if (raw === 'simple' || raw === 'advanced') return raw;
-    return 'simple';
-  } catch {
-    return 'simple';
-  }
-}
+export { ALL_AVAILABLE_SEASONS };
 
 export default function App() {
   const { isV2, isV3, setThemeStyle } = useThemeStyle();
@@ -776,21 +387,7 @@ export default function App() {
   const [sidebarMenuConfig, setSidebarMenuConfig] = useState<SidebarMenuConfig>(
     () => readLocalSidebarMenuConfig() || DEFAULT_SIDEBAR_MENU_CONFIG
   );
-  const [adminZoneSection, setAdminZoneSection] = useState<
-    | 'fantasy'
-    | 'thresholds'
-    | 'streaks'
-    | 'experience_metrics'
-    | 'sidebar_menu'
-    | 'notifications'
-    | 'editorial'
-    | 'data_sources'
-    | 'web_config'
-  >('fantasy');
-  const [passcodeAttempt, setPasscodeAttempt] = useState('');
-  const [passcodeErrorMsg, setPasscodeErrorMsg] = useState<string | null>(null);
-  const [passcodeLockedOut, setPasscodeLockedOut] = useState(false);
-  const [verifyingPasscode, setVerifyingPasscode] = useState(false);
+  const [adminZoneSection, setAdminZoneSection] = useState<AdminZoneSection>('fantasy');
   const [lastManualSyncAt, setLastManualSyncAt] = useState<number | null>(null);
   const [refreshCooldownActive, setRefreshCooldownActive] = useState(false);
   const refreshCooldownTimerRef = useRef<number | null>(null);
@@ -964,7 +561,6 @@ export default function App() {
     skipNextAdminSessionCheckRef.current = true;
     setIsPrivateUnlocked(false);
     setCheckingAdminSession(false);
-    setPasscodeAttempt('');
     void logoutAdminSession();
   }, []);
 
@@ -2189,601 +1785,23 @@ export default function App() {
       config={experienceMetricsConfig}
     >
       <div className="min-h-screen bg-[#0B1120] text-slate-100 flex">
-      {/* Desktop Sidebar */}
-      {isV3 ? (
-        <aside
-          className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 bg-[#080E1C] border-r border-slate-400/10 z-30 transition-[width] duration-200 ease-out ${
-            v3SidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-64'
-          }`}
-        >
-          {/* Brand + Collapse Toggle */}
-          <div
-            className={`h-14 flex items-center border-b border-slate-400/10 shrink-0 ${
-              v3SidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
-            }`}
-          >
-            {!v3SidebarCollapsed ? (
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap">
-                  Radar<span className="text-amber-400">NBA</span>
-                </span>
-                <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/25 text-[9px] font-mono font-bold uppercase tracking-wider shrink-0">
-                  3.0
-                </span>
-              </div>
-            ) : null}
-
-            <button
-              type="button"
-              onClick={handleToggleV3Sidebar}
-              aria-label={
-                v3SidebarCollapsed
-                  ? 'Expandir barra lateral'
-                  : 'Contraer barra lateral'
-              }
-              title={
-                v3SidebarCollapsed
-                  ? 'Expandir barra lateral'
-                  : 'Contraer barra lateral'
-              }
-              className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-[#14213A] transition-colors shrink-0"
-            >
-              {v3SidebarCollapsed ? (
-                <PanelLeftOpen className="w-4 h-4 text-sky-400" />
-              ) : (
-                <PanelLeftClose className="w-4 h-4" />
-              )}
-            </button>
-          </div>
-
-          {/* Detail Level Switcher */}
-          {!v3SidebarCollapsed ? (
-            <div className="px-3 py-3 border-b border-slate-400/10 space-y-1.5 shrink-0">
-              <div className="px-1 flex items-center justify-between gap-2">
-                <p className="text-[11px] font-medium text-slate-400">
-                  Nivel de detalle
-                </p>
-                {activeSection !== 'glossary' && (
-                  <button
-                    type="button"
-                    onClick={() => handleNavigateSection('glossary')}
-                    className="text-[11px] text-amber-400 hover:text-amber-300 font-medium transition-colors whitespace-nowrap"
-                  >
-                    Guía →
-                  </button>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#060A13] border border-slate-400/10 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => handleChangeExperienceMode('simple')}
-                  className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    experienceMode === 'simple'
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  Sencillo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleChangeExperienceMode('advanced')}
-                  className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    experienceMode === 'advanced'
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  Avanzado
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="px-2 py-2.5 border-b border-slate-400/10 flex justify-center shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  handleChangeExperienceMode(
-                    experienceMode === 'simple' ? 'advanced' : 'simple'
-                  )
-                }
-                title={`Nivel actual: ${
-                  experienceMode === 'simple' ? 'Sencillo' : 'Avanzado'
-                } (pulsa para cambiar)`}
-                className="w-11 h-8 rounded-lg bg-[#0D1526] border border-slate-400/15 hover:border-amber-400/50 text-[10px] font-mono font-bold text-amber-300 transition-colors"
-              >
-                {experienceMode === 'simple' ? 'SENC' : 'AVZ'}
-              </button>
-            </div>
-          )}
-
-          {/* Grouped Navigation */}
-          <nav
-            aria-label="Navegación principal"
-            className={`flex-1 overflow-y-auto ${
-              v3SidebarCollapsed ? 'px-2 py-3 space-y-3' : 'px-3 py-3 space-y-4'
-            }`}
-          >
-            {v3NavGroups.map((group, gIdx) => (
-              <div
-                key={group.id}
-                className={
-                  v3SidebarCollapsed && gIdx > 0
-                    ? 'pt-2.5 border-t border-slate-400/10 space-y-1'
-                    : 'space-y-1'
-                }
-              >
-                {!v3SidebarCollapsed && (
-                  <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.11em] text-slate-500">
-                    {group.label}
-                  </p>
-                )}
-
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeSection === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      title={
-                        v3SidebarCollapsed
-                          ? `${group.label} · ${item.label}${
-                              typeof item.count === 'number' && !loading
-                                ? ` (${item.count})`
-                                : ''
-                            }`
-                          : undefined
-                      }
-                      aria-label={item.label}
-                      onMouseEnter={() => preloadSectionChunk(item.id)}
-                      onFocus={() => preloadSectionChunk(item.id)}
-                      onClick={() => handleNavigateSection(item.id)}
-                      className={`group relative w-full flex items-center rounded-lg text-[13px] font-medium transition-all whitespace-nowrap ${
-                        v3SidebarCollapsed
-                          ? 'justify-center px-0 py-2.5'
-                          : 'justify-between px-2.5 py-2'
-                      } ${
-                        active
-                          ? 'bg-gradient-to-r from-amber-500/18 via-amber-500/10 to-transparent text-amber-300 font-semibold border border-amber-400/30 shadow-sm'
-                          : 'text-slate-300 hover:text-white hover:bg-[#14213A]/85 border border-transparent'
-                      }`}
-                    >
-                      {active && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-amber-400"
-                        />
-                      )}
-                      <span
-                        className={`flex items-center min-w-0 ${
-                          v3SidebarCollapsed ? 'justify-center' : 'gap-2.5'
-                        }`}
-                      >
-                        <Icon
-                          className={`w-4 h-4 shrink-0 ${
-                            active
-                              ? 'text-amber-400'
-                              : 'text-slate-400 group-hover:text-slate-200'
-                          }`}
-                        />
-                        {!v3SidebarCollapsed && (
-                          <span className="truncate">{item.label}</span>
-                        )}
-                      </span>
-                      {!v3SidebarCollapsed &&
-                        typeof item.count === 'number' &&
-                        !loading && (
-                          <span
-                            className={`font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded ${
-                              active
-                                ? 'bg-amber-400/15 text-amber-200'
-                                : 'text-slate-400'
-                            }`}
-                          >
-                            {item.count}
-                          </span>
-                        )}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </nav>
-
-          {/* Clean Discreet Admin Footer */}
-          <div
-            className={`border-t border-slate-400/10 bg-[#060A13]/75 flex items-center text-[11px] text-slate-500 shrink-0 ${
-              v3SidebarCollapsed ? 'justify-center py-2.5 px-2' : 'justify-between px-4 py-2.5'
-            }`}
-          >
-            {!v3SidebarCollapsed && (
-              <span className="font-medium text-slate-400">Broadcast 3.0</span>
-            )}
-            <button
-              type="button"
-              onClick={() => handleNavigateSection('fantasy_espn')}
-              className="inline-flex items-center gap-1 text-slate-400 hover:text-amber-300 font-mono transition-colors"
-              title="Zona Admin / Privada"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              {!v3SidebarCollapsed && <span>Admin</span>}
-            </button>
-          </div>
-        </aside>
-      ) : (
-        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-[#0F172A] border-r border-[#1E293B] z-30">
-          <div className="h-14 px-5 flex items-center border-b border-[#1E293B]">
-            <span className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap">
-              {isV2 ? (
-                <>
-                  Radar<span className="text-amber-400">NBA</span>
-                </>
-              ) : (
-                'RadarNBA'
-              )}
-            </span>
-          </div>
-
-          {/* Global Detail Level Switcher in Sidebar */}
-          <div className="px-3 py-3 border-b border-[#1E293B] space-y-1.5">
-            <div className="px-1 flex items-center justify-between gap-2">
-              <p className="text-[11px] font-medium text-slate-400">Nivel de detalle</p>
-              {activeSection !== 'glossary' && (
-                <button
-                  type="button"
-                  onClick={() => handleNavigateSection('glossary')}
-                  className="text-[11px] text-orange-400 hover:text-orange-300 font-medium transition-colors whitespace-nowrap"
-                >
-                  Guía →
-                </button>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
-              <button
-                type="button"
-                onClick={() => handleChangeExperienceMode('simple')}
-                className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  experienceMode === 'simple'
-                    ? 'bg-orange-500 text-slate-950 font-semibold'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Sencillo
-              </button>
-              <button
-                type="button"
-                onClick={() => handleChangeExperienceMode('advanced')}
-                className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  experienceMode === 'advanced'
-                    ? 'bg-orange-500 text-slate-950 font-semibold'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Avanzado
-              </button>
-            </div>
-          </div>
-
-          <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
-            {orderedVisibleNavItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onMouseEnter={() => preloadSectionChunk(item.id)}
-                  onFocus={() => preloadSectionChunk(item.id)}
-                  onClick={() => handleNavigateSection(item.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white hover:bg-[#131C2E]'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 truncate">
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {typeof item.count === 'number' && !loading && (
-                    <span
-                      className={`font-mono tabular-nums text-xs ${
-                        active ? 'text-slate-950/80' : 'text-slate-400'
-                      }`}
-                    >
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Recent Completed Scoreboard Compact Panel in Sidebar Bottom */}
-          <div className="p-4 border-t border-[#1E293B] space-y-2.5">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span className="font-medium text-slate-300 truncate">
-                Marcadores recientes
-                {recentCompletedScoreboard.date ? (
-                  <span className="ml-1.5 font-mono text-[10px] text-slate-400">
-                    · {recentCompletedScoreboard.date.slice(5).split('-').reverse().join('/')}
-                  </span>
-                ) : null}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  recentCompletedScoreboard.date
-                    ? handleOpenGamedayDate(recentCompletedScoreboard.date)
-                    : handleNavigateSection('gameday')
-                }
-                className="text-orange-400 hover:text-orange-300 font-medium transition-colors whitespace-nowrap shrink-0"
-              >
-                Analizar →
-              </button>
-            </div>
-            {recentCompletedScoreboard.games.length === 0 ? (
-              <p className="text-xs text-slate-500">Sin partidos finalizados recientes.</p>
-            ) : (
-              <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
-                {recentCompletedScoreboard.games.slice(0, 6).map((g) => {
-                  const awayWon = g.awayScore > g.homeScore;
-                  const homeWon = g.homeScore > g.awayScore;
-                  return (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() =>
-                        g.date
-                          ? handleOpenGamedayDate(g.date)
-                          : handleNavigateSection('gameday')
-                      }
-                      className="w-full flex items-center justify-between text-xs py-1 border-b border-[#1E293B]/60 last:border-b-0 hover:text-orange-300 transition-colors text-left"
-                    >
-                      <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium whitespace-nowrap">
-                        <TeamLogo abbr={g.awayAbbr} size="xs" />
-                        <span className={awayWon ? 'text-slate-100 font-semibold' : 'text-slate-400'}>
-                          {g.awayAbbr}
-                        </span>
-                        <span className="text-slate-500">@</span>
-                        <TeamLogo abbr={g.homeAbbr} size="xs" />
-                        <span className={homeWon ? 'text-slate-100 font-semibold' : 'text-slate-400'}>
-                          {g.homeAbbr}
-                        </span>
-                      </span>
-                      <span className="font-mono tabular-nums text-slate-300 whitespace-nowrap">
-                        {g.awayScore}-{g.homeScore}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Discreet Admin Footer Button */}
-          <div className="px-4 py-2 border-t border-[#1E293B] bg-[#0B1120]/70 flex items-center justify-between text-[11px] text-slate-500 shrink-0">
-            <span>RadarNBA</span>
-            <button
-              type="button"
-              onClick={() => handleNavigateSection('fantasy_espn')}
-              className="inline-flex items-center gap-1 text-slate-500 hover:text-orange-400 font-mono transition-colors"
-              title="Zona Admin / Privada"
-            >
-              <Lock className="w-3 h-3" />
-              <span>Admin</span>
-            </button>
-          </div>
-        </aside>
-      )}
-
-      {/* Mobile Navigation Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 w-72 max-w-[85vw] bg-[#0F172A] border-r border-[#1E293B] h-[100dvh] max-h-[100dvh] flex flex-col pb-safe">
-            <div className="h-14 px-4 flex items-center justify-between border-b border-[#1E293B] shrink-0">
-              <span className="font-display text-base font-bold text-slate-100 whitespace-nowrap">
-                {isV2 || isV3 ? (
-                  <>
-                    Radar<span className="text-amber-400">NBA</span>
-                  </>
-                ) : (
-                  'RadarNBA'
-                )}
-              </span>
-              <button
-                type="button"
-                aria-label="Cerrar menú"
-                onClick={() => setMobileMenuOpen(false)}
-                className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-lg text-slate-400 hover:text-white active:bg-[#131C2E]"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="px-3 py-3 border-b border-[#1E293B] shrink-0">
-              <p className="px-1 mb-1.5 text-[11px] font-medium text-slate-400">
-                Nivel de detalle
-              </p>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => handleChangeExperienceMode('simple')}
-                  className={`min-h-[38px] px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    experienceMode === 'simple'
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  Modo Sencillo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleChangeExperienceMode('advanced')}
-                  className={`min-h-[38px] px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    experienceMode === 'advanced'
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  Modo Avanzado
-                </button>
-              </div>
-            </div>
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {isV3 ? (
-                <div className="space-y-3.5">
-                  {v3NavGroups.map((group) => (
-                    <div key={group.id} className="space-y-1">
-                      <p className="px-2.5 text-[10px] font-semibold uppercase tracking-[0.11em] text-slate-500">
-                        {group.label}
-                      </p>
-                      {group.items.map((item) => {
-                        const Icon = item.icon;
-                        const active = activeSection === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onMouseEnter={() => preloadSectionChunk(item.id)}
-                            onFocus={() => preloadSectionChunk(item.id)}
-                            onClick={() => handleNavigateSection(item.id)}
-                            className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                              active
-                                ? 'bg-amber-500/15 border border-amber-400/35 text-amber-300 font-semibold'
-                                : 'text-slate-300 hover:bg-[#131C2E] active:bg-[#182338]'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2.5 truncate">
-                              <Icon className="w-4 h-4 shrink-0" />
-                              <span className="truncate">{item.label}</span>
-                            </span>
-                            {typeof item.count === 'number' && !loading && (
-                              <span
-                                className={`font-mono tabular-nums text-xs ${
-                                  active ? 'text-amber-200' : 'text-slate-400'
-                                }`}
-                              >
-                                {item.count}
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                orderedVisibleNavItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeSection === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onMouseEnter={() => preloadSectionChunk(item.id)}
-                      onFocus={() => preloadSectionChunk(item.id)}
-                      onClick={() => handleNavigateSection(item.id)}
-                      className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                        active
-                          ? 'bg-orange-500 text-slate-950 font-semibold'
-                          : 'text-slate-300 hover:bg-[#131C2E] active:bg-[#182338]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5 truncate">
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {typeof item.count === 'number' && !loading && (
-                        <span
-                          className={`font-mono tabular-nums text-xs ${
-                            active ? 'text-slate-950/80' : 'text-slate-400'
-                          }`}
-                        >
-                          {item.count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </nav>
-
-            {/* Mobile Scoreboard Summary inside Drawer */}
-            <div className="p-3.5 border-t border-[#1E293B] space-y-2 shrink-0 bg-[#0B1120]/40">
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span className="font-medium text-slate-300">
-                  Marcadores recientes
-                  {recentCompletedScoreboard.date ? (
-                    <span className="ml-1.5 font-mono text-[10px] text-slate-400">
-                      · {recentCompletedScoreboard.date.slice(5).split('-').reverse().join('/')}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="font-mono tabular-nums">
-                  {recentCompletedScoreboard.games.length} PJ
-                </span>
-              </div>
-              {recentCompletedScoreboard.games.length === 0 ? (
-                <p className="text-xs text-slate-500">Sin partidos finalizados recientes.</p>
-              ) : (
-                <div className="space-y-1 max-h-32 overflow-y-auto pr-1">
-                  {recentCompletedScoreboard.games.slice(0, 6).map((g) => {
-                    const awayWon = g.awayScore > g.homeScore;
-                    const homeWon = g.homeScore > g.awayScore;
-                    return (
-                      <button
-                        key={g.id}
-                        type="button"
-                        onClick={() =>
-                          g.date
-                            ? handleOpenGamedayDate(g.date)
-                            : handleNavigateSection('gameday')
-                        }
-                        className="w-full flex items-center justify-between text-xs py-1 border-b border-[#1E293B]/60 last:border-b-0 hover:text-orange-300 transition-colors text-left"
-                      >
-                        <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium whitespace-nowrap">
-                          <TeamLogo abbr={g.awayAbbr} size="xs" />
-                          <span className={awayWon ? 'text-slate-100 font-semibold' : 'text-slate-400'}>
-                            {g.awayAbbr}
-                          </span>
-                          <span className="text-slate-500">@</span>
-                          <TeamLogo abbr={g.homeAbbr} size="xs" />
-                          <span className={homeWon ? 'text-slate-100 font-semibold' : 'text-slate-400'}>
-                            {g.homeAbbr}
-                          </span>
-                        </span>
-                        <span className="font-mono tabular-nums text-slate-300 whitespace-nowrap">
-                          {g.awayScore}-{g.homeScore}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Discreet Admin Footer Button (Mobile Drawer) */}
-            <div className="px-3.5 py-1.5 border-t border-[#1E293B] bg-[#0B1120]/90 flex items-center justify-between text-xs text-slate-500 shrink-0">
-              <span>RadarNBA</span>
-              <button
-                type="button"
-                onClick={() => handleNavigateSection('fantasy_espn')}
-                className="min-h-[40px] px-2.5 -mr-1.5 inline-flex items-center gap-1.5 text-slate-400 hover:text-orange-400 active:text-orange-300 font-mono transition-colors"
-                title="Zona Admin / Privada"
-              >
-                <Lock className="w-3.5 h-3.5" />
-                <span>Admin</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AppSidebarAndMobileDrawer
+        isV2={isV2}
+        isV3={isV3}
+        loading={loading}
+        activeSection={activeSection}
+        experienceMode={experienceMode}
+        v3SidebarCollapsed={v3SidebarCollapsed}
+        v3NavGroups={v3NavGroups}
+        orderedVisibleNavItems={orderedVisibleNavItems}
+        recentCompletedScoreboard={recentCompletedScoreboard}
+        mobileMenuOpen={mobileMenuOpen}
+        setMobileMenuOpen={setMobileMenuOpen}
+        handleToggleV3Sidebar={handleToggleV3Sidebar}
+        handleChangeExperienceMode={handleChangeExperienceMode}
+        handleNavigateSection={handleNavigateSection}
+        handleOpenGamedayDate={handleOpenGamedayDate}
+      />
 
       {/* Main Content Workspace */}
       <div
@@ -2795,160 +1813,32 @@ export default function App() {
             : 'lg:pl-64'
         }`}
       >
-        {/* Strict Single-Row Contextual Top Header (48px on mobile + 56px bottom nav <= 13% viewport cap) */}
-        <header className="sticky top-0 z-20 h-12 lg:h-14 bg-[#0B1120]/95 backdrop-blur-md border-b border-[#1E293B] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
-          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Abrir menú"
-              className="lg:hidden min-w-[44px] min-h-[44px] -ml-1.5 flex items-center justify-center rounded-lg text-slate-300 hover:text-white active:bg-[#131C2E]"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="flex items-center gap-2 text-sm truncate">
-              <span className="text-slate-400 hidden sm:inline whitespace-nowrap">
-                {isV3 ? activeGroupLabel : 'RadarNBA'}
-              </span>
-              <span className="text-slate-600 hidden sm:inline">/</span>
-              <h1 className="font-display font-semibold text-slate-100 truncate text-sm sm:text-base">
-                {activeNavMeta.label}
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            {/* Global Command Palette Trigger (Ctrl+K / Cmd+K) */}
-            <button
-              type="button"
-              onMouseEnter={() => void GlobalCommandPalette.preload()}
-              onFocus={() => void GlobalCommandPalette.preload()}
-              onClick={() => {
-                void GlobalCommandPalette.preload();
-                setCommandPaletteOpen(true);
-              }}
-              aria-label="Abrir buscador rápido global (Ctrl+K)"
-              title="Buscador rápido: jugadores, equipos, vistas y duelos 1v1 (Ctrl+K / ⌘K)"
-              className="inline-flex items-center justify-between gap-2 min-w-[38px] min-h-[36px] sm:min-w-0 px-2.5 lg:px-3 py-1.5 text-xs font-medium rounded-lg border bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] hover:border-[#283548] text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <Search className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                <span className="hidden lg:inline text-slate-400">
-                  Buscar jugador, equipo, duelo…
-                </span>
-                <span className="hidden sm:inline lg:hidden text-slate-300">
-                  Buscar
-                </span>
-              </span>
-              <kbd className="hidden md:inline-block px-1.5 py-0.5 text-[10px] font-mono text-slate-400 bg-[#0B1120] border border-[#1E293B] rounded">
-                Ctrl K
-              </kbd>
-            </button>
-
-            {/* Quick Mobile Detail Level Switcher */}
-            <div
-              aria-label="Nivel de detalle"
-              title="Nivel de detalle"
-              className="flex md:hidden items-center p-0.5 bg-[#131C2E] border border-[#1E293B] rounded-lg"
-            >
-              <button
-                type="button"
-                onClick={() => handleChangeExperienceMode('simple')}
-                className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                  experienceMode === 'simple'
-                    ? 'bg-orange-500 text-slate-950 font-semibold'
-                    : 'text-slate-300'
-                }`}
-              >
-                Sencillo
-              </button>
-              <button
-                type="button"
-                onClick={() => handleChangeExperienceMode('advanced')}
-                className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                  experienceMode === 'advanced'
-                    ? 'bg-orange-500 text-slate-950 font-semibold'
-                    : 'text-slate-300'
-                }`}
-              >
-                Avanzado
-              </button>
-            </div>
-
-            <NotificationCenterPopover
-              payload={milestoneNotifications}
-              watchlistIds={watchlistIds}
-              onInspectEntity={handleInspectEntity}
-              onOpenGamedayDate={handleOpenGamedayDate}
-              onOpenAdminNotifications={() => {
-                setAdminZoneSection('notifications');
-                handleNavigateSection('fantasy_espn');
-              }}
-            />
-
-            <button
-              type="button"
-              onClick={() => void handleCopyShareUrl()}
-              aria-label="Copiar enlace directo de esta vista"
-              title="Copiar enlace directo de esta vista"
-              className={`inline-flex items-center justify-center gap-1.5 min-w-[38px] min-h-[36px] sm:min-w-0 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                copiedLink
-                  ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-                  : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] text-slate-300 hover:text-white'
-              }`}
-            >
-              {copiedLink ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-              ) : (
-                <Link2 className="w-3.5 h-3.5 text-orange-400" />
-              )}
-              <span className="hidden md:inline">
-                {copiedLink ? 'Enlace copiado' : 'Enlace'}
-              </span>
-            </button>
-
-            {(() => {
-              const isBusy =
-                loading || refreshing || milestonesLoading || awardsLoading;
-              const isShaded = isRefreshIrrelevantView || refreshCooldownActive;
-              const lastSyncLabel = lastManualSyncAt
-                ? new Date(lastManualSyncAt).toLocaleTimeString('es-ES', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })
-                : null;
-              const refreshTooltip =
-                activeSection === 'glossary'
-                  ? 'El glosario es una guía estática; no requiere actualizar datos en vivo.'
-                  : isRefreshIrrelevantView
-                  ? 'Temporada histórica ya cerrada: no hay nuevos partidos en directo que actualizar.'
-                  : refreshCooldownActive
-                  ? `Datos recién actualizados${lastSyncLabel ? ` (${lastSyncLabel})` : ''}. Espera unos segundos antes de volver a consultar.`
-                  : refreshing
-                  ? 'Actualizando datos en vivo...'
-                  : `Actualizar datos en vivo${lastSyncLabel ? ` (última: ${lastSyncLabel})` : ''}`;
-
-              return (
-                <button
-                  type="button"
-                  disabled={isBusy || isShaded}
-                  onClick={handleManualRefresh}
-                  aria-label={refreshTooltip}
-                  title={refreshTooltip}
-                  className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-all shrink-0 ${
-                    isShaded
-                      ? 'bg-[#131C2E] border-[#1E293B] text-slate-500 opacity-55 cursor-not-allowed'
-                      : 'bg-orange-500 hover:bg-orange-400 active:scale-[0.98] border-orange-500 text-slate-950 disabled:opacity-55 disabled:cursor-not-allowed'
-                  }`}
-                >
-                  <RefreshCw
-                    className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}
-                  />
-                </button>
-              );
-            })()}
-          </div>
-        </header>
+        <AppTopHeader
+          isV3={isV3}
+          loading={loading}
+          refreshing={refreshing}
+          awardsLoading={awardsLoading}
+          milestonesLoading={milestonesLoading}
+          isRefreshIrrelevantView={isRefreshIrrelevantView}
+          refreshCooldownActive={refreshCooldownActive}
+          lastManualSyncAt={lastManualSyncAt}
+          copiedLink={copiedLink}
+          activeSection={activeSection}
+          activeNavMeta={activeNavMeta}
+          experienceMode={experienceMode}
+          watchlistIds={watchlistIds}
+          milestoneNotifications={milestoneNotifications}
+          activeGroupLabel={activeGroupLabel}
+          setMobileMenuOpen={setMobileMenuOpen}
+          setCommandPaletteOpen={setCommandPaletteOpen}
+          setAdminZoneSection={setAdminZoneSection}
+          handleChangeExperienceMode={handleChangeExperienceMode}
+          handleCopyShareUrl={handleCopyShareUrl}
+          handleManualRefresh={handleManualRefresh}
+          handleNavigateSection={handleNavigateSection}
+          handleInspectEntity={handleInspectEntity}
+          handleOpenGamedayDate={handleOpenGamedayDate}
+        />
 
         {/* Collapsible Top Scoreboard Ribbon (exclusively in Broadcast 3.0) */}
         {isV3 && (
@@ -2983,405 +1873,25 @@ export default function App() {
             />
           )}
 
-          {/* Homogeneous Global "Muestra temporal:" Container (collapsed by default across all viewports) */}
-          {activeSection !== 'milestones' &&
-            activeSection !== 'heroic' &&
-            activeSection !== 'awards' &&
-            activeSection !== 'glossary' &&
-            activeSection !== 'fantasy_espn' &&
-            activeSection !== 'duel' &&
-            activeSection !== 'gameday' && (
-            <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg px-3 py-1.5">
-              {/* Compact Single-Line Summary Header (always visible; collapsed height ~40px) */}
-              <div className="flex items-center justify-between gap-2 min-h-[32px]">
-                <button
-                  type="button"
-                  onClick={() => setTemporalSampleOpen((prev) => !prev)}
-                  aria-expanded={temporalSampleOpen}
-                  className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 text-left text-xs py-1 rounded-md text-slate-300 hover:text-white transition-colors"
-                >
-                  <CalendarDays className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                  <span className="text-slate-400 whitespace-nowrap shrink-0">
-                    {experienceMode === 'simple' ? 'Temporada:' : 'Muestra temporal:'}
-                  </span>
-                  <span className="font-semibold text-slate-100 truncate">
-                    {selectedSeasonTokens.length === 1
-                      ? selectedSeasonTokens[0] === '2027'
-                        ? '2026-27 (Actual)'
-                        : selectedSeasonTokens[0] === '2026'
-                          ? '2025-26 Completa'
-                          : selectedSeasonTokens[0] === '2025'
-                            ? '2024-25 Completa'
-                            : '2023-24 Completa'
-                      : selectedSeasonTokens.length === 4
-                        ? 'Todas las temporadas (2023-27)'
-                        : `${selectedSeasonTokens
-                            .map((s) => (s === '2027' ? '26-27' : s === '2026' ? '25-26' : s === '2025' ? '24-25' : '23-24'))
-                            .join(' + ')} (${selectedSeasonTokens.length} temp.)`}
-                  </span>
-                  <span className="text-slate-600 shrink-0" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="font-mono tabular-nums text-orange-400 font-semibold whitespace-nowrap shrink-0">
-                    Últ. {settings.windowSize} PJ
-                  </span>
-                  <span className="hidden md:inline text-slate-600 shrink-0" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="hidden md:inline text-slate-400 whitespace-nowrap shrink-0">
-                    Sensibilidad:{' '}
-                    <span className="text-slate-200 font-medium">
-                      {activePreset === 'custom'
-                        ? 'Ajuste manual'
-                        : FILTER_PRESETS[activePreset].label}
-                    </span>
-                  </span>
-                </button>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setOnlyWatchlist((prev) => !prev)}
-                    aria-label="Filtrar solo favoritos"
-                    title="Mostrar únicamente jugadores y equipos marcados en favoritos"
-                    className={`min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                      onlyWatchlist
-                        ? 'bg-orange-500/15 border-orange-500/50 text-orange-300'
-                        : 'bg-[#0B1120] hover:bg-[#182338] border-[#1E293B] text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    <Star
-                      className={`w-3.5 h-3.5 ${
-                        onlyWatchlist ? 'fill-orange-400 text-orange-400' : ''
-                      }`}
-                    />
-                    <span className="hidden sm:inline">Favoritos</span>
-                    <span className="font-mono tabular-nums text-[11px] text-slate-400">
-                      ({watchlistIds.size})
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setTemporalSampleOpen((prev) => !prev)}
-                    aria-expanded={temporalSampleOpen}
-                    className={`min-h-[30px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                      temporalSampleOpen || activePreset === 'custom'
-                        ? 'bg-[#182338] border-orange-500/40 text-orange-300'
-                        : 'bg-[#0B1120] hover:bg-[#182338] border-[#1E293B] text-slate-200 hover:text-white'
-                    }`}
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-orange-400" />
-                    <span className="hidden sm:inline">
-                      {temporalSampleOpen ? 'Plegar' : 'Cambiar'}
-                    </span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
-                        temporalSampleOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                </div>
-              </div>
-
-              {/* Optimized Single-Band Expanded Controls */}
-              {temporalSampleOpen && (
-                <div className="mt-2 pt-2 border-t border-[#1E293B] space-y-2.5 pb-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 max-w-full">
-                      {/* 1. Multi-Season Dataset Selector */}
-                      <div className="flex items-center gap-1.5 max-w-full">
-                        <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
-                          {experienceMode === 'simple' ? 'Temporadas:' : 'Muestra:'}
-                        </span>
-                        <div className="inline-flex items-center gap-1 p-0.5 bg-[#0B1120] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
-                          {ALL_AVAILABLE_SEASONS.map((m) => {
-                            const isSelected = selectedSeasonTokens.includes(m.id);
-                            return (
-                              <button
-                                key={m.id}
-                                type="button"
-                                title={
-                                  isSelected
-                                    ? `Marcada. Pulsa para desmarcar ${m.label}`
-                                    : `Pulsa para añadir ${m.label} a la muestra analítica`
-                                }
-                                onClick={() => handleToggleSeasonMode(m.id)}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-all whitespace-nowrap shrink-0 ${
-                                  isSelected
-                                    ? 'bg-orange-500 text-slate-950 font-bold shadow-sm'
-                                    : 'text-slate-400 hover:text-slate-200 hover:bg-[#1E293B]'
-                                }`}
-                              >
-                                <span
-                                  className={`w-3.5 h-3.5 rounded flex items-center justify-center text-[9px] font-bold transition-colors ${
-                                    isSelected
-                                      ? 'bg-slate-950/20 text-slate-950'
-                                      : 'border border-slate-600 text-transparent'
-                                  }`}
-                                >
-                                  ✓
-                                </span>
-                                <span>{m.label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {/* Quick Presets */}
-                        <div className="hidden sm:inline-flex items-center gap-1 text-[11px]">
-                          <button
-                            type="button"
-                            onClick={() => setSeasonMode('2027')}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                              seasonMode === '2027'
-                                ? 'text-orange-400 font-bold'
-                                : 'text-slate-500 hover:text-slate-300'
-                            }`}
-                          >
-                            Solo Actual
-                          </button>
-                          <span className="text-slate-600">·</span>
-                          <button
-                            type="button"
-                            onClick={() => setSeasonMode('2027,2026')}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                              seasonMode === '2027,2026'
-                                ? 'text-orange-400 font-bold'
-                                : 'text-slate-500 hover:text-slate-300'
-                            }`}
-                          >
-                            Últ. 2 (25-27)
-                          </button>
-                          <span className="text-slate-600">·</span>
-                          <button
-                            type="button"
-                            onClick={() => setSeasonMode('2027,2026,2025,2024')}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                              seasonMode === '2027,2026,2025,2024'
-                                ? 'text-orange-400 font-bold'
-                                : 'text-slate-500 hover:text-slate-300'
-                            }`}
-                          >
-                            Todas (4)
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* 2. Rolling Window Selector */}
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
-                          Ventana:
-                        </span>
-                        <div className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B1120] border border-[#1E293B] rounded-lg">
-                          {([3, 5, 10] as WindowSize[]).map((w) => (
-                            <button
-                              key={w}
-                              type="button"
-                              onClick={() =>
-                                setSettings((prev) => ({ ...prev, windowSize: w }))
-                              }
-                              className={`px-2 py-1 text-xs font-mono tabular-nums rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                                settings.windowSize === w
-                                  ? 'bg-orange-500 text-slate-950 font-semibold'
-                                  : 'text-slate-300 hover:text-white'
-                              }`}
-                            >
-                              Últ. {w} PJ
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* 3. Sensitivity Presets */}
-                      <div className="flex items-center gap-1.5 max-w-full">
-                        <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
-                          Sensibilidad:
-                        </span>
-                        <div className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B1120] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
-                          {(['broad', 'balanced', 'blockbusters'] as const).map(
-                            (presetKey) => {
-                              const preset = FILTER_PRESETS[presetKey];
-                              const isActive = activePreset === presetKey;
-                              const shortLabel =
-                                presetKey === 'broad'
-                                  ? 'Amplio'
-                                  : presetKey === 'balanced'
-                                    ? 'Equilibrado'
-                                    : 'Bombazos';
-                              return (
-                                <button
-                                  key={presetKey}
-                                  type="button"
-                                  title={`${preset.label}: ${preset.shortHint}`}
-                                  onClick={() =>
-                                    setSettings((prev) => ({
-                                      ...prev,
-                                      ...preset.values,
-                                    }))
-                                  }
-                                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                                    isActive
-                                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                                      : 'text-slate-300 hover:text-white'
-                                  }`}
-                                >
-                                  {shortLabel}
-                                </button>
-                              );
-                            }
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 4. Fine-Tuning Sliders Toggle (folded by default) */}
-                    <div className="flex items-center gap-2 ml-auto">
-                      <button
-                        type="button"
-                        onClick={() => setShowThresholdBar((prev) => !prev)}
-                        aria-expanded={showThresholdBar}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                          showThresholdBar
-                            ? 'bg-[#182338] border-[#283548] text-orange-300'
-                            : 'bg-[#0B1120] hover:bg-[#182338] border-[#1E293B] text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5 text-orange-400" />
-                        <span>
-                          {showThresholdBar ? 'Ocultar ajustes finos' : 'Ajustes finos'}
-                        </span>
-                        <ChevronDown
-                          className={`w-3 h-3 text-slate-400 transition-transform duration-150 ${
-                            showThresholdBar ? 'rotate-180' : ''
-                          }`}
-                        />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleNavigateSection('glossary')}
-                        className="md:hidden text-xs font-medium text-orange-400 whitespace-nowrap"
-                      >
-                        Guía →
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Fine-Tuning Sliders (collapsed by default unless user opens "Ajustes finos") */}
-                  {showThresholdBar && (
-                    <div className="pt-2.5 border-t border-[#1E293B] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
-                      <div>
-                        <div className="flex items-center justify-between text-slate-300 mb-1 gap-2">
-                          <span className="inline-flex items-center gap-1.5">
-                            <span>Nivel de sorpresa</span>
-                            <MetricInfoTooltip helpKey="zScore" align="left" />
-                          </span>
-                          <span className="font-mono tabular-nums text-orange-400 font-semibold shrink-0">
-                            {experienceMode === 'simple'
-                              ? describeSliderSurpriseLevel(settings.minZScore)
-                              : `${describeSliderSurpriseLevel(settings.minZScore)} · ${settings.minZScore.toFixed(1)}σ`}
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.8}
-                          max={2.4}
-                          step={0.1}
-                          value={settings.minZScore}
-                          onChange={(e) =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              minZScore: Number(e.target.value),
-                            }))
-                          }
-                          className="w-full accent-orange-500"
-                        />
-                      </div>
-
-                      <div>
-                        <div className="flex items-center justify-between text-slate-300 mb-1 gap-2">
-                          <span className="inline-flex items-center gap-1.5">
-                            <span>Cambio mínimo</span>
-                            <MetricInfoTooltip helpKey="pctDelta" align="left" />
-                          </span>
-                          <span className="font-mono tabular-nums text-orange-400 font-semibold shrink-0">
-                            {settings.minPctDelta}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={8}
-                          max={35}
-                          step={2}
-                          value={settings.minPctDelta}
-                          onChange={(e) =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              minPctDelta: Number(e.target.value),
-                            }))
-                          }
-                          className="w-full accent-orange-500"
-                        />
-                      </div>
-
-                      <div>
-                        <div className="flex items-center justify-between text-slate-300 mb-1 gap-2">
-                          <span className="inline-flex items-center gap-1.5">
-                            <span>Minutos mínimos</span>
-                            <MetricInfoTooltip helpKey="minMinutesFilter" align="right" />
-                          </span>
-                          <span className="font-mono tabular-nums text-slate-200 font-semibold shrink-0">
-                            ≥ {settings.minMinutes} MIN
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={12}
-                          max={34}
-                          step={2}
-                          value={settings.minMinutes}
-                          onChange={(e) =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              minMinutes: Number(e.target.value),
-                            }))
-                          }
-                          className="w-full accent-orange-500"
-                        />
-                      </div>
-
-                      <div>
-                        <div className="flex items-center justify-between text-slate-300 mb-1 gap-2">
-                          <span className="inline-flex items-center gap-1.5">
-                            <span>Partidos en racha</span>
-                            <MetricInfoTooltip helpKey="consecutiveStreak" align="right" />
-                          </span>
-                          <span className="font-mono tabular-nums text-slate-200 font-semibold shrink-0">
-                            {settings.minStreakGames}+ PJ
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={2}
-                          max={7}
-                          step={1}
-                          value={settings.minStreakGames}
-                          onChange={(e) =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              minStreakGames: Number(e.target.value),
-                            }))
-                          }
-                          className="w-full accent-orange-500"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
-          )}
+          <AppTemporalControlsBar
+            activeSection={activeSection}
+            experienceMode={experienceMode}
+            seasonMode={seasonMode}
+            selectedSeasonTokens={selectedSeasonTokens}
+            settings={settings}
+            activePreset={activePreset}
+            onlyWatchlist={onlyWatchlist}
+            watchlistIds={watchlistIds}
+            temporalSampleOpen={temporalSampleOpen}
+            showThresholdBar={showThresholdBar}
+            setTemporalSampleOpen={setTemporalSampleOpen}
+            setShowThresholdBar={setShowThresholdBar}
+            setSeasonMode={setSeasonMode}
+            setSettings={setSettings}
+            setOnlyWatchlist={setOnlyWatchlist}
+            handleToggleSeasonMode={handleToggleSeasonMode}
+            handleNavigateSection={handleNavigateSection}
+          />
 
           {/* Error Recovery State */}
           {errorMsg &&
@@ -3410,290 +1920,39 @@ export default function App() {
             {activeSection === 'glossary' ? (
               <GlossaryView onNavigateSection={handleNavigateSection} />
             ) : activeSection === 'fantasy_espn' ? (
-              checkingAdminSession ? (
-                <div className="max-w-md mx-auto mt-12 bg-[#131C2E] border border-[#1E293B] rounded-xl p-6 shadow-2xl flex items-center justify-center gap-2.5 text-xs font-medium text-slate-300">
-                  <RefreshCw className="w-4 h-4 text-orange-400 animate-spin shrink-0" />
-                  <span>Verificando sesión privada...</span>
-                </div>
-              ) : !isPrivateUnlocked ? (
-                <div className="max-w-md mx-auto mt-12 bg-[#131C2E] border border-[#1E293B] rounded-xl p-6 shadow-2xl space-y-5">
-                  <div className="space-y-1 text-center">
-                    <div className="w-12 h-12 bg-orange-500/10 border border-orange-500/30 rounded-full flex items-center justify-center mx-auto text-orange-400 mb-2">
-                      <Shield className="w-6 h-6" />
-                    </div>
-                    <h3 className="text-lg font-bold text-slate-100">Zona Privada · Administración</h3>
-                    <p className="text-xs text-slate-400">
-                      Introduce la clave de acceso para desbloquear tu panel privado.
-                    </p>
-                  </div>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (verifyingPasscode || !passcodeAttempt.trim()) return;
-                      setVerifyingPasscode(true);
-                      setPasscodeErrorMsg(null);
-                      void (async () => {
-                        const result = await loginAdminWithPasscode(passcodeAttempt.trim());
-                        setVerifyingPasscode(false);
-                        if (result.ok) {
-                          setPasscodeAttempt('');
-                          setPasscodeLockedOut(false);
-                          setPasscodeErrorMsg(null);
-                          setIsPrivateUnlocked(true);
-                        } else {
-                          setPasscodeLockedOut(
-                            Boolean(result.lockedOut || result.notConfigured)
-                          );
-                          setPasscodeErrorMsg(
-                            result.error || 'Clave incorrecta. Inténtalo de nuevo.'
-                          );
-                        }
-                      })();
-                    }}
-                    className="space-y-4"
-                  >
-                    <div>
-                      <input
-                        type="password"
-                        placeholder="Clave de acceso"
-                        disabled={verifyingPasscode}
-                        value={passcodeAttempt}
-                        onChange={(e) => {
-                          setPasscodeAttempt(e.target.value);
-                          if (passcodeErrorMsg && !passcodeLockedOut) {
-                            setPasscodeErrorMsg(null);
-                          }
-                        }}
-                        className="w-full px-3.5 py-2 bg-[#0B1120] border border-[#1E293B] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-orange-500 disabled:opacity-60"
-                        autoFocus
-                      />
-                      {passcodeErrorMsg && (
-                        <p
-                          className={`mt-2 text-xs leading-relaxed ${
-                            passcodeLockedOut
-                              ? 'p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 font-medium'
-                              : 'text-rose-400'
-                          }`}
-                        >
-                          {passcodeErrorMsg}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={verifyingPasscode || !passcodeAttempt.trim()}
-                      className="w-full py-2.5 bg-orange-500 hover:bg-orange-400 disabled:opacity-60 font-semibold text-slate-950 text-xs rounded-lg transition-colors inline-flex items-center justify-center gap-2"
-                    >
-                      {verifyingPasscode && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                      <span>
-                        {verifyingPasscode ? 'Verificando acceso...' : 'Desbloquear Zona Privada'}
-                      </span>
-                    </button>
-                  </form>
-                </div>
-              ) : (
-                <div className="space-y-6 min-w-0 max-w-full">
-                  {/* Admin Top-Level Section Switcher */}
-                  <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-lg min-w-0 max-w-full">
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0 max-w-full">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-orange-400 px-1 sm:px-2 shrink-0">
-                        Zona Privada Admin:
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1 bg-[#0B1120] border border-[#1E293B] p-1 rounded-lg w-full sm:w-auto max-w-full min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('fantasy')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'fantasy'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Trophy className="w-3.5 h-3.5 shrink-0" />
-                          <span>Zona Fantasy y Asistente</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('thresholds')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'thresholds'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                          <span>Criterios de Jornada (03A/03B)</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('streaks')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'streaks'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Flame className="w-3.5 h-3.5 shrink-0" />
-                          <span>Rachas Automáticas ({autoStreaksConfig.minStreakGames}+ PJ)</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('experience_metrics')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'experience_metrics'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            Modo Sencillo / Avanzado ({experienceMetricsConfig.simpleMetricIds.length})
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('sidebar_menu')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'sidebar_menu'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <LayoutList className="w-3.5 h-3.5 shrink-0" />
-                          <span>Menú Lateral ({sidebarMenuConfig.groups.length})</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('notifications')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'notifications'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Bell className="w-3.5 h-3.5 shrink-0" />
-                          <span>Notificaciones de Hitos</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('editorial')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'editorial'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <FileText className="w-3.5 h-3.5 shrink-0" />
-                          <span>Crónicas & Estilo IA</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('data_sources')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'data_sources'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Database className="w-3.5 h-3.5 shrink-0" />
-                          <span>Fuentes de Datos</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('web_config')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'web_config'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                          <span>Configuración de la Web</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleLockAdminSession}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-[#0B1120] hover:bg-rose-500/10 border border-[#1E293B] hover:border-rose-500/40 text-rose-400 text-xs font-medium rounded-lg transition-colors self-start lg:self-auto shrink-0"
-                    >
-                      <Lock className="w-3.5 h-3.5" />
-                      <span>Bloquear sesión</span>
-                    </button>
-                  </div>
-
-                  {/* Active Section Content */}
-                  <Suspense fallback={<SectionViewSkeleton />}>
-                    {adminZoneSection === 'fantasy' ? (
-                      <FantasyEspnAssistantView
-                        players={players}
-                        teams={teams}
-                        trendBreakouts={trendBreakouts}
-                        onOpenRadarMinutesUsage={() =>
-                          handleOpenBreakoutAxis('minutes_usage')
-                        }
-                        onInspectEntity={handleInspectEntity}
-                        initialTab={fantasyTab}
-                        onTabChange={handleFantasyTabChange}
-                        injuriesData={injuriesData}
-                      />
-                    ) : adminZoneSection === 'thresholds' ? (
-                      <AdminGamedayThresholdsPanel
-                        onLockSession={handleLockAdminSession}
-                      />
-                    ) : adminZoneSection === 'streaks' ? (
-                      <AdminStreaksConfigPanel
-                        players={players}
-                        teams={teams}
-                        seasonReferenceSlices={seasonReferenceSlices}
-                        currentConfig={autoStreaksConfig}
-                        onConfigSaved={(saved) => {
-                          setAutoStreaksConfig(saved);
-                          setGamedayRefreshCounter((c) => c + 1);
-                          void refreshMilestoneNotifications(true);
-                        }}
-                        onLockSession={handleLockAdminSession}
-                      />
-                    ) : adminZoneSection === 'experience_metrics' ? (
-                      <AdminExperienceMetricsPanel
-                        currentConfig={experienceMetricsConfig}
-                        onConfigSaved={(saved) => setExperienceMetricsConfig(saved)}
-                        onLockSession={handleLockAdminSession}
-                      />
-                    ) : adminZoneSection === 'sidebar_menu' ? (
-                      <AdminSidebarMenuPanel
-                        currentConfig={sidebarMenuConfig}
-                        onConfigSaved={(saved) => setSidebarMenuConfig(saved)}
-                        onLockSession={handleLockAdminSession}
-                      />
-                    ) : adminZoneSection === 'notifications' ? (
-                      <AdminMilestoneNotificationsPanel
-                        onLockSession={handleLockAdminSession}
-                        onConfigSaved={() => void refreshMilestoneNotifications(true)}
-                      />
-                    ) : adminZoneSection === 'editorial' ? (
-                      <AdminEditorialConfigPanel
-                        onLockSession={handleLockAdminSession}
-                      />
-                    ) : adminZoneSection === 'data_sources' ? (
-                      <AdminDataSourcesPanel />
-                    ) : (
-                      <AdminSecurityConfigPanel
-                        onLockSession={handleLockAdminSession}
-                        seasonMode={seasonMode}
-                        onSeasonModeChange={setSeasonMode}
-                        settings={settings}
-                        onSettingsChange={setSettings}
-                        showHeroicBadges={showHeroicBadges}
-                        onHeroicBadgesChange={setShowHeroicBadges}
-                        inspectorDefaultKpis={inspectorDefaultKpis}
-                        onInspectorDefaultKpisChange={setInspectorDefaultKpis}
-                      />
-                    )}
-                  </Suspense>
-                </div>
-              )
+              <AppAdminWorkspace
+                checkingAdminSession={checkingAdminSession}
+                isPrivateUnlocked={isPrivateUnlocked}
+                setIsPrivateUnlocked={setIsPrivateUnlocked}
+                adminZoneSection={adminZoneSection}
+                setAdminZoneSection={setAdminZoneSection}
+                players={players}
+                teams={teams}
+                trendBreakouts={trendBreakouts}
+                seasonReferenceSlices={seasonReferenceSlices}
+                autoStreaksConfig={autoStreaksConfig}
+                setAutoStreaksConfig={setAutoStreaksConfig}
+                experienceMetricsConfig={experienceMetricsConfig}
+                setExperienceMetricsConfig={setExperienceMetricsConfig}
+                sidebarMenuConfig={sidebarMenuConfig}
+                setSidebarMenuConfig={setSidebarMenuConfig}
+                fantasyTab={fantasyTab}
+                handleFantasyTabChange={handleFantasyTabChange}
+                injuriesData={injuriesData}
+                seasonMode={seasonMode}
+                setSeasonMode={setSeasonMode}
+                settings={settings}
+                setSettings={setSettings}
+                showHeroicBadges={showHeroicBadges}
+                setShowHeroicBadges={setShowHeroicBadges}
+                inspectorDefaultKpis={inspectorDefaultKpis}
+                setInspectorDefaultKpis={setInspectorDefaultKpis}
+                setGamedayRefreshCounter={setGamedayRefreshCounter}
+                refreshMilestoneNotifications={refreshMilestoneNotifications}
+                handleOpenBreakoutAxis={handleOpenBreakoutAxis}
+                handleInspectEntity={handleInspectEntity}
+                handleLockAdminSession={handleLockAdminSession}
+              />
             ) : activeSection === 'gameday' ? (
               <GameDayAnalyzerView
                 players={players}
@@ -3992,77 +2251,12 @@ export default function App() {
         </main>
       </div>
 
-      {/* Thumb-Friendly Mobile Bottom Tab Bar (56px height; total sticky <= 13% mobile viewport) */}
-      <nav
-        aria-label="Navegación principal móvil"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#0F172A]/95 backdrop-blur-md border-t border-[#1E293B] pb-safe"
-      >
-        <div className="grid grid-cols-5 items-center h-14 px-1">
-          {(
-            [
-              { id: 'home', label: 'Inicio', icon: Compass },
-              { id: 'gameday', label: 'Jornadas', icon: CalendarDays },
-              { id: 'anomalies', label: 'Anomalías', icon: Activity },
-              { id: 'players', label: 'Jugadores', icon: Users },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeSection === tab.id && !mobileMenuOpen;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onMouseEnter={() => preloadSectionChunk(tab.id)}
-                onFocus={() => preloadSectionChunk(tab.id)}
-                onClick={() => handleNavigateSection(tab.id)}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors whitespace-nowrap ${
-                  active
-                    ? 'text-orange-400 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200 active:text-white'
-                }`}
-              >
-                <Icon className="w-5 h-5 shrink-0" />
-                <span className="text-[10px] tracking-tight leading-none">
-                  {tab.label}
-                </span>
-              </button>
-            );
-          })}
-
-          {(() => {
-            const isSecondaryActive =
-              mobileMenuOpen ||
-              activeSection === 'injuries' ||
-              activeSection === 'streaks' ||
-              activeSection === 'duel' ||
-              activeSection === 'comparator' ||
-              activeSection === 'awards' ||
-              activeSection === 'milestones' ||
-              activeSection === 'heroic' ||
-              activeSection === 'teams' ||
-              activeSection === 'lineups' ||
-              activeSection === 'scatter' ||
-              activeSection === 'fantasy_espn' ||
-              activeSection === 'glossary';
-            return (
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen((prev) => !prev)}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors whitespace-nowrap ${
-                  isSecondaryActive
-                    ? 'text-orange-400 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200 active:text-white'
-                }`}
-              >
-                <LayoutGrid className="w-5 h-5 shrink-0" />
-                <span className="text-[10px] tracking-tight leading-none">
-                  Más vistas
-                </span>
-              </button>
-            );
-          })()}
-        </div>
-      </nav>
+      <AppMobileBottomBar
+        activeSection={activeSection}
+        mobileMenuOpen={mobileMenuOpen}
+        setMobileMenuOpen={setMobileMenuOpen}
+        handleNavigateSection={handleNavigateSection}
+      />
 
       {/* Unified Side Inspector Drawer / Mobile Bottom Sheet (lazy-loaded on demand) */}
       {isInspectorOpen && (

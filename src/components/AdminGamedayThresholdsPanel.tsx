@@ -30,12 +30,15 @@ import {
   GAMEDAY_THRESHOLDS_NUMERIC_KEYS,
   fetchAdminGamedayThresholds,
   normalizeExplosionCategoryOrder,
+  previewAdminGamedayThresholdsCounts,
   resetAdminGamedayThresholdsDefaults,
   updateAdminGamedayThresholds,
+  type GamedayThresholdCountsPreview,
 } from '../utils/adminAuthClient';
 
 interface AdminGamedayThresholdsPanelProps {
   onLockSession?: () => void;
+  onOpenNotificationsConfig?: () => void;
 }
 
 type DraftValues = Record<GamedayThresholdsNumericKey, string>;
@@ -61,6 +64,7 @@ function areOrdersEqual(
 
 export function AdminGamedayThresholdsPanel({
   onLockSession,
+  onOpenNotificationsConfig,
 }: AdminGamedayThresholdsPanelProps) {
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -151,6 +155,42 @@ export function AdminGamedayThresholdsPanel({
       hasErrors,
     };
   }, [draft]);
+
+  const [previewCounts, setPreviewCounts] = useState<GamedayThresholdCountsPreview | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (loading || fieldValidation.hasErrors) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLoadingPreview(true);
+      setPreviewError(null);
+      const res = await previewAdminGamedayThresholdsCounts(
+        {
+          ...fieldValidation.parsedValues,
+          explosionCategoryOrder: normalizeExplosionCategoryOrder(categoryOrder),
+        },
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+      setLoadingPreview(false);
+      if (res.unauthorized && onLockSession) {
+        onLockSession();
+        return;
+      }
+      if (res.ok && res.preview) {
+        setPreviewCounts(res.preview);
+      } else if (res.error) {
+        setPreviewError(res.error);
+      }
+    }, 150);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [fieldValidation, categoryOrder, loading, onLockSession]);
 
   const isOrderDirty = useMemo(
     () =>
@@ -298,6 +338,40 @@ export function AdminGamedayThresholdsPanel({
     (k) => GAMEDAY_THRESHOLDS_BOUNDS[k].group === '03B'
   );
 
+  const getThresholdHitCount = (key: GamedayThresholdsNumericKey): number | undefined => {
+    if (!previewCounts) return undefined;
+    const cA = previewCounts.counts03A;
+    const cB = previewCounts.counts03B;
+    switch (key) {
+      case 'explosionShootingTsDiff': return cA.shooting;
+      case 'explosion3pMinMade':
+      case 'explosion3pDelta': return cA.threes;
+      case 'explosionRebMinTotal':
+      case 'explosionRebDelta': return cA.rebounds;
+      case 'explosionAstMinTotal':
+      case 'explosionAstDelta': return cA.assists;
+      case 'explosionStocksMinTotal':
+      case 'explosionStocksDelta': return cA.stocks;
+      case 'explosionScoringPtsDelta':
+      case 'explosionZScoreThreshold': return cA.scoring;
+      case 'slumpScoringDropPts': return cB.scoring_drop;
+      case 'slumpShootingMaxTsPct':
+      case 'slumpShootingTsDrop': return cB.shooting_slump;
+      case 'slumpFoulsTroubleCount':
+      case 'slumpFoulsMinutesCut': return cB.foul_trouble;
+      case 'slumpTurnoversCount':
+      case 'slumpTurnoversDelta': return cB.turnovers;
+      case 'slump3pSpecialistAvg':
+      case 'slump3pDropDelta': return cB.threes_disaster;
+      case 'slumpAstFacilitatorAvg':
+      case 'slumpAstDropDelta': return cB.ast_blackout;
+      case 'slumpRebInteriorAvg':
+      case 'slumpRebDropDelta': return cB.reb_blackout;
+      case 'slumpMinutesCutDelta': return cB.minutes_cut;
+      default: return undefined;
+    }
+  };
+
   const renderThresholdControl = (key: GamedayThresholdsNumericKey) => {
     const bound = GAMEDAY_THRESHOLDS_BOUNDS[key];
     const error = fieldValidation.errors[key];
@@ -307,6 +381,7 @@ export function AdminGamedayThresholdsPanel({
       !Number.isNaN(numVal) && Math.abs(numVal - defaults[key]) < 0.001;
     const isDirty =
       !Number.isNaN(numVal) && Math.abs(numVal - savedConfig[key]) > 0.001;
+    const hitCount = getThresholdHitCount(key);
 
     return (
       <div
@@ -327,9 +402,16 @@ export function AdminGamedayThresholdsPanel({
               {bound.description}
             </p>
           </div>
-          <span className="font-mono text-[11px] text-slate-400 shrink-0 tabular-nums">
-            Base: {defaults[key]} {bound.unit}
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            {typeof hitCount === 'number' && (
+              <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300 border border-slate-700 font-mono" title="Detecciones estimadas con este umbral">
+                {hitCount} det.
+              </span>
+            )}
+            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+              Base: {defaults[key]} {bound.unit}
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 pt-1">
@@ -521,6 +603,26 @@ export function AdminGamedayThresholdsPanel({
         </div>
       </div>
 
+      {/* Live Simulation Summary Strip */}
+      <div className="px-4 py-2.5 bg-[#0B1120]/80 border-b border-[#1E293B] flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex items-center gap-2 text-slate-300">
+          <Sparkles className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+          <span>Simulación en vivo (Temporada 2026-27):</span>
+          {loadingPreview ? (
+            <span className="text-slate-400 font-mono text-[11px]">Calculando...</span>
+          ) : previewCounts ? (
+            <span className="font-mono font-bold text-white tabular-nums">
+              03A Explosiones: <strong className="text-emerald-400">{previewCounts.total03A}</strong> · 03B Batacazos: <strong className="text-rose-400">{previewCounts.total03B}</strong> (Total: <strong className="text-orange-400">{previewCounts.totalCombined}</strong> alertas)
+            </span>
+          ) : (
+            <span className="text-slate-400 font-mono text-[11px]">Listo</span>
+          )}
+        </div>
+        {previewError && (
+          <span className="text-[11px] text-amber-400">Error simulación: {previewError}</span>
+        )}
+      </div>
+
       {/* Content Area */}
       {loading ? (
         <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -602,9 +704,26 @@ export function AdminGamedayThresholdsPanel({
                               <span className="text-xs font-semibold text-slate-100">
                                 {meta.label}
                               </span>
+                              {isCareerHigh && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                                  Umbrales unificados con Notificaciones
+                                </span>
+                              )}
                             </div>
                             <p className="text-[11px] text-slate-400 leading-snug mt-0.5">
                               {meta.description}
+                              {isCareerHigh && onOpenNotificationsConfig && (
+                                <>
+                                  {' '}
+                                  <button
+                                    type="button"
+                                    onClick={onOpenNotificationsConfig}
+                                    className="text-orange-400 hover:text-orange-300 underline underline-offset-2 font-medium"
+                                  >
+                                    Ajustar baremos de Career High en Notificaciones →
+                                  </button>
+                                </>
+                              )}
                             </p>
                           </div>
                         </div>

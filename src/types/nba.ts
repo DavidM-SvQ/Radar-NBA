@@ -2128,9 +2128,14 @@ export interface MilestoneNotificationsConfigValues {
   imminentPtsWithin: number;
   imminentOtherWithin: number;
   streakMilestoneEnabled: boolean;
+  /** Si true, también notifica en la campana cuando se rompe una racha activa. */
+  streakBrokenEnabled: boolean;
+  /** Filtro opcional de campana: 0 = hereda exacto de Rachas Automáticas; >0 = avisar solo si lleva >= max(regla, N) PJ. */
   streakMinGames: number;
-  streakPtsThreshold: number;
+  /** @deprecated Heredado por compatibilidad; los umbrales de puntos y métricas viven exclusivamente en Rachas Automáticas. */
+  streakPtsThreshold?: number;
   teamWinStreakEnabled: boolean;
+  /** Filtro opcional de campana para equipos: 0 = hereda exacto de Rachas Automáticas; >0 = avisar solo si lleva >= max(regla, N) PJ. */
   teamWinStreakMin: number;
 }
 
@@ -2194,9 +2199,14 @@ export interface MilestoneNotificationsPayload {
 export interface MilestoneNotificationCountsPreview {
   seasonCounts: Record<string, number>;
   recentCounts: Record<string, number>;
+  seasonRawCounts?: Record<string, number>;
+  recentRawCounts?: Record<string, number>;
+  bellCounts?: Record<string, number>;
+  absorbedCounts?: Record<string, number>;
   totalDates: number;
   totalEnabledRecentAlerts: number;
   estimatedFinalAlerts?: number;
+  cappedBellTotal?: number;
 }
 
 // ---------------------------------------------------------------------------

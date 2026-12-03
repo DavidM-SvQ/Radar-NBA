@@ -1,0 +1,1688 @@
+// @ts-nocheck
+import { getLeagueHeroicShots } from "../nbaAdvancedStatsService.ts";
+import { translateHeroicShotActionCompactEs } from "../../utils/heroicPlayEs.ts";
+import { getPlayerPriorCareerBaseline } from "../nbaCareerHistoryService.ts";
+import {
+  getAutoStreaksConfig,
+  getMilestoneNotificationsConfig,
+  milestoneNotificationsCache,
+  sanitizeMilestoneNotificationsConfig,
+} from "./nbaConfigStore.ts";
+import {
+  __name,
+  compileUnifiedPlayerStreakRules,
+  diffDaysIso,
+  evaluateBrokenCareerHighs,
+  getPlayerBiosMap,
+  getUnifiedTeamWinLossStreakConfig,
+  isHeroicClincherWithinAdminWindow,
+  meanNums,
+  parseHeroicClockSecondsSafe,
+  round1,
+  stdDevNums,
+} from "./nbaCoreUtils.ts";
+import { buildSingleSeasonDataset, getFullLeagueMemory } from "./nbaDatasetAndBootstrap.ts";
+
+async function getMilestoneNotificationsPayload(forceRefresh = false, overrideConfig = null) {
+  const isOverride = Boolean(overrideConfig);
+  const cfg = isOverride
+    ? sanitizeMilestoneNotificationsConfig(overrideConfig)
+    : getMilestoneNotificationsConfig();
+  if (!cfg.enabled) {
+    return {
+      enabled: false,
+      generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      latestDate: "",
+      notifications: [],
+      summary: { total: 0, epicCount: 0, imminentCount: 0, totalBeforeCap: 0, consolidatedCount: 0 },
+    };
+  }
+  const activeAutoStreaksNow = getAutoStreaksConfig();
+  if (
+    !isOverride &&
+    !forceRefresh &&
+    milestoneNotificationsCache.value &&
+    milestoneNotificationsCache.value.expiresAt > Date.now() &&
+    milestoneNotificationsCache.value.configUpdatedAt === cfg.updatedAt &&
+    milestoneNotificationsCache.value.autoStreaksUpdatedAt === activeAutoStreaksNow.updatedAt
+  ) {
+    return milestoneNotificationsCache.value.payload;
+  }
+
+  const s27 = await buildSingleSeasonDataset("2026-27", forceRefresh);
+  const players = [...(s27?.playersById?.values() || [])];
+  const teams = [...(s27?.teamsByAbbr?.values() || [])];
+  const unifiedPlayerStreakRules = compileUnifiedPlayerStreakRules(activeAutoStreaksNow, cfg.streakMinGames);
+  const unifiedTeamStreakCfg = getUnifiedTeamWinLossStreakConfig(activeAutoStreaksNow, cfg.teamWinStreakMin);
+
+  const allDatesSet = new Set();
+  for (const t of teams) {
+    for (const g of t.games || []) {
+      const d = String(g.date || "").slice(0, 10);
+      if (d) allDatesSet.add(d);
+    }
+  }
+  const sortedDates = [...allDatesSet].sort((a, b) => b.localeCompare(a));
+  const latestDate = sortedDates[0] || "";
+  const activeDatesSet = new Set(sortedDates.slice(0, cfg.lookbackDays));
+
+  const notifications = [];
+  const seenIds = new Set();
+  const pushNotif = __name((item, priority = 50) => {
+    if (!item || !item.id || seenIds.has(item.id)) return;
+    seenIds.add(item.id);
+    notifications.push({ ...item, _priority: priority });
+  }, "pushNotif");
+
+  const fmtNum = (n) => Number(n || 0).toLocaleString("es-ES");
+  const parseClockSec = (clockStr) => {
+    const clean = String(clockStr || "").trim().replace(/s$/i, "");
+    const m = clean.match(/^(\d+):(\d+(?:\.\d+)?)$/);
+    if (m) return Number(m[1]) * 60 + Number(m[2]);
+    const n = Number(clean);
+    return Number.isFinite(n) ? n : 99;
+  };
+
+  for (const p of players) {
+    const rawGames = p.games || [];
+    if (rawGames.length === 0) continue;
+    const gamesDesc = [...rawGames].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const chrono = [...gamesDesc].reverse();
+
+    let cumPts = 0;
+    let cum3pm = 0;
+    let cumReb = 0;
+    let cumOreb = 0;
+    let cumAst = 0;
+    let cumStl = 0;
+    let cumBlk = 0;
+    let priorMaxPts = 0;
+    let priorMaxReb = 0;
+    let priorMaxAst = 0;
+    let priorMax3pm = 0;
+    let priorMaxStl = 0;
+    let priorMaxBlk = 0;
+
+    for (let idx = 0; idx < chrono.length; idx++) {
+      const g = chrono[idx];
+      const dateIso = String(g.date || "").slice(0, 10);
+      const prevCumPts = cumPts;
+      const prevCum3pm = cum3pm;
+      const prevCumReb = cumReb;
+      const prevCumOreb = cumOreb;
+      const prevCumAst = cumAst;
+      const prevCumStl = cumStl;
+      const prevCumBlk = cumBlk;
+
+      const pts = Number(g.points || 0);
+      const reb = Number(g.rebounds || 0);
+      const oreb = Number(g.oreb || 0);
+      const ast = Number(g.assists || 0);
+      const stl = Number(g.steals || 0);
+      const blk = Number(g.blocks || 0);
+      const fg3m = Number(g.fg3m || 0);
+      const tov = Number(g.turnovers || 0);
+      const fgPct = Number(g.fgPct || 0);
+      const fga = Number(g.fga || 0);
+      const fgm = Number(g.fgm || 0);
+      const gmSc = Number(g.gameScore || 0);
+      const pm = Number(g.plusMinus || 0);
+
+      cumPts += pts;
+      cum3pm += fg3m;
+      cumReb += reb;
+      cumOreb += oreb;
+      cumAst += ast;
+      cumStl += stl;
+      cumBlk += blk;
+
+      const inWindow = activeDatesSet.has(dateIso);
+      const teamAbbr = g.teamAbbr || p.teamAbbr || "";
+      const gameCtx = `${g.isHome ? "vs" : "@"} ${g.opponentAbbr} (${g.result}${g.scoreDisplay ? ` ${g.scoreDisplay}` : ""})`;
+
+      if (inWindow) {
+        const tdMin = cfg.tripleDoubleMinStat;
+        const tdCats = [pts, reb, ast].filter((v) => v >= tdMin).length;
+        const ddCats = [pts, reb, ast, stl, blk].filter((v) => v >= 10).length;
+
+        // 7. Triples-Dobles Oficiales (solo PTS, REB y AST)
+        if (cfg.tripleDoubleEnabled && tdCats === 3) {
+          pushNotif({
+            id: `td:${p.id}:${g.eventId}`,
+            category: "triple_double",
+            severity: pts >= 35 ? "epic" : "high",
+            title: `Triple-Doble de ${p.name}`,
+            detail: `${pts} PTS · ${reb} REB · ${ast} AST · ${teamAbbr} ${gameCtx}`,
+            badgeText: "Triple-Doble",
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 92);
+        } else if (cfg.doubleDoubleEnabled && ddCats >= 2 && pts >= cfg.doubleDoubleMinPts) {
+          // 9. Dobles-Dobles Destacados
+          pushNotif({
+            id: `dd:${p.id}:${g.eventId}`,
+            category: "triple_double",
+            severity: "info",
+            title: `Doble-Doble destacado de ${p.name}`,
+            detail: `${pts} PTS · ${reb} REB · ${ast} AST · ${teamAbbr} ${gameCtx}`,
+            badgeText: "Doble-Doble",
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 35);
+        }
+
+        // 8. Exhibiciones Combinadas (20-20 / 20-15 configurable)
+        if (
+          cfg.twentyTwentyEnabled &&
+          pts >= cfg.twentyTwentyPtsMin &&
+          (reb >= cfg.twentyTwentySecMin || ast >= cfg.twentyTwentySecMin)
+        ) {
+          const hitReb = reb >= cfg.twentyTwentySecMin;
+          const statTag = hitReb && ast >= cfg.twentyTwentySecMin
+            ? `${pts}P + ${reb}R + ${ast}A`
+            : hitReb
+              ? `${pts}P + ${reb}R`
+              : `${pts}P + ${ast}A`;
+          pushNotif({
+            id: `2020:${p.id}:${g.eventId}`,
+            category: "triple_double",
+            severity: "epic",
+            title: `Exhibición ${cfg.twentyTwentyPtsMin}-${cfg.twentyTwentySecMin} de ${p.name}`,
+            detail: `${pts} PTS · ${reb} REB · ${ast} AST · ${teamAbbr} ${gameCtx}`,
+            badgeText: statTag,
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 90);
+        }
+
+        // 1. Explosión Anotadora
+        if (cfg.scoringMilestoneEnabled && pts >= cfg.scoringThreshold) {
+          pushNotif({
+            id: `pts:${p.id}:${g.eventId}`,
+            category: "scoring",
+            severity: pts >= cfg.scoringThreshold + 10 ? "epic" : "high",
+            title: `${p.name} firma ${pts} puntos`,
+            detail: `${fgm}/${fga} TC · ${fg3m}/${g.fg3a} T3 · ${Number(g.tsPct || 0).toFixed(1)}% TS · ${teamAbbr} ${gameCtx}`,
+            badgeText: `${pts} PTS`,
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 84 + Math.min(15, pts - cfg.scoringThreshold));
+        }
+
+        // 2B. Nuevo Récord Personal de Carrera (Career High histórico verificado — unificado con 03A)
+        const brokenChCats = new Set();
+        if (cfg.careerHighEnabled) {
+          const chBase = getPlayerPriorCareerBaseline(p.id, chrono, idx);
+          const brokenCh = evaluateBrokenCareerHighs(g, chBase, cfg);
+          for (const b of brokenCh) brokenChCats.add(b.label);
+          if (brokenCh.length > 0) {
+            const primary = brokenCh[0];
+            const summaryText = brokenCh
+              .map((b) => `${b.val} ${b.label} (antes: ${b.prev})`)
+              .join(" · ");
+            pushNotif({
+              id: `ch:${p.id}:${g.eventId}`,
+              category: "record",
+              severity: "epic",
+              title: `Nuevo Career High de ${p.name}`,
+              detail: `${summaryText} · ${pts}P/${reb}R/${ast}A · ${teamAbbr} ${gameCtx}`,
+              badgeText: `Career High ${primary.val} ${primary.label}`,
+              date: dateIso,
+              entityType: "player",
+              entityId: p.id,
+              entityName: p.name,
+              teamAbbr,
+              eventId: g.eventId,
+              opponentAbbr: g.opponentAbbr,
+            }, 96);
+          }
+        }
+
+        // 2. Máximo de Temporada Multi-Estadística (excluyendo categorías ya cubiertas por Career High)
+        if (cfg.seasonHighPtsEnabled && idx + 1 >= cfg.seasonHighMinGames) {
+          const brokenSh = [];
+          if (!brokenChCats.has("PTS") && pts >= cfg.seasonHighMinPts && pts > priorMaxPts) {
+            brokenSh.push({ label: "PTS", val: pts, prev: priorMaxPts });
+          }
+          if (!brokenChCats.has("REB") && reb >= cfg.seasonHighMinReb && reb > priorMaxReb) {
+            brokenSh.push({ label: "REB", val: reb, prev: priorMaxReb });
+          }
+          if (!brokenChCats.has("AST") && ast >= cfg.seasonHighMinAst && ast > priorMaxAst) {
+            brokenSh.push({ label: "AST", val: ast, prev: priorMaxAst });
+          }
+          if (!brokenChCats.has("3PM") && fg3m >= cfg.seasonHighMin3pm && fg3m > priorMax3pm) {
+            brokenSh.push({ label: "3PM", val: fg3m, prev: priorMax3pm });
+          }
+          if (!brokenChCats.has("ROB") && stl >= cfg.seasonHighMinStlBlk && stl > priorMaxStl) {
+            brokenSh.push({ label: "ROB", val: stl, prev: priorMaxStl });
+          }
+          if (!brokenChCats.has("TAP") && blk >= cfg.seasonHighMinStlBlk && blk > priorMaxBlk) {
+            brokenSh.push({ label: "TAP", val: blk, prev: priorMaxBlk });
+          }
+          if (brokenSh.length > 0) {
+            const primary = brokenSh[0];
+            const summaryText = brokenSh
+              .map((b) => `${b.val} ${b.label} (antes: ${b.prev})`)
+              .join(" · ");
+            pushNotif({
+              id: `shpts:${p.id}:${g.eventId}`,
+              category: "record",
+              severity: (primary.label === "PTS" && pts >= 45) || brokenSh.length >= 2 ? "epic" : "high",
+              title: `Máximo de temporada de ${p.name}`,
+              detail: `${summaryText} en 2026-27 · ${pts}P/${reb}R/${ast}A · ${teamAbbr} ${gameCtx}`,
+              badgeText: `Máx. Temp. ${primary.val} ${primary.label}`,
+              date: dateIso,
+              entityType: "player",
+              entityId: p.id,
+              entityName: p.name,
+              teamAbbr,
+              eventId: g.eventId,
+              opponentAbbr: g.opponentAbbr,
+            }, 76);
+          }
+        }
+
+        // 3. Lluvia de Triples
+        if (cfg.threePointExplosionEnabled && fg3m >= cfg.threePointThreshold) {
+          pushNotif({
+            id: `3pm:${p.id}:${g.eventId}`,
+            category: "scoring",
+            severity: fg3m >= cfg.threePointThreshold + 2 ? "epic" : "high",
+            title: `Lluvia de ${fg3m} triples de ${p.name}`,
+            detail: `${fg3m}/${g.fg3a} desde el perímetro y ${pts} PTS · ${teamAbbr} ${gameCtx}`,
+            badgeText: `${fg3m} Triples`,
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 80);
+        }
+
+        // 4. Festival de Asistencias
+        if (cfg.assistExplosionEnabled && ast >= cfg.assistExplosionThreshold) {
+          pushNotif({
+            id: `ast:${p.id}:${g.eventId}`,
+            category: "scoring",
+            severity: ast >= cfg.assistExplosionThreshold + 4 ? "epic" : "high",
+            title: `Festival de ${ast} asistencias de ${p.name}`,
+            detail: `${pts} PTS · ${ast} AST · ${tov} PER · ${teamAbbr} ${gameCtx}`,
+            badgeText: `${ast} AST`,
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 74);
+        }
+
+        // 5. Dominio en el Rebote Total
+        if (cfg.reboundExplosionEnabled && reb >= cfg.reboundExplosionThreshold) {
+          pushNotif({
+            id: `reb:${p.id}:${g.eventId}`,
+            category: "scoring",
+            severity: reb >= cfg.reboundExplosionThreshold + 4 ? "epic" : "high",
+            title: `Dominio en el rebote de ${p.name}: ${reb} REB`,
+            detail: `${oreb} ofensivos + ${Number(g.dreb || Math.max(0, reb - oreb))} defensivos · ${pts} PTS · ${teamAbbr} ${gameCtx}`,
+            badgeText: `${reb} REB`,
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 73);
+        }
+
+        // 6. Rey del Rebote Ofensivo
+        if (cfg.orebExplosionEnabled && oreb >= cfg.orebExplosionThreshold) {
+          pushNotif({
+            id: `oreb:${p.id}:${g.eventId}`,
+            category: "scoring",
+            severity: oreb >= cfg.orebExplosionThreshold + 3 ? "epic" : "high",
+            title: `Recital en rebote ofensivo de ${p.name}`,
+            detail: `${oreb} rebotes ofensivos (${reb} REB totales) y ${pts} PTS · ${teamAbbr} ${gameCtx}`,
+            badgeText: `${oreb} OREB`,
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 66);
+        }
+
+        // 10. Francotirador Letal (% TC)
+        if (
+          cfg.efficiencySniperEnabled &&
+          pts >= cfg.efficiencyMinPts &&
+          fga >= 8 &&
+          fgPct >= cfg.efficiencyMinFgPct
+        ) {
+          pushNotif({
+            id: `eff:${p.id}:${g.eventId}`,
+            category: "scoring",
+            severity: fgPct >= 85 && pts >= 30 ? "epic" : "high",
+            title: `Puntería quirúrgica de ${p.name} (${fgPct.toFixed(1)}% TC)`,
+            detail: `${pts} PTS con ${fgm}/${fga} en tiros de campo · ${teamAbbr} ${gameCtx}`,
+            badgeText: `${fgm}/${fga} (${fgPct.toFixed(0)}%)`,
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 71);
+        }
+
+        // 11. Dirección Impecable (0 Pérdidas)
+        if (
+          cfg.cleanPlaymakerEnabled &&
+          tov === 0 &&
+          ast >= cfg.cleanPlaymakerMinAst &&
+          pts >= cfg.cleanPlaymakerMinPts
+        ) {
+          pushNotif({
+            id: `clean:${p.id}:${g.eventId}`,
+            category: "scoring",
+            severity: ast >= 12 ? "epic" : "high",
+            title: `Dirección perfecta de ${p.name}: ${ast} AST y 0 pérdidas`,
+            detail: `${pts} PTS y ${ast} asistencias sin entregar ni un balón · ${teamAbbr} ${gameCtx}`,
+            badgeText: `${ast} AST · 0 PER`,
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 70);
+        }
+
+        // 12. Muros Defensivos (baremos configurables: BLK, STL y Combo STL+BLK)
+        const hitBlkWall = blk >= cfg.defenseMinBlk;
+        const hitStlWall = stl >= cfg.defenseMinStl;
+        const hitComboWall = stl >= cfg.defenseComboMinEach && blk >= cfg.defenseComboMinEach;
+        if (cfg.defenseMilestoneEnabled && (hitBlkWall || hitStlWall || hitComboWall)) {
+          const stocks = stl + blk;
+          pushNotif({
+            id: `def:${p.id}:${g.eventId}`,
+            category: "defense",
+            severity: stocks >= 8 || blk >= 6 || stl >= 6 ? "epic" : "high",
+            title: `Muro defensivo de ${p.name}`,
+            detail: `${stl} robos y ${blk} tapones (${stocks} stocks) · ${pts} PTS · ${teamAbbr} ${gameCtx}`,
+            badgeText: hitBlkWall && !hitStlWall ? `${blk} TAP` : hitStlWall && !hitBlkWall ? `${stl} ROB` : `${stl}R + ${blk}T`,
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 78);
+        }
+
+        // 13. Valoración MVP de la Noche (Game Score)
+        if (cfg.gameScoreMilestoneEnabled && gmSc >= cfg.gameScoreThreshold) {
+          pushNotif({
+            id: `gmsc:${p.id}:${g.eventId}`,
+            category: "scoring",
+            severity: gmSc >= cfg.gameScoreThreshold + 8 ? "epic" : "high",
+            title: `Noche de MVP de ${p.name} (${gmSc.toFixed(1)} GmSc)`,
+            detail: `${pts} PTS · ${reb} REB · ${ast} AST · ${stl} ROB · ${blk} TAP · ${teamAbbr} ${gameCtx}`,
+            badgeText: `${gmSc.toFixed(1)} GmSc`,
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 82);
+        }
+
+        // 14. Impacto Extremo en Pista (+/-)
+        if (cfg.plusMinusMilestoneEnabled && pm >= cfg.plusMinusThreshold) {
+          pushNotif({
+            id: `pm:${p.id}:${g.eventId}`,
+            category: "defense",
+            severity: pm >= cfg.plusMinusThreshold + 10 ? "epic" : "high",
+            title: `Impacto brutal en pista de ${p.name}: +${pm}`,
+            detail: `Balance de +${pm} con él en cancha (${pts} PTS, ${reb} REB, ${ast} AST) · ${teamAbbr} ${gameCtx}`,
+            badgeText: `+${pm} (+/-)`,
+            date: dateIso,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr,
+            eventId: g.eventId,
+            opponentAbbr: g.opponentAbbr,
+          }, 64);
+        }
+
+        // 20-26. Barreras Acumuladas de Temporada (PTS, 3PM, REB, OREB, AST, STL, BLK)
+        const cumulativeChecks = [
+          {
+            enabled: cfg.cumPointsEnabled,
+            step: cfg.seasonPointsStep,
+            prev: prevCumPts,
+            curr: cumPts,
+            key: "cumpts",
+            noun: "puntos",
+            unit: "PTS",
+            epicFloor: 1500,
+            priority: 69,
+          },
+          {
+            enabled: cfg.cum3pmEnabled,
+            step: cfg.season3pmStep,
+            prev: prevCum3pm,
+            curr: cum3pm,
+            key: "cum3p",
+            noun: "triples",
+            unit: "3PM",
+            epicFloor: 200,
+            priority: 63,
+          },
+          {
+            enabled: cfg.cumRebEnabled,
+            step: cfg.seasonRebStep,
+            prev: prevCumReb,
+            curr: cumReb,
+            key: "cumreb",
+            noun: "rebotes totales",
+            unit: "REB",
+            epicFloor: 600,
+            priority: 62,
+          },
+          {
+            enabled: cfg.cumOrebEnabled,
+            step: cfg.seasonOrebStep,
+            prev: prevCumOreb,
+            curr: cumOreb,
+            key: "cumoreb",
+            noun: "rebotes ofensivos",
+            unit: "OREB",
+            epicFloor: 150,
+            priority: 60,
+          },
+          {
+            enabled: cfg.cumAstEnabled,
+            step: cfg.seasonAstStep,
+            prev: prevCumAst,
+            curr: cumAst,
+            key: "cumast",
+            noun: "asistencias",
+            unit: "AST",
+            epicFloor: 450,
+            priority: 63,
+          },
+          {
+            enabled: cfg.cumStlEnabled,
+            step: cfg.seasonStlStep,
+            prev: prevCumStl,
+            curr: cumStl,
+            key: "cumstl",
+            noun: "robos de balón",
+            unit: "STL",
+            epicFloor: 90,
+            priority: 60,
+          },
+          {
+            enabled: cfg.cumBlkEnabled,
+            step: cfg.seasonBlkStep,
+            prev: prevCumBlk,
+            curr: cumBlk,
+            key: "cumblk",
+            noun: "tapones",
+            unit: "BLK",
+            epicFloor: 90,
+            priority: 60,
+          },
+        ];
+
+        for (const ck of cumulativeChecks) {
+          if (!ck.enabled || ck.step <= 0) continue;
+          const prevB = Math.floor(ck.prev / ck.step);
+          const nextB = Math.floor(ck.curr / ck.step);
+          if (nextB > prevB && nextB >= 1) {
+            const barrier = nextB * ck.step;
+            pushNotif({
+              id: `${ck.key}:${p.id}:${barrier}`,
+              category: "cumulative",
+              severity: barrier >= ck.epicFloor ? "epic" : "high",
+              title: `${p.name} supera los ${fmtNum(barrier)} ${ck.unit} en 2026-27`,
+              detail: `Alcanza ${fmtNum(ck.curr)} ${ck.noun} acumulados en ${idx + 1} partidos (${teamAbbr}).`,
+              badgeText: `${fmtNum(barrier)} ${ck.unit}`,
+              date: dateIso,
+              entityType: "player",
+              entityId: p.id,
+              entityName: p.name,
+              teamAbbr,
+              eventId: g.eventId,
+              opponentAbbr: g.opponentAbbr,
+            }, ck.priority);
+          }
+        }
+      }
+
+      if (pts > priorMaxPts) priorMaxPts = pts;
+      if (reb > priorMaxReb) priorMaxReb = reb;
+      if (ast > priorMaxAst) priorMaxAst = ast;
+      if (fg3m > priorMax3pm) priorMax3pm = fg3m;
+      if (stl > priorMaxStl) priorMaxStl = stl;
+      if (blk > priorMaxBlk) priorMaxBlk = blk;
+    }
+
+    // 28. Hitos Inminentes ("A las puertas" en todas las estadísticas habilitadas)
+    if (cfg.imminentMilestonesEnabled && latestDate) {
+      const imminentChecks = [
+        { enabled: cfg.cumPointsEnabled, curr: cumPts, step: cfg.seasonPointsStep, within: cfg.imminentPtsWithin, minBase: 100, unit: "PTS", noun: "puntos", key: "immpts" },
+        { enabled: cfg.cum3pmEnabled, curr: cum3pm, step: cfg.season3pmStep, within: cfg.imminentOtherWithin, minBase: 25, unit: "3PM", noun: "triples", key: "imm3p" },
+        { enabled: cfg.cumRebEnabled, curr: cumReb, step: cfg.seasonRebStep, within: cfg.imminentOtherWithin * 2, minBase: 60, unit: "REB", noun: "rebotes", key: "immreb" },
+        { enabled: cfg.cumOrebEnabled, curr: cumOreb, step: cfg.seasonOrebStep, within: cfg.imminentOtherWithin, minBase: 20, unit: "OREB", noun: "rebotes ofensivos", key: "immoreb" },
+        { enabled: cfg.cumAstEnabled, curr: cumAst, step: cfg.seasonAstStep, within: cfg.imminentOtherWithin * 2, minBase: 50, unit: "AST", noun: "asistencias", key: "immast" },
+        { enabled: cfg.cumStlEnabled, curr: cumStl, step: cfg.seasonStlStep, within: Math.max(1, Math.round(cfg.imminentOtherWithin * 0.5)), minBase: 12, unit: "STL", noun: "robos", key: "immstl" },
+        { enabled: cfg.cumBlkEnabled, curr: cumBlk, step: cfg.seasonBlkStep, within: Math.max(1, Math.round(cfg.imminentOtherWithin * 0.5)), minBase: 12, unit: "BLK", noun: "tapones", key: "immblk" },
+      ];
+      for (const ic of imminentChecks) {
+        if (!ic.enabled || ic.curr < ic.minBase) continue;
+        const nextBarrier = (Math.floor(ic.curr / ic.step) + 1) * ic.step;
+        const remaining = nextBarrier - ic.curr;
+        if (remaining > 0 && remaining <= ic.within) {
+          pushNotif({
+            id: `${ic.key}:${p.id}:${nextBarrier}`,
+            category: "imminent",
+            severity: "info",
+            title: `Hito inminente: ${p.name} a ${remaining} ${ic.unit} de ${fmtNum(nextBarrier)}`,
+            detail: `Acumula ${fmtNum(ic.curr)} ${ic.noun} en 2026-27 (${p.teamAbbr}); puede cruzar la barrera en su próximo encuentro.`,
+            badgeText: `-${remaining} ${ic.unit}`,
+            date: latestDate,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr: p.teamAbbr,
+            isImminent: true,
+          }, 42);
+        }
+      }
+    }
+
+    // 29. Rachas Individuales Activas / Rotas (100% unificado con Rachas Automáticas + filtro opcional de campana)
+    if (cfg.streakMilestoneEnabled && unifiedPlayerStreakRules.length > 0) {
+      const latestG = gamesDesc[0];
+      const latestGDate = String(latestG.date || "").slice(0, 10);
+      if (activeDatesSet.has(latestGDate)) {
+        let bestCandidate = null;
+        for (const sr of unifiedPlayerStreakRules) {
+          if (gamesDesc.length < sr.requiredGames) continue;
+          const hitLatest = sr.check(latestG);
+          if (hitLatest) {
+            const vals = [];
+            for (const gItem of gamesDesc) {
+              if (sr.check(gItem)) vals.push(sr.val(gItem));
+              else break;
+            }
+            const activeRun = vals.length;
+            if (activeRun >= sr.requiredGames) {
+              const cand = {
+                kind: "active",
+                run: activeRun,
+                requiredGames: sr.requiredGames,
+                priority: sr.priority,
+                ruleId: sr.rule.id,
+                label: sr.computeExactLabelFromVals(vals),
+              };
+              if (
+                !bestCandidate ||
+                (bestCandidate.kind === "broken" && cand.kind === "active") ||
+                (bestCandidate.kind === cand.kind &&
+                  (cand.run > bestCandidate.run ||
+                    (cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)))
+              ) {
+                bestCandidate = cand;
+              }
+            }
+          } else if (cfg.streakBrokenEnabled !== false) {
+            const vals = [];
+            for (const gItem of gamesDesc.slice(1)) {
+              if (sr.check(gItem)) vals.push(sr.val(gItem));
+              else break;
+            }
+            const brokenRun = vals.length;
+            if (brokenRun >= sr.requiredGames) {
+              const cand = {
+                kind: "broken",
+                run: brokenRun,
+                requiredGames: sr.requiredGames,
+                priority: sr.priority,
+                ruleId: sr.rule.id,
+                label: sr.computeExactLabelFromVals(vals),
+              };
+              if (
+                !bestCandidate ||
+                (bestCandidate.kind === "broken" &&
+                  (cand.run > bestCandidate.run ||
+                    (cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)))
+              ) {
+                bestCandidate = cand;
+              }
+            }
+          }
+        }
+        if (bestCandidate) {
+          if (bestCandidate.kind === "active") {
+            pushNotif({
+              id: `stk:${p.id}:${bestCandidate.ruleId}:${bestCandidate.run}`,
+              category: "streak",
+              severity: bestCandidate.run >= bestCandidate.requiredGames + 4 ? "epic" : "high",
+              title: `Racha vigente de ${p.name}: ${bestCandidate.run} partidos seguidos`,
+              detail: `Encadena ${bestCandidate.run} encuentros consecutivos logrando ${bestCandidate.label} (${latestG.teamAbbr || p.teamAbbr}).`,
+              badgeText: `Racha ${bestCandidate.run} PJ`,
+              date: latestGDate,
+              entityType: "player",
+              entityId: p.id,
+              entityName: p.name,
+              teamAbbr: latestG.teamAbbr || p.teamAbbr,
+              eventId: latestG.eventId,
+            }, 79 + Math.min(10, bestCandidate.run - bestCandidate.requiredGames));
+          } else {
+            pushNotif({
+              id: `stkbrk:${p.id}:${bestCandidate.ruleId}:${latestG.eventId}`,
+              category: "streak",
+              severity: "info",
+              title: `Fin de racha de ${p.name} (${bestCandidate.run} PJ)`,
+              detail: `Se corta su serie de ${bestCandidate.run} partidos consecutivos con ${bestCandidate.label} ante ${latestG.opponentAbbr}.`,
+              badgeText: `Fin ${bestCandidate.run} PJ`,
+              date: latestGDate,
+              entityType: "player",
+              entityId: p.id,
+              entityName: p.name,
+              teamAbbr: latestG.teamAbbr || p.teamAbbr,
+              eventId: latestG.eventId,
+            }, 48);
+          }
+        }
+      }
+    }
+  }
+
+  for (const tm of teams) {
+    const rawTGames = tm.games || [];
+    if (rawTGames.length === 0) continue;
+    const tGamesDesc = [...rawTGames].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const tLatest = tGamesDesc[0];
+    const tLatestDate = String(tLatest.date || "").slice(0, 10);
+    const totalWins = tGamesDesc.filter((g) => g.result === "W").length;
+
+    // 15. Paliza o Exhibición Colectiva de Equipo
+    if (cfg.teamBlowoutEnabled) {
+      for (const tg of tGamesDesc) {
+        const tgDate = String(tg.date || "").slice(0, 10);
+        if (!activeDatesSet.has(tgDate)) continue;
+        const margin = Number(tg.differential || 0);
+        const ptsFor = Number(tg.pointsFor || 0);
+        if (tg.result === "W" && (margin >= cfg.teamMarginThreshold || ptsFor >= cfg.teamPointsThreshold)) {
+          const isPtsHit = ptsFor >= cfg.teamPointsThreshold;
+          const isMarginHit = margin >= cfg.teamMarginThreshold;
+          pushNotif({
+            id: `tblow:${tm.id}:${tg.eventId}`,
+            category: "team",
+            severity: margin >= cfg.teamMarginThreshold + 10 || ptsFor >= cfg.teamPointsThreshold + 10 ? "epic" : "high",
+            title: isMarginHit
+              ? `Exhibición colectiva de ${tm.name}: +${margin} PTS`
+              : `Festival ofensivo de ${tm.name}: ${ptsFor} PTS`,
+            detail: `Victoria ${tg.pointsFor}-${tg.pointsAgainst} ${tg.isHome ? "vs" : "@"} ${tg.opponentAbbr}${isPtsHit ? ` (${ptsFor} PTS anotados)` : ""}.`,
+            badgeText: isMarginHit ? `+${margin} DIF` : `${ptsFor} PTS`,
+            date: tgDate,
+            entityType: "team",
+            entityId: tm.id,
+            entityName: tm.name,
+            teamAbbr: tm.abbreviation,
+            eventId: tg.eventId,
+            opponentAbbr: tg.opponentAbbr,
+          }, 72);
+        }
+      }
+    }
+
+    // 30. Racha de Victorias / Derrotas Consecutivas (Equipos — sincronizado con Rachas Automáticas)
+    if (cfg.teamWinStreakEnabled && activeDatesSet.has(tLatestDate)) {
+      if (unifiedTeamStreakCfg.winEnabled) {
+        let winRun = 0;
+        for (const gItem of tGamesDesc) {
+          if (gItem.result === "W") winRun++;
+          else break;
+        }
+        if (winRun >= unifiedTeamStreakCfg.winRequiredGames) {
+          pushNotif({
+            id: `tstreak:${tm.id}:${winRun}`,
+            category: "streak",
+            severity: winRun >= unifiedTeamStreakCfg.winRequiredGames + 2 ? "epic" : "high",
+            title: `Racha activa: ${tm.name} suma ${winRun} victorias seguidas`,
+            detail: `Balance general de ${tm.record} tras imponerse ${tLatest.pointsFor}-${tLatest.pointsAgainst} ${tLatest.isHome ? "vs" : "@"} ${tLatest.opponentAbbr}.`,
+            badgeText: `${winRun}V seguidas`,
+            date: tLatestDate,
+            entityType: "team",
+            entityId: tm.id,
+            entityName: tm.name,
+            teamAbbr: tm.abbreviation,
+            eventId: tLatest.eventId,
+            opponentAbbr: tLatest.opponentAbbr,
+          }, 88 + Math.min(10, winRun));
+        } else if (tLatest.result === "L" && cfg.streakBrokenEnabled !== false) {
+          let brokenTeamRun = 0;
+          for (const gItem of tGamesDesc.slice(1)) {
+            if (gItem.result === "W") brokenTeamRun++;
+            else break;
+          }
+          if (brokenTeamRun >= unifiedTeamStreakCfg.winRequiredGames) {
+            pushNotif({
+              id: `tstreakbrk:${tm.id}:${tLatest.eventId}`,
+              category: "streak",
+              severity: "info",
+              title: `Se corta la racha de ${tm.name} (${brokenTeamRun}V seguidas)`,
+              detail: `Cayó ${tLatest.pointsFor}-${tLatest.pointsAgainst} ${tLatest.isHome ? "vs" : "@"} ${tLatest.opponentAbbr} tras ${brokenTeamRun} triunfos consecutivos.`,
+              badgeText: `Fin ${brokenTeamRun}V`,
+              date: tLatestDate,
+              entityType: "team",
+              entityId: tm.id,
+              entityName: tm.name,
+              teamAbbr: tm.abbreviation,
+              eventId: tLatest.eventId,
+              opponentAbbr: tLatest.opponentAbbr,
+            }, 56);
+          }
+        }
+      }
+      if (unifiedTeamStreakCfg.lossEnabled) {
+        let lossRun = 0;
+        for (const gItem of tGamesDesc) {
+          if (gItem.result === "L") lossRun++;
+          else break;
+        }
+        if (lossRun >= unifiedTeamStreakCfg.lossRequiredGames) {
+          pushNotif({
+            id: `tlossstreak:${tm.id}:${lossRun}`,
+            category: "streak",
+            severity: lossRun >= unifiedTeamStreakCfg.lossRequiredGames + 3 ? "high" : "info",
+            title: `Mala racha: ${tm.name} acumula ${lossRun} derrotas seguidas`,
+            detail: `Balance general de ${tm.record} tras caer ${tLatest.pointsFor}-${tLatest.pointsAgainst} ${tLatest.isHome ? "vs" : "@"} ${tLatest.opponentAbbr}.`,
+            badgeText: `${lossRun}D seguidas`,
+            date: tLatestDate,
+            entityType: "team",
+            entityId: tm.id,
+            entityName: tm.name,
+            teamAbbr: tm.abbreviation,
+            eventId: tLatest.eventId,
+            opponentAbbr: tLatest.opponentAbbr,
+          }, 58 + Math.min(8, lossRun));
+        }
+      }
+    }
+
+    // 27. Barrera Acumulada: Victorias de Equipo en Temporada (10, 20, 30...)
+    if (cfg.teamSeasonWinsMilestoneEnabled && cfg.teamSeasonWinsStep > 0) {
+      const tChrono = [...tGamesDesc].reverse();
+      let cumW = 0;
+      for (const tg of tChrono) {
+        const prevW = cumW;
+        if (tg.result === "W") cumW++;
+        const tgDate = String(tg.date || "").slice(0, 10);
+        if (!activeDatesSet.has(tgDate) || tg.result !== "W") continue;
+        const prevWB = Math.floor(prevW / cfg.teamSeasonWinsStep);
+        const nextWB = Math.floor(cumW / cfg.teamSeasonWinsStep);
+        if (nextWB > prevWB && nextWB >= 1) {
+          const winsBarrier = nextWB * cfg.teamSeasonWinsStep;
+          pushNotif({
+            id: `twins:${tm.id}:${winsBarrier}`,
+            category: "cumulative",
+            severity: winsBarrier >= 40 ? "epic" : "high",
+            title: `${tm.name} alcanza ${winsBarrier} victorias en 2026-27`,
+            detail: `Suma ${cumW} triunfos acumulados en la temporada (${tm.record}) tras vencer ${tg.pointsFor}-${tg.pointsAgainst} a ${tg.opponentAbbr}.`,
+            badgeText: `${winsBarrier}V temp.`,
+            date: tgDate,
+            entityType: "team",
+            entityId: tm.id,
+            entityName: tm.name,
+            teamAbbr: tm.abbreviation,
+            eventId: tg.eventId,
+          }, 61);
+        }
+      }
+    }
+
+    // Hito Inminente de Victorias de Temporada
+    if (
+      cfg.imminentMilestonesEnabled &&
+      cfg.teamSeasonWinsMilestoneEnabled &&
+      cfg.teamSeasonWinsStep > 0 &&
+      latestDate
+    ) {
+      const nextWinBarrier = (Math.floor(totalWins / cfg.teamSeasonWinsStep) + 1) * cfg.teamSeasonWinsStep;
+      if (totalWins >= Math.max(4, cfg.teamSeasonWinsStep - 2) && nextWinBarrier - totalWins === 1) {
+        pushNotif({
+          id: `immtwins:${tm.id}:${nextWinBarrier}`,
+          category: "imminent",
+          severity: "info",
+          title: `Hito colectivo inminente: ${tm.name} a 1 triunfo de ${nextWinBarrier}V`,
+          detail: `Con ${tm.record}, los ${tm.shortName} están a una victoria de sumar ${nextWinBarrier} triunfos en 2026-27.`,
+          badgeText: `A 1V de ${nextWinBarrier}`,
+          date: latestDate,
+          entityType: "team",
+          entityId: tm.id,
+          entityName: tm.name,
+          teamAbbr: tm.abbreviation,
+          isImminent: true,
+        }, 40);
+      }
+    }
+  }
+
+  // Grupo 3: Clutch & Buzzer Beaters (16. Buzzer Beater, 17. Empate OT, 18. Game Winner, 19. Canasta Lejana)
+  if (
+    cfg.heroicBuzzerEnabled ||
+    cfg.heroicOtTieEnabled ||
+    cfg.heroicGameWinnerEnabled ||
+    cfg.heroicLongRangeEnabled
+  ) {
+    try {
+      const heroicResp = await getLeagueHeroicShots("2027", false);
+      const heroicItems = Array.isArray(heroicResp?.items) ? heroicResp.items : [];
+      for (const hc of heroicItems) {
+        const hcDate = String(hc.date || "").slice(0, 10);
+        if (!activeDatesSet.has(hcDate)) continue;
+        const shotType = String(hc.shotType || "");
+        const clockSec = Number.isFinite(Number(hc.clockSeconds)) ? Number(hc.clockSeconds) : parseClockSec(hc.clock);
+        const distFt = Number(hc.shotDistance ?? hc.shotDistanceFt ?? 0);
+        const actionEs = translateHeroicShotActionCompactEs(String(hc.description || ""));
+
+        if (shotType === "buzzer_beater" && cfg.heroicBuzzerEnabled) {
+          pushNotif({
+            id: `heroic:bb:${hc.id}`,
+            category: "heroic",
+            severity: "epic",
+            title: `Buzzer Beater (0.0s) de ${hc.playerName}`,
+            detail: `${hc.teamAbbr} ${hc.finalScoreTeam}-${hc.finalScoreOpp} vs ${hc.opponentAbbr} (${hc.periodLabel}): ${actionEs}`,
+            badgeText: "⚡ Buzzer Beater",
+            date: hcDate,
+            entityType: "player",
+            entityId: hc.playerId || hc.teamId,
+            entityName: hc.playerName,
+            teamAbbr: hc.teamAbbr,
+            eventId: hc.gameId,
+            opponentAbbr: hc.opponentAbbr,
+          }, 98);
+        } else if (shotType === "ot_tie_buzzer" && cfg.heroicOtTieEnabled) {
+          pushNotif({
+            id: `heroic:ot:${hc.id}`,
+            category: "heroic",
+            severity: "epic",
+            title: `Empate sobre la bocina de ${hc.playerName}`,
+            detail: `${hc.teamAbbr} ${hc.finalScoreTeam}-${hc.finalScoreOpp} vs ${hc.opponentAbbr} (${hc.periodLabel}): ${actionEs}`,
+            badgeText: "⏱️ Empate OT",
+            date: hcDate,
+            entityType: "player",
+            entityId: hc.playerId || hc.teamId,
+            entityName: hc.playerName,
+            teamAbbr: hc.teamAbbr,
+            eventId: hc.gameId,
+            opponentAbbr: hc.opponentAbbr,
+          }, 95);
+        } else if (
+          shotType === "game_winner" &&
+          cfg.heroicGameWinnerEnabled &&
+          clockSec <= cfg.heroicGameWinnerMaxSec
+        ) {
+          pushNotif({
+            id: `heroic:gw:${hc.id}`,
+            category: "heroic",
+            severity: "epic",
+            title: `Game Winner (${hc.clock}) de ${hc.playerName}`,
+            detail: `${hc.teamAbbr} ${hc.finalScoreTeam}-${hc.finalScoreOpp} vs ${hc.opponentAbbr} (${hc.periodLabel}): ${actionEs}`,
+            badgeText: `🎯 GW ${hc.clock}`,
+            date: hcDate,
+            entityType: "player",
+            entityId: hc.playerId || hc.teamId,
+            entityName: hc.playerName,
+            teamAbbr: hc.teamAbbr,
+            eventId: hc.gameId,
+            opponentAbbr: hc.opponentAbbr,
+          }, 94);
+        }
+
+        if (cfg.heroicLongRangeEnabled && distFt >= cfg.heroicLongRangeMinFt) {
+          pushNotif({
+            id: `heroic:dist:${hc.id}`,
+            category: "heroic",
+            severity: "epic",
+            title: `Lanzamiento heroico desde ${distFt.toFixed(1)} ft de ${hc.playerName}`,
+            detail: `${hc.teamAbbr} vs ${hc.opponentAbbr} (${hc.clock} · ${hc.periodLabel}): ${actionEs}`,
+            badgeText: `📏 ${distFt.toFixed(0)} ft`,
+            date: hcDate,
+            entityType: "player",
+            entityId: hc.playerId || hc.teamId,
+            entityName: hc.playerName,
+            teamAbbr: hc.teamAbbr,
+            eventId: hc.gameId,
+            opponentAbbr: hc.opponentAbbr,
+          }, 93);
+        }
+      }
+    } catch {
+      // Non-fatal if heroic snapshot unavailable
+    }
+  }
+
+  const severityRank = { epic: 3, high: 2, info: 1 };
+  notifications.sort((a, b) => {
+    const dateCmp = String(b.date || "").localeCompare(String(a.date || ""));
+    if (dateCmp !== 0) return dateCmp;
+    const immA = a.isImminent ? 0 : 1;
+    const immB = b.isImminent ? 0 : 1;
+    if (immA !== immB) return immB - immA;
+    const sevCmp = (severityRank[b.severity] || 0) - (severityRank[a.severity] || 0);
+    if (sevCmp !== 0) return sevCmp;
+    const prioCmp = Number(b._priority || 0) - Number(a._priority || 0);
+    if (prioCmp !== 0) return prioCmp;
+    return a.title.localeCompare(b.title);
+  });
+
+  // Filtro de relevancia mínima configurado en Admin
+  const severityFiltered = notifications.filter((n) => {
+    if (cfg.minSeverity === "epic") return n.severity === "epic";
+    if (cfg.minSeverity === "high") return n.severity === "epic" || n.severity === "high";
+    return true;
+  });
+
+  // Consolidación anti-ruido: 1 alerta principal por jugador y partido (conserva la más épica/prioritaria)
+  let consolidatedCount = 0;
+  let postDedupe = severityFiltered;
+  if (cfg.dedupePlayerGame) {
+    const byPlayerGame = new Map();
+    const mergedList = [];
+    for (const item of severityFiltered) {
+      const canConsolidate =
+        item.entityType === "player" &&
+        Boolean(item.eventId) &&
+        item.category !== "cumulative" &&
+        item.category !== "imminent" &&
+        item.category !== "streak";
+      if (!canConsolidate) {
+        mergedList.push(item);
+        continue;
+      }
+      const key = `${item.entityId}:${item.eventId}`;
+      const existing = byPlayerGame.get(key);
+      if (!existing) {
+        const clone = { ...item, _extraBadges: [], _mergedItems: [], _mergedCount: 1 };
+        byPlayerGame.set(key, clone);
+        mergedList.push(clone);
+      } else {
+        existing._mergedCount += 1;
+        consolidatedCount += 1;
+        existing._mergedItems.push({
+          id: item.id,
+          category: item.category,
+          severity: item.severity,
+          title: item.title,
+          detail: item.detail,
+          badgeText: item.badgeText,
+        });
+        if (
+          item.badgeText &&
+          item.badgeText !== existing.badgeText &&
+          !existing._extraBadges.includes(item.badgeText) &&
+          existing._extraBadges.length < 3
+        ) {
+          existing._extraBadges.push(item.badgeText);
+        }
+      }
+    }
+    postDedupe = mergedList.map((item) => {
+      if (item._mergedCount && item._mergedCount > 1) {
+        const extraStr =
+          item._extraBadges && item._extraBadges.length > 0
+            ? ` · También: ${item._extraBadges.join(" · ")}`
+            : "";
+        return {
+          ...item,
+          detail: `${item.detail}${extraStr}`,
+          mergedCount: item._mergedCount,
+          mergedItems: Array.isArray(item._mergedItems) ? item._mergedItems : [],
+        };
+      }
+      return item;
+    });
+  }
+
+  const capped = postDedupe.slice(0, cfg.maxNotifications).map((item) => {
+    const { _priority, _extraBadges, _mergedItems, _mergedCount, ...rest } = item;
+    return rest;
+  });
+  const payload = {
+    enabled: true,
+    generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    latestDate,
+    notifications: capped,
+    summary: {
+      total: capped.length,
+      epicCount: capped.filter((n) => n.severity === "epic").length,
+      imminentCount: capped.filter((n) => Boolean(n.isImminent)).length,
+      totalBeforeCap: postDedupe.length,
+      consolidatedCount,
+    },
+  };
+  if (!isOverride) {
+    milestoneNotificationsCache.value = {
+      expiresAt: Date.now() + 3 * 60 * 1e3,
+      configUpdatedAt: cfg.updatedAt,
+      autoStreaksUpdatedAt: activeAutoStreaksNow.updatedAt,
+      payload,
+    };
+  }
+  return payload;
+}
+
+async function getMilestoneNotificationsSeasonCounts(rawConfig) {
+  const cfg = sanitizeMilestoneNotificationsConfig(rawConfig || getMilestoneNotificationsConfig());
+  const s27 = await buildSingleSeasonDataset("2026-27", false);
+  const players = [...(s27?.playersById?.values() || [])];
+  const teams = [...(s27?.teamsByAbbr?.values() || [])];
+
+  const allDatesSet = new Set();
+  for (const t of teams) {
+    for (const g of t.games || []) {
+      const d = String(g.date || "").slice(0, 10);
+      if (d) allDatesSet.add(d);
+    }
+  }
+  const sortedDates = [...allDatesSet].sort((a, b) => b.localeCompare(a));
+  const activeDatesSet = new Set(sortedDates.slice(0, cfg.lookbackDays));
+
+  const makeEmptyCounts = () => ({
+    scoringMilestoneEnabled: 0,
+    seasonHighPtsEnabled: 0,
+    careerHighEnabled: 0,
+    threePointExplosionEnabled: 0,
+    assistExplosionEnabled: 0,
+    reboundExplosionEnabled: 0,
+    orebExplosionEnabled: 0,
+    tripleDoubleEnabled: 0,
+    twentyTwentyEnabled: 0,
+    doubleDoubleEnabled: 0,
+    efficiencySniperEnabled: 0,
+    cleanPlaymakerEnabled: 0,
+    defenseMilestoneEnabled: 0,
+    gameScoreMilestoneEnabled: 0,
+    plusMinusMilestoneEnabled: 0,
+    teamBlowoutEnabled: 0,
+    heroicBuzzerEnabled: 0,
+    heroicOtTieEnabled: 0,
+    heroicGameWinnerEnabled: 0,
+    heroicLongRangeEnabled: 0,
+    cumPointsEnabled: 0,
+    cum3pmEnabled: 0,
+    cumRebEnabled: 0,
+    cumOrebEnabled: 0,
+    cumAstEnabled: 0,
+    cumStlEnabled: 0,
+    cumBlkEnabled: 0,
+    teamSeasonWinsMilestoneEnabled: 0,
+    imminentMilestonesEnabled: 0,
+    streakMilestoneEnabled: 0,
+    teamWinStreakEnabled: 0,
+  });
+
+  const seasonCounts = makeEmptyCounts();
+  const recentCounts = makeEmptyCounts();
+  const seasonRawCounts = makeEmptyCounts();
+  const recentRawCounts = makeEmptyCounts();
+  const bellCounts = makeEmptyCounts();
+  const absorbedCounts = makeEmptyCounts();
+
+  const passesMinSeverity = (sev) => {
+    if (cfg.minSeverity === "epic") return sev === "epic";
+    if (cfg.minSeverity === "high") return sev === "epic" || sev === "high";
+    return true;
+  };
+
+  const bump = (key, inWin, sev = "high") => {
+    seasonRawCounts[key] += 1;
+    if (inWin) recentRawCounts[key] += 1;
+    if (passesMinSeverity(sev)) {
+      seasonCounts[key] += 1;
+      if (inWin) recentCounts[key] += 1;
+    }
+  };
+
+  const parseClockSec = (clockStr) => {
+    const clean = String(clockStr || "").trim().replace(/s$/i, "");
+    const m = clean.match(/^(\d+):(\d+(?:\.\d+)?)$/);
+    if (m) return Number(m[1]) * 60 + Number(m[2]);
+    const n = Number(clean);
+    return Number.isFinite(n) ? n : 99;
+  };
+
+  const previewAutoStreaksCfg = getAutoStreaksConfig();
+  const previewPlayerStreakRules = compileUnifiedPlayerStreakRules(previewAutoStreaksCfg, cfg.streakMinGames);
+  const previewTeamStreakCfg = getUnifiedTeamWinLossStreakConfig(previewAutoStreaksCfg, cfg.teamWinStreakMin);
+
+  for (const p of players) {
+    const rawGames = p.games || [];
+    if (rawGames.length === 0) continue;
+    const gamesDesc = [...rawGames].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const chrono = [...gamesDesc].reverse();
+
+    let cumPts = 0;
+    let cum3pm = 0;
+    let cumReb = 0;
+    let cumOreb = 0;
+    let cumAst = 0;
+    let cumStl = 0;
+    let cumBlk = 0;
+    let priorMaxPts = 0;
+    let priorMaxReb = 0;
+    let priorMaxAst = 0;
+    let priorMax3pm = 0;
+    let priorMaxStl = 0;
+    let priorMaxBlk = 0;
+
+    // Track distinct streak episodes across the season per unified Rachas Automáticas rule
+    const streakRuns = new Map();
+
+    for (let idx = 0; idx < chrono.length; idx++) {
+      const g = chrono[idx];
+      const dateIso = String(g.date || "").slice(0, 10);
+      const inWin = activeDatesSet.has(dateIso);
+
+      const prevCumPts = cumPts;
+      const prevCum3pm = cum3pm;
+      const prevCumReb = cumReb;
+      const prevCumOreb = cumOreb;
+      const prevCumAst = cumAst;
+      const prevCumStl = cumStl;
+      const prevCumBlk = cumBlk;
+
+      const pts = Number(g.points || 0);
+      const reb = Number(g.rebounds || 0);
+      const oreb = Number(g.oreb || 0);
+      const ast = Number(g.assists || 0);
+      const stl = Number(g.steals || 0);
+      const blk = Number(g.blocks || 0);
+      const fg3m = Number(g.fg3m || 0);
+      const tov = Number(g.turnovers || 0);
+      const fgPct = Number(g.fgPct || 0);
+      const fga = Number(g.fga || 0);
+      const gmSc = Number(g.gameScore || 0);
+      const pm = Number(g.plusMinus || 0);
+
+      cumPts += pts;
+      cum3pm += fg3m;
+      cumReb += reb;
+      cumOreb += oreb;
+      cumAst += ast;
+      cumStl += stl;
+      cumBlk += blk;
+
+      if (pts >= cfg.scoringThreshold) {
+        bump("scoringMilestoneEnabled", inWin, pts >= cfg.scoringThreshold + 10 ? "epic" : "high");
+      }
+      const brokenChCats = new Set();
+      {
+        const chBase = getPlayerPriorCareerBaseline(p.id, chrono, idx);
+        const brokenCh = evaluateBrokenCareerHighs(g, chBase, cfg);
+        for (const b of brokenCh) brokenChCats.add(b.label);
+        if (brokenChCats.size > 0) bump("careerHighEnabled", inWin, "epic");
+      }
+      if (idx + 1 >= cfg.seasonHighMinGames) {
+        const chSkip = (cat) => cfg.careerHighEnabled && brokenChCats.has(cat);
+        const shCats = [];
+        if (!chSkip("PTS") && pts >= cfg.seasonHighMinPts && pts > priorMaxPts) shCats.push("PTS");
+        if (!chSkip("REB") && reb >= cfg.seasonHighMinReb && reb > priorMaxReb) shCats.push("REB");
+        if (!chSkip("AST") && ast >= cfg.seasonHighMinAst && ast > priorMaxAst) shCats.push("AST");
+        if (!chSkip("3PM") && fg3m >= cfg.seasonHighMin3pm && fg3m > priorMax3pm) shCats.push("3PM");
+        if (!chSkip("ROB") && stl >= cfg.seasonHighMinStlBlk && stl > priorMaxStl) shCats.push("ROB");
+        if (!chSkip("TAP") && blk >= cfg.seasonHighMinStlBlk && blk > priorMaxBlk) shCats.push("TAP");
+        if (shCats.length > 0) {
+          const shSev = (shCats[0] === "PTS" && pts >= 45) || shCats.length >= 2 ? "epic" : "high";
+          bump("seasonHighPtsEnabled", inWin, shSev);
+        }
+      }
+      if (fg3m >= cfg.threePointThreshold) {
+        bump("threePointExplosionEnabled", inWin, fg3m >= cfg.threePointThreshold + 2 ? "epic" : "high");
+      }
+      if (ast >= cfg.assistExplosionThreshold) {
+        bump("assistExplosionEnabled", inWin, ast >= cfg.assistExplosionThreshold + 4 ? "epic" : "high");
+      }
+      if (reb >= cfg.reboundExplosionThreshold) {
+        bump("reboundExplosionEnabled", inWin, reb >= cfg.reboundExplosionThreshold + 4 ? "epic" : "high");
+      }
+      if (oreb >= cfg.orebExplosionThreshold) {
+        bump("orebExplosionEnabled", inWin, oreb >= cfg.orebExplosionThreshold + 3 ? "epic" : "high");
+      }
+
+      // Triple-Doble Oficial: solo PTS, REB y AST
+      const tdMin = cfg.tripleDoubleMinStat;
+      const isCustomTd = pts >= tdMin && reb >= tdMin && ast >= tdMin;
+      if (isCustomTd) {
+        bump("tripleDoubleEnabled", inWin, pts >= 35 ? "epic" : "high");
+      }
+      const ddCats = [pts, reb, ast, stl, blk].filter((v) => v >= 10).length;
+      if (ddCats >= 2 && pts >= cfg.doubleDoubleMinPts && !(cfg.tripleDoubleEnabled && isCustomTd)) {
+        bump("doubleDoubleEnabled", inWin, "info");
+      }
+
+      if (pts >= cfg.twentyTwentyPtsMin && (reb >= cfg.twentyTwentySecMin || ast >= cfg.twentyTwentySecMin)) {
+        bump("twentyTwentyEnabled", inWin, "epic");
+      }
+      if (pts >= cfg.efficiencyMinPts && fga >= 8 && fgPct >= cfg.efficiencyMinFgPct) {
+        bump("efficiencySniperEnabled", inWin, fgPct >= 85 && pts >= 30 ? "epic" : "high");
+      }
+      if (tov === 0 && ast >= cfg.cleanPlaymakerMinAst && pts >= cfg.cleanPlaymakerMinPts) {
+        bump("cleanPlaymakerEnabled", inWin, ast >= 12 ? "epic" : "high");
+      }
+      if (blk >= cfg.defenseMinBlk || stl >= cfg.defenseMinStl || (stl >= cfg.defenseComboMinEach && blk >= cfg.defenseComboMinEach)) {
+        const stocks = stl + blk;
+        bump("defenseMilestoneEnabled", inWin, stocks >= 8 || blk >= 6 || stl >= 6 ? "epic" : "high");
+      }
+      if (gmSc >= cfg.gameScoreThreshold) {
+        bump("gameScoreMilestoneEnabled", inWin, gmSc >= cfg.gameScoreThreshold + 8 ? "epic" : "high");
+      }
+      if (pm >= cfg.plusMinusThreshold) {
+        bump("plusMinusMilestoneEnabled", inWin, pm >= cfg.plusMinusThreshold + 10 ? "epic" : "high");
+      }
+
+      if (cfg.seasonPointsStep > 0) {
+        const prevB = Math.floor(prevCumPts / cfg.seasonPointsStep);
+        const nextB = Math.floor(cumPts / cfg.seasonPointsStep);
+        if (nextB > prevB && nextB >= 1) {
+          bump("cumPointsEnabled", inWin, nextB * cfg.seasonPointsStep >= 1500 ? "epic" : "high");
+        }
+      }
+      if (cfg.season3pmStep > 0) {
+        const prevB = Math.floor(prevCum3pm / cfg.season3pmStep);
+        const nextB = Math.floor(cum3pm / cfg.season3pmStep);
+        if (nextB > prevB && nextB >= 1) {
+          bump("cum3pmEnabled", inWin, nextB * cfg.season3pmStep >= 200 ? "epic" : "high");
+        }
+      }
+      if (cfg.seasonRebStep > 0) {
+        const prevB = Math.floor(prevCumReb / cfg.seasonRebStep);
+        const nextB = Math.floor(cumReb / cfg.seasonRebStep);
+        if (nextB > prevB && nextB >= 1) {
+          bump("cumRebEnabled", inWin, nextB * cfg.seasonRebStep >= 600 ? "epic" : "high");
+        }
+      }
+      if (cfg.seasonOrebStep > 0) {
+        const prevB = Math.floor(prevCumOreb / cfg.seasonOrebStep);
+        const nextB = Math.floor(cumOreb / cfg.seasonOrebStep);
+        if (nextB > prevB && nextB >= 1) {
+          bump("cumOrebEnabled", inWin, nextB * cfg.seasonOrebStep >= 150 ? "epic" : "high");
+        }
+      }
+      if (cfg.seasonAstStep > 0) {
+        const prevB = Math.floor(prevCumAst / cfg.seasonAstStep);
+        const nextB = Math.floor(cumAst / cfg.seasonAstStep);
+        if (nextB > prevB && nextB >= 1) {
+          bump("cumAstEnabled", inWin, nextB * cfg.seasonAstStep >= 450 ? "epic" : "high");
+        }
+      }
+      if (cfg.seasonStlStep > 0) {
+        const prevB = Math.floor(prevCumStl / cfg.seasonStlStep);
+        const nextB = Math.floor(cumStl / cfg.seasonStlStep);
+        if (nextB > prevB && nextB >= 1) {
+          bump("cumStlEnabled", inWin, nextB * cfg.seasonStlStep >= 90 ? "epic" : "high");
+        }
+      }
+      if (cfg.seasonBlkStep > 0) {
+        const prevB = Math.floor(prevCumBlk / cfg.seasonBlkStep);
+        const nextB = Math.floor(cumBlk / cfg.seasonBlkStep);
+        if (nextB > prevB && nextB >= 1) {
+          bump("cumBlkEnabled", inWin, nextB * cfg.seasonBlkStep >= 90 ? "epic" : "high");
+        }
+      }
+
+      // Season episodes reaching unified rule requiredGames (with optional bell floor)
+      for (const sr of previewPlayerStreakRules) {
+        const prevRun = streakRuns.get(sr.rule.id) || 0;
+        if (sr.check(g)) {
+          const nextRun = prevRun + 1;
+          streakRuns.set(sr.rule.id, nextRun);
+          if (nextRun === sr.requiredGames) {
+            seasonRawCounts.streakMilestoneEnabled += 1;
+            if (passesMinSeverity("high")) {
+              seasonCounts.streakMilestoneEnabled += 1;
+            }
+          } else if (nextRun === sr.requiredGames + 4 && cfg.minSeverity === "epic") {
+            seasonCounts.streakMilestoneEnabled += 1;
+          }
+        } else {
+          streakRuns.set(sr.rule.id, 0);
+        }
+      }
+
+      if (pts > priorMaxPts) priorMaxPts = pts;
+      if (reb > priorMaxReb) priorMaxReb = reb;
+      if (ast > priorMaxAst) priorMaxAst = ast;
+      if (fg3m > priorMax3pm) priorMax3pm = fg3m;
+      if (stl > priorMaxStl) priorMaxStl = stl;
+      if (blk > priorMaxBlk) priorMaxBlk = blk;
+    }
+
+    // Recent active/broken streaks count (matches payload logic 1:1 including severity)
+    if (previewPlayerStreakRules.length > 0) {
+      const latestG = gamesDesc[0];
+      const latestGDate = String(latestG.date || "").slice(0, 10);
+      if (activeDatesSet.has(latestGDate)) {
+        let bestCandidate = null;
+        for (const sr of previewPlayerStreakRules) {
+          if (gamesDesc.length < sr.requiredGames) continue;
+          if (sr.check(latestG)) {
+            let activeRun = 0;
+            for (const gItem of gamesDesc) {
+              if (sr.check(gItem)) activeRun++;
+              else break;
+            }
+            if (activeRun >= sr.requiredGames) {
+              const cand = { kind: "active", run: activeRun, requiredGames: sr.requiredGames, priority: sr.priority };
+              if (
+                !bestCandidate ||
+                (bestCandidate.kind === "broken" && cand.kind === "active") ||
+                (bestCandidate.kind === cand.kind &&
+                  (cand.run > bestCandidate.run ||
+                    (cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)))
+              ) {
+                bestCandidate = cand;
+              }
+            }
+          } else if (cfg.streakBrokenEnabled !== false) {
+            let brokenRun = 0;
+            for (const gItem of gamesDesc.slice(1)) {
+              if (sr.check(gItem)) brokenRun++;
+              else break;
+            }
+            if (brokenRun >= sr.requiredGames) {
+              const cand = { kind: "broken", run: brokenRun, requiredGames: sr.requiredGames, priority: sr.priority };
+              if (
+                !bestCandidate ||
+                (bestCandidate.kind === "broken" &&
+                  (cand.run > bestCandidate.run ||
+                    (cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)))
+              ) {
+                bestCandidate = cand;
+              }
+            }
+          }
+        }
+        if (bestCandidate) {
+          const stkSev =
+            bestCandidate.kind === "active"
+              ? bestCandidate.run >= bestCandidate.requiredGames + 4
+                ? "epic"
+                : "high"
+              : "info";
+          recentRawCounts.streakMilestoneEnabled += 1;
+          if (passesMinSeverity(stkSev)) {
+            recentCounts.streakMilestoneEnabled += 1;
+          }
+        }
+      }
+    }
+
+    // Current imminent player milestones (severity: info)
+    const immChecks = [
+      { enabled: cfg.cumPointsEnabled, curr: cumPts, step: cfg.seasonPointsStep, within: cfg.imminentPtsWithin, minBase: 100 },
+      { enabled: cfg.cum3pmEnabled, curr: cum3pm, step: cfg.season3pmStep, within: cfg.imminentOtherWithin, minBase: 25 },
+      { enabled: cfg.cumRebEnabled, curr: cumReb, step: cfg.seasonRebStep, within: cfg.imminentOtherWithin * 2, minBase: 60 },
+      { enabled: cfg.cumOrebEnabled, curr: cumOreb, step: cfg.seasonOrebStep, within: cfg.imminentOtherWithin, minBase: 20 },
+      { enabled: cfg.cumAstEnabled, curr: cumAst, step: cfg.seasonAstStep, within: cfg.imminentOtherWithin * 2, minBase: 50 },
+      { enabled: cfg.cumStlEnabled, curr: cumStl, step: cfg.seasonStlStep, within: Math.max(1, Math.round(cfg.imminentOtherWithin * 0.5)), minBase: 12 },
+      { enabled: cfg.cumBlkEnabled, curr: cumBlk, step: cfg.seasonBlkStep, within: Math.max(1, Math.round(cfg.imminentOtherWithin * 0.5)), minBase: 12 },
+    ];
+    for (const ic of immChecks) {
+      if (!ic.enabled || ic.curr < ic.minBase || ic.step <= 0) continue;
+      const nextB = (Math.floor(ic.curr / ic.step) + 1) * ic.step;
+      const rem = nextB - ic.curr;
+      if (rem > 0 && rem <= ic.within) {
+        bump("imminentMilestonesEnabled", true, "info");
+      }
+    }
+  }
+
+  for (const tm of teams) {
+    const rawTGames = tm.games || [];
+    if (rawTGames.length === 0) continue;
+    const tGamesDesc = [...rawTGames].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const tChrono = [...tGamesDesc].reverse();
+    let cumW = 0;
+    let tRun = 0;
+    let tLossRun = 0;
+
+    for (const tg of tChrono) {
+      const tgDate = String(tg.date || "").slice(0, 10);
+      const inWin = activeDatesSet.has(tgDate);
+      const margin = Number(tg.differential || 0);
+      const ptsFor = Number(tg.pointsFor || 0);
+      if (tg.result === "W" && (margin >= cfg.teamMarginThreshold || ptsFor >= cfg.teamPointsThreshold)) {
+        const tbSev = margin >= cfg.teamMarginThreshold + 10 || ptsFor >= cfg.teamPointsThreshold + 10 ? "epic" : "high";
+        bump("teamBlowoutEnabled", inWin, tbSev);
+      }
+      const prevW = cumW;
+      if (tg.result === "W") {
+        cumW += 1;
+        tRun += 1;
+        tLossRun = 0;
+        if (previewTeamStreakCfg.winEnabled) {
+          if (tRun === previewTeamStreakCfg.winRequiredGames) {
+            seasonRawCounts.teamWinStreakEnabled += 1;
+            if (passesMinSeverity("high")) seasonCounts.teamWinStreakEnabled += 1;
+          } else if (tRun === previewTeamStreakCfg.winRequiredGames + 2 && cfg.minSeverity === "epic") {
+            seasonCounts.teamWinStreakEnabled += 1;
+          }
+        }
+        if (cfg.teamSeasonWinsStep > 0) {
+          const prevWB = Math.floor(prevW / cfg.teamSeasonWinsStep);
+          const nextWB = Math.floor(cumW / cfg.teamSeasonWinsStep);
+          if (nextWB > prevWB && nextWB >= 1) {
+            const winsBarrier = nextWB * cfg.teamSeasonWinsStep;
+            bump("teamSeasonWinsMilestoneEnabled", inWin, winsBarrier >= 40 ? "epic" : "high");
+          }
+        }
+      } else {
+        tRun = 0;
+        tLossRun += 1;
+        if (previewTeamStreakCfg.lossEnabled) {
+          if (tLossRun === previewTeamStreakCfg.lossRequiredGames) {
+            seasonRawCounts.teamWinStreakEnabled += 1;
+            if (passesMinSeverity("info")) seasonCounts.teamWinStreakEnabled += 1;
+          } else if (tLossRun === previewTeamStreakCfg.lossRequiredGames + 3 && cfg.minSeverity === "high") {
+            seasonCounts.teamWinStreakEnabled += 1;
+          }
+        }
+      }
+    }
+
+    const tLatest = tGamesDesc[0];
+    const tLatestDate = String(tLatest.date || "").slice(0, 10);
+    if (activeDatesSet.has(tLatestDate)) {
+      if (previewTeamStreakCfg.winEnabled) {
+        let winRun = 0;
+        for (const gItem of tGamesDesc) {
+          if (gItem.result === "W") winRun++;
+          else break;
+        }
+        if (winRun >= previewTeamStreakCfg.winRequiredGames) {
+          const wSev = winRun >= previewTeamStreakCfg.winRequiredGames + 2 ? "epic" : "high";
+          recentRawCounts.teamWinStreakEnabled += 1;
+          if (passesMinSeverity(wSev)) recentCounts.teamWinStreakEnabled += 1;
+        } else if (tLatest.result === "L" && cfg.streakBrokenEnabled !== false) {
+          let brokenRun = 0;
+          for (const gItem of tGamesDesc.slice(1)) {
+            if (gItem.result === "W") brokenRun++;
+            else break;
+          }
+          if (brokenRun >= previewTeamStreakCfg.winRequiredGames) {
+            recentRawCounts.teamWinStreakEnabled += 1;
+            if (passesMinSeverity("info")) recentCounts.teamWinStreakEnabled += 1;
+          }
+        }
+      }
+      if (previewTeamStreakCfg.lossEnabled) {
+        let lossRun = 0;
+        for (const gItem of tGamesDesc) {
+          if (gItem.result === "L") lossRun++;
+          else break;
+        }
+        if (lossRun >= previewTeamStreakCfg.lossRequiredGames) {
+          const lSev = lossRun >= previewTeamStreakCfg.lossRequiredGames + 3 ? "high" : "info";
+          recentRawCounts.teamWinStreakEnabled += 1;
+          if (passesMinSeverity(lSev)) recentCounts.teamWinStreakEnabled += 1;
+        }
+      }
+    }
+
+    if (cfg.teamSeasonWinsMilestoneEnabled && cfg.teamSeasonWinsStep > 0) {
+      const nextWinB = (Math.floor(cumW / cfg.teamSeasonWinsStep) + 1) * cfg.teamSeasonWinsStep;
+      if (cumW >= Math.max(4, cfg.teamSeasonWinsStep - 2) && nextWinB - cumW === 1) {
+        bump("imminentMilestonesEnabled", true, "info");
+      }
+    }
+  }
+
+  try {
+    const heroicResp = await getLeagueHeroicShots("2027", false);
+    const heroicItems = Array.isArray(heroicResp?.items) ? heroicResp.items : [];
+    for (const hc of heroicItems) {
+      const hcDate = String(hc.date || "").slice(0, 10);
+      const inWin = activeDatesSet.has(hcDate);
+      const shotType = String(hc.shotType || "");
+      const clockSec = Number.isFinite(Number(hc.clockSeconds)) ? Number(hc.clockSeconds) : parseClockSec(hc.clock);
+      const distFt = Number(hc.shotDistance ?? hc.shotDistanceFt ?? 0);
+      if (shotType === "buzzer_beater") bump("heroicBuzzerEnabled", inWin, "epic");
+      else if (shotType === "ot_tie_buzzer") bump("heroicOtTieEnabled", inWin, "epic");
+      else if (shotType === "game_winner" && clockSec <= cfg.heroicGameWinnerMaxSec) {
+        bump("heroicGameWinnerEnabled", inWin, "epic");
+      }
+      if (distFt >= cfg.heroicLongRangeMinFt) bump("heroicLongRangeEnabled", inWin, "epic");
+    }
+  } catch {
+    // Non-fatal if heroic snapshot unavailable
+  }
+
+  let totalEnabledRecentAlerts = 0;
+  for (const key of Object.keys(recentCounts)) {
+    if (cfg[key]) {
+      totalEnabledRecentAlerts += recentCounts[key];
+    }
+  }
+
+  const mapNotifIdToTriggerKey = (notifId) => {
+    const id = String(notifId || "");
+    if (id.startsWith("pts:")) return "scoringMilestoneEnabled";
+    if (id.startsWith("shpts:")) return "seasonHighPtsEnabled";
+    if (id.startsWith("ch:")) return "careerHighEnabled";
+    if (id.startsWith("3pm:")) return "threePointExplosionEnabled";
+    if (id.startsWith("ast:")) return "assistExplosionEnabled";
+    if (id.startsWith("reb:")) return "reboundExplosionEnabled";
+    if (id.startsWith("oreb:")) return "orebExplosionEnabled";
+    if (id.startsWith("td:")) return "tripleDoubleEnabled";
+    if (id.startsWith("2020:")) return "twentyTwentyEnabled";
+    if (id.startsWith("dd:")) return "doubleDoubleEnabled";
+    if (id.startsWith("eff:")) return "efficiencySniperEnabled";
+    if (id.startsWith("clean:")) return "cleanPlaymakerEnabled";
+    if (id.startsWith("def:")) return "defenseMilestoneEnabled";
+    if (id.startsWith("gmsc:")) return "gameScoreMilestoneEnabled";
+    if (id.startsWith("pm:")) return "plusMinusMilestoneEnabled";
+    if (id.startsWith("tblow:")) return "teamBlowoutEnabled";
+    if (id.startsWith("heroic:bb:")) return "heroicBuzzerEnabled";
+    if (id.startsWith("heroic:ot:")) return "heroicOtTieEnabled";
+    if (id.startsWith("heroic:gw:")) return "heroicGameWinnerEnabled";
+    if (id.startsWith("heroic:dist:")) return "heroicLongRangeEnabled";
+    if (id.startsWith("cumpts:")) return "cumPointsEnabled";
+    if (id.startsWith("cum3p:")) return "cum3pmEnabled";
+    if (id.startsWith("cumreb:")) return "cumRebEnabled";
+    if (id.startsWith("cumoreb:")) return "cumOrebEnabled";
+    if (id.startsWith("cumast:")) return "cumAstEnabled";
+    if (id.startsWith("cumstl:")) return "cumStlEnabled";
+    if (id.startsWith("cumblk:")) return "cumBlkEnabled";
+    if (id.startsWith("twins:")) return "teamSeasonWinsMilestoneEnabled";
+    if (id.startsWith("imm")) return "imminentMilestonesEnabled";
+    if (id.startsWith("stk:") || id.startsWith("stkbrk:")) return "streakMilestoneEnabled";
+    if (id.startsWith("tstreak:") || id.startsWith("tstreakbrk:") || id.startsWith("tlossstreak:")) return "teamWinStreakEnabled";
+    return null;
+  };
+
+  let estimatedFinalAlerts = totalEnabledRecentAlerts;
+  let cappedBellTotal = Math.min(totalEnabledRecentAlerts, cfg.maxNotifications);
+  try {
+    const simPayload = await getMilestoneNotificationsPayload(false, { ...cfg, enabled: true });
+    if (simPayload?.summary && typeof simPayload.summary.totalBeforeCap === "number") {
+      estimatedFinalAlerts = simPayload.summary.totalBeforeCap;
+    }
+    if (Array.isArray(simPayload?.notifications)) {
+      cappedBellTotal = simPayload.notifications.length;
+      for (const notif of simPayload.notifications) {
+        const primaryKey = mapNotifIdToTriggerKey(notif.id);
+        if (primaryKey && primaryKey in bellCounts) {
+          bellCounts[primaryKey] += 1;
+        }
+        if (Array.isArray(notif.mergedItems)) {
+          for (const sub of notif.mergedItems) {
+            const subKey = mapNotifIdToTriggerKey(sub.id);
+            if (subKey && subKey in absorbedCounts) {
+              absorbedCounts[subKey] += 1;
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Fallback to raw count if simulation fails
+  }
+
+  return {
+    seasonCounts,
+    recentCounts,
+    seasonRawCounts,
+    recentRawCounts,
+    bellCounts,
+    absorbedCounts,
+    totalDates: sortedDates.length,
+    totalEnabledRecentAlerts,
+    estimatedFinalAlerts,
+    cappedBellTotal,
+  };
+}
+
+export {
+  getMilestoneNotificationsPayload,
+  getMilestoneNotificationsSeasonCounts,
+};

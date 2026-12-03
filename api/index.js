@@ -14,7 +14,7 @@ if (!process.env.NBA_SNAPSHOT_ONLY) {
   process.env.NBA_SNAPSHOT_ONLY = '1';
 }
 
-import { app } from '../src/server/compiledApiApp.mjs';
+import { app } from './_compiledApiApp.mjs';
 
 // Explicit static file hints so @vercel/nft automatically bundles modular season snapshots and micro-snapshots
 const __filename = fileURLToPath(import.meta.url);

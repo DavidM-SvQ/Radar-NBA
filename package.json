@@ -10,7 +10,7 @@
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsx scripts/verify-radarnba-integrity.ts && tsx scripts/create-radarnba-backup.ts && tsc --noEmit",
+    "lint": "tsx scripts/verify-radarnba-integrity.ts && tsc --noEmit",
     "verify:integrity": "tsx scripts/verify-radarnba-integrity.ts",
     "backup:code": "tsx scripts/create-radarnba-backup.ts",
     "sync:nba": "tsx scripts/sync-nba-snapshot.ts",

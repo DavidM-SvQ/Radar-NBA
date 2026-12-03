@@ -1152,6 +1152,51 @@ export async function resetAdminGamedayThresholdsDefaults(): Promise<AdminGameda
   };
 }
 
+export interface GamedayThresholdCountsPreview {
+  counts03A: Record<string, number>;
+  counts03B: Record<string, number>;
+  total03A: number;
+  total03B: number;
+  totalCombined: number;
+}
+
+export async function previewAdminGamedayThresholdsCounts(
+  values: GamedayThresholdsConfigValues,
+  signal?: AbortSignal
+): Promise<{ ok: boolean; preview?: GamedayThresholdCountsPreview; error?: string; unauthorized?: boolean }> {
+  try {
+    const res = await fetch('/api/admin/gameday-thresholds/preview-counts', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(values),
+      signal,
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.counts03A) {
+      return {
+        ok: true,
+        preview: {
+          counts03A: data.counts03A,
+          counts03B: data.counts03B,
+          total03A: Number(data.total03A || 0),
+          total03B: Number(data.total03B || 0),
+          totalCombined: Number(data.totalCombined || 0),
+        },
+      };
+    }
+    return { ok: false, error: data?.error || 'No se pudo calcular la simulación de criterios.' };
+  } catch (err: unknown) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { ok: false };
+    }
+    return { ok: false, error: 'Error al consultar la simulación.' };
+  }
+}
+
 const WEB_FEATURE_FLAGS_BACKUP_KEY = 'radarnba_web_feature_flags_v2';
 
 export const DEFAULT_WEB_FEATURE_FLAGS: WebFeatureFlags = {
@@ -1630,10 +1675,10 @@ export const DEFAULT_MILESTONE_NOTIFICATIONS_VALUES: MilestoneNotificationsConfi
   imminentPtsWithin: 15,
   imminentOtherWithin: 3,
   streakMilestoneEnabled: true,
-  streakMinGames: 7,
-  streakPtsThreshold: 20,
+  streakBrokenEnabled: true,
+  streakMinGames: 0,
   teamWinStreakEnabled: true,
-  teamWinStreakMin: 5,
+  teamWinStreakMin: 0,
 };
 
 export const MILESTONE_NOTIFICATIONS_BOUNDS = {
@@ -1688,9 +1733,8 @@ export const MILESTONE_NOTIFICATIONS_BOUNDS = {
 
   imminentPtsWithin: { min: 5, max: 60, step: 5, unit: 'PTS' },
   imminentOtherWithin: { min: 1, max: 15, step: 1, unit: 'ud.' },
-  streakMinGames: { min: 3, max: 20, step: 1, unit: 'PJ' },
-  streakPtsThreshold: { min: 15, max: 35, step: 5, unit: 'PTS' },
-  teamWinStreakMin: { min: 2, max: 20, step: 1, unit: 'V seg.' },
+  streakMinGames: { min: 0, max: 25, step: 1, unit: 'PJ' },
+  teamWinStreakMin: { min: 0, max: 25, step: 1, unit: 'PJ' },
 } as const;
 
 function sanitizeClientMilestoneNotificationsConfig(
@@ -1794,10 +1838,10 @@ function sanitizeClientMilestoneNotificationsConfig(
     imminentPtsWithin: clampInt(obj.imminentPtsWithin, d.imminentPtsWithin, 5, 60),
     imminentOtherWithin: clampInt(obj.imminentOtherWithin, d.imminentOtherWithin, 1, 15),
     streakMilestoneEnabled: b(obj.streakMilestoneEnabled, d.streakMilestoneEnabled),
-    streakMinGames: clampInt(obj.streakMinGames, d.streakMinGames, 3, 20),
-    streakPtsThreshold: clampInt(obj.streakPtsThreshold, d.streakPtsThreshold, 15, 35),
+    streakBrokenEnabled: b(obj.streakBrokenEnabled, d.streakBrokenEnabled),
+    streakMinGames: clampInt(obj.streakMinGames, d.streakMinGames, 0, 25),
     teamWinStreakEnabled: b(obj.teamWinStreakEnabled, d.teamWinStreakEnabled),
-    teamWinStreakMin: clampInt(obj.teamWinStreakMin, d.teamWinStreakMin, 2, 20),
+    teamWinStreakMin: clampInt(obj.teamWinStreakMin, d.teamWinStreakMin, 0, 25),
     updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : 0,
   };
 }
@@ -1996,11 +2040,19 @@ export async function previewAdminMilestoneNotificationsCounts(
         preview: {
           seasonCounts: data.seasonCounts,
           recentCounts: data.recentCounts,
+          seasonRawCounts: data.seasonRawCounts || undefined,
+          recentRawCounts: data.recentRawCounts || undefined,
+          bellCounts: data.bellCounts || undefined,
+          absorbedCounts: data.absorbedCounts || undefined,
           totalDates: Number(data.totalDates || 0),
           totalEnabledRecentAlerts: Number(data.totalEnabledRecentAlerts || 0),
           estimatedFinalAlerts:
             typeof data.estimatedFinalAlerts === 'number'
               ? data.estimatedFinalAlerts
+              : undefined,
+          cappedBellTotal:
+            typeof data.cappedBellTotal === 'number'
+              ? data.cappedBellTotal
               : undefined,
         },
       };

@@ -189,7 +189,7 @@ const DATA_SOURCES_CATALOG: DataSourceEntry[] = [
     sectionsFed: [
       'Motor Dinámico O(N) de Rachas y Referencias NBA 26-27',
       'Radar de Anomalías (Z-Score y Breakouts)',
-      'Notificaciones de Hitos',
+      'Notificaciones',
       'Asistente Fantasy y Valor Deportivo por Millón',
     ],
     primaryProvider: 'Motor Analítico RadarNBA (Cálculo determinista)',
