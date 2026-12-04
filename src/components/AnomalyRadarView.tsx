@@ -1,25 +1,46 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Flame, Search, Shield, Star, Users, Zap } from 'lucide-react';
-import type {
-  AnomalyCategory,
-  AnomalySignal,
-  ExperienceMode,
-  PlayerSummary,
-  TeamSummary,
-  TrendBreakoutAlert,
-  TrendBreakoutAxis,
-  WindowComparisonStrip,
-  WindowSize,
+import {
+  Activity,
+  BarChart3,
+  Flame,
+  Search,
+  Shield,
+  Star,
+  Users,
+  Zap,
+} from 'lucide-react';
+import {
+  WINDOW_SIZE_PRESETS,
+  type AnomalySignal,
+  type ExperienceMode,
+  type InjuriesRotationPayload,
+  type PlayerSummary,
+  type StreakEntry,
+  type TeamSummary,
+  type TrendBreakoutAlert,
+  type TrendBreakoutAxis,
+  type WindowComparisonStrip,
+  type WindowSize,
 } from '../types/nba';
 import {
   DEFAULT_UNIFIED_FILTERS,
   buildEntityLookupContext,
   matchesEntityUnifiedFilters,
   matchesPlayerUnifiedFilters,
+  matchesTeamUnifiedFilters,
   type UnifiedTableFiltersState,
 } from '../utils/entityFilters';
 import { UnifiedEntityFilterBar } from './UnifiedEntityFilterBar';
 import { formatSigned, normalizeSearchText } from '../utils/analytics';
+import {
+  TEAM_VS_NBA_METRIC_OPTIONS,
+  VS_NBA_METRIC_OPTIONS,
+  computeTeamVsNbaPerformances,
+  computeVsNbaPerformances,
+  type DeviationsReferenceMode,
+  type TeamVsNbaMetricKey,
+  type VsNbaMetricKey,
+} from '../utils/dailySummaryAnalytics';
 import {
   describeZScoreHuman,
   evaluateVsLeague,
@@ -40,10 +61,23 @@ import { EntityBadge, PlayerAvatar } from './NbaVisuals';
 import { ExportImageButton } from './ExportImageButton';
 import { buildTableSnapshotBlob } from '../utils/exportImageCard';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
+import {
+  PlayerVsNbaExplorerTable,
+  TeamVsNbaExplorerTable,
+  type ActiveStreakMeta,
+} from './anomaly/AnomalyVsNbaTables';
+import { PlayerFormIndexTable } from './home/PlayerFormIndexTable';
+import { computePlayerFormIndex } from '../utils/formIndex';
+import {
+  DEFAULT_FORM_INDEX_CONFIG,
+  normalizeFormIndexConfig,
+  type FormIndexConfig,
+} from '../utils/formIndexConfig';
 
 interface AnomalyRadarViewProps {
   signals: AnomalySignal[];
   trendBreakouts: TrendBreakoutAlert[];
+  streaks?: StreakEntry[];
   players?: PlayerSummary[];
   teams?: TeamSummary[];
   benchmarks: LeagueBenchmarks;
@@ -54,11 +88,48 @@ interface AnomalyRadarViewProps {
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
   onResetThresholds: () => void;
   windowSize: WindowSize;
+  minMinutes?: number;
   onChangeWindowSize: (w: WindowSize) => void;
   initialBreakoutAxis?: 'all' | TrendBreakoutAxis;
   onConsumeInitialAxis?: () => void;
   onNavigateStreaks?: () => void;
+  injuriesData?: InjuriesRotationPayload | null;
+  formIndexConfig?: FormIndexConfig;
 }
+
+type PlayerAnomalyFilterId =
+  | 'all'
+  | 'positive'
+  | 'negative'
+  | 'points'
+  | 'rebounds'
+  | 'assists'
+  | 'triples'
+  | 'shots'
+  | 'minutes'
+  | 'defense'
+  | 'turnovers'
+  | 'usage'
+  | 'efficiency'
+  | 'impact';
+
+type TeamAnomalyFilterId =
+  | 'all'
+  | 'pointsFor'
+  | 'pointsAgainst'
+  | 'differential'
+  | 'fg3m'
+  | 'fgPct'
+  | 'reb'
+  | 'oreb'
+  | 'ast'
+  | 'tov'
+  | 'defense_active'
+  | 'netRtg'
+  | 'offRtg'
+  | 'defRtg'
+  | 'pace'
+  | 'efgPct';
 
 type SortField =
   | 'watched'
@@ -844,6 +915,7 @@ const BREAKOUT_AXES_META: Array<{
 export function AnomalyRadarView({
   signals,
   trendBreakouts,
+  streaks = [],
   players = [],
   teams = [],
   benchmarks,
@@ -854,11 +926,18 @@ export function AnomalyRadarView({
   onInspectEntity,
   onResetThresholds,
   windowSize,
+  minMinutes = 20,
   onChangeWindowSize,
   initialBreakoutAxis = 'all',
   onConsumeInitialAxis,
   onNavigateStreaks,
+  injuriesData = null,
+  formIndexConfig = DEFAULT_FORM_INDEX_CONFIG,
 }: AnomalyRadarViewProps) {
+  const resolvedFormConfig = useMemo(
+    () => normalizeFormIndexConfig(formIndexConfig),
+    [formIndexConfig]
+  );
   const { isMetricAllowed } = useExperienceMetrics();
 
   const allowedSignals = useMemo(
@@ -882,19 +961,38 @@ export function AnomalyRadarView({
     useState<BreakoutSortField>('breakoutScore');
   const [breakoutSortAsc, setBreakoutSortAsc] = useState(false);
 
-  const [playerCategoryFilter, setPlayerCategoryFilter] = useState<
-    'all' | Exclude<AnomalyCategory, 'team_shift'>
-  >('all');
-  const [teamMetricFilter, setTeamMetricFilter] = useState<
-    | 'all'
-    | 'pointsFor'
-    | 'pointsAgainst'
-    | 'differential'
-    | 'netRtg'
-    | 'offRtg'
-    | 'defRtg'
-    | 'pace'
-  >('all');
+  const [playerReferenceMode, setPlayerReferenceMode] =
+    useState<DeviationsReferenceMode>('form');
+  const [customWindowInput, setCustomWindowInput] = useState<string>(
+    String(windowSize)
+  );
+  const [includeUnavailableForm, setIncludeUnavailableForm] = useState(false);
+  const [playerVsNbaMetric, setPlayerVsNbaMetric] =
+    useState<VsNbaMetricKey>('composite');
+  const [teamReferenceMode, setTeamReferenceMode] =
+    useState<Exclude<DeviationsReferenceMode, 'form'>>('vs_self');
+  const [teamVsNbaMetric, setTeamVsNbaMetric] =
+    useState<TeamVsNbaMetricKey>('composite');
+
+  useEffect(() => {
+    setCustomWindowInput(String(windowSize));
+  }, [windowSize]);
+
+  const commitCustomWindow = (raw: string) => {
+    const parsed = Number(raw);
+    if (!raw.trim() || !Number.isFinite(parsed)) {
+      setCustomWindowInput(String(windowSize));
+      return;
+    }
+    const clamped = Math.max(1, Math.min(82, Math.round(parsed)));
+    setCustomWindowInput(String(clamped));
+    if (clamped !== windowSize) onChangeWindowSize(clamped);
+  };
+
+  const [playerCategoryFilter, setPlayerCategoryFilter] =
+    useState<PlayerAnomalyFilterId>('all');
+  const [teamMetricFilter, setTeamMetricFilter] =
+    useState<TeamAnomalyFilterId>('all');
   const [query, setQuery] = useState('');
   const [unifiedFilters, setUnifiedFilters] = useState<UnifiedTableFiltersState>(
     DEFAULT_UNIFIED_FILTERS
@@ -905,39 +1003,74 @@ export function AnomalyRadarView({
     [players, teams]
   );
 
+  const { activeStreaksByPlayerId, activeStreaksByTeamId } = useMemo(() => {
+    const pMap = new Map<string, ActiveStreakMeta>();
+    const tMap = new Map<string, ActiveStreakMeta>();
+
+    for (const st of streaks) {
+      if (st.count <= 0) continue;
+      const target = st.entityType === 'player' ? pMap : tMap;
+      const prev = target.get(st.entityId);
+      if (!prev || st.count > prev.count) {
+        target.set(st.entityId, {
+          count: st.count,
+          label: st.thresholdLabel || st.metricLabel,
+        });
+      }
+    }
+
+    for (const sig of signals) {
+      if (!sig.activeStreakLabel || !(sig.activeStreakCount && sig.activeStreakCount > 0)) {
+        continue;
+      }
+      const target = sig.entityType === 'player' ? pMap : tMap;
+      const prev = target.get(sig.entityId);
+      if (!prev || sig.activeStreakCount > prev.count) {
+        target.set(sig.entityId, {
+          count: sig.activeStreakCount,
+          label: sig.activeStreakLabel,
+        });
+      }
+    }
+
+    return { activeStreaksByPlayerId: pMap, activeStreaksByTeamId: tMap };
+  }, [streaks, signals]);
+
+  const allowedPlayerVsNbaMetrics = useMemo(() => {
+    return VS_NBA_METRIC_OPTIONS.filter((m) => {
+      if (m.key === 'composite') return true;
+      if (experienceMode === 'advanced') return true;
+      return isMetricAllowed(m.experienceMetricKey);
+    });
+  }, [experienceMode, isMetricAllowed]);
+
+  const effectivePlayerVsNbaMetric: VsNbaMetricKey = useMemo(() => {
+    if (allowedPlayerVsNbaMetrics.some((m) => m.key === playerVsNbaMetric)) {
+      return playerVsNbaMetric;
+    }
+    return 'composite';
+  }, [allowedPlayerVsNbaMetrics, playerVsNbaMetric]);
+
+  const allowedTeamVsNbaMetrics = useMemo(() => {
+    return TEAM_VS_NBA_METRIC_OPTIONS.filter((m) => {
+      if (m.key === 'composite') return true;
+      return isMetricAllowed(m.experienceMetricKey);
+    });
+  }, [isMetricAllowed]);
+
+  const effectiveTeamVsNbaMetric: TeamVsNbaMetricKey = useMemo(() => {
+    if (allowedTeamVsNbaMetrics.some((m) => m.key === teamVsNbaMetric)) {
+      return teamVsNbaMetric;
+    }
+    return 'composite';
+  }, [allowedTeamVsNbaMetrics, teamVsNbaMetric]);
+
   useEffect(() => {
     if (initialBreakoutAxis && initialBreakoutAxis !== 'all') {
       setBreakoutAxisFilter(initialBreakoutAxis);
       onConsumeInitialAxis?.();
     }
   }, [initialBreakoutAxis, onConsumeInitialAxis]);
-
-  useEffect(() => {
-    if (
-      teamMetricFilter !== 'all' &&
-      !isMetricAllowed(teamMetricFilter)
-    ) {
-      setTeamMetricFilter('all');
-    }
-  }, [teamMetricFilter, isMetricAllowed]);
-
-  useEffect(() => {
-    if (experienceMode === 'simple') {
-      if (
-        playerCategoryFilter === 'advanced_shift' &&
-        !isMetricAllowed('gameScore')
-      ) {
-        setPlayerCategoryFilter('all');
-      }
-      if (
-        playerCategoryFilter === 'shooting_variance' &&
-        !isMetricAllowed('tsPct') &&
-        !isMetricAllowed('efgPct')
-      ) {
-        setPlayerCategoryFilter('all');
-      }
-    }
-  }, [experienceMode, playerCategoryFilter, isMetricAllowed]);
 
   const handleBreakoutSort = (field: BreakoutSortField) => {
     if (breakoutSortField === field) {
@@ -1105,14 +1238,72 @@ export function AnomalyRadarView({
       }
 
       if (s.entityType === 'player') {
-        if (
-          playerCategoryFilter === 'all' ||
-          s.category === playerCategoryFilter
-        ) {
+        let matchesPlayerCat = false;
+        switch (playerCategoryFilter) {
+          case 'all':
+            matchesPlayerCat = true;
+            break;
+          case 'positive':
+            matchesPlayerCat = isAnomalyPositive(s);
+            break;
+          case 'negative':
+            matchesPlayerCat = !isAnomalyPositive(s);
+            break;
+          case 'points':
+            matchesPlayerCat = s.metricKey === 'points';
+            break;
+          case 'rebounds':
+            matchesPlayerCat = s.metricKey === 'rebounds' || s.metricKey === 'oreb';
+            break;
+          case 'assists':
+            matchesPlayerCat = s.metricKey === 'assists';
+            break;
+          case 'triples':
+            matchesPlayerCat =
+              s.metricKey === 'fg3m' ||
+              s.metricKey === 'fg3Pct' ||
+              s.metricKey === 'fg3a';
+            break;
+          case 'shots':
+            matchesPlayerCat =
+              s.metricKey === 'fga' ||
+              s.metricKey === 'fgPct' ||
+              s.metricKey === 'fta';
+            break;
+          case 'minutes':
+            matchesPlayerCat = s.metricKey === 'minutes';
+            break;
+          case 'defense':
+            matchesPlayerCat =
+              s.metricKey === 'steals' ||
+              s.metricKey === 'blocks' ||
+              s.metricKey === 'stocks';
+            break;
+          case 'turnovers':
+            matchesPlayerCat = s.metricKey === 'turnovers';
+            break;
+          case 'usage':
+            matchesPlayerCat = s.metricKey === 'usgEst';
+            break;
+          case 'efficiency':
+            matchesPlayerCat =
+              s.metricKey === 'tsPct' || s.metricKey === 'efgPct';
+            break;
+          case 'impact':
+            matchesPlayerCat =
+              s.metricKey === 'gameScore' || s.metricKey === 'pra';
+            break;
+        }
+        if (matchesPlayerCat) {
           pRows.push(s);
         }
       } else {
-        if (teamMetricFilter === 'all' || s.metricKey === teamMetricFilter) {
+        const matchesTeamCat =
+          teamMetricFilter === 'all' ||
+          (teamMetricFilter === 'defense_active'
+            ? s.metricKey === 'stl' || s.metricKey === 'blk'
+            : s.metricKey === teamMetricFilter);
+        if (matchesTeamCat) {
           tRows.push(s);
         }
       }
@@ -1130,6 +1321,193 @@ export function AnomalyRadarView({
     query,
     playerCategoryFilter,
     teamMetricFilter,
+  ]);
+
+  const { playerVsNbaRows, playerVsNbaTotalCount } = useMemo(() => {
+    const q = normalizeSearchText(query.trim());
+    const baseData = computeVsNbaPerformances(
+      players,
+      effectivePlayerVsNbaMetric,
+      windowSize,
+      minMinutes,
+      benchmarks,
+      players
+    );
+    const totalCount = baseData.positiveRows.length + baseData.negativeRows.length;
+
+    const pool =
+      directionFilter === 'positive'
+        ? baseData.positiveRows
+        : directionFilter === 'negative'
+        ? baseData.negativeRows
+        : [...baseData.positiveRows, ...baseData.negativeRows].sort(
+            (a, b) => Math.abs(b.zVsNba) - Math.abs(a.zVsNba)
+          );
+
+    const filtered = pool.filter((r) => {
+      if (onlyWatchlist && !watchlistIds.has(`player:${r.playerId}`)) return false;
+      if (onlyWithActiveStreak && !activeStreaksByPlayerId.has(r.playerId)) {
+        return false;
+      }
+      if (
+        !matchesPlayerUnifiedFilters(
+          { id: r.playerId, teamAbbr: r.teamAbbr, position: r.position },
+          unifiedFilters,
+          entityLookup
+        )
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = normalizeSearchText(
+          `${r.playerName} ${r.teamAbbr} ${r.position} ${r.tierLabel} ${r.stabilityLabel}`
+        );
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return { playerVsNbaRows: filtered, playerVsNbaTotalCount: totalCount };
+  }, [
+    players,
+    effectivePlayerVsNbaMetric,
+    windowSize,
+    minMinutes,
+    benchmarks,
+    directionFilter,
+    onlyWatchlist,
+    watchlistIds,
+    onlyWithActiveStreak,
+    activeStreaksByPlayerId,
+    unifiedFilters,
+    entityLookup,
+    query,
+  ]);
+
+  const {
+    playerFormRows,
+    playerFormTotalCount,
+    playerFormTopPlayer,
+    playerFormExcludedCount,
+  } = useMemo(() => {
+    const q = normalizeSearchText(query.trim());
+    const baseData = computePlayerFormIndex(
+      players,
+      windowSize,
+      minMinutes,
+      benchmarks,
+      {
+        teams,
+        injuriesData,
+        includeUnavailable: includeUnavailableForm,
+        formConfig: resolvedFormConfig,
+      }
+    );
+
+    const pool =
+      directionFilter === 'positive'
+        ? baseData.positiveRows
+        : directionFilter === 'negative'
+        ? baseData.negativeRows
+        : baseData.allRows;
+
+    const filtered = pool.filter((r) => {
+      if (onlyWatchlist && !watchlistIds.has(`player:${r.playerId}`)) return false;
+      if (onlyWithActiveStreak && !activeStreaksByPlayerId.has(r.playerId)) {
+        return false;
+      }
+      if (
+        !matchesPlayerUnifiedFilters(
+          { id: r.playerId, teamAbbr: r.teamAbbr, position: r.position },
+          unifiedFilters,
+          entityLookup
+        )
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = normalizeSearchText(
+          `${r.playerName} ${r.teamAbbr} ${r.position} ${r.tierLabel} ${r.statLineSummary}`
+        );
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return {
+      playerFormRows: filtered,
+      playerFormTotalCount: baseData.allRows.length,
+      playerFormTopPlayer: filtered.find((r) => !r.isUnavailable) || baseData.topPlayer,
+      playerFormExcludedCount: baseData.excludedUnavailableCount,
+    };
+  }, [
+    players,
+    teams,
+    injuriesData,
+    windowSize,
+    includeUnavailableForm,
+    resolvedFormConfig,
+    minMinutes,
+    benchmarks,
+    directionFilter,
+    onlyWatchlist,
+    watchlistIds,
+    onlyWithActiveStreak,
+    activeStreaksByPlayerId,
+    unifiedFilters,
+    entityLookup,
+    query,
+  ]);
+
+  const { teamVsNbaRows, teamVsNbaTotalCount } = useMemo(() => {
+    const q = normalizeSearchText(query.trim());
+    const teamsById = new Map(teams.map((t) => [t.id, t]));
+    const baseData = computeTeamVsNbaPerformances(
+      teams,
+      effectiveTeamVsNbaMetric,
+      windowSize,
+      benchmarks
+    );
+    const totalCount = baseData.allRows.length;
+
+    const pool =
+      directionFilter === 'positive'
+        ? baseData.positiveRows
+        : directionFilter === 'negative'
+        ? baseData.negativeRows
+        : baseData.allRows;
+
+    const filtered = pool.filter((r) => {
+      if (onlyWatchlist && !watchlistIds.has(`team:${r.teamId}`)) return false;
+      if (onlyWithActiveStreak && !activeStreaksByTeamId.has(r.teamId)) {
+        return false;
+      }
+      const teamObj = teamsById.get(r.teamId);
+      if (teamObj && !matchesTeamUnifiedFilters(teamObj, unifiedFilters)) {
+        return false;
+      }
+      if (q) {
+        const hay = normalizeSearchText(
+          `${r.teamName} ${r.teamAbbr} ${r.conference} ${r.tierLabel} ${r.stabilityLabel}`
+        );
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return { teamVsNbaRows: filtered, teamVsNbaTotalCount: totalCount };
+  }, [
+    teams,
+    effectiveTeamVsNbaMetric,
+    windowSize,
+    benchmarks,
+    directionFilter,
+    onlyWatchlist,
+    watchlistIds,
+    onlyWithActiveStreak,
+    activeStreaksByTeamId,
+    unifiedFilters,
+    query,
   ]);
 
   const statsSummary = useMemo(() => {
@@ -1156,82 +1534,112 @@ export function AnomalyRadarView({
   }, [allowedSignals, allowedBreakouts]);
 
   const playerCategories: Array<{
-    id: 'all' | Exclude<AnomalyCategory, 'team_shift'>;
+    id: PlayerAnomalyFilterId;
     label: string;
   }> = useMemo(() => {
     const list: Array<{
-      id: 'all' | Exclude<AnomalyCategory, 'team_shift'>;
+      id: PlayerAnomalyFilterId;
       label: string;
     }> = [
       { id: 'all', label: 'Todas' },
-      { id: 'surge', label: experienceMode === 'simple' ? 'En subida' : 'Explosiones' },
-      { id: 'slump', label: experienceMode === 'simple' ? 'En bache' : 'Bajones' },
+      { id: 'positive', label: experienceMode === 'simple' ? 'En subida' : 'Explosiones' },
+      { id: 'negative', label: experienceMode === 'simple' ? 'En bache' : 'Bajones' },
     ];
-    if (isMetricAllowed('fg3m') || isMetricAllowed('fg3Pct')) {
-      list.push({
-        id: 'exterior_shift',
-        label: experienceMode === 'simple' ? 'Triples y 3P%' : 'Tiro Exterior 3P',
-      });
+    if (isMetricAllowed('points')) {
+      list.push({ id: 'points', label: 'Puntos' });
     }
-    if (isMetricAllowed('minutes') || isMetricAllowed('usgEst') || isMetricAllowed('fga')) {
-      list.push({
-        id: 'role_shift',
-        label:
-          experienceMode === 'simple'
-            ? isMetricAllowed('usgEst')
-              ? 'Minutos y Uso'
-              : 'Minutos y tiros'
-            : 'Minutos y Uso USG%',
-      });
+    if (isMetricAllowed('rebounds')) {
+      list.push({ id: 'rebounds', label: 'Rebotes' });
+    }
+    if (isMetricAllowed('assists')) {
+      list.push({ id: 'assists', label: 'Asistencias' });
+    }
+    if (isMetricAllowed('fg3m') || isMetricAllowed('fg3Pct')) {
+      list.push({ id: 'triples', label: 'Triples' });
+    }
+    if (isMetricAllowed('fga') || isMetricAllowed('fgPct') || isMetricAllowed('fta')) {
+      list.push({ id: 'shots', label: 'Tiros' });
+    }
+    if (isMetricAllowed('minutes')) {
+      list.push({ id: 'minutes', label: 'Minutos' });
+    }
+    if (
+      isMetricAllowed('steals') ||
+      isMetricAllowed('blocks') ||
+      isMetricAllowed('stocks')
+    ) {
+      list.push({ id: 'defense', label: 'Defensa' });
+    }
+    if (isMetricAllowed('turnovers')) {
+      list.push({ id: 'turnovers', label: 'Pérdidas' });
+    }
+    if (isMetricAllowed('usgEst')) {
+      list.push({ id: 'usage', label: 'Uso USG%' });
     }
     if (isMetricAllowed('tsPct') || isMetricAllowed('efgPct')) {
       list.push({
-        id: 'shooting_variance',
+        id: 'efficiency',
         label: experienceMode === 'simple' ? 'Eficiencia tiro' : 'Eficiencia TS%',
       });
     }
-    if (isMetricAllowed('gameScore')) {
-      list.push({ id: 'advanced_shift', label: 'Impacto GmSc' });
+    if (isMetricAllowed('gameScore') || isMetricAllowed('pra')) {
+      list.push({ id: 'impact', label: 'Impacto GmSc' });
     }
     return list;
   }, [experienceMode, isMetricAllowed]);
 
   const teamCategories: Array<{
-    id:
-      | 'all'
-      | 'pointsFor'
-      | 'pointsAgainst'
-      | 'differential'
-      | 'netRtg'
-      | 'offRtg'
-      | 'defRtg'
-      | 'pace';
+    id: TeamAnomalyFilterId;
     label: string;
   }> = useMemo(() => {
     const candidates: Array<{
-      id:
-        | 'pointsFor'
-        | 'pointsAgainst'
-        | 'differential'
-        | 'netRtg'
-        | 'offRtg'
-        | 'defRtg'
-        | 'pace';
+      id: Exclude<TeamAnomalyFilterId, 'all'>;
       label: string;
+      allowed: boolean;
     }> = [
-      { id: 'pointsFor', label: 'Puntos anotados' },
-      { id: 'pointsAgainst', label: 'Puntos recibidos' },
-      { id: 'differential', label: 'Margen (+/-)' },
-      { id: 'netRtg', label: 'Net Rating' },
-      { id: 'offRtg', label: 'Ataque (OffRtg)' },
-      { id: 'defRtg', label: 'Defensa (DefRtg)' },
-      { id: 'pace', label: 'Ritmo (Pace)' },
+      { id: 'pointsFor', label: 'Puntos anotados', allowed: isMetricAllowed('pointsFor') },
+      {
+        id: 'pointsAgainst',
+        label: 'Puntos recibidos',
+        allowed: isMetricAllowed('pointsAgainst'),
+      },
+      { id: 'differential', label: 'Margen (+/-)', allowed: isMetricAllowed('differential') },
+      { id: 'fg3m', label: 'Triples', allowed: isMetricAllowed('fg3m') },
+      { id: 'fgPct', label: 'Tiros (TC%)', allowed: isMetricAllowed('fgPct') },
+      { id: 'reb', label: 'Rebotes', allowed: isMetricAllowed('rebounds') },
+      { id: 'oreb', label: 'Reb. Ofensivos', allowed: isMetricAllowed('oreb') },
+      { id: 'ast', label: 'Asistencias', allowed: isMetricAllowed('assists') },
+      { id: 'tov', label: 'Pérdidas', allowed: isMetricAllowed('turnovers') },
+      {
+        id: 'defense_active',
+        label: 'Robos / Tapones',
+        allowed: isMetricAllowed('steals') || isMetricAllowed('blocks'),
+      },
+      { id: 'netRtg', label: 'Net Rating', allowed: isMetricAllowed('netRtg') },
+      { id: 'offRtg', label: 'Ataque (OffRtg)', allowed: isMetricAllowed('offRtg') },
+      { id: 'defRtg', label: 'Defensa (DefRtg)', allowed: isMetricAllowed('defRtg') },
+      { id: 'pace', label: 'Ritmo (Pace)', allowed: isMetricAllowed('pace') },
+      { id: 'efgPct', label: 'Tiro Efectivo (eFG%)', allowed: isMetricAllowed('efgPct') },
     ];
     return [
       { id: 'all' as const, label: 'Todas' },
-      ...candidates.filter((c) => isMetricAllowed(c.id)),
+      ...candidates
+        .filter((c) => c.allowed)
+        .map(({ id, label }) => ({ id, label })),
     ];
   }, [isMetricAllowed]);
+
+  useEffect(() => {
+    if (!playerCategories.some((c) => c.id === playerCategoryFilter)) {
+      setPlayerCategoryFilter('all');
+    }
+  }, [playerCategories, playerCategoryFilter]);
+
+  useEffect(() => {
+    if (!teamCategories.some((c) => c.id === teamMetricFilter)) {
+      setTeamMetricFilter('all');
+    }
+  }, [teamCategories, teamMetricFilter]);
 
   const topHuman = statsSummary.topSignal
     ? describeZScoreHuman(
@@ -1353,15 +1761,15 @@ export function AnomalyRadarView({
         </div>
       </div>
 
-      {/* Row 2: Configurable Window Quick Bar (3 / 5 / 10 PJ vs Temporada) + Sign Toggle + Streak Filter + Search */}
+      {/* Row 2: Configurable Window Quick Bar (3 / 5 / 7 / 10 / 15 / 20 / Custom PJ vs Temporada) + Sign Toggle + Streak Filter + Search */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 sm:gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {/* Quick Time Window Selector */}
-          <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg">
-            <span className="px-2 text-[11px] text-slate-400 hidden sm:inline whitespace-nowrap">
-              Ventana vs Temp.:
+          <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
+            <span className="px-2 text-[11px] text-slate-400 hidden sm:inline whitespace-nowrap shrink-0">
+              Ventana:
             </span>
-            {([3, 5, 10] as WindowSize[]).map((w) => {
+            {WINDOW_SIZE_PRESETS.map((w) => {
               const active = windowSize === w;
               return (
                 <button
@@ -1374,10 +1782,38 @@ export function AnomalyRadarView({
                       : 'text-slate-300 hover:text-white hover:bg-[#182338]'
                   }`}
                 >
-                  Últ. {w} PJ
+                  {w} PJ
                 </button>
               );
             })}
+            <label className="inline-flex items-center gap-1 pl-1.5 pr-1 text-[11px] text-slate-400 whitespace-nowrap shrink-0 border-l border-[#1E293B]">
+              <span className="hidden md:inline">Pers.:</span>
+              <input
+                type="number"
+                min={1}
+                max={82}
+                value={customWindowInput}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setCustomWindowInput(raw);
+                  if (raw.trim() === '') return;
+                  const parsed = Number(raw);
+                  if (!Number.isFinite(parsed)) return;
+                  const clamped = Math.max(1, Math.min(82, Math.round(parsed)));
+                  if (clamped !== windowSize) onChangeWindowSize(clamped);
+                }}
+                onBlur={() => commitCustomWindow(customWindowInput)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    commitCustomWindow(customWindowInput);
+                    e.currentTarget.blur();
+                  }
+                }}
+                aria-label="Ventana personalizada en partidos"
+                className="w-11 py-0.5 px-1 text-center text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded text-orange-300 font-semibold focus:outline-none focus:border-orange-500"
+              />
+              <span className="font-mono">PJ</span>
+            </label>
           </div>
 
           {/* Direction Sign Selector */}
@@ -1450,20 +1886,42 @@ export function AnomalyRadarView({
         players={players}
         teams={teams}
         entityScope="mixed"
-        shownCount={filteredBreakouts.length + playerSignals.length + teamSignals.length}
-        totalCount={trendBreakouts.length + signals.length}
+        shownCount={
+          filteredBreakouts.length +
+          (playerReferenceMode === 'form'
+            ? playerFormRows.length
+            : playerReferenceMode === 'vs_self'
+            ? playerSignals.length
+            : playerVsNbaRows.length) +
+          (teamReferenceMode === 'vs_self'
+            ? teamSignals.length
+            : teamVsNbaRows.length)
+        }
+        totalCount={
+          trendBreakouts.length +
+          (playerReferenceMode === 'form'
+            ? playerFormTotalCount
+            : playerReferenceMode === 'vs_self'
+            ? signals.filter((s) => s.entityType === 'player').length
+            : playerVsNbaTotalCount) +
+          (teamReferenceMode === 'vs_self'
+            ? signals.filter((s) => s.entityType === 'team').length
+            : teamVsNbaTotalCount)
+        }
         unitLabel="alertas"
       />
 
-      {/* BLOCK 01: Visual Trend-Breakout Alerts (Exterior Shooting, Minutes/Usage, Efficiency) */}
+      {/* BLOCK 01: Rupturas de Tendencia y Sostenibilidad */}
       <section className="space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3">
+        <div className="space-y-2.5">
+          {/* Row 1: Editorial Title */}
           <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono tabular-nums text-xs sm:text-sm font-semibold text-orange-400 shrink-0">
+              01.
+            </span>
             <Zap className="w-4 h-4 text-orange-400 shrink-0" />
-            <h2 className="text-sm font-semibold text-slate-100 truncate">
-              {experienceMode === 'simple'
-                ? `01. Alertas de Rupturas de Tendencia (Últimos ${windowSize} PJ vs Temporada)`
-                : `01. Rupturas de Tendencia: Tiro Exterior, Minutos/Uso y Eficiencia (Últ. ${windowSize} PJ)`}
+            <h2 className="text-sm sm:text-base font-semibold text-slate-100 truncate">
+              Rupturas de Tendencia y Sostenibilidad
             </h2>
             <span className="text-xs font-mono tabular-nums text-slate-400 whitespace-nowrap shrink-0">
               · {filteredBreakouts.length}
@@ -1471,12 +1929,13 @@ export function AnomalyRadarView({
             <MetricInfoTooltip helpKey="trendBreakouts" align="left" />
           </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full">
-            <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg shrink-0">
+          {/* Row 2: Selectors cleanly placed BELOW the title */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
               <button
                 type="button"
                 onClick={() => setBreakoutAxisFilter('all')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[30px] px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   breakoutAxisFilter === 'all'
                     ? 'bg-orange-500 text-slate-950 font-semibold'
                     : 'text-slate-300 hover:text-white hover:bg-[#182338]'
@@ -1491,7 +1950,7 @@ export function AnomalyRadarView({
                     key={ax.id}
                     type="button"
                     onClick={() => setBreakoutAxisFilter(ax.id)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    className={`min-h-[30px] px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                       active
                         ? 'bg-orange-500 text-slate-950 font-semibold'
                         : 'text-slate-300 hover:text-white hover:bg-[#182338]'
@@ -1503,81 +1962,83 @@ export function AnomalyRadarView({
               })}
             </div>
 
-            {onNavigateStreaks && (
-              <button
-                type="button"
-                onClick={onNavigateStreaks}
-                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
-              >
-                <span>Evaluar rachas →</span>
-              </button>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {onNavigateStreaks && (
+                <button
+                  type="button"
+                  onClick={onNavigateStreaks}
+                  className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>Evaluar rachas →</span>
+                </button>
+              )}
 
-            <ExportImageButton
-              disabled={filteredBreakouts.length === 0}
-              onBuildImage={async () => {
-                const dateSlug = new Date().toISOString().slice(0, 10);
-                const topRows = filteredBreakouts.slice(0, 18);
-                const filename = `radarnba-rupturas-tendencia-${dateSlug}.png`;
-                return buildTableSnapshotBlob({
-                  filename,
-                  categoryTag: 'RADAR DE ANOMALÍAS · RUPTURA DE TENDENCIA',
-                  title: `Alertas de Ruptura de Tendencia (Últ. ${windowSize} PJ vs Base)`,
-                  subtitle: `${filteredBreakouts.length} alertas activas en Uso/Minutos, Eficiencia TS% y Impacto Defensivo`,
-                  entityColumnLabel: 'JUGADOR',
-                  entityColumnWeight: 2.2,
-                  kpis: [
-                    {
-                      label: 'RUPTURAS ACTIVAS',
-                      value: `${filteredBreakouts.length}`,
-                      sublabel: `Ventana Últ. ${windowSize} PJ`,
-                      tone: 'accent',
-                    },
-                    {
-                      label: 'SUBIDAS / BAJADAS',
-                      value: `${
-                        filteredBreakouts.filter((b) => b.direction === 'positive').length
-                      } ↑ · ${
-                        filteredBreakouts.filter((b) => b.direction !== 'positive').length
-                      } ↓`,
-                      tone: 'positive',
-                    },
-                  ],
-                  columns: [
-                    { key: 'axis', label: 'EJE / SEÑAL', align: 'left', widthWeight: 1.55 },
-                    { key: 'base', label: 'MEDIA BASE', align: 'right', widthWeight: 0.95 },
-                    { key: 'win', label: `ÚLT. ${windowSize} PJ`, align: 'right', widthWeight: 1.0 },
-                    { key: 'delta', label: 'CAMBIO', align: 'right', widthWeight: 1.1 },
-                    { key: 'z', label: 'Z-SCORE', align: 'right', widthWeight: 0.9 },
-                  ],
-                  rows: topRows.map((b, idx) => ({
-                    rank: idx + 1,
-                    teamAbbr: b.teamAbbr,
-                    entityName: b.playerName,
-                    entitySubtext: `${b.position} · ${b.sustainabilityLabel}`,
-                    cells: {
-                      axis: {
-                        text: b.badgeLabel,
-                        subtext: b.metricLabel,
-                        tone: b.direction === 'positive' ? 'positive' : 'negative',
+              <ExportImageButton
+                disabled={filteredBreakouts.length === 0}
+                onBuildImage={async () => {
+                  const dateSlug = new Date().toISOString().slice(0, 10);
+                  const topRows = filteredBreakouts.slice(0, 18);
+                  const filename = `radarnba-rupturas-tendencia-${dateSlug}.png`;
+                  return buildTableSnapshotBlob({
+                    filename,
+                    categoryTag: 'RADAR DE ANOMALÍAS · RUPTURA DE TENDENCIA',
+                    title: `Rupturas de Tendencia y Sostenibilidad (Últ. ${windowSize} PJ vs Base)`,
+                    subtitle: `${filteredBreakouts.length} alertas activas en Tiro Exterior, Minutos/Uso y Eficiencia`,
+                    entityColumnLabel: 'JUGADOR',
+                    entityColumnWeight: 2.2,
+                    kpis: [
+                      {
+                        label: 'RUPTURAS ACTIVAS',
+                        value: `${filteredBreakouts.length}`,
+                        sublabel: `Ventana Últ. ${windowSize} PJ`,
+                        tone: 'accent',
                       },
-                      base: { text: `${b.baselineAvg.toFixed(b.decimals)}${b.unit}` },
-                      win: {
-                        text: `${b.windowAvg.toFixed(b.decimals)}${b.unit}`,
-                        tone: b.direction === 'positive' ? 'positive' : 'negative',
+                      {
+                        label: 'SUBIDAS / BAJADAS',
+                        value: `${
+                          filteredBreakouts.filter((b) => b.direction === 'positive').length
+                        } ↑ · ${
+                          filteredBreakouts.filter((b) => b.direction !== 'positive').length
+                        } ↓`,
+                        tone: 'positive',
                       },
-                      delta: {
-                        text: `${formatSigned(b.absDelta, b.decimals)}${b.unit}`,
-                        subtext: `${formatSigned(b.pctDelta, 0)}%`,
-                        tone: b.direction === 'positive' ? 'positive' : 'negative',
+                    ],
+                    columns: [
+                      { key: 'axis', label: 'EJE / SEÑAL', align: 'left', widthWeight: 1.55 },
+                      { key: 'base', label: 'MEDIA BASE', align: 'right', widthWeight: 0.95 },
+                      { key: 'win', label: `ÚLT. ${windowSize} PJ`, align: 'right', widthWeight: 1.0 },
+                      { key: 'delta', label: 'CAMBIO', align: 'right', widthWeight: 1.1 },
+                      { key: 'z', label: 'Z-SCORE', align: 'right', widthWeight: 0.9 },
+                    ],
+                    rows: topRows.map((b, idx) => ({
+                      rank: idx + 1,
+                      teamAbbr: b.teamAbbr,
+                      entityName: b.playerName,
+                      entitySubtext: `${b.position} · ${b.sustainabilityLabel}`,
+                      cells: {
+                        axis: {
+                          text: b.badgeLabel,
+                          subtext: b.metricLabel,
+                          tone: b.direction === 'positive' ? 'positive' : 'negative',
+                        },
+                        base: { text: `${b.baselineAvg.toFixed(b.decimals)}${b.unit}` },
+                        win: {
+                          text: `${b.windowAvg.toFixed(b.decimals)}${b.unit}`,
+                          tone: b.direction === 'positive' ? 'positive' : 'negative',
+                        },
+                        delta: {
+                          text: `${formatSigned(b.absDelta, b.decimals)}${b.unit}`,
+                          subtext: `${formatSigned(b.pctDelta, 0)}%`,
+                          tone: b.direction === 'positive' ? 'positive' : 'negative',
+                        },
+                        z: { text: `${formatSigned(b.zScore, 2)}σ`, tone: 'accent' },
                       },
-                      z: { text: `${formatSigned(b.zScore, 2)}σ`, tone: 'accent' },
-                    },
-                  })),
-                  footerNote: `Mostrando top ${topRows.length} de ${filteredBreakouts.length} rupturas de tendencia`,
-                });
-              }}
-            />
+                    })),
+                    footerNote: `Mostrando top ${topRows.length} de ${filteredBreakouts.length} rupturas de tendencia`,
+                  });
+                }}
+              />
+            </div>
           </div>
         </div>
 
@@ -2103,52 +2564,324 @@ export function AnomalyRadarView({
         </div>
       </section>
 
-      {/* BLOCK 02: Player Anomalies */}
+      {/* BLOCK 02: Explorador Completo de Desviaciones (Solo jugadores) */}
       <section className="space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3">
+        <div className="space-y-2.5">
+          {/* Row 1: Editorial Title */}
           <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono tabular-nums text-xs sm:text-sm font-semibold text-orange-400 shrink-0">
+              02.
+            </span>
             <Users className="w-4 h-4 text-orange-400 shrink-0" />
-            <h2 className="text-sm font-semibold text-slate-100 truncate">
-              {experienceMode === 'simple'
-                ? '02. Jugadores que se Salen de su Media'
-                : '02. Desviaciones Estadísticas en Jugadores (Básicas y Avanzadas)'}
+            <h2 className="text-sm sm:text-base font-semibold text-slate-100 truncate">
+              Explorador Completo de Desviaciones (Solo jugadores)
             </h2>
             <span className="text-xs font-mono tabular-nums text-slate-400 whitespace-nowrap shrink-0">
-              · {playerSignals.length}
+              ·{' '}
+              {playerReferenceMode === 'vs_self'
+                ? playerSignals.length
+                : playerReferenceMode === 'vs_nba'
+                ? playerVsNbaRows.length
+                : playerFormRows.length}
             </span>
+            <MetricInfoTooltip
+              helpKey={
+                playerReferenceMode === 'vs_self'
+                  ? 'zScore'
+                  : playerReferenceMode === 'vs_nba'
+                  ? 'vsNbaComposite'
+                  : 'formIndex'
+              }
+              align="left"
+            />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 max-w-full">
-            <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
-              {playerCategories.map((cat) => {
-                const active = playerCategoryFilter === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setPlayerCategoryFilter(cat.id)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-orange-500 text-slate-950 font-semibold'
-                        : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                );
-              })}
+          {/* Row 2: Coherent Selectors BELOW Title (Estado de Forma | Vs su Media Habitual | Vs Media NBA + Category/Metric + Export) */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 max-w-full">
+              <div
+                role="tablist"
+                aria-label="Referencia de comparación jugadores"
+                className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={playerReferenceMode === 'form'}
+                  onClick={() => setPlayerReferenceMode('form')}
+                  className={`min-h-[30px] inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    playerReferenceMode === 'form'
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  <Flame className="w-3.5 h-3.5 shrink-0" />
+                  <span>Estado de Forma</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={playerReferenceMode === 'vs_self'}
+                  onClick={() => setPlayerReferenceMode('vs_self')}
+                  className={`min-h-[30px] inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    playerReferenceMode === 'vs_self'
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  <Activity className="w-3.5 h-3.5 shrink-0" />
+                  <span>Vs su Media Habitual</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={playerReferenceMode === 'vs_nba'}
+                  onClick={() => setPlayerReferenceMode('vs_nba')}
+                  className={`min-h-[30px] inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    playerReferenceMode === 'vs_nba'
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Vs Media NBA</span>
+                </button>
+              </div>
+
+              {playerReferenceMode === 'vs_self' ? (
+                <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
+                  {playerCategories.map((cat) => {
+                    const active = playerCategoryFilter === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setPlayerCategoryFilter(cat.id)}
+                        className={`min-h-[30px] px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : playerReferenceMode === 'vs_nba' ? (
+                <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
+                  {allowedPlayerVsNbaMetrics.map((m) => {
+                    const active = effectivePlayerVsNbaMetric === m.key;
+                    return (
+                      <button
+                        key={m.key}
+                        type="button"
+                        title={m.label}
+                        onClick={() => setPlayerVsNbaMetric(m.key)}
+                        className={`min-h-[30px] px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                        }`}
+                      >
+                        {m.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
 
             <ExportImageButton
-              disabled={playerSignals.length === 0}
+              disabled={
+                playerReferenceMode === 'vs_self'
+                  ? playerSignals.length === 0
+                  : playerReferenceMode === 'vs_nba'
+                  ? playerVsNbaRows.length === 0
+                  : playerFormRows.length === 0
+              }
               onBuildImage={async () => {
                 const dateSlug = new Date().toISOString().slice(0, 10);
+                if (playerReferenceMode === 'form') {
+                  const topRows = playerFormRows.slice(0, 18);
+                  return buildTableSnapshotBlob({
+                    filename: `radarnba-radar-forma-${windowSize}pj-${dateSlug}.png`,
+                    categoryTag: 'RADAR DE ANOMALÍAS · ESTADO DE FORMA',
+                    title: `Estado de Forma en Jugadores (Últimos ${windowSize} PJ)`,
+                    subtitle: `${playerFormRows.length} jugadores cualificados · ${resolvedFormConfig.levelWeightPct}% Nivel NBA · ${resolvedFormConfig.surgeWeightPct}% Salto Propio · ${resolvedFormConfig.consistencyWeightPct}% Regularidad`,
+                    entityColumnLabel: 'JUGADOR',
+                    entityColumnWeight: 2.2,
+                    kpis: [
+                      {
+                        label: 'VENTANA ANALIZADA',
+                        value: `Últ. ${windowSize} PJ`,
+                        sublabel: `Corte ≥${Math.max(resolvedFormConfig.minMinutesFloor, minMinutes - 4)} MIN`,
+                        tone: 'accent',
+                      },
+                      {
+                        label: '#1 MÁS EN FORMA',
+                        value: playerFormTopPlayer
+                          ? playerFormTopPlayer.playerName
+                          : '—',
+                        sublabel: playerFormTopPlayer
+                          ? `${playerFormTopPlayer.formScore.toFixed(1)}/100 · ${playerFormTopPlayer.tierLabel}`
+                          : undefined,
+                        tone: 'positive',
+                      },
+                    ],
+                    columns: [
+                      {
+                        key: 'form',
+                        label: 'ÍNDICE FORMA',
+                        align: 'right',
+                        widthWeight: 1.1,
+                      },
+                      {
+                        key: 'level',
+                        label: 'NIVEL NBA',
+                        align: 'right',
+                        widthWeight: 1.0,
+                      },
+                      {
+                        key: 'surge',
+                        label: 'SALTO PROPIO',
+                        align: 'right',
+                        widthWeight: 1.15,
+                      },
+                      {
+                        key: 'cons',
+                        label: 'REGULARIDAD',
+                        align: 'left',
+                        widthWeight: 1.2,
+                      },
+                    ],
+                    rows: topRows.map((r, idx) => ({
+                      rank: idx + 1,
+                      teamAbbr: r.teamAbbr,
+                      entityName: r.playerName,
+                      entitySubtext: r.isUnavailable && r.unavailableReason
+                        ? `${r.unavailableReason} · ${r.statLineSummary}`
+                        : r.statLineSummary,
+                      cells: {
+                        form: {
+                          text: `${r.formScore.toFixed(1)}/100`,
+                          subtext: r.isUnavailable ? resolvedFormConfig.unavailableLabel : r.tierLabel,
+                          tone: r.isUnavailable
+                            ? 'negative'
+                            : r.formScore >= resolvedFormConfig.risingMin
+                            ? 'positive'
+                            : r.formScore < resolvedFormConfig.steadyMin
+                            ? 'negative'
+                            : 'accent',
+                        },
+                        level: {
+                          text: `${r.levelScore.toFixed(0)}/100`,
+                          subtext: `P${r.nbaPct}`,
+                        },
+                        surge: {
+                          text: `${r.surgeScore.toFixed(0)}/100`,
+                          subtext: `${formatSigned(r.gmScDelta, 1)} GmSc`,
+                          tone: r.gmScDelta >= 0 ? 'positive' : 'negative',
+                        },
+                        cons: {
+                          text: `${r.consistencyScore.toFixed(0)}/100`,
+                          subtext: `${r.positiveGamesCount}/${r.sampleGames} en nivel`,
+                        },
+                      },
+                    })),
+                    footerNote: `Mostrando top ${topRows.length} de ${playerFormRows.length} jugadores en forma (Últ. ${windowSize} PJ)`,
+                  });
+                }
+                if (playerReferenceMode === 'vs_nba') {
+                  const meta =
+                    allowedPlayerVsNbaMetrics.find(
+                      (m) => m.key === effectivePlayerVsNbaMetric
+                    ) || VS_NBA_METRIC_OPTIONS[0];
+                  const isComp = meta.key === 'composite';
+                  const topRows = playerVsNbaRows.slice(0, 18);
+                  return buildTableSnapshotBlob({
+                    filename: `radarnba-anomalias-jugadores-vs-nba-${dateSlug}.png`,
+                    categoryTag: 'RADAR DE ANOMALÍAS · JUGADORES VS MEDIA NBA',
+                    title: `${meta.label} en Jugadores frente a Media NBA (Últ. ${windowSize} PJ)`,
+                    subtitle: `${playerVsNbaRows.length} jugadores cualificados · Corte ≥${Math.max(18, minMinutes - 2)} MIN`,
+                    entityColumnLabel: 'JUGADOR',
+                    entityColumnWeight: 2.2,
+                    columns: [
+                      {
+                        key: 'val',
+                        label: `ÚLT. ${windowSize} PJ`,
+                        align: 'right',
+                        widthWeight: 1.0,
+                      },
+                      {
+                        key: 'dist',
+                        label: 'VS MEDIA NBA',
+                        align: 'right',
+                        widthWeight: 1.15,
+                      },
+                      {
+                        key: 'pct',
+                        label: 'NIVEL LIGA',
+                        align: 'right',
+                        widthWeight: 1.05,
+                      },
+                      {
+                        key: 'ctx',
+                        label: 'CONTEXTO PROPIO',
+                        align: 'left',
+                        widthWeight: 1.35,
+                      },
+                    ],
+                    rows: topRows.map((r, idx) => ({
+                      rank: idx + 1,
+                      teamAbbr: r.teamAbbr,
+                      entityName: r.playerName,
+                      entitySubtext: r.statLineSummary,
+                      cells: {
+                        val: {
+                          text: isComp
+                            ? `${formatSigned(r.windowAvg, 2)}σ`
+                            : `${r.windowAvg.toFixed(meta.decimals)}${
+                                meta.unit === '%' ? '%' : ''
+                              }`,
+                          tone: r.direction === 'positive' ? 'positive' : 'negative',
+                        },
+                        dist: {
+                          text: isComp
+                            ? `${formatSigned(r.zVsNba, 2)}σ`
+                            : `${formatSigned(r.absDiffVsNba, 1)} vs NBA`,
+                          subtext: isComp
+                            ? 'Media 0.00σ'
+                            : `NBA ${r.nbaMean.toFixed(1)}`,
+                          tone: r.direction === 'positive' ? 'positive' : 'negative',
+                        },
+                        pct: {
+                          text: r.tierLabel,
+                          subtext: `P${r.nbaPct}`,
+                          tone: r.direction === 'positive' ? 'positive' : 'negative',
+                        },
+                        ctx: {
+                          text: r.stabilityLabel,
+                          subtext: `Propia ${
+                            isComp
+                              ? `${formatSigned(r.seasonAvg, 2)}σ`
+                              : `${r.seasonAvg.toFixed(meta.decimals)}${
+                                  meta.unit === '%' ? '%' : ''
+                                }`
+                          }`,
+                        },
+                      },
+                    })),
+                    footerNote: `Mostrando top ${topRows.length} de ${playerVsNbaRows.length} jugadores frente a media NBA`,
+                  });
+                }
+
                 const topRows = playerSignals.slice(0, 18);
                 const filename = `radarnba-anomalias-jugadores-${dateSlug}.png`;
                 return buildTableSnapshotBlob({
                   filename,
                   categoryTag: 'RADAR DE ANOMALÍAS · JUGADORES',
-                  title: `Desviaciones Estadísticas en Jugadores (Últ. ${windowSize} PJ)`,
+                  title: `Desviaciones en Jugadores vs Media Habitual (Últ. ${windowSize} PJ)`,
                   subtitle: `${playerSignals.length} anomalías detectadas frente a media base`,
                   entityColumnLabel: 'JUGADOR',
                   entityColumnWeight: 2.2,
@@ -2192,85 +2925,362 @@ export function AnomalyRadarView({
           </div>
         </div>
 
-        <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden">
-          <AnomalyBlockTable
-            rows={playerSignals}
-            benchmarks={benchmarks}
-            experienceMode={experienceMode}
+        {playerReferenceMode === 'form' ? (
+          <PlayerFormIndexTable
+            rows={playerFormRows}
             windowSize={windowSize}
+            minMinutes={minMinutes}
+            formConfig={resolvedFormConfig}
+            experienceMode={experienceMode}
             watchlistIds={watchlistIds}
+            activeStreaksByPlayerId={activeStreaksByPlayerId}
             onToggleWatchlist={onToggleWatchlist}
             onInspectEntity={onInspectEntity}
-            subjectColumnLabel="Jugador"
-            emptyTitle="Sin cambios llamativos en jugadores para el filtro actual."
-            emptySubtitle='Elige el modo rápido "Amplio (Ver más)" en la barra superior para detectar tendencias más suaves.'
-            onResetThresholds={() => {
+            includeUnavailable={includeUnavailableForm}
+            onToggleIncludeUnavailable={setIncludeUnavailableForm}
+            excludedUnavailableCount={playerFormExcludedCount}
+            onResetFilters={() => {
               setDirectionFilter('all');
-              setPlayerCategoryFilter('all');
+              setIncludeUnavailableForm(false);
               setOnlyWithActiveStreak(false);
               setQuery('');
+              setUnifiedFilters(DEFAULT_UNIFIED_FILTERS);
               onResetThresholds();
             }}
           />
-        </div>
+        ) : (
+          <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden">
+            {playerReferenceMode === 'vs_self' ? (
+              <AnomalyBlockTable
+                rows={playerSignals}
+                benchmarks={benchmarks}
+                experienceMode={experienceMode}
+                windowSize={windowSize}
+                watchlistIds={watchlistIds}
+                onToggleWatchlist={onToggleWatchlist}
+                onInspectEntity={onInspectEntity}
+                subjectColumnLabel="Jugador"
+                emptyTitle="Sin cambios llamativos en jugadores para el filtro actual."
+                emptySubtitle='Elige el modo rápido "Amplio (Ver más)" en la barra superior para detectar tendencias más suaves.'
+                onResetThresholds={() => {
+                  setDirectionFilter('all');
+                  setPlayerCategoryFilter('all');
+                  setOnlyWithActiveStreak(false);
+                  setQuery('');
+                  setUnifiedFilters(DEFAULT_UNIFIED_FILTERS);
+                  onResetThresholds();
+                }}
+              />
+            ) : (
+              <PlayerVsNbaExplorerTable
+                rows={playerVsNbaRows}
+                metricKey={effectivePlayerVsNbaMetric}
+                windowSize={windowSize}
+                experienceMode={experienceMode}
+                watchlistIds={watchlistIds}
+                activeStreaksByPlayerId={activeStreaksByPlayerId}
+                onToggleWatchlist={onToggleWatchlist}
+                onInspectEntity={onInspectEntity}
+                onResetFilters={() => {
+                  setDirectionFilter('all');
+                  setPlayerVsNbaMetric('composite');
+                  setOnlyWithActiveStreak(false);
+                  setQuery('');
+                  setUnifiedFilters(DEFAULT_UNIFIED_FILTERS);
+                  onResetThresholds();
+                }}
+              />
+            )}
+          </div>
+        )}
       </section>
 
-      {/* BLOCK 03: Team Anomalies */}
+      {/* BLOCK 03: Explorador Completo de Desviaciones (Solo equipos) */}
       <section className="space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3">
+        <div className="space-y-2.5">
+          {/* Row 1: Editorial Title */}
           <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono tabular-nums text-xs sm:text-sm font-semibold text-orange-400 shrink-0">
+              03.
+            </span>
             <Shield className="w-4 h-4 text-orange-400 shrink-0" />
-            <h2 className="text-sm font-semibold text-slate-100 truncate">
-              {experienceMode === 'simple'
-                ? '03. Equipos con Cambios en Ataque o Defensa'
-                : '03. Desviaciones en Equipos (Ratings por 100 Posesiones)'}
+            <h2 className="text-sm sm:text-base font-semibold text-slate-100 truncate">
+              Explorador Completo de Desviaciones (Solo equipos)
             </h2>
             <span className="text-xs font-mono tabular-nums text-slate-400 whitespace-nowrap shrink-0">
-              · {teamSignals.length}
+              ·{' '}
+              {teamReferenceMode === 'vs_self'
+                ? teamSignals.length
+                : teamVsNbaRows.length}
             </span>
+            <MetricInfoTooltip
+              helpKey={
+                teamReferenceMode === 'vs_self' ? 'netRtg' : 'vsNbaComposite'
+              }
+              align="left"
+            />
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
-            {teamCategories.map((cat) => {
-              const active = teamMetricFilter === cat.id;
-              return (
+          {/* Row 2: Coherent Selectors BELOW Title (Vs su Media Habitual | Vs Media NBA + Metrics + Export) */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 max-w-full">
+              <div
+                role="tablist"
+                aria-label="Referencia de comparación equipos"
+                className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg"
+              >
                 <button
-                  key={cat.id}
                   type="button"
-                  onClick={() => setTeamMetricFilter(cat.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    active
+                  role="tab"
+                  aria-selected={teamReferenceMode === 'vs_self'}
+                  onClick={() => setTeamReferenceMode('vs_self')}
+                  className={`min-h-[30px] inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    teamReferenceMode === 'vs_self'
                       ? 'bg-orange-500 text-slate-950 font-semibold'
                       : 'text-slate-300 hover:text-white hover:bg-[#182338]'
                   }`}
                 >
-                  {cat.label}
+                  <Activity className="w-3.5 h-3.5 shrink-0" />
+                  <span>Vs su Media Habitual</span>
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={teamReferenceMode === 'vs_nba'}
+                  onClick={() => setTeamReferenceMode('vs_nba')}
+                  className={`min-h-[30px] inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    teamReferenceMode === 'vs_nba'
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Vs Media NBA</span>
+                </button>
+              </div>
+
+              {teamReferenceMode === 'vs_self' ? (
+                <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
+                  {teamCategories.map((cat) => {
+                    const active = teamMetricFilter === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setTeamMetricFilter(cat.id)}
+                        className={`min-h-[30px] px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
+                  {allowedTeamVsNbaMetrics.map((m) => {
+                    const active = effectiveTeamVsNbaMetric === m.key;
+                    return (
+                      <button
+                        key={m.key}
+                        type="button"
+                        title={m.label}
+                        onClick={() => setTeamVsNbaMetric(m.key)}
+                        className={`min-h-[30px] px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                        }`}
+                      >
+                        {m.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <ExportImageButton
+              disabled={
+                teamReferenceMode === 'vs_self'
+                  ? teamSignals.length === 0
+                  : teamVsNbaRows.length === 0
+              }
+              onBuildImage={async () => {
+                const dateSlug = new Date().toISOString().slice(0, 10);
+                if (teamReferenceMode === 'vs_nba') {
+                  const meta =
+                    allowedTeamVsNbaMetrics.find(
+                      (m) => m.key === effectiveTeamVsNbaMetric
+                    ) || TEAM_VS_NBA_METRIC_OPTIONS[0];
+                  const isComp = meta.key === 'composite';
+                  const topRows = teamVsNbaRows.slice(0, 18);
+                  return buildTableSnapshotBlob({
+                    filename: `radarnba-anomalias-equipos-vs-nba-${dateSlug}.png`,
+                    categoryTag: 'RADAR DE ANOMALÍAS · EQUIPOS VS MEDIA NBA',
+                    title: `${meta.label} en Equipos frente a Media NBA (Últ. ${windowSize} PJ)`,
+                    subtitle: `${teamVsNbaRows.length} franquicias analizadas frente al promedio de la liga`,
+                    entityColumnLabel: 'FRANQUICIA',
+                    entityColumnWeight: 2.2,
+                    columns: [
+                      {
+                        key: 'val',
+                        label: `ÚLT. ${windowSize} PJ`,
+                        align: 'right',
+                        widthWeight: 1.0,
+                      },
+                      {
+                        key: 'dist',
+                        label: 'VS MEDIA NBA',
+                        align: 'right',
+                        widthWeight: 1.15,
+                      },
+                      {
+                        key: 'pct',
+                        label: 'NIVEL LIGA',
+                        align: 'right',
+                        widthWeight: 1.05,
+                      },
+                      {
+                        key: 'ctx',
+                        label: 'CONTEXTO PROPIO',
+                        align: 'left',
+                        widthWeight: 1.35,
+                      },
+                    ],
+                    rows: topRows.map((r, idx) => ({
+                      rank: idx + 1,
+                      teamAbbr: r.teamAbbr,
+                      entityName: r.teamName,
+                      entitySubtext: `${r.recordLabel} · Últ. ${r.sampleGames}P: ${r.recentRecordLabel}`,
+                      cells: {
+                        val: {
+                          text: isComp
+                            ? `${formatSigned(r.windowAvg, 2)}σ`
+                            : `${meta.signed ? formatSigned(r.windowAvg, 1) : r.windowAvg.toFixed(1)}${meta.unit}`,
+                          tone: r.direction === 'positive' ? 'positive' : 'negative',
+                        },
+                        dist: {
+                          text: isComp
+                            ? `${formatSigned(r.zVsNba, 2)}σ`
+                            : `${formatSigned(r.absDiffVsNba, 1)} vs NBA`,
+                          subtext: isComp
+                            ? 'Media 0.00σ'
+                            : `NBA ${r.nbaMean.toFixed(1)}`,
+                          tone: r.direction === 'positive' ? 'positive' : 'negative',
+                        },
+                        pct: {
+                          text: r.tierLabel,
+                          subtext: `P${r.nbaPct}`,
+                          tone: r.direction === 'positive' ? 'positive' : 'negative',
+                        },
+                        ctx: {
+                          text: r.stabilityLabel,
+                          subtext: `Propia ${
+                            isComp
+                              ? `${formatSigned(r.seasonAvg, 2)}σ`
+                              : `${meta.signed ? formatSigned(r.seasonAvg, 1) : r.seasonAvg.toFixed(1)}`
+                          }`,
+                        },
+                      },
+                    })),
+                    footerNote: `Mostrando top ${topRows.length} de ${teamVsNbaRows.length} franquicias frente a media NBA`,
+                  });
+                }
+
+                const topRows = teamSignals.slice(0, 18);
+                return buildTableSnapshotBlob({
+                  filename: `radarnba-anomalias-equipos-${dateSlug}.png`,
+                  categoryTag: 'RADAR DE ANOMALÍAS · EQUIPOS',
+                  title: `Desviaciones en Equipos vs Media Habitual (Últ. ${windowSize} PJ)`,
+                  subtitle: `${teamSignals.length} anomalías colectivas detectadas frente a media base`,
+                  entityColumnLabel: 'FRANQUICIA',
+                  entityColumnWeight: 2.2,
+                  columns: [
+                    { key: 'metric', label: 'MÉTRICA', align: 'left', widthWeight: 1.5 },
+                    { key: 'base', label: 'HABITUAL', align: 'right', widthWeight: 0.95 },
+                    { key: 'win', label: `ÚLT. ${windowSize} PJ`, align: 'right', widthWeight: 1.0 },
+                    { key: 'delta', label: 'VARIACIÓN', align: 'right', widthWeight: 1.1 },
+                    { key: 'z', label: 'Z-SCORE', align: 'right', widthWeight: 0.95 },
+                  ],
+                  rows: topRows.map((sig, idx) => {
+                    const pos = isAnomalyPositive(sig);
+                    return {
+                      rank: idx + 1,
+                      teamAbbr: sig.teamAbbr,
+                      entityName: sig.entityName,
+                      entitySubtext: sig.subtitle,
+                      cells: {
+                        metric: {
+                          text: plainMetricName(sig.metricKey, sig.metricLabel),
+                          tone: pos ? 'positive' : 'negative',
+                        },
+                        base: { text: `${sig.baselineAvg.toFixed(1)}${sig.unit}` },
+                        win: {
+                          text: `${sig.windowAvg.toFixed(1)}${sig.unit}`,
+                          tone: pos ? 'positive' : 'negative',
+                        },
+                        delta: {
+                          text: `${formatSigned(sig.pctDelta, 1)}%`,
+                          subtext: `${formatSigned(sig.absDelta, 1)}${sig.unit}`,
+                          tone: pos ? 'positive' : 'negative',
+                        },
+                        z: { text: `${formatSigned(sig.zScore, 2)}σ`, tone: 'accent' },
+                      },
+                    };
+                  }),
+                  footerNote: `Mostrando top ${topRows.length} de ${teamSignals.length} desviaciones colectivas`,
+                });
+              }}
+            />
           </div>
         </div>
 
         <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden">
-          <AnomalyBlockTable
-            rows={teamSignals}
-            benchmarks={benchmarks}
-            experienceMode={experienceMode}
-            windowSize={windowSize}
-            watchlistIds={watchlistIds}
-            onToggleWatchlist={onToggleWatchlist}
-            onInspectEntity={onInspectEntity}
-            subjectColumnLabel="Franquicia"
-            emptyTitle="Sin cambios bruscos en equipos con el filtro actual."
-            emptySubtitle='Prueba el botón rápido "Amplio (Ver más)" arriba o selecciona la muestra "Continuo" para contar con más partidos.'
-            onResetThresholds={() => {
-              setDirectionFilter('all');
-              setTeamMetricFilter('all');
-              setOnlyWithActiveStreak(false);
-              setQuery('');
-              onResetThresholds();
-            }}
-          />
+          {teamReferenceMode === 'vs_self' ? (
+            <AnomalyBlockTable
+              rows={teamSignals}
+              benchmarks={benchmarks}
+              experienceMode={experienceMode}
+              windowSize={windowSize}
+              watchlistIds={watchlistIds}
+              onToggleWatchlist={onToggleWatchlist}
+              onInspectEntity={onInspectEntity}
+              subjectColumnLabel="Franquicia"
+              emptyTitle="Sin cambios bruscos en equipos con el filtro actual."
+              emptySubtitle='Prueba el botón rápido "Amplio (Ver más)" arriba o selecciona la muestra "Continuo" para contar con más partidos.'
+              onResetThresholds={() => {
+                setDirectionFilter('all');
+                setTeamMetricFilter('all');
+                setOnlyWithActiveStreak(false);
+                setQuery('');
+                setUnifiedFilters(DEFAULT_UNIFIED_FILTERS);
+                onResetThresholds();
+              }}
+            />
+          ) : (
+            <TeamVsNbaExplorerTable
+              rows={teamVsNbaRows}
+              metricKey={effectiveTeamVsNbaMetric}
+              windowSize={windowSize}
+              experienceMode={experienceMode}
+              watchlistIds={watchlistIds}
+              activeStreaksByTeamId={activeStreaksByTeamId}
+              onToggleWatchlist={onToggleWatchlist}
+              onInspectEntity={onInspectEntity}
+              onResetFilters={() => {
+                setDirectionFilter('all');
+                setTeamVsNbaMetric('composite');
+                setOnlyWithActiveStreak(false);
+                setQuery('');
+                setUnifiedFilters(DEFAULT_UNIFIED_FILTERS);
+                onResetThresholds();
+              }}
+            />
+          )}
         </div>
       </section>
     </div>

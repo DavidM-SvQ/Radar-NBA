@@ -14,15 +14,16 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import type {
-  CareerScope,
-  ExperienceMode,
-  PlayerCareerProfile,
-  PlayerGameLog,
-  PlayerSummary,
-  SearchPlayerResult,
-  SeasonMode,
-  WindowSize,
+import {
+  WINDOW_SIZE_PRESETS,
+  type CareerScope,
+  type ExperienceMode,
+  type PlayerCareerProfile,
+  type PlayerGameLog,
+  type PlayerSummary,
+  type SearchPlayerResult,
+  type SeasonMode,
+  type WindowSize,
 } from '../types/nba';
 import {
   formatSigned,
@@ -1900,10 +1901,10 @@ export function HeadToHeadBattleView({
               <MetricInfoTooltip helpKey="duelSampleScope" align="left" />
             </div>
 
-            {/* Conditional 3 / 5 / 10 PJ Sub-Selector (shown ONLY when 'recent' is active!) */}
+            {/* Conditional Ventana PJ Sub-Selector (shown ONLY when 'recent' is active!) */}
             {scope === 'recent' && (
-              <div className="flex items-center gap-1 p-1 bg-[#0B1120] border border-orange-500/35 rounded-lg shrink-0">
-                {([3, 5, 10] as WindowSize[]).map((w) => (
+              <div className="flex items-center gap-1 p-1 bg-[#0B1120] border border-orange-500/35 rounded-lg shrink-0 overflow-x-auto no-scrollbar max-w-full">
+                {WINDOW_SIZE_PRESETS.map((w) => (
                   <button
                     key={w}
                     type="button"

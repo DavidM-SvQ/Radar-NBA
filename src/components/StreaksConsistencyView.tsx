@@ -8,16 +8,17 @@ import {
   Star,
   Users,
 } from 'lucide-react';
-import type {
-  ConsistencyEntry,
-  ExperienceMode,
-  PlayerGameLog,
-  PlayerSummary,
-  StreakEntry,
-  TeamSummary,
-  TrendBreakoutAlert,
-  TrendBreakoutAxis,
-  WindowSize,
+import {
+  WINDOW_SIZE_PRESETS,
+  type ConsistencyEntry,
+  type ExperienceMode,
+  type PlayerGameLog,
+  type PlayerSummary,
+  type StreakEntry,
+  type TeamSummary,
+  type TrendBreakoutAlert,
+  type TrendBreakoutAxis,
+  type WindowSize,
 } from '../types/nba';
 import {
   formatShortDate,
@@ -1436,11 +1437,11 @@ export function StreaksConsistencyView({
           </div>
 
           {subTab !== 'history' && (
-            <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg shrink-0">
+            <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg shrink-0 overflow-x-auto no-scrollbar max-w-full">
               <span className="px-1.5 text-[11px] text-slate-400 hidden sm:inline whitespace-nowrap">
                 Ventana:
               </span>
-              {([3, 5, 10] as WindowSize[]).map((w) => (
+              {WINDOW_SIZE_PRESETS.map((w) => (
                 <button
                   key={w}
                   type="button"
@@ -1451,7 +1452,7 @@ export function StreaksConsistencyView({
                       : 'text-slate-300 hover:text-white hover:bg-[#182338]'
                   }`}
                 >
-                  Últ. {w} PJ
+                  {w} PJ
                 </button>
               ))}
             </div>

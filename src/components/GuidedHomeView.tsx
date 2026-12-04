@@ -1,42 +1,59 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Activity,
   ArrowRight,
-  Compass,
+  BarChart3,
   Flame,
   HeartPulse,
   Shield,
-  Star,
   TrendingDown,
   TrendingUp,
-  Zap,
 } from 'lucide-react';
-import type {
-  ActiveSection,
-  AnomalySignal,
-  ExperienceMode,
-  InjuriesRotationPayload,
-  PlayerSummary,
-  StreakEntry,
-  TeamSummary,
-  TrendBreakoutAlert,
-  TrendBreakoutAxis,
-  WindowSize,
+import {
+  WINDOW_SIZE_PRESETS,
+  type ActiveSection,
+  type AnomalySignal,
+  type ExperienceMode,
+  type InjuriesRotationPayload,
+  type PlayerSummary,
+  type SeasonAwardsPayload,
+  type StreakEntry,
+  type TeamSummary,
+  type TrendBreakoutAlert,
+  type TrendBreakoutAxis,
+  type WindowSize,
 } from '../types/nba';
 import { formatSigned, mean, round1 } from '../utils/analytics';
 import {
-  evaluateVsLeague,
   describeZScoreHuman,
+  evaluateVsLeague,
   isAnomalyPositive,
-  plainAnomalyExplanation,
   plainMetricName,
   resolveSignalBenchmark,
-  resolveStreakBenchmark,
   type LeagueBenchmarks,
   type ResolvedStatBenchmark,
 } from '../utils/humanize';
 import {
-  BreakdownDetailCell,
+  ABSOLUTE_METRIC_OPTIONS,
+  VS_NBA_METRIC_OPTIONS,
+  classifyStreakCategory,
+  computeAbsoluteWindowExtremes,
+  computeVsNbaPerformances,
+  selectBalancedRows,
+  type AbsoluteMetricKey,
+  type DeviationsReferenceMode,
+  type HomeDirectionFilter,
+  type StreakCategoryFilterId,
+  type VsNbaMetricKey,
+} from '../utils/dailySummaryAnalytics';
+import {
+  DEFAULT_DAILY_SUMMARY_CONFIG,
+  normalizeHomeKpiOrder,
+  type DailySummaryConfig,
+  type DailySummaryEntityScope,
+  type HomeKpiId,
+} from '../utils/dailySummaryConfig';
+import {
   MetricInfoTooltip,
   NbaComparisonBar,
   SortableTh,
@@ -55,10 +72,25 @@ import {
   buildEntityLookupContext,
   hasActiveUnifiedFilters,
   matchesEntityUnifiedFilters,
+  matchesPlayerUnifiedFilters,
   matchesTeamUnifiedFilters,
   type UnifiedTableFiltersState,
 } from '../utils/entityFilters';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
+import { HomeStreaksSection } from './home/HomeStreaksSection';
+import { HomeAbsoluteExtremesSection } from './home/HomeAbsoluteExtremesSection';
+import {
+  HomeVsSelfTabPanel,
+  type BreakoutAxisSummaryItem,
+} from './home/HomeVsSelfTabPanel';
+import { HomeVsNbaTabPanel } from './home/HomeVsNbaTabPanel';
+import { PlayerFormIndexTable } from './home/PlayerFormIndexTable';
+import { computePlayerFormIndex } from '../utils/formIndex';
+import {
+  DEFAULT_FORM_INDEX_CONFIG,
+  normalizeFormIndexConfig,
+  type FormIndexConfig,
+} from '../utils/formIndexConfig';
 
 interface GuidedHomeViewProps {
   players: PlayerSummary[];
@@ -68,6 +100,7 @@ interface GuidedHomeViewProps {
   streaks: StreakEntry[];
   benchmarks: LeagueBenchmarks;
   windowSize: WindowSize;
+  minMinutes?: number;
   onChangeWindowSize: (w: WindowSize) => void;
   onOpenBreakoutAxis: (axis: 'all' | TrendBreakoutAxis) => void;
   experienceMode: ExperienceMode;
@@ -77,103 +110,21 @@ interface GuidedHomeViewProps {
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
   onNavigateSection: (section: ActiveSection) => void;
   injuriesData?: InjuriesRotationPayload | null;
+  dailySummaryConfig?: DailySummaryConfig;
+  formIndexConfig?: FormIndexConfig;
+  seasonAwardsData?: SeasonAwardsPayload | null;
+  onOpenMvpAwards?: () => void;
 }
 
-function getSignalSparklineValues(
-  sig: AnomalySignal,
-  playersById: Map<string, PlayerSummary>,
-  teamsById: Map<string, TeamSummary>,
-  count = 10
-): number[] | null {
-  if (sig.entityType === 'player') {
-    const p = playersById.get(sig.entityId);
-    if (!p || p.games.length < 2) return null;
-    const recent = p.games.slice(0, Math.min(count, p.games.length)).reverse();
-    const mapped = recent.map((g) => {
-      switch (sig.metricKey) {
-        case 'pts':
-          return g.points;
-        case 'reb':
-          return g.rebounds;
-        case 'oreb':
-          return g.oreb;
-        case 'dreb':
-          return g.dreb;
-        case 'ast':
-          return g.assists;
-        case 'stl':
-          return g.steals;
-        case 'blk':
-          return g.blocks;
-        case 'stocks':
-          return g.stocks;
-        case 'fg3m':
-          return g.fg3m;
-        case 'fg3Pct':
-          return g.fg3Pct;
-        case 'fgPct':
-          return g.fgPct;
-        case 'tsPct':
-          return g.tsPct;
-        case 'efgPct':
-          return g.efgPct;
-        case 'min':
-          return g.minutes;
-        case 'usgEst':
-          return g.usgEst;
-        case 'gmSc':
-          return g.gameScore;
-        case 'pra':
-          return g.pra;
-        case 'tov':
-          return g.turnovers;
-        case 'plusMinus':
-          return g.plusMinus;
-        default:
-          return NaN;
-      }
-    });
-    return mapped.every((v) => Number.isFinite(v)) ? mapped : null;
-  }
-
-  const t = teamsById.get(sig.entityId);
-  if (!t || t.games.length < 2) return null;
-  const recent = t.games.slice(0, Math.min(count, t.games.length)).reverse();
-  const mapped = recent.map((g) => {
-    switch (sig.metricKey) {
-      case 'pointsFor':
-        return g.pointsFor;
-      case 'pointsAgainst':
-        return g.pointsAgainst;
-      case 'differential':
-        return g.differential;
-      case 'offRtg':
-        return g.offRtg;
-      case 'defRtg':
-        return g.defRtg;
-      case 'netRtg':
-        return g.netRtg;
-      case 'pace':
-        return g.pace;
-      case 'efgPct':
-        return g.efgPct;
-      case 'tsPct':
-        return g.tsPct;
-      case 'orebPct':
-        return g.orebPct;
-      case 'tovPct':
-        return g.tovPct;
-      case 'reb':
-        return g.reb;
-      case 'ast':
-        return g.ast;
-      case 'fg3m':
-        return g.fg3m;
-      default:
-        return NaN;
-    }
-  });
-  return mapped.every((v) => Number.isFinite(v)) ? mapped : null;
+interface FeaturedTeamRow {
+  team: TeamSummary;
+  recWins: number;
+  recGames: number;
+  recDiff: number;
+  recNet: number;
+  aspectLabel: string;
+  helpKey: string;
+  benchInfo: ResolvedStatBenchmark;
 }
 
 export function GuidedHomeView({
@@ -184,6 +135,7 @@ export function GuidedHomeView({
   streaks,
   benchmarks,
   windowSize,
+  minMinutes = 22,
   onChangeWindowSize,
   onOpenBreakoutAxis,
   experienceMode,
@@ -193,22 +145,88 @@ export function GuidedHomeView({
   onInspectEntity,
   onNavigateSection,
   injuriesData = null,
+  dailySummaryConfig = DEFAULT_DAILY_SUMMARY_CONFIG,
+  formIndexConfig = DEFAULT_FORM_INDEX_CONFIG,
+  seasonAwardsData = null,
+  onOpenMvpAwards,
 }: GuidedHomeViewProps) {
-  const [protagonistDirection, setProtagonistDirection] = useState<
-    'all' | 'positive' | 'negative'
-  >('all');
-  const [protagonistEntity, setProtagonistEntity] = useState<
-    'all' | 'player' | 'team'
-  >('all');
-  const [teamDirection, setTeamDirection] = useState<'positive' | 'negative'>(
-    'positive'
+  const resolvedFormConfig = useMemo(
+    () => normalizeFormIndexConfig(formIndexConfig),
+    [formIndexConfig]
   );
-  const [streakDirection, setStreakDirection] = useState<
-    'all' | 'positive' | 'negative'
+
+  // Block 01 state: Deviations (Estado de Forma | Vs su Media Habitual | Vs Media NBA), initialized from Zona Admin config
+  const [deviationsMode, setDeviationsMode] = useState<DeviationsReferenceMode>(
+    dailySummaryConfig.defaultDeviationsMode
+  );
+  const [customWindowInput, setCustomWindowInput] = useState<string>(
+    String(windowSize)
+  );
+  const [includeUnavailableForm, setIncludeUnavailableForm] = useState(false);
+  const [deviationsDirection, setDeviationsDirection] =
+    useState<HomeDirectionFilter>(dailySummaryConfig.defaultDirection);
+  const [breakoutAxisFilter, setBreakoutAxisFilter] = useState<
+    'all' | TrendBreakoutAxis
   >('all');
+  const [vsSelfEntityScope, setVsSelfEntityScope] =
+    useState<DailySummaryEntityScope>(dailySummaryConfig.defaultEntityScope);
+  const [vsNbaMetric, setVsNbaMetric] = useState<VsNbaMetricKey>('composite');
+
+  useEffect(() => {
+    setCustomWindowInput(String(windowSize));
+  }, [windowSize]);
+
+  const commitCustomWindow = (raw: string) => {
+    const parsed = Number(raw);
+    if (!raw.trim() || !Number.isFinite(parsed)) {
+      setCustomWindowInput(String(windowSize));
+      return;
+    }
+    const clamped = Math.max(1, Math.min(82, Math.round(parsed)));
+    setCustomWindowInput(String(clamped));
+    if (clamped !== windowSize) onChangeWindowSize(clamped);
+  };
+
+  // Sync Block 01 defaults whenever Zona Admin saves updated settings
+  useEffect(() => {
+    setDeviationsMode(dailySummaryConfig.defaultDeviationsMode);
+    setDeviationsDirection(dailySummaryConfig.defaultDirection);
+    setVsSelfEntityScope(dailySummaryConfig.defaultEntityScope);
+  }, [
+    dailySummaryConfig.updatedAt,
+    dailySummaryConfig.defaultDeviationsMode,
+    dailySummaryConfig.defaultDirection,
+    dailySummaryConfig.defaultEntityScope,
+  ]);
+
+  // Block 02 state: Consecutive Active Streaks
+  const [streakCategory, setStreakCategory] =
+    useState<StreakCategoryFilterId>('all');
+  const [streaksDirection, setStreaksDirection] =
+    useState<HomeDirectionFilter>('balanced');
+
+  // Block 03 state: Absolute Recent Extremes (Expanded Advanced Metrics)
+  const [absoluteMetric, setAbsoluteMetric] = useState<AbsoluteMetricKey>('pts');
+  const [extremesDirection, setExtremesDirection] =
+    useState<HomeDirectionFilter>('balanced');
+
+  // Shared Unified Filters
   const [unifiedFilters, setUnifiedFilters] = useState<UnifiedTableFiltersState>(
     DEFAULT_UNIFIED_FILTERS
   );
+
+  // Block 04 independent sorting for Dominant & Slump columns
+  const {
+    sortKey: domSortKey,
+    sortAsc: domSortAsc,
+    toggleSort: toggleDomSort,
+  } = useTableSort<'name' | 'recDiff' | 'vsNba'>(null, false, ['name']);
+
+  const {
+    sortKey: slumpSortKey,
+    sortAsc: slumpSortAsc,
+    toggleSort: toggleSlumpSort,
+  } = useTableSort<'name' | 'recDiff' | 'vsNba'>(null, false, ['name']);
 
   const entityLookup = useMemo(
     () => buildEntityLookupContext(players, teams),
@@ -224,29 +242,61 @@ export function GuidedHomeView({
   );
   const unifiedActive = hasActiveUnifiedFilters(unifiedFilters, 'mixed');
 
-  const {
-    sortKey: protSortKey,
-    sortAsc: protSortAsc,
-    toggleSort: toggleProtSort,
-  } = useTableSort<
-    'watched' | 'name' | 'zScore' | 'pctDelta' | 'vsNba' | 'headline'
-  >('zScore', false, ['name', 'headline']);
-
-  const {
-    sortKey: teamSortKey,
-    sortAsc: teamSortAsc,
-    toggleSort: toggleTeamSort,
-  } = useTableSort<'name' | 'recDiff' | 'vsNba'>(null, false, ['name']);
-
-  const {
-    sortKey: strSortKey,
-    sortAsc: strSortAsc,
-    toggleSort: toggleStrSort,
-  } = useTableSort<'name' | 'count' | 'vsNba'>('count', false, ['name']);
-
   const { isMetricAllowed } = useExperienceMetrics();
 
-  // Watchlist + Experience-mode filtered base pools
+  // Allowed metric selectors honoring Simple / Advanced mode
+  const allowedAbsoluteMetrics = useMemo(() => {
+    const filtered = ABSOLUTE_METRIC_OPTIONS.filter(
+      (m) =>
+        experienceMode === 'advanced' ||
+        (!m.isAdvanced && isMetricAllowed(m.experienceMetricKey))
+    );
+    return filtered.length > 0 ? filtered : ABSOLUTE_METRIC_OPTIONS.slice(0, 7);
+  }, [experienceMode, isMetricAllowed]);
+
+  const allowedVsNbaMetrics = useMemo(() => {
+    const filtered = VS_NBA_METRIC_OPTIONS.filter(
+      (m) =>
+        m.key === 'composite' ||
+        experienceMode === 'advanced' ||
+        (!m.isAdvanced && isMetricAllowed(m.experienceMetricKey))
+    );
+    return filtered.length > 0 ? filtered : VS_NBA_METRIC_OPTIONS.slice(0, 7);
+  }, [experienceMode, isMetricAllowed]);
+
+  const effectiveAbsoluteMetric: AbsoluteMetricKey = useMemo(() => {
+    return allowedAbsoluteMetrics.some((m) => m.key === absoluteMetric)
+      ? absoluteMetric
+      : allowedAbsoluteMetrics[0].key;
+  }, [allowedAbsoluteMetrics, absoluteMetric]);
+
+  const effectiveVsNbaMetric: VsNbaMetricKey = useMemo(() => {
+    return allowedVsNbaMetrics.some((m) => m.key === vsNbaMetric)
+      ? vsNbaMetric
+      : 'composite';
+  }, [allowedVsNbaMetrics, vsNbaMetric]);
+
+  // Scoped base pools (ExperienceMode + Watchlist + Unified Filters)
+  const scopedPlayers = useMemo(() => {
+    return players.filter((p) => {
+      if (onlyWatchlist && !watchlistIds.has(`player:${p.id}`)) return false;
+      if (
+        unifiedActive &&
+        !matchesPlayerUnifiedFilters(p, unifiedFilters, entityLookup)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    players,
+    onlyWatchlist,
+    watchlistIds,
+    unifiedActive,
+    unifiedFilters,
+    entityLookup,
+  ]);
+
   const scopedAnomalies = useMemo(() => {
     const modeFiltered = anomalies.filter((s) => isMetricAllowed(s.metricKey));
     if (!onlyWatchlist) return modeFiltered;
@@ -275,7 +325,23 @@ export function GuidedHomeView({
     );
   }, [trendBreakouts, isMetricAllowed, onlyWatchlist, watchlistIds]);
 
-  const breakoutAxesSummary = useMemo(() => {
+  // ── BLOCK 01 DATA: Top 15 Desviaciones (Vs Media Propia | Vs Media NBA) ──
+  const breakoutAxesSummary: BreakoutAxisSummaryItem[] = useMemo(() => {
+    const filteredBreakouts = unifiedActive
+      ? scopedBreakouts.filter((b) =>
+          matchesEntityUnifiedFilters(
+            {
+              entityType: 'player',
+              entityId: b.playerId,
+              teamAbbr: b.teamAbbr,
+              position: b.position,
+            },
+            unifiedFilters,
+            entityLookup
+          )
+        )
+      : scopedBreakouts;
+
     const axesMeta: Array<{
       id: TrendBreakoutAxis;
       label: string;
@@ -295,8 +361,8 @@ export function GuidedHomeView({
         label: experienceMode === 'simple' ? 'Minutos y Rol' : 'Minutos y Uso',
         subtitle:
           experienceMode === 'simple'
-            ? 'Expansión o recorte de minutos y volumen de tiros en pista'
-            : 'Expansión o recorte de rol en pista (MIN, USG% y tiros)',
+            ? 'Expansión o recorte de minutos y volumen de tiros'
+            : 'Expansión o recorte de rol (MIN, USG% y tiros)',
         helpKey: 'breakoutMinutesUsage',
         visible:
           isMetricAllowed('minutes') ||
@@ -319,41 +385,42 @@ export function GuidedHomeView({
     return axesMeta
       .filter((meta) => meta.visible)
       .map((meta) => {
-        const items = scopedBreakouts.filter((b) => b.axis === meta.id);
+        const items = filteredBreakouts.filter((b) => b.axis === meta.id);
         const posCount = items.filter((b) => b.direction === 'positive').length;
         const negCount = items.filter((b) => b.direction === 'negative').length;
         return {
-          ...meta,
+          id: meta.id,
+          label: meta.label,
+          subtitle: meta.subtitle,
+          helpKey: meta.helpKey,
           totalCount: items.length,
           posCount,
           negCount,
           topAlert: items[0] || null,
         };
       });
-  }, [scopedBreakouts, experienceMode, isMetricAllowed]);
+  }, [
+    scopedBreakouts,
+    unifiedActive,
+    unifiedFilters,
+    entityLookup,
+    experienceMode,
+    isMetricAllowed,
+  ]);
 
-  // Global pulse counts & hero items for Row 1 KPI strip
-  const radarPulse = useMemo(() => {
-    const posSignals = scopedAnomalies.filter((s) => isAnomalyPositive(s));
-    const negSignals = scopedAnomalies.filter((s) => !isAnomalyPositive(s));
-    const posStreaks = scopedStreaks.filter((s) => s.isPositive);
-    const negStreaks = scopedStreaks.filter((s) => !s.isPositive);
-
-    return {
-      posCount: posSignals.length,
-      negCount: negSignals.length,
-      topPositive: posSignals[0] || null,
-      topNegative: negSignals[0] || null,
-      posStreakCount: posStreaks.length,
-      negStreakCount: negStreaks.length,
-      topStreak: scopedStreaks[0] || null,
-    };
-  }, [scopedAnomalies, scopedStreaks]);
-
-  // Block 01: Protagonistas del Día (Jugadores y Equipos · Positivas y Negativas)
-  const { protagonistRows, posEntityCount, negEntityCount } = useMemo(() => {
-    const byEntityType = scopedAnomalies.filter((s) => {
-      if (protagonistEntity !== 'all' && s.entityType !== protagonistEntity) {
+  const { vsSelfRows, vsSelfTotalCount } = useMemo(() => {
+    const filtered = scopedAnomalies.filter((s) => {
+      if (vsSelfEntityScope === 'player' && s.entityType !== 'player') {
+        return false;
+      }
+      if (vsSelfEntityScope === 'team' && s.entityType !== 'team') {
+        return false;
+      }
+      if (
+        vsSelfEntityScope !== 'team' &&
+        breakoutAxisFilter !== 'all' &&
+        s.breakoutAxis !== breakoutAxisFilter
+      ) {
         return false;
       }
       if (
@@ -370,7 +437,7 @@ export function GuidedHomeView({
     const posDedup: AnomalySignal[] = [];
     const negDedup: AnomalySignal[] = [];
 
-    for (const sig of byEntityType) {
+    for (const sig of filtered) {
       const eKey = `${sig.entityType}:${sig.entityId}`;
       if (isAnomalyPositive(sig)) {
         if (!seenPos.has(eKey)) {
@@ -385,83 +452,421 @@ export function GuidedHomeView({
       }
     }
 
-    if (protagonistDirection === 'positive') {
-      return {
-        protagonistRows: posDedup.slice(0, 15),
-        posEntityCount: posDedup.length,
-        negEntityCount: negDedup.length,
-      };
-    }
-
-    if (protagonistDirection === 'negative') {
-      return {
-        protagonistRows: negDedup.slice(0, 15),
-        posEntityCount: posDedup.length,
-        negEntityCount: negDedup.length,
-      };
-    }
-
-    // Balanced 'all' showcase: guarantee both positive surges and negative slumps appear across the top 15
-    const picked = new Map<string, AnomalySignal>();
-    const targetNeg = Math.min(7, negDedup.length);
-    const targetPos = Math.min(8, posDedup.length);
-
-    for (const s of posDedup.slice(0, targetPos)) {
-      picked.set(`${s.entityType}:${s.entityId}`, s);
-    }
-    for (const s of negDedup) {
-      if (picked.size >= targetPos + targetNeg) break;
-      const eKey = `${s.entityType}:${s.entityId}`;
-      if (!picked.has(eKey)) {
-        picked.set(eKey, s);
-      }
-    }
-
-    // Fill remaining up to 15 by highest |zScore|
-    for (const s of byEntityType) {
-      if (picked.size >= 15) break;
-      const eKey = `${s.entityType}:${s.entityId}`;
-      if (!picked.has(eKey)) {
-        picked.set(eKey, s);
-      }
-    }
-
-    const combined = Array.from(picked.values()).sort(
-      (a, b) => Math.abs(b.zScore) - Math.abs(a.zScore)
+    const selected = selectBalancedRows(
+      posDedup,
+      negDedup,
+      deviationsDirection,
+      dailySummaryConfig.deviationsLimit,
+      (s) => `${s.entityType}:${s.entityId}:${isAnomalyPositive(s) ? 'p' : 'n'}`
     );
 
     return {
-      protagonistRows: combined,
-      posEntityCount: posDedup.length,
-      negEntityCount: negDedup.length,
+      vsSelfRows: selected.sort(
+        (a, b) => Math.abs(b.zScore) - Math.abs(a.zScore)
+      ),
+      vsSelfTotalCount: posDedup.length + negDedup.length,
     };
   }, [
     scopedAnomalies,
-    protagonistDirection,
-    protagonistEntity,
+    vsSelfEntityScope,
+    breakoutAxisFilter,
+    unifiedActive,
+    unifiedFilters,
+    entityLookup,
+    deviationsDirection,
+    dailySummaryConfig.deviationsLimit,
+  ]);
+
+  const vsNbaData = useMemo(
+    () =>
+      computeVsNbaPerformances(
+        scopedPlayers,
+        effectiveVsNbaMetric,
+        windowSize,
+        minMinutes,
+        benchmarks,
+        players
+      ),
+    [
+      scopedPlayers,
+      effectiveVsNbaMetric,
+      windowSize,
+      minMinutes,
+      benchmarks,
+      players,
+    ]
+  );
+
+  const vsNbaRows = useMemo(() => {
+    return selectBalancedRows(
+      vsNbaData.positiveRows,
+      vsNbaData.negativeRows,
+      deviationsDirection,
+      dailySummaryConfig.deviationsLimit,
+      (r) => r.playerId
+    );
+  }, [vsNbaData, deviationsDirection, dailySummaryConfig.deviationsLimit]);
+
+  const formData = useMemo(
+    () =>
+      computePlayerFormIndex(
+        scopedPlayers,
+        windowSize,
+        minMinutes,
+        benchmarks,
+        {
+          teams,
+          injuriesData,
+          includeUnavailable: includeUnavailableForm,
+          formConfig: resolvedFormConfig,
+        }
+      ),
+    [
+      scopedPlayers,
+      windowSize,
+      minMinutes,
+      benchmarks,
+      teams,
+      injuriesData,
+      includeUnavailableForm,
+      resolvedFormConfig,
+    ]
+  );
+
+  const formRows = useMemo(() => {
+    return selectBalancedRows(
+      formData.positiveRows,
+      formData.negativeRows,
+      deviationsDirection,
+      dailySummaryConfig.deviationsLimit,
+      (r) => r.playerId
+    );
+  }, [formData, deviationsDirection, dailySummaryConfig.deviationsLimit]);
+
+  const topFormHeadline = useMemo(() => {
+    return computePlayerFormIndex(scopedPlayers, windowSize, minMinutes, benchmarks, {
+      teams,
+      injuriesData,
+      includeUnavailable: false,
+      formConfig: resolvedFormConfig,
+    }).topPlayer;
+  }, [
+    scopedPlayers,
+    windowSize,
+    minMinutes,
+    benchmarks,
+    teams,
+    injuriesData,
+    resolvedFormConfig,
+  ]);
+
+  // ── BLOCK 02 DATA: Rachas Consecutivas Activas ──
+  const playerStreaksPool = useMemo(() => {
+    return scopedStreaks.filter((s) => {
+      if (s.entityType !== 'player') return false;
+      if (
+        unifiedActive &&
+        !matchesEntityUnifiedFilters(s, unifiedFilters, entityLookup)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [scopedStreaks, unifiedActive, unifiedFilters, entityLookup]);
+
+  const activeStreakRows = useMemo(() => {
+    const byCat =
+      streakCategory === 'all'
+        ? playerStreaksPool
+        : playerStreaksPool.filter(
+            (st) => classifyStreakCategory(st) === streakCategory
+          );
+
+    const seenPos = new Set<string>();
+    const seenNeg = new Set<string>();
+    const posDedup: StreakEntry[] = [];
+    const negDedup: StreakEntry[] = [];
+
+    for (const st of byCat) {
+      if (st.isPositive) {
+        if (!seenPos.has(st.entityId)) {
+          seenPos.add(st.entityId);
+          posDedup.push(st);
+        }
+      } else {
+        if (!seenNeg.has(st.entityId)) {
+          seenNeg.add(st.entityId);
+          negDedup.push(st);
+        }
+      }
+    }
+
+    return selectBalancedRows(
+      posDedup,
+      negDedup,
+      streaksDirection,
+      dailySummaryConfig.streaksLimit,
+      (st) => `${st.entityId}:${st.isPositive ? 'p' : 'n'}`
+    );
+  }, [
+    playerStreaksPool,
+    streakCategory,
+    streaksDirection,
+    dailySummaryConfig.streaksLimit,
+  ]);
+
+  // ── BLOCK 03 DATA: Extremos Absolutos Recientes ──
+  const absoluteExtremes = useMemo(
+    () =>
+      computeAbsoluteWindowExtremes(
+        scopedPlayers,
+        effectiveAbsoluteMetric,
+        windowSize,
+        minMinutes,
+        benchmarks,
+        players
+      ),
+    [
+      scopedPlayers,
+      effectiveAbsoluteMetric,
+      windowSize,
+      minMinutes,
+      benchmarks,
+      players,
+    ]
+  );
+
+  // ── TOP EXECUTIVE PULSE KPIs (8 KPIs in 2 rows) ──
+  const radarPulse = useMemo(() => {
+    const activeAnoms = unifiedActive
+      ? scopedAnomalies.filter((s) =>
+          matchesEntityUnifiedFilters(s, unifiedFilters, entityLookup)
+        )
+      : scopedAnomalies;
+    const activeStreaks = unifiedActive
+      ? scopedStreaks.filter((s) =>
+          matchesEntityUnifiedFilters(s, unifiedFilters, entityLookup)
+        )
+      : scopedStreaks;
+
+    const playerAnoms = activeAnoms.filter((s) => s.entityType === 'player');
+    const posSignals = playerAnoms.filter((s) => isAnomalyPositive(s));
+    const negSignals = playerAnoms.filter((s) => !isAnomalyPositive(s));
+    const allPosCount = activeAnoms.filter((s) =>
+      isAnomalyPositive(s)
+    ).length;
+    const allNegCount = activeAnoms.filter(
+      (s) => !isAnomalyPositive(s)
+    ).length;
+
+    const playerStreaks = activeStreaks.filter(
+      (s) => s.entityType === 'player'
+    );
+    const posStreaks = playerStreaks.filter((s) => s.isPositive);
+    const negStreaks = playerStreaks.filter((s) => !s.isPositive);
+
+    return {
+      posCount: allPosCount,
+      negCount: allNegCount,
+      topPositive: posSignals[0] || null,
+      topNegative: negSignals[0] || null,
+      posStreakCount: posStreaks.length,
+      negStreakCount: negStreaks.length,
+      topStreak: playerStreaks[0] || null,
+    };
+  }, [
+    scopedAnomalies,
+    scopedStreaks,
     unifiedActive,
     unifiedFilters,
     entityLookup,
   ]);
 
-  // Block 02 Left: Teams collective surges & slumps with matched metric benchmark
-  const featuredTeams = useMemo(() => {
-    const teamSignalsById = new Map<string, AnomalySignal>();
-    for (const sig of scopedAnomalies) {
-      if (sig.entityType !== 'team') continue;
-      const sigPositive = isAnomalyPositive(sig);
-      if (
-        (teamDirection === 'positive' && !sigPositive) ||
-        (teamDirection === 'negative' && sigPositive)
-      ) {
-        continue;
+  const topFormTeam = useMemo(() => {
+    const candidates = teams
+      .filter((t) => {
+        if (onlyWatchlist && !watchlistIds.has(`team:${t.id}`)) return false;
+        if (unifiedActive && !matchesTeamUnifiedFilters(t, unifiedFilters)) {
+          return false;
+        }
+        return t.games.length > 0;
+      })
+      .map((t) => {
+        const slice = t.games.slice(0, Math.min(windowSize, t.games.length));
+        const recGames = slice.length;
+        const recWins = slice.filter((g) => g.result === 'W').length;
+        const recLosses = Math.max(0, recGames - recWins);
+        const recWinPct = recGames > 0 ? recWins / recGames : 0;
+        const recNet = round1(mean(slice.map((g) => g.netRtg)));
+        const recDiff = round1(mean(slice.map((g) => g.differential)));
+        return {
+          team: t,
+          recWins,
+          recLosses,
+          recGames,
+          recWinPct,
+          recNet,
+          recDiff,
+        };
+      });
+
+    candidates.sort(
+      (a, b) =>
+        b.recWinPct - a.recWinPct ||
+        b.recWins - a.recWins ||
+        b.recNet - a.recNet ||
+        b.recDiff - a.recDiff ||
+        b.team.winPct - a.team.winPct
+    );
+    return candidates[0] || null;
+  }, [teams, windowSize, onlyWatchlist, watchlistIds, unifiedActive, unifiedFilters]);
+
+  const topVsNbaComposite = useMemo(
+    () =>
+      computeVsNbaPerformances(
+        scopedPlayers,
+        'composite',
+        windowSize,
+        minMinutes,
+        benchmarks,
+        players
+      ).topOverallPositive,
+    [scopedPlayers, windowSize, minMinutes, benchmarks, players]
+  );
+
+  const seasonMvpHeadline = useMemo(() => {
+    const officialList = seasonAwardsData?.categories?.mvp || [];
+    if (officialList.length > 0) {
+      const minProj = seasonAwardsData?.defaultMinProjectedGames || 65;
+      const eligible = officialList.filter(
+        (c) => c.projectedGames82 >= minProj
+      );
+      let pool = eligible.length > 0 ? eligible : officialList;
+      if (onlyWatchlist) {
+        pool = pool.filter((c) => watchlistIds.has(`player:${c.playerId}`));
       }
-      if (!teamSignalsById.has(sig.entityId)) {
-        teamSignalsById.set(sig.entityId, sig);
+      if (unifiedActive) {
+        pool = pool.filter((c) =>
+          matchesEntityUnifiedFilters(
+            {
+              entityType: 'player',
+              entityId: c.playerId,
+              teamAbbr: c.teamAbbr,
+              position: c.position,
+            },
+            unifiedFilters,
+            entityLookup
+          )
+        );
+      }
+      const leader = pool[0] || null;
+      if (!leader) return null;
+      return {
+        playerId: leader.playerId,
+        playerName: leader.playerName,
+        teamAbbr: leader.teamAbbr,
+        headshotUrl: playersById.get(leader.playerId)?.headshotUrl,
+        ptsAvg: leader.ptsAvg,
+        rebAvg: leader.rebAvg,
+        astAvg: leader.astAvg,
+        teamWins: leader.teamWins,
+        teamLosses: leader.teamLosses,
+        awardScore: leader.awardScore,
+        isOfficial: true,
+      };
+    }
+
+    // Immediate client fallback while /api/nba/awards finishes loading
+    const maxTeamGp = Math.max(
+      1,
+      ...teams.map((t) => (t.wins || 0) + (t.losses || 0))
+    );
+    const minGpCutoff = Math.max(1, Math.floor(maxTeamGp * 0.5));
+    const withGames = scopedPlayers.filter((p) => p.games.length > 0);
+    const qualified = withGames.filter((p) => {
+      const gp = p.gamesPlayed ?? p.games.length;
+      const mpg = p.minutesAvg ?? mean(p.games.map((g) => g.minutes));
+      return gp >= minGpCutoff && mpg >= 18;
+    });
+    const fallbackPool = qualified.length > 0 ? qualified : withGames;
+    if (fallbackPool.length === 0) return null;
+
+    let best: {
+      player: PlayerSummary;
+      score: number;
+      ptsAvg: number;
+      rebAvg: number;
+      astAvg: number;
+      wins: number;
+      losses: number;
+    } | null = null;
+
+    for (const p of fallbackPool) {
+      const team =
+        teamsById.get(p.teamId) ||
+        teams.find((t) => t.abbreviation === p.teamAbbr);
+      const gmSc =
+        p.gameScoreAvg ?? mean(p.games.map((g) => g.gameScore));
+      const winPct = team?.winPct ?? 0.5;
+      const score = gmSc * 2.4 + winPct * 25;
+      if (!best || score > best.score) {
+        best = {
+          player: p,
+          score,
+          ptsAvg: p.ptsAvg ?? mean(p.games.map((g) => g.points)),
+          rebAvg: p.rebAvg ?? mean(p.games.map((g) => g.rebounds)),
+          astAvg: p.astAvg ?? mean(p.games.map((g) => g.assists)),
+          wins: team?.wins ?? 0,
+          losses: team?.losses ?? 0,
+        };
       }
     }
 
-    return teams
+    if (!best) return null;
+    return {
+      playerId: best.player.id,
+      playerName: best.player.name,
+      teamAbbr: best.player.teamAbbr,
+      headshotUrl: best.player.headshotUrl,
+      ptsAvg: round1(best.ptsAvg),
+      rebAvg: round1(best.rebAvg),
+      astAvg: round1(best.astAvg),
+      teamWins: best.wins,
+      teamLosses: best.losses,
+      awardScore: round1(best.score),
+      isOfficial: false,
+    };
+  }, [
+    seasonAwardsData,
+    onlyWatchlist,
+    watchlistIds,
+    unifiedActive,
+    unifiedFilters,
+    entityLookup,
+    playersById,
+    teams,
+    teamsById,
+    scopedPlayers,
+  ]);
+
+  // ── BLOCK 04 DATA: Equipos Destacados (2 Columns: Dominantes & En Bache) ──
+  const { dominantTeams, slumpTeams } = useMemo(() => {
+    const posSignalsByTeam = new Map<string, AnomalySignal>();
+    const negSignalsByTeam = new Map<string, AnomalySignal>();
+    for (const sig of scopedAnomalies) {
+      if (sig.entityType !== 'team') continue;
+      if (isAnomalyPositive(sig)) {
+        if (!posSignalsByTeam.has(sig.entityId)) {
+          posSignalsByTeam.set(sig.entityId, sig);
+        }
+      } else {
+        if (!negSignalsByTeam.has(sig.entityId)) {
+          negSignalsByTeam.set(sig.entityId, sig);
+        }
+      }
+    }
+
+    const mapped: FeaturedTeamRow[] = teams
       .filter((t) => {
         if (onlyWatchlist && !watchlistIds.has(`team:${t.id}`)) return false;
         if (unifiedActive && !matchesTeamUnifiedFilters(t, unifiedFilters)) {
@@ -474,7 +879,11 @@ export function GuidedHomeView({
         const recWins = slice.filter((g) => g.result === 'W').length;
         const recDiff = round1(mean(slice.map((g) => g.differential)));
         const recNet = round1(mean(slice.map((g) => g.netRtg)));
-        const matchingSig = teamSignalsById.get(t.id) || null;
+        const isPosTeam = recNet >= 0;
+        const matchingSig =
+          (isPosTeam
+            ? posSignalsByTeam.get(t.id)
+            : negSignalsByTeam.get(t.id)) || null;
 
         let aspectLabel: string;
         let helpKey: string;
@@ -519,22 +928,33 @@ export function GuidedHomeView({
           recGames: slice.length,
           recDiff,
           recNet,
-          matchingSig,
           aspectLabel,
           helpKey,
           benchInfo,
         };
-      })
-      .sort((a, b) =>
-        teamDirection === 'positive'
-          ? b.recNet - a.recNet
-          : a.recNet - b.recNet
-      )
-      .slice(0, 5);
+      });
+
+    const sortedDesc = [...mapped].sort(
+      (a, b) => b.recNet - a.recNet || b.recDiff - a.recDiff
+    );
+    const sortedAsc = [...mapped].sort(
+      (a, b) => a.recNet - b.recNet || a.recDiff - b.recDiff
+    );
+
+    const teamsCount = dailySummaryConfig.teamsPerColumn;
+    const dominant = sortedDesc.slice(0, teamsCount);
+    const domIds = new Set(dominant.map((d) => d.team.id));
+    const slump = sortedAsc
+      .filter((s) => !domIds.has(s.team.id))
+      .slice(0, teamsCount);
+
+    return {
+      dominantTeams: dominant,
+      slumpTeams: slump.length > 0 ? slump : sortedAsc.slice(0, teamsCount),
+    };
   }, [
     teams,
     scopedAnomalies,
-    teamDirection,
     windowSize,
     onlyWatchlist,
     watchlistIds,
@@ -542,1288 +962,427 @@ export function GuidedHomeView({
     benchmarks,
     unifiedActive,
     unifiedFilters,
+    dailySummaryConfig.teamsPerColumn,
   ]);
 
-  // Block 02 Right: Active statistical streaks (Positive & Negative)
-  const featuredStreaks = useMemo(() => {
-    const baseStreaks = unifiedActive
-      ? scopedStreaks.filter((s) =>
-          matchesEntityUnifiedFilters(s, unifiedFilters, entityLookup)
-        )
-      : scopedStreaks;
-    const pos = baseStreaks.filter((s) => s.isPositive);
-    const neg = baseStreaks.filter((s) => !s.isPositive);
+  const handleResetFilters = () => {
+    setUnifiedFilters(DEFAULT_UNIFIED_FILTERS);
+    setDeviationsDirection(dailySummaryConfig.defaultDirection);
+    setStreaksDirection('balanced');
+    setExtremesDirection('balanced');
+    setStreakCategory('all');
+    setBreakoutAxisFilter('all');
+    setIncludeUnavailableForm(false);
+  };
 
-    if (streakDirection === 'positive') return pos.slice(0, 5);
-    if (streakDirection === 'negative') return neg.slice(0, 5);
+  // Context-aware PNG Export for Block 01
+  const handleBuildBlock01Image = async () => {
+    const dateSlug = new Date().toISOString().slice(0, 10);
 
-    const chosen: StreakEntry[] = [];
-    const targetNeg = Math.min(2, neg.length);
-    const targetPos = Math.min(5 - targetNeg, pos.length);
-
-    chosen.push(...pos.slice(0, targetPos));
-    chosen.push(...neg.slice(0, targetNeg));
-
-    if (chosen.length < 5) {
-      const usedIds = new Set(chosen.map((c) => c.id));
-      for (const s of baseStreaks) {
-        if (chosen.length >= 5) break;
-        if (!usedIds.has(s.id)) {
-          chosen.push(s);
-          usedIds.add(s.id);
-        }
-      }
+    if (deviationsMode === 'form') {
+      return buildTableSnapshotBlob({
+        filename: `radarnba-estado-forma-${windowSize}pj-${dateSlug}.png`,
+        categoryTag: 'RESUMEN DEL DÍA · ESTADO DE FORMA RECIENTE',
+        title: `Índice de Estado de Forma (Últimos ${windowSize} PJ)`,
+        subtitle:
+          `${resolvedFormConfig.levelWeightPct}% Nivel NBA · ${resolvedFormConfig.surgeWeightPct}% Salto vs Media Propia · ${resolvedFormConfig.consistencyWeightPct}% Regularidad`,
+        entityColumnLabel: 'JUGADOR',
+        entityColumnWeight: 2.2,
+        kpis: [
+          {
+            label: 'VENTANA ANALIZADA',
+            value: `Últ. ${windowSize} PJ`,
+            sublabel: `Corte ≥${Math.max(resolvedFormConfig.minMinutesFloor, minMinutes - 4)} MIN`,
+            tone: 'accent',
+          },
+          {
+            label: '#1 MÁS EN FORMA',
+            value: formData.topPlayer ? formData.topPlayer.playerName : '—',
+            sublabel: formData.topPlayer
+              ? `${formData.topPlayer.formScore.toFixed(1)}/100 · ${formData.topPlayer.tierLabel}`
+              : undefined,
+            tone: 'positive',
+          },
+        ],
+        columns: [
+          { key: 'form', label: 'ÍNDICE FORMA', align: 'right', widthWeight: 1.1 },
+          { key: 'level', label: 'NIVEL NBA', align: 'right', widthWeight: 1.0 },
+          { key: 'surge', label: 'SALTO PROPIO', align: 'right', widthWeight: 1.15 },
+          { key: 'cons', label: 'REGULARIDAD', align: 'left', widthWeight: 1.2 },
+        ],
+        rows: formRows.map((r, idx) => ({
+          rank: idx + 1,
+          teamAbbr: r.teamAbbr,
+          entityName: r.playerName,
+          entitySubtext: r.isUnavailable && r.unavailableReason
+            ? `${r.unavailableReason} · ${r.statLineSummary}`
+            : r.statLineSummary,
+          cells: {
+            form: {
+              text: `${r.formScore.toFixed(1)}/100`,
+              subtext: r.isUnavailable ? resolvedFormConfig.unavailableLabel : r.tierLabel,
+              tone: r.isUnavailable
+                ? 'negative'
+                : r.formScore >= resolvedFormConfig.risingMin
+                ? 'positive'
+                : r.formScore < resolvedFormConfig.steadyMin
+                ? 'negative'
+                : 'accent',
+            },
+            level: {
+              text: `${r.levelScore.toFixed(0)}/100`,
+              subtext: `P${r.nbaPct}`,
+            },
+            surge: {
+              text: `${r.surgeScore.toFixed(0)}/100`,
+              subtext: `${formatSigned(r.gmScDelta, 1)} GmSc`,
+              tone: r.gmScDelta >= 0 ? 'positive' : 'negative',
+            },
+            cons: {
+              text: `${r.consistencyScore.toFixed(0)}/100`,
+              subtext: `${r.positiveGamesCount}/${r.sampleGames} en nivel`,
+            },
+          },
+        })),
+        footerNote: `RadarNBA · Resumen del Día · Estado de Forma (Últimos ${windowSize} PJ)`,
+      });
     }
 
-    return chosen.sort((a, b) => b.count - a.count);
-  }, [
-    scopedStreaks,
-    streakDirection,
-    unifiedActive,
-    unifiedFilters,
-    entityLookup,
-  ]);
+    if (deviationsMode === 'vs_nba') {
+      const meta =
+        allowedVsNbaMetrics.find((m) => m.key === effectiveVsNbaMetric) ||
+        VS_NBA_METRIC_OPTIONS[0];
+      const isComp = meta.key === 'composite';
+      return buildTableSnapshotBlob({
+        filename: `radarnba-top15-vs-media-nba-${dateSlug}.png`,
+        categoryTag: 'RESUMEN DEL DÍA · TOP 15 VS MEDIA NBA',
+        title: `${meta.label} frente a la Media NBA (Últ. ${windowSize} PJ)`,
+        subtitle:
+          'Top 15 desviaciones positivas y negativas frente al estándar de la liga',
+        entityColumnLabel: 'JUGADOR',
+        entityColumnWeight: 2.2,
+        kpis: [
+          {
+            label: 'VENTANA ACTIVA',
+            value: `Últ. ${windowSize} PJ`,
+            sublabel: `Corte ≥${Math.max(18, minMinutes - 2)} MIN`,
+            tone: 'accent',
+          },
+          {
+            label: 'SELECCIÓN',
+            value: `${vsNbaRows.length} casos`,
+            sublabel:
+              deviationsDirection === 'balanced'
+                ? 'Equilibrio + / −'
+                : deviationsDirection === 'positive'
+                ? 'Solo Positivas'
+                : 'Solo Negativas',
+            tone: 'positive',
+          },
+        ],
+        columns: [
+          {
+            key: 'val',
+            label: `ÚLT. ${windowSize} PJ`,
+            align: 'right',
+            widthWeight: 1.0,
+          },
+          {
+            key: 'dist',
+            label: 'VS MEDIA NBA',
+            align: 'right',
+            widthWeight: 1.15,
+          },
+          {
+            key: 'pct',
+            label: 'NIVEL LIGA',
+            align: 'right',
+            widthWeight: 1.05,
+          },
+          {
+            key: 'ctx',
+            label: 'CONTEXTO PROPIO',
+            align: 'left',
+            widthWeight: 1.35,
+          },
+        ],
+        rows: vsNbaRows.map((r, idx) => ({
+          rank: idx + 1,
+          teamAbbr: r.teamAbbr,
+          entityName: r.playerName,
+          entitySubtext: r.statLineSummary,
+          cells: {
+            val: {
+              text: isComp
+                ? `${formatSigned(r.windowAvg, 2)}σ`
+                : meta.signed
+                ? formatSigned(r.windowAvg, meta.decimals)
+                : `${r.windowAvg.toFixed(meta.decimals)}${
+                    meta.unit === '%' ? '%' : ''
+                  }`,
+              tone: r.direction === 'positive' ? 'positive' : 'negative',
+            },
+            dist: {
+              text: isComp
+                ? `${formatSigned(r.zVsNba, 2)}σ`
+                : `${formatSigned(r.absDiffVsNba, 1)} (NBA ${r.nbaMean.toFixed(
+                    1
+                  )})`,
+              tone: r.direction === 'positive' ? 'positive' : 'negative',
+            },
+            pct: { text: `P${r.nbaPct} · ${r.tierLabel}`, tone: 'accent' },
+            ctx: {
+              text: r.stabilityLabel,
+              tone:
+                r.stabilityTone === 'surge'
+                  ? 'positive'
+                  : r.stabilityTone === 'slump'
+                  ? 'negative'
+                  : undefined,
+            },
+          },
+        })),
+        footerNote:
+          'RadarNBA · Resumen del Día · Top 15 Desviaciones frente a la Media NBA',
+      });
+    }
 
-  const topPosBench = radarPulse.topPositive
-    ? resolveSignalBenchmark(radarPulse.topPositive, benchmarks)
-    : null;
-  const topNegBench = radarPulse.topNegative
-    ? resolveSignalBenchmark(radarPulse.topNegative, benchmarks)
-    : null;
+    return buildTableSnapshotBlob({
+      filename: `radarnba-top15-vs-media-propia-${dateSlug}.png`,
+      categoryTag: 'RESUMEN DEL DÍA · TOP 15 VS MEDIA HABITUAL',
+      title: `Top 15 Desviaciones frente a su Media (Últ. ${windowSize} PJ)`,
+      subtitle:
+        'Mayores irrupciones y bajones estadísticos respecto a la media habitual de temporada',
+      entityColumnLabel: 'JUGADOR / EQUIPO',
+      entityColumnWeight: 2.25,
+      kpis: [
+        {
+          label: 'CASOS MOSTRADOS',
+          value: `${vsSelfRows.length}`,
+          sublabel: `De ${vsSelfTotalCount} señales`,
+          tone: 'accent',
+        },
+        {
+          label: 'EQUILIBRIO (+ / −)',
+          value: `${vsSelfRows.filter((s) => isAnomalyPositive(s)).length} ▲ · ${
+            vsSelfRows.filter((s) => !isAnomalyPositive(s)).length
+          } ▼`,
+          tone: 'positive',
+        },
+      ],
+      columns: [
+        { key: 'metric', label: 'ESTADÍSTICA', align: 'left', widthWeight: 1.5 },
+        { key: 'base', label: 'HABITUAL', align: 'right', widthWeight: 0.95 },
+        {
+          key: 'win',
+          label: `ÚLT. ${windowSize} PJ`,
+          align: 'right',
+          widthWeight: 1.0,
+        },
+        {
+          key: 'delta',
+          label: 'DIFERENCIA',
+          align: 'right',
+          widthWeight: 1.1,
+        },
+        { key: 'z', label: 'IMPACTO', align: 'right', widthWeight: 1.0 },
+      ],
+      rows: vsSelfRows.map((sig, idx) => {
+        const pos = isAnomalyPositive(sig);
+        return {
+          rank: idx + 1,
+          teamAbbr: sig.teamAbbr,
+          entityName: sig.entityName,
+          entitySubtext: sig.subtitle,
+          cells: {
+            metric: {
+              text: plainMetricName(sig.metricKey, sig.metricLabel),
+              tone: pos ? 'positive' : 'negative',
+            },
+            base: { text: `${sig.baselineAvg.toFixed(1)}${sig.unit || ''}` },
+            win: {
+              text: `${sig.windowAvg.toFixed(1)}${sig.unit || ''}`,
+              tone: pos ? 'positive' : 'negative',
+            },
+            delta: {
+              text: `${formatSigned(sig.pctDelta, 0)}%`,
+              subtext: `${formatSigned(sig.absDelta, 1)}${sig.unit || ''}`,
+              tone: pos ? 'positive' : 'negative',
+            },
+            z: {
+              text: `${formatSigned(sig.zScore, 2)}σ`,
+              subtext: describeZScoreHuman(sig.zScore, pos).label,
+              tone: 'accent',
+            },
+          },
+        };
+      }),
+      footerNote:
+        'RadarNBA · Resumen del Día · Top 15 Desviaciones frente a la media habitual',
+    });
+  };
 
-  const guidedQuestions: Array<{
-    question: string;
-    answerDesc: string;
-    ctaLabel: string;
-    target: ActiveSection;
-  }> = [
-    {
-      question: '¿Quién se está saliendo o hundiendo en toda la liga?',
-      answerDesc:
-        'Explora todas las anomalías positivas y negativas en puntos, rebotes, asistencias, uso, TS% y eficiencia de equipos.',
-      ctaLabel: 'Abrir Radar de Anomalías',
-      target: 'anomalies',
-    },
-    {
-      question: '¿Qué rachas seguidas y jugadores más fiables hay?',
-      answerDesc:
-        'Detecta rachas activas o históricas a medida en 38 estadísticas y mide la regularidad de cada jugador.',
-      ctaLabel: 'Explorar Rachas y Consistencia',
-      target: 'streaks',
-    },
-    {
-      question: '¿Qué pasó anoche sin mirar los 12 partidos?',
-      answerDesc:
-        'Radiografía de la jornada con quinteto ideal, explosiones de una noche, bajones y rachas rotas o extendidas.',
-      ctaLabel: 'Analizar Jornada NBA',
-      target: 'gameday',
-    },
-    {
-      question: '¿Cómo rinde un tramo concreto o un duelo 1 contra 1?',
-      answerDesc:
-        'Enfrenta dos jugadores cara a cara con radar de 6 ejes o compara dos ventanas de partidos cualesquiera.',
-      ctaLabel: 'Abrir Duelo Directo 1v1',
-      target: 'duel',
-    },
-  ];
+  const block01ExportDisabled =
+    (deviationsMode === 'vs_self' && vsSelfRows.length === 0) ||
+    (deviationsMode === 'vs_nba' && vsNbaRows.length === 0) ||
+    (deviationsMode === 'form' && formRows.length === 0);
 
-  return (
-    <div className="space-y-5 sm:space-y-6">
-      {/* Row 1: 4-Column Pulse Strip — Positive Anomaly, Negative Anomaly, Active Streak & Global Radar Balance */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden [&>*:nth-child(odd)]:border-r [&>*:nth-child(odd)]:border-[#1E293B] [&>*:nth-child(-n+2)]:border-b [&>*:nth-child(-n+2)]:border-[#1E293B] lg:[&>*]:border-b-0 lg:[&>*]:border-r lg:[&>*:last-child]:border-r-0">
-        {/* KPI 1: Top Positive Anomaly */}
-        <div
-          onClick={() =>
-            radarPulse.topPositive &&
-            onInspectEntity(
-              radarPulse.topPositive.entityType,
-              radarPulse.topPositive.entityId
-            )
-          }
-          className={`p-3.5 sm:p-4 transition-colors ${
-            radarPulse.topPositive
-              ? 'hover:bg-[#182338] active:bg-[#182338] cursor-pointer'
-              : ''
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
-            <span className="truncate">Mayor explosión positiva</span>
-            <MetricInfoTooltip
-              helpKey={radarPulse.topPositive?.metricKey || 'zScore'}
-            />
-          </div>
-          <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
-            {radarPulse.topPositive && (
-              <EntityBadge
-                entityType={radarPulse.topPositive.entityType}
-                entityId={radarPulse.topPositive.entityId}
-                name={radarPulse.topPositive.entityName}
-                teamAbbr={radarPulse.topPositive.teamAbbr}
-                showTeamBadge={radarPulse.topPositive.entityType === 'player'}
-                size="sm"
-              />
-            )}
-            <div className="min-w-0">
-              <p className="text-base sm:text-lg font-semibold text-slate-100 truncate leading-tight">
-                {radarPulse.topPositive
-                  ? radarPulse.topPositive.entityName
-                  : '—'}
-              </p>
-              <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-400 truncate">
-                {radarPulse.topPositive && topPosBench
-                  ? `${radarPulse.topPositive.absDelta >= 0 ? '▲' : '▼'} ${formatSigned(
-                      radarPulse.topPositive.pctDelta,
-                      0,
-                      '%'
-                    )} · ${topPosBench.showValueLabel}`
-                  : 'Sin subidas con filtro actual'}
-              </p>
-              {radarPulse.topPositive?.windows && (() => {
-                const winVal = windowSize === 3 ? radarPulse.topPositive.windows.l3 : windowSize === 5 ? radarPulse.topPositive.windows.l5 : radarPulse.topPositive.windows.l10;
-                const unitStr = radarPulse.topPositive.unit === '%' ? '%' : '';
-                return (
-                  <p className="mt-0.5 text-[10px] font-mono tabular-nums text-slate-400 truncate">
-                    Temp {radarPulse.topPositive.windows.season.toFixed(1)}{unitStr} · {windowSize}P {winVal.toFixed(1)}{unitStr}
-                  </p>
-                );
-              })()}
-            </div>
-          </div>
-        </div>
+  // Reusable renderer for Block 04's two team columns (Dominantes | En Bache)
+  const renderTeamColumn = (
+    title: string,
+    tone: 'positive' | 'negative',
+    rows: FeaturedTeamRow[],
+    sortKey: 'name' | 'recDiff' | 'vsNba' | null,
+    sortAsc: boolean,
+    onToggleSort: (k: 'name' | 'recDiff' | 'vsNba') => void
+  ) => {
+    const displayed = !sortKey
+      ? rows
+      : sortRows(
+          rows,
+          (item) => {
+            switch (sortKey) {
+              case 'name':
+                return item.team.name;
+              case 'recDiff':
+                return item.recDiff;
+              case 'vsNba':
+                return evaluateVsLeague(
+                  item.benchInfo.value,
+                  item.benchInfo.benchmark
+                ).pct;
+            }
+          },
+          sortAsc
+        );
 
-        {/* KPI 2: Top Negative Anomaly */}
-        <div
-          onClick={() =>
-            radarPulse.topNegative &&
-            onInspectEntity(
-              radarPulse.topNegative.entityType,
-              radarPulse.topNegative.entityId
-            )
-          }
-          className={`p-3.5 sm:p-4 transition-colors ${
-            radarPulse.topNegative
-              ? 'hover:bg-[#182338] active:bg-[#182338] cursor-pointer'
-              : ''
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
-            <span className="truncate">Mayor bajón estadístico</span>
-            <MetricInfoTooltip
-              helpKey={radarPulse.topNegative?.metricKey || 'zScore'}
-            />
-          </div>
-          <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
-            {radarPulse.topNegative && (
-              <EntityBadge
-                entityType={radarPulse.topNegative.entityType}
-                entityId={radarPulse.topNegative.entityId}
-                name={radarPulse.topNegative.entityName}
-                teamAbbr={radarPulse.topNegative.teamAbbr}
-                showTeamBadge={radarPulse.topNegative.entityType === 'player'}
-                size="sm"
-              />
-            )}
-            <div className="min-w-0">
-              <p className="text-base sm:text-lg font-semibold text-slate-100 truncate leading-tight">
-                {radarPulse.topNegative
-                  ? radarPulse.topNegative.entityName
-                  : '—'}
-              </p>
-              <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-rose-400 truncate">
-                {radarPulse.topNegative && topNegBench
-                  ? `${radarPulse.topNegative.absDelta >= 0 ? '▲' : '▼'} ${formatSigned(
-                      radarPulse.topNegative.pctDelta,
-                      0,
-                      '%'
-                    )} · ${topNegBench.showValueLabel}`
-                  : 'Sin bajones con filtro actual'}
-              </p>
-              {radarPulse.topNegative?.windows && (() => {
-                const winVal = windowSize === 3 ? radarPulse.topNegative.windows.l3 : windowSize === 5 ? radarPulse.topNegative.windows.l5 : radarPulse.topNegative.windows.l10;
-                const unitStr = radarPulse.topNegative.unit === '%' ? '%' : '';
-                return (
-                  <p className="mt-0.5 text-[10px] font-mono tabular-nums text-slate-400 truncate">
-                    Temp {radarPulse.topNegative.windows.season.toFixed(1)}{unitStr} · {windowSize}P {winVal.toFixed(1)}{unitStr}
-                  </p>
-                );
-              })()}
-            </div>
-          </div>
-        </div>
+    const isPositive = tone === 'positive';
 
-        {/* KPI 3: Longest Active Streak */}
-        <div
-          onClick={() =>
-            radarPulse.topStreak &&
-            onInspectEntity(
-              radarPulse.topStreak.entityType,
-              radarPulse.topStreak.entityId
-            )
-          }
-          className={`p-3.5 sm:p-4 transition-colors ${
-            radarPulse.topStreak
-              ? 'hover:bg-[#182338] active:bg-[#182338] cursor-pointer'
-              : ''
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
-            <span className="truncate">Mayor racha activa hoy</span>
-            <MetricInfoTooltip helpKey="consecutiveStreak" />
-          </div>
-          <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
-            {radarPulse.topStreak && (
-              <EntityBadge
-                entityType={radarPulse.topStreak.entityType}
-                entityId={radarPulse.topStreak.entityId}
-                name={radarPulse.topStreak.entityName}
-                teamAbbr={radarPulse.topStreak.teamAbbr}
-                showTeamBadge={radarPulse.topStreak.entityType === 'player'}
-                size="sm"
-              />
-            )}
-            <div className="min-w-0">
-              <p className="text-base sm:text-lg font-semibold text-slate-100 truncate leading-tight">
-                {radarPulse.topStreak ? radarPulse.topStreak.entityName : '—'}
-              </p>
-              <p
-                className={`mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums truncate ${
-                  radarPulse.topStreak && !radarPulse.topStreak.isPositive
-                    ? 'text-rose-400'
-                    : 'text-orange-400'
-                }`}
-              >
-                {radarPulse.topStreak
-                  ? `${radarPulse.topStreak.count} PJ · ${radarPulse.topStreak.thresholdLabel}`
-                  : 'Sin rachas con filtro actual'}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* KPI 4: Global Balance of Anomalies & Streaks */}
-        <div
-          onClick={() => onNavigateSection('anomalies')}
-          className="p-3.5 sm:p-4 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors"
-        >
-          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
-            <span className="truncate">Balance anomalías y rachas</span>
-            <MetricInfoTooltip helpKey="pctDelta" />
-          </div>
-          <p className="mt-1 text-xl sm:text-2xl font-semibold font-mono tabular-nums text-slate-100 truncate">
-            <span className="text-emerald-400">▲ {radarPulse.posCount}</span>
-            <span className="mx-1.5 text-slate-600">/</span>
-            <span className="text-rose-400">▼ {radarPulse.negCount}</span>
-          </p>
-          <p className="mt-1 text-[11px] sm:text-xs text-slate-400 font-mono tabular-nums truncate">
-            Rachas: {radarPulse.posStreakCount}▲ · {radarPulse.negStreakCount}▼
-          </p>
-        </div>
-      </div>
-
-      {/* PHASE 12: Compact Daily Injuries & Rotation Absorption Strip */}
-      {injuriesData && injuriesData.summary.totalReported > 0 && (
-        <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden">
-          <div className="px-4 py-3 border-b border-[#1E293B] flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <HeartPulse className="w-4 h-4 text-rose-400 shrink-0" />
-              <h2 className="text-sm font-semibold text-slate-100 truncate">
-                Parte de Lesiones e Impacto en Rotaciones
-              </h2>
-              <span className="hidden sm:inline text-xs text-slate-400 font-mono tabular-nums">
-                · {injuriesData.summary.outOrIrCount} Out/IR ·{' '}
-                {injuriesData.summary.doubtfulCount + injuriesData.summary.questionableOrDtdCount} dudas ·{' '}
-                {injuriesData.summary.totalVacatedMinutes.toFixed(0)} MIN vacantes
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigateSection('injuries')}
-              className="inline-flex items-center gap-1 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
-            >
-              <span>Ver parte completo</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#1E293B]">
-            {/* Left: Most impacted teams */}
-            <div className="p-3.5 space-y-2">
-              <div className="text-[11px] font-medium text-slate-400">
-                Equipos más condicionados hoy (minutos vacantes)
-              </div>
-              <div className="space-y-1.5">
-                {injuriesData.teams.slice(0, 3).map((t) => (
-                  <button
-                    key={t.teamAbbr}
-                    type="button"
-                    onClick={() => onInspectEntity('team', t.teamId)}
-                    className="w-full flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded-md hover:bg-[#182338] transition-colors text-left"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <TeamLogo abbr={t.teamAbbr} teamId={t.teamId} logoUrl={t.logoUrl} size="xs" />
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-100 truncate">
-                          {t.teamName}
-                        </div>
-                        <div className="text-[11px] text-slate-400 truncate">
-                          {t.injuries
-                            .slice(0, 2)
-                            .map((i) => `${i.name} (${i.shortTag})`)
-                            .join(' · ')}
-                          {t.injuries.length > 2 ? ` +${t.injuries.length - 2}` : ''}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-right font-mono tabular-nums text-xs shrink-0 whitespace-nowrap">
-                      <span className="text-rose-300 font-semibold">
-                        -{t.vacatedMinutes.toFixed(0)} MIN
-                      </span>
-                      <span className="text-slate-500 mx-1">·</span>
-                      <span className="text-slate-300">
-                        -{t.vacatedPoints.toFixed(0)} PTS
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Right: Top rotation beneficiaries */}
-            <div className="p-3.5 space-y-2">
-              <div className="text-[11px] font-medium text-slate-400">
-                Compañeros con mayor subida proyectada (+MIN / +USG% / +PTS)
-              </div>
-              <div className="space-y-1.5">
-                {injuriesData.topBeneficiaries.slice(0, 3).map((b) => (
-                  <button
-                    key={`${b.teamAbbr}:${b.playerId}`}
-                    type="button"
-                    onClick={() => onInspectEntity('player', b.playerId)}
-                    className="w-full flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded-md hover:bg-[#182338] transition-colors text-left"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <PlayerAvatar
-                        playerId={b.playerId}
-                        name={b.name}
-                        headshotUrl={b.headshotUrl}
-                        teamAbbr={b.teamAbbr}
-                        size="xs"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-100 truncate">
-                          {b.name}{' '}
-                          <span className="font-normal text-slate-400">
-                            · {b.teamAbbr}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-400 truncate">
-                          {b.roleShiftLabel}
-                          {b.triggeredBy[0] ? ` · por ${b.triggeredBy[0].name}` : ''}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-right font-mono tabular-nums text-xs shrink-0 whitespace-nowrap">
-                      <span className="text-emerald-400 font-semibold">
-                        +{b.projectedMinDelta.toFixed(1)}m
-                      </span>
-                      <span className="text-slate-500 mx-1">·</span>
-                      <span className="text-sky-300 font-semibold">
-                        +{b.projectedPtsDelta.toFixed(1)} PTS
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* BLOCK 01: Alertas de Rupturas de Tendencia (Tiro Exterior, Minutos/Uso y Eficiencia) */}
-      <section className="space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Zap className="w-4 h-4 text-orange-400 shrink-0" />
-              <h2 className="text-sm font-semibold text-slate-100">
-                01. Alertas de Rupturas de Tendencia (Últimos {windowSize} PJ vs Temporada)
-              </h2>
-              <MetricInfoTooltip helpKey="trendBreakouts" align="left" />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onOpenBreakoutAxis('all')}
-              className="lg:hidden inline-flex items-center gap-1 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
-            >
-              <span>Ver ({scopedBreakouts.length})</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2">
-            <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg">
-              {([3, 5, 10] as WindowSize[]).map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() => onChangeWindowSize(w)}
-                  className={`min-h-[28px] px-2.5 py-1 text-xs font-mono tabular-nums rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    windowSize === w
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-                  }`}
-                >
-                  Últ. {w} PJ
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onOpenBreakoutAxis('all')}
-              className="hidden lg:inline-flex items-center gap-1 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0 ml-1"
-            >
-              <span>Ver todas las rupturas ({scopedBreakouts.length})</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 bg-[#131C2E] border border-[#1E293B] rounded-lg divide-y md:divide-y-0 md:divide-x divide-[#1E293B]">
-          {breakoutAxesSummary.map((axis) => {
-            const top = axis.topAlert;
-            const isPos = top?.direction === 'positive';
-            const suffix = top?.unit === '%' ? '%' : '';
-            return (
-              <div
-                key={axis.id}
-                onClick={() => onOpenBreakoutAxis(axis.id)}
-                className="p-4 hover:bg-[#182338] active:bg-[#182338] transition-colors cursor-pointer flex flex-col justify-between gap-3 group"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5 min-w-0">
-                      <span className="text-sm font-semibold text-slate-100 group-hover:text-orange-300 transition-colors truncate">
-                        {axis.label}
-                      </span>
-                      <span onClick={(e) => e.stopPropagation()}>
-                        <MetricInfoTooltip helpKey={axis.helpKey} align="left" />
-                      </span>
-                    </div>
-                    <span className="font-mono tabular-nums text-xs whitespace-nowrap shrink-0">
-                      <span className="text-emerald-400 font-semibold">
-                        ▲ {axis.posCount}
-                      </span>
-                      <span className="mx-1 text-slate-600">/</span>
-                      <span className="text-rose-400 font-semibold">
-                        ▼ {axis.negCount}
-                      </span>
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    {axis.subtitle}
-                  </p>
-                </div>
-
-                <div className="pt-3 border-t border-[#1E293B]/80 space-y-2">
-                  {top ? (
-                    <>
-                      <div
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onInspectEntity('player', top.playerId);
-                        }}
-                        title="Abrir expediente completo del jugador"
-                        className="flex items-center justify-between gap-2 rounded-md -mx-1.5 px-1.5 py-1 hover:bg-[#0B1120]/60 transition-colors"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <PlayerAvatar
-                            playerId={top.playerId}
-                            name={top.playerName}
-                            teamAbbr={top.teamAbbr}
-                            showTeamBadge
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <div className="text-sm font-semibold text-slate-100 truncate">
-                              {top.playerName}
-                            </div>
-                            <div className="text-xs truncate">
-                              <span className="text-slate-400">
-                                {top.teamAbbr}
-                                {top.position ? ` · ${top.position}` : ''}
-                                {' · '}
-                              </span>
-                              <span
-                                className={
-                                  isPos
-                                    ? 'text-emerald-400 font-medium'
-                                    : 'text-rose-400 font-medium'
-                                }
-                              >
-                                {isPos ? '▲' : '▼'} {top.badgeLabel}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="text-right font-mono tabular-nums shrink-0">
-                          <div className="text-sm font-semibold text-slate-100">
-                            {top.windowAvg.toFixed(top.decimals)}
-                            {suffix}{' '}
-                            <span className="text-[11px] font-normal text-slate-400">
-                              vs {top.baselineAvg.toFixed(top.decimals)}
-                              {suffix}
-                            </span>
-                          </div>
-                          <div
-                            className={`text-xs font-semibold ${
-                              isPos ? 'text-emerald-400' : 'text-rose-400'
-                            }`}
-                          >
-                            {isPos ? '▲' : '▼'}{' '}
-                            {formatSigned(
-                              top.unit === '%' ? top.absDelta : top.pctDelta,
-                              top.unit === '%' ? 1 : 0,
-                              top.unit === '%' ? ' pt' : '%'
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400 px-0.5">
-                        <span className="truncate">
-                          Temp {top.windows.season.toFixed(top.decimals)}
-                          {suffix}
-                          {' · '}
-                          <span
-                            className={
-                              windowSize === 10
-                                ? 'text-orange-300 font-semibold'
-                                : ''
-                            }
-                          >
-                            10P {top.windows.l10.toFixed(top.decimals)}
-                            {suffix}
-                          </span>
-                          {' · '}
-                          <span
-                            className={
-                              windowSize === 5
-                                ? 'text-orange-300 font-semibold'
-                                : ''
-                            }
-                          >
-                            5P {top.windows.l5.toFixed(top.decimals)}
-                            {suffix}
-                          </span>
-                          {' · '}
-                          <span
-                            className={
-                              windowSize === 3
-                                ? 'text-orange-300 font-semibold'
-                                : ''
-                            }
-                          >
-                            3P {top.windows.l3.toFixed(top.decimals)}
-                            {suffix}
-                          </span>
-                        </span>
-                      </div>
-                    </>
-                  ) : (
-                    <p className="text-xs text-slate-500 py-2">
-                      Sin rupturas activas en este eje con el filtro actual.
-                    </p>
-                  )}
-                </div>
-
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-400 group-hover:text-orange-300 whitespace-nowrap">
-                  <span>
-                    Explorar {axis.label.toLowerCase()} ({axis.totalCount})
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      <UnifiedEntityFilterBar
-        filters={unifiedFilters}
-        onChange={setUnifiedFilters}
-        players={players}
-        teams={teams}
-        entityScope="mixed"
-      />
-
-      {/* BLOCK 02: Protagonistas del Día (Positive & Negative Statistical Anomalies for Players & Teams) */}
-      <section className="space-y-3">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              {protagonistDirection === 'negative' ? (
-                <TrendingDown className="w-4 h-4 text-rose-400 shrink-0" />
-              ) : protagonistDirection === 'positive' ? (
-                <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
-              ) : (
-                <Activity className="w-4 h-4 text-orange-400 shrink-0" />
-              )}
-              <h2 className="text-sm font-semibold text-slate-100">
-                02. Protagonistas del Día: Anomalías Estadísticas Positivas y Negativas
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onNavigateSection('anomalies')}
-              className="xl:hidden inline-flex items-center gap-1 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
-            >
-              <span>Radar ({scopedAnomalies.length})</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between xl:justify-end gap-2">
-            {/* Positive / Negative Segmented Filter */}
-            <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
-              <button
-                type="button"
-                onClick={() => setProtagonistDirection('all')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  protagonistDirection === 'all'
-                    ? 'bg-orange-500 text-slate-950 font-semibold'
-                    : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-                }`}
-              >
-                Todas ({posEntityCount + negEntityCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setProtagonistDirection('positive')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  protagonistDirection === 'positive'
-                    ? 'bg-emerald-500 text-slate-950 font-semibold'
-                    : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-                }`}
-              >
-                ▲ Positivas ({posEntityCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setProtagonistDirection('negative')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  protagonistDirection === 'negative'
-                    ? 'bg-rose-500 text-slate-950 font-semibold'
-                    : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-                }`}
-              >
-                ▼ Negativas ({negEntityCount})
-              </button>
-            </div>
-
-            {/* Entity Type Filter (All / Players / Teams) */}
-            <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg">
-              {(
-                [
-                  { id: 'all', label: 'Jugadores y Equipos' },
-                  { id: 'player', label: 'Jugadores' },
-                  { id: 'team', label: 'Equipos' },
-                ] as const
-              ).map((opt) => {
-                const active = protagonistEntity === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setProtagonistEntity(opt.id)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-[#1E293B] text-orange-300 font-semibold'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <ExportImageButton
-              disabled={protagonistRows.length === 0}
-              onBuildImage={async () => {
-                const dateSlug = new Date().toISOString().slice(0, 10);
-                const filename = `radarnba-protagonistas-${dateSlug}.png`;
-                return buildTableSnapshotBlob({
-                  filename,
-                  categoryTag: 'RESUMEN DEL DÍA · PROTAGONISTAS NBA',
-                  title: `Top ${protagonistRows.length} Protagonistas del Día (Últ. ${windowSize} PJ)`,
-                  subtitle: 'Anomalías estadísticas positivas y negativas más destacadas de la jornada',
-                  entityColumnLabel: 'JUGADOR / EQUIPO',
-                  entityColumnWeight: 2.25,
-                  kpis: [
-                    {
-                      label: 'CASOS DESTACADOS',
-                      value: `${protagonistRows.length}`,
-                      sublabel: `De ${scopedAnomalies.length} señales totales`,
-                      tone: 'accent',
-                    },
-                    {
-                      label: 'EN RACHA (+) / BACHE (-)',
-                      value: `${
-                        protagonistRows.filter((s) => isAnomalyPositive(s)).length
-                      } ↑ · ${
-                        protagonistRows.filter((s) => !isAnomalyPositive(s)).length
-                      } ↓`,
-                      tone: 'positive',
-                    },
-                  ],
-                  columns: [
-                    { key: 'metric', label: 'ESTADÍSTICA', align: 'left', widthWeight: 1.5 },
-                    { key: 'base', label: 'HABITUAL', align: 'right', widthWeight: 0.95 },
-                    { key: 'win', label: `ÚLT. ${windowSize} PJ`, align: 'right', widthWeight: 1.0 },
-                    { key: 'delta', label: 'DIFERENCIA', align: 'right', widthWeight: 1.1 },
-                    { key: 'z', label: 'IMPACTO', align: 'right', widthWeight: 1.0 },
-                  ],
-                  rows: protagonistRows.map((sig, idx) => {
-                    const pos = isAnomalyPositive(sig);
-                    return {
-                      rank: idx + 1,
-                      teamAbbr: sig.teamAbbr,
-                      entityName: sig.entityName,
-                      entitySubtext: sig.subtitle,
-                      cells: {
-                        metric: {
-                          text: plainMetricName(sig.metricKey, sig.metricLabel),
-                          tone: pos ? 'positive' : 'negative',
-                        },
-                        base: { text: `${sig.baselineAvg.toFixed(1)}${sig.unit}` },
-                        win: {
-                          text: `${sig.windowAvg.toFixed(1)}${sig.unit}`,
-                          tone: pos ? 'positive' : 'negative',
-                        },
-                        delta: {
-                          text: `${formatSigned(sig.pctDelta, 0)}%`,
-                          subtext: `${formatSigned(sig.absDelta, 1)}${sig.unit}`,
-                          tone: pos ? 'positive' : 'negative',
-                        },
-                        z: {
-                          text: `${formatSigned(sig.zScore, 2)}σ`,
-                          subtext: describeZScoreHuman(sig.zScore, pos).label,
-                          tone: 'accent',
-                        },
-                      },
-                    };
-                  }),
-                  footerNote: `Selección de los ${protagonistRows.length} casos más destacables sin recorte`,
-                });
-              }}
-            />
-
-            <button
-              type="button"
-              onClick={() => onNavigateSection('anomalies')}
-              className="hidden xl:inline-flex items-center gap-1 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0 ml-1"
-            >
-              <span>Ver radar completo ({scopedAnomalies.length})</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden">
-          {protagonistRows.length === 0 ? (
-            <div className="py-10 px-6 text-center">
-              <p className="text-sm font-medium text-slate-200">
-                No hay anomalías destacadas con la combinación de filtros actual.
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                Prueba a mostrar "Todas" o elige la sensibilidad "Amplio (Ver más)" en la barra superior.
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* Mobile Cards (< md) */}
-              <div className="md:hidden divide-y divide-[#1E293B]">
-                {protagonistRows.map((sig) => {
-                  const wKey = `${sig.entityType}:${sig.entityId}`;
-                  const watched = watchlistIds.has(wKey);
-                  const isGood = isAnomalyPositive(sig);
-                  const isUp = sig.absDelta >= 0;
-                  const higherIsGood = isUp ? isGood : !isGood;
-                  const humanMag = describeZScoreHuman(sig.zScore, isGood);
-                  const plainExp = plainAnomalyExplanation(sig);
-                  const benchInfo = resolveSignalBenchmark(sig, benchmarks);
-                  const sparkValues = getSignalSparklineValues(sig, playersById, teamsById);
-
-                  return (
-                    <div
-                      key={sig.id}
-                      onClick={() =>
-                        onInspectEntity(sig.entityType, sig.entityId)
-                      }
-                      className="p-3.5 space-y-2.5 active:bg-[#182338] cursor-pointer transition-colors"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <EntityBadge
-                            entityType={sig.entityType}
-                            entityId={sig.entityId}
-                            name={sig.entityName}
-                            teamAbbr={sig.teamAbbr}
-                            showTeamBadge={sig.entityType === 'player'}
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <div
-                              title={sig.entityName}
-                              className="font-semibold text-sm text-slate-100 break-words leading-tight"
-                            >
-                              {sig.entityName}
-                            </div>
-                            <div className="text-xs text-slate-400 truncate">
-                              {sig.entityType === 'team' ? 'Equipo · ' : ''}
-                              {sig.subtitle}
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-label="Alternar seguimiento"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleWatchlist(wKey);
-                          }}
-                          className="min-w-[40px] min-h-[40px] -m-1.5 flex items-center justify-center rounded-lg text-slate-400 active:text-orange-400 shrink-0"
-                        >
-                          <Star
-                            className={`w-4 h-4 ${
-                              watched ? 'fill-orange-400 text-orange-400' : ''
-                            }`}
-                          />
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 bg-[#0B1120]/70 border border-[#1E293B] rounded-lg px-3 py-2">
-                        <div className="min-w-0">
-                          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200">
-                            <span className="truncate">
-                              {experienceMode === 'simple'
-                                ? plainMetricName(
-                                    sig.metricKey,
-                                    sig.metricLabel
-                                  )
-                                : sig.metricLabel}
-                            </span>
-                            <MetricInfoTooltip
-                              helpKey={sig.metricKey}
-                              fallbackTitle={sig.metricLabel}
-                              align="left"
-                            />
-                          </div>
-                          <div className={`text-[11px] ${humanMag.textClass}`}>
-                            {humanMag.label}
-                            {experienceMode === 'advanced'
-                              ? ` · Z ${formatSigned(sig.zScore, 2, 'σ')}`
-                              : ''}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          {sparkValues && (
-                            <MiniSparkline
-                              values={sparkValues}
-                              referenceValue={sig.baselineAvg}
-                              width={52}
-                              height={18}
-                              positiveIsGood={higherIsGood}
-                              title={`Últimos ${sparkValues.length} PJ frente a habitual (${sig.baselineAvg.toFixed(1)})`}
-                            />
-                          )}
-                          <div className="text-right font-mono tabular-nums shrink-0">
-                            <div className="text-sm font-semibold text-slate-100">
-                              {sig.windowAvg.toFixed(1)}{' '}
-                              <span className="text-[11px] font-normal text-slate-400">
-                                (era {sig.baselineAvg.toFixed(1)})
-                              </span>
-                            </div>
-                            <div
-                              className={`text-xs font-semibold ${
-                                isGood ? 'text-emerald-400' : 'text-rose-400'
-                              }`}
-                            >
-                              {isUp ? '▲' : '▼'} {formatSigned(sig.pctDelta, 0, '%')}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      <NbaComparisonBar
-                        value={benchInfo.value}
-                        benchmark={benchInfo.benchmark}
-                        showValueLabel={benchInfo.showValueLabel}
-                      />
-
-                      <div className="text-xs leading-relaxed">
-                        <span className="font-medium text-slate-100">
-                          {plainExp.headline}
-                        </span>
-                        <span className="text-slate-400">
-                          {' · '}
-                          {experienceMode === 'simple'
-                            ? plainExp.detail
-                            : sig.contextNote || plainExp.detail}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Desktop Table (md+) — full 15 rows without vertical scroll */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead className={STICKY_THEAD_CLASS}>
-                    <tr className="text-xs text-slate-400">
-                      <SortableTh
-                        label="Seg."
-                        active={protSortKey === 'watched'}
-                        asc={protSortAsc}
-                        onSort={() => toggleProtSort('watched')}
-                        align="left"
-                        className="py-3 pl-4 pr-2 w-12"
-                        compact
-                      />
-                      <SortableTh
-                        label="Jugador / Equipo"
-                        active={protSortKey === 'name'}
-                        asc={protSortAsc}
-                        onSort={() => toggleProtSort('name')}
-                        align="left"
-                        className="py-3 px-3"
-                      />
-                      <SortableTh
-                        label="Aspecto destacado"
-                        helpKey="zScore"
-                        active={protSortKey === 'zScore'}
-                        asc={protSortAsc}
-                        onSort={() => toggleProtSort('zScore')}
-                        align="left"
-                        className="py-3 px-3"
-                      />
-                      <SortableTh
-                        label={`Últ. ${windowSize} vs Habitual`}
-                        helpKey="windowAvg"
-                        active={protSortKey === 'pctDelta'}
-                        asc={protSortAsc}
-                        onSort={() => toggleProtSort('pctDelta')}
-                        align="right"
-                        className="py-3 px-3"
-                      />
-                      <SortableTh
-                        label="Estadística destacada vs Media NBA"
-                        helpKey="vsLeagueBar"
-                        active={protSortKey === 'vsNba'}
-                        asc={protSortAsc}
-                        onSort={() => toggleProtSort('vsNba')}
-                        align="left"
-                        className="py-3 px-3 min-w-[225px]"
-                      />
-                      <SortableTh
-                        label="Lectura rápida"
-                        active={protSortKey === 'headline'}
-                        asc={protSortAsc}
-                        onSort={() => toggleProtSort('headline')}
-                        align="left"
-                        className="py-3 pl-3 pr-4 min-w-[250px]"
-                      />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#1E293B] text-sm">
-                    {sortRows(
-                      protagonistRows,
-                      (sig) => {
-                        switch (protSortKey) {
-                          case 'watched':
-                            return watchlistIds.has(
-                              `${sig.entityType}:${sig.entityId}`
-                            );
-                          case 'name':
-                            return sig.entityName;
-                          case 'pctDelta':
-                            return Math.abs(sig.pctDelta);
-                          case 'vsNba': {
-                            const b = resolveSignalBenchmark(sig, benchmarks);
-                            return evaluateVsLeague(b.value, b.benchmark).pct;
-                          }
-                          case 'headline':
-                            return plainAnomalyExplanation(sig).headline;
-                          case 'zScore':
-                          default:
-                            return Math.abs(sig.zScore);
-                        }
-                      },
-                      protSortAsc
-                    ).map((sig) => {
-                      const wKey = `${sig.entityType}:${sig.entityId}`;
-                      const watched = watchlistIds.has(wKey);
-                      const isGood = isAnomalyPositive(sig);
-                      const isUp = sig.absDelta >= 0;
-                      const higherIsGood = isUp ? isGood : !isGood;
-                      const humanMag = describeZScoreHuman(sig.zScore, isGood);
-                      const plainExp = plainAnomalyExplanation(sig);
-                      const benchInfo = resolveSignalBenchmark(sig, benchmarks);
-                      const sparkValues = getSignalSparklineValues(
-                        sig,
-                        playersById,
-                        teamsById
-                      );
-
-                      return (
-                        <tr
-                          key={sig.id}
-                          onClick={() =>
-                            onInspectEntity(sig.entityType, sig.entityId)
-                          }
-                          className="hover:bg-[#182338] cursor-pointer transition-colors"
-                        >
-                          <td
-                            className="py-3 pl-4 pr-2"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleWatchlist(wKey);
-                            }}
-                          >
-                            <button
-                              type="button"
-                              aria-label="Alternar seguimiento"
-                              className="p-1 rounded text-slate-400 hover:text-orange-400"
-                            >
-                              <Star
-                                className={`w-4 h-4 ${
-                                  watched
-                                    ? 'fill-orange-400 text-orange-400'
-                                    : ''
-                                }`}
-                              />
-                            </button>
-                          </td>
-                          <td className="py-3 px-3">
-                            <div className="flex items-center gap-2.5">
-                              <EntityBadge
-                                entityType={sig.entityType}
-                                entityId={sig.entityId}
-                                name={sig.entityName}
-                                teamAbbr={sig.teamAbbr}
-                                showTeamBadge={sig.entityType === 'player'}
-                                size="sm"
-                              />
-                              <div>
-                                <div className="font-medium text-slate-100 whitespace-nowrap">
-                                  {sig.entityName}
-                                </div>
-                                <div className="text-xs text-slate-400 whitespace-nowrap">
-                                  {sig.entityType === 'team' ? 'Equipo · ' : ''}
-                                  {sig.subtitle}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5 font-medium text-slate-200">
-                              <span>
-                                {experienceMode === 'simple'
-                                  ? plainMetricName(
-                                      sig.metricKey,
-                                      sig.metricLabel
-                                    )
-                                  : sig.metricLabel}
-                              </span>
-                              <MetricInfoTooltip
-                                helpKey={sig.metricKey}
-                                fallbackTitle={sig.metricLabel}
-                                align="left"
-                              />
-                            </div>
-                            <div className={`text-xs ${humanMag.textClass}`}>
-                              {humanMag.label}
-                              {experienceMode === 'advanced'
-                                ? ` · Z ${formatSigned(sig.zScore, 2, 'σ')}`
-                                : ''}
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                            <div className="inline-flex items-center justify-end gap-2.5">
-                              {sparkValues && (
-                                <MiniSparkline
-                                  values={sparkValues}
-                                  referenceValue={sig.baselineAvg}
-                                  width={56}
-                                  height={18}
-                                  positiveIsGood={higherIsGood}
-                                  title={`Últimos ${sparkValues.length} PJ frente a habitual (${sig.baselineAvg.toFixed(1)})`}
-                                />
-                              )}
-                              <div>
-                                <div className="font-semibold text-slate-100">
-                                  {sig.windowAvg.toFixed(1)}{' '}
-                                  <span className="text-xs font-normal text-slate-400">
-                                    (era {sig.baselineAvg.toFixed(1)})
-                                  </span>
-                                </div>
-                                <div
-                                  className={`text-xs font-medium ${
-                                    isGood ? 'text-emerald-400' : 'text-rose-400'
-                                  }`}
-                                >
-                                  {isUp ? '▲' : '▼'}{' '}
-                                  {formatSigned(sig.pctDelta, 0, '%')}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="py-3 px-3">
-                            <NbaComparisonBar
-                              value={benchInfo.value}
-                              benchmark={benchInfo.benchmark}
-                              compact
-                              showValueLabel={benchInfo.showValueLabel}
-                            />
-                          </td>
-                          <td className="py-3 pl-3 pr-4 max-w-md">
-                            <BreakdownDetailCell
-                              entityName={`${sig.entityName}${
-                                sig.entityType === 'player'
-                                  ? ` (${sig.teamAbbr})`
-                                  : ''
-                              }`}
-                              badgeLabel={`${isUp ? '▲' : '▼'} ${
-                                experienceMode === 'simple'
-                                  ? plainMetricName(
-                                      sig.metricKey,
-                                      sig.metricLabel
-                                    )
-                                  : sig.metricLabel
-                              } (${formatSigned(sig.pctDelta, 0, '%')})`}
-                              badgeTone={isGood ? 'positive' : 'negative'}
-                              diagnosisLabel={
-                                experienceMode === 'advanced'
-                                  ? sig.sustainabilityLabel
-                                  : undefined
-                              }
-                              diagnosisTone={sig.sustainabilityTone}
-                              headline={plainExp.headline}
-                              detailText={
-                                experienceMode === 'simple'
-                                  ? plainExp.detail
-                                  : sig.contextNote || plainExp.detail
-                              }
-                              secondaryText={
-                                sig.takeaways && sig.takeaways.length > 0
-                                  ? sig.takeaways.join(' · ')
-                                  : undefined
-                              }
-                              windowsSummary={
-                                sig.windows
-                                  ? `Temp ${sig.windows.season.toFixed(1)}${
-                                      sig.unit === '%' ? '%' : ''
-                                    } · 10P ${sig.windows.l10.toFixed(1)}${
-                                      sig.unit === '%' ? '%' : ''
-                                    } · 5P ${sig.windows.l5.toFixed(1)}${
-                                      sig.unit === '%' ? '%' : ''
-                                    } · 3P ${sig.windows.l3.toFixed(1)}${
-                                      sig.unit === '%' ? '%' : ''
-                                    }`
-                                  : undefined
-                              }
-                              streakText={
-                                sig.activeStreakLabel &&
-                                (sig.activeStreakCount || 0) > 0
-                                  ? `Racha activa: ${sig.activeStreakCount} PJ · ${sig.activeStreakLabel}`
-                                  : null
-                              }
-                            >
-                              <div className="text-xs font-medium text-slate-100 truncate">
-                                {plainExp.headline}
-                              </div>
-                              <div className="text-xs text-slate-400 line-clamp-1 mt-0.5">
-                                {experienceMode === 'simple'
-                                  ? plainExp.detail
-                                  : sig.contextNote || plainExp.detail}
-                              </div>
-                            </BreakdownDetailCell>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </div>
-      </section>
-
-      {/* BLOCK 02: Collective Team Shifts & Active Statistical Streaks Side-by-Side */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-stretch">
-        {/* Left: Teams Collective Surges & Slumps */}
-        <section className="space-y-3 flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Shield className="w-4 h-4 text-orange-400 shrink-0" />
-              <h2 className="text-sm font-semibold text-slate-100">
-                03. Equipos Destacados (Últimos {windowSize} PJ)
-              </h2>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => setTeamDirection('positive')}
-                  className={`min-h-[28px] px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    teamDirection === 'positive'
-                      ? 'bg-emerald-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  ▲ Dominantes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTeamDirection('negative')}
-                  className={`min-h-[28px] px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    teamDirection === 'negative'
-                      ? 'bg-rose-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  ▼ En bache
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onNavigateSection('teams')}
-                className="inline-flex items-center gap-1 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
-              >
-                <span>30 equipos</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden flex-1">
-            {featuredTeams.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-400">
-                No hay equipos disponibles con el filtro de favoritos actual.
-              </div>
+    return (
+      <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden flex flex-col">
+        <div className="px-3.5 py-2.5 border-b border-[#1E293B] flex items-center justify-between gap-2 bg-[#0F172A]/60">
+          <div
+            className={`flex items-center gap-1.5 text-xs font-semibold truncate ${
+              isPositive ? 'text-emerald-400' : 'text-rose-400'
+            }`}
+          >
+            {isPositive ? (
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
             ) : (
-              <>
-                {/* Mobile Cards (< sm) */}
-                <div className="sm:hidden divide-y divide-[#1E293B]">
-                  {featuredTeams.map(
+              <TrendingDown className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>{title}</span>
+          </div>
+          <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
+            Top {displayed.length} · Últ. {windowSize} PJ
+          </span>
+        </div>
+
+        {displayed.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-400">
+            No hay equipos disponibles con el filtro actual.
+          </div>
+        ) : (
+          <>
+            {/* Mobile Cards */}
+            <div className="sm:hidden divide-y divide-[#1E293B]">
+              {displayed.map(
+                ({
+                  team,
+                  recWins,
+                  recGames,
+                  recDiff,
+                  recNet,
+                  aspectLabel,
+                  benchInfo,
+                }) => (
+                  <div
+                    key={team.id}
+                    onClick={() => onInspectEntity('team', team.id)}
+                    className="p-3 space-y-2 active:bg-[#182338] cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <TeamLogo
+                          abbr={team.abbreviation}
+                          teamId={team.id}
+                          logoUrl={team.logoUrl}
+                          size="xs"
+                          framed
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-100 truncate">
+                            {team.name}{' '}
+                            <span className="font-normal text-slate-400">
+                              ({team.wins}-{team.losses})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {aspectLabel}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums shrink-0">
+                        <div
+                          className={`text-xs font-semibold ${
+                            recDiff >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {recWins}-{recGames - recWins} ({formatSigned(recDiff)})
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          {experienceMode === 'advanced'
+                            ? `NetRtg ${formatSigned(recNet)}`
+                            : `Racha ${team.streakCode}`}
+                        </div>
+                      </div>
+                    </div>
+                    <NbaComparisonBar
+                      value={benchInfo.value}
+                      benchmark={benchInfo.benchmark}
+                      compact
+                      showValueLabel={benchInfo.showValueLabel}
+                    />
+                  </div>
+                )
+              )}
+            </div>
+
+            {/* Desktop Compact Table */}
+            <div className="hidden sm:block overflow-x-auto flex-1">
+              <table className="w-full text-left border-collapse">
+                <thead className={STICKY_THEAD_CLASS}>
+                  <tr className="text-xs text-slate-400">
+                    <SortableTh
+                      label="Franquicia"
+                      active={sortKey === 'name'}
+                      asc={sortAsc}
+                      onSort={() => onToggleSort('name')}
+                      align="left"
+                      className="py-2 pl-3.5 pr-2"
+                    />
+                    <SortableTh
+                      label={`Últ. ${windowSize} PJ`}
+                      helpKey="differential"
+                      active={sortKey === 'recDiff'}
+                      asc={sortAsc}
+                      onSort={() => onToggleSort('recDiff')}
+                      align="right"
+                      className="py-2 px-2.5"
+                    />
+                    <SortableTh
+                      label="Vs Media NBA"
+                      helpKey="vsLeagueBar"
+                      active={sortKey === 'vsNba'}
+                      asc={sortAsc}
+                      onSort={() => onToggleSort('vsNba')}
+                      align="left"
+                      className="py-2 pl-2.5 pr-3.5 min-w-[175px]"
+                    />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1E293B] text-xs">
+                  {displayed.map(
                     ({
                       team,
                       recWins,
@@ -1831,518 +1390,949 @@ export function GuidedHomeView({
                       recDiff,
                       recNet,
                       aspectLabel,
-                      helpKey,
                       benchInfo,
-                    }) => {
-                      const diffSpark = team.games
-                        .slice(0, Math.min(10, team.games.length))
-                        .reverse()
-                        .map((g) => g.differential);
-                      return (
-                        <div
-                          key={team.id}
-                          onClick={() => onInspectEntity('team', team.id)}
-                          className="p-3.5 space-y-2.5 active:bg-[#182338] cursor-pointer transition-colors"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <TeamLogo
-                                abbr={team.abbreviation}
-                                teamId={team.id}
-                                logoUrl={team.logoUrl}
-                                size="sm"
-                                framed
-                              />
-                              <div className="min-w-0">
-                                <div className="font-semibold text-sm text-slate-100 truncate">
-                                  {team.name}
-                                </div>
-                                <div className="text-xs text-slate-400 truncate">
-                                  {team.wins}-{team.losses} ·{' '}
-                                  <span className="text-slate-300">
-                                    {aspectLabel}
-                                  </span>
-                                </div>
+                    }) => (
+                      <tr
+                        key={team.id}
+                        onClick={() => onInspectEntity('team', team.id)}
+                        className="hover:bg-[#182338] cursor-pointer transition-colors"
+                      >
+                        <td className="py-2.5 pl-3.5 pr-2">
+                          <div className="flex items-center gap-2">
+                            <TeamLogo
+                              abbr={team.abbreviation}
+                              teamId={team.id}
+                              logoUrl={team.logoUrl}
+                              size="xs"
+                              framed
+                            />
+                            <div className="min-w-0">
+                              <div className="font-medium text-slate-100 whitespace-nowrap">
+                                {team.name}{' '}
+                                <span className="font-normal text-slate-400">
+                                  ({team.wins}-{team.losses})
+                                </span>
                               </div>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              {diffSpark.length >= 2 && (
-                                <MiniSparkline
-                                  values={diffSpark}
-                                  width={48}
-                                  height={16}
-                                  signedZero
-                                  positiveIsGood
-                                  title="Diferencial en últimos partidos"
-                                />
-                              )}
-                              <div className="text-right font-mono tabular-nums shrink-0">
-                                <div
-                                  className={`text-sm font-semibold ${
-                                    recDiff >= 0
-                                      ? 'text-emerald-400'
-                                      : 'text-rose-400'
-                                  }`}
-                                >
-                                  {recWins}-{recGames - recWins} (
-                                  {formatSigned(recDiff)})
-                                </div>
-                                <div className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                                  <span>
-                                    {experienceMode === 'advanced'
-                                      ? `NetRtg ${formatSigned(recNet)}`
-                                      : `Racha ${team.streakCode}`}
-                                  </span>
-                                  <MetricInfoTooltip
-                                    helpKey={helpKey}
-                                    align="right"
-                                    iconClassName="w-3 h-3"
-                                  />
-                                </div>
+                              <div className="text-[11px] text-slate-400 truncate max-w-[205px]">
+                                {aspectLabel}
                               </div>
                             </div>
                           </div>
-                          <NbaComparisonBar
-                            value={benchInfo.value}
-                            benchmark={benchInfo.benchmark}
-                            showValueLabel={benchInfo.showValueLabel}
-                          />
-                        </div>
-                      );
-                    }
-                  )}
-                </div>
-
-                {/* Desktop/Tablet Table (sm+) */}
-                <div className="hidden sm:block overflow-auto max-h-[56vh]">
-                  <table className="w-full text-left border-collapse">
-                    <thead className={STICKY_THEAD_CLASS}>
-                      <tr className="text-xs text-slate-400">
-                        <SortableTh
-                          label="Franquicia y aspecto destacado"
-                          active={teamSortKey === 'name'}
-                          asc={teamSortAsc}
-                          onSort={() => toggleTeamSort('name')}
-                          align="left"
-                          className="py-2.5 pl-4 pr-3"
-                        />
-                        <SortableTh
-                          label={`Últ. ${windowSize} PJ`}
-                          helpKey="differential"
-                          active={teamSortKey === 'recDiff'}
-                          asc={teamSortAsc}
-                          onSort={() => toggleTeamSort('recDiff')}
-                          align="right"
-                          className="py-2.5 px-3"
-                        />
-                        <SortableTh
-                          label="Aspecto destacado vs Media NBA"
-                          helpKey="vsLeagueBar"
-                          active={teamSortKey === 'vsNba'}
-                          asc={teamSortAsc}
-                          onSort={() => toggleTeamSort('vsNba')}
-                          align="left"
-                          className="py-2.5 pl-3 pr-4 min-w-[210px]"
-                        />
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#1E293B] text-sm">
-                      {(!teamSortKey
-                        ? featuredTeams
-                        : sortRows(
-                            featuredTeams,
-                            (item) => {
-                              switch (teamSortKey) {
-                                case 'name':
-                                  return item.team.name;
-                                case 'recDiff':
-                                  return item.recDiff;
-                                case 'vsNba':
-                                  return evaluateVsLeague(
-                                    item.benchInfo.value,
-                                    item.benchInfo.benchmark
-                                  ).pct;
-                              }
-                            },
-                            teamSortAsc
-                          )
-                      ).map(
-                        ({
-                          team,
-                          recWins,
-                          recGames,
-                          recDiff,
-                          recNet,
-                          aspectLabel,
-                          helpKey,
-                          benchInfo,
-                        }) => (
-                          <tr
-                            key={team.id}
-                            onClick={() => onInspectEntity('team', team.id)}
-                            className="hover:bg-[#182338] cursor-pointer transition-colors"
-                          >
-                            <td className="py-3 pl-4 pr-3">
-                              <div className="flex items-center gap-2.5">
-                                <TeamLogo
-                                  abbr={team.abbreviation}
-                                  teamId={team.id}
-                                  logoUrl={team.logoUrl}
-                                  size="sm"
-                                  framed
-                                />
-                                <div>
-                                  <div className="font-medium text-slate-100 whitespace-nowrap">
-                                    {team.name}{' '}
-                                    <span className="text-xs font-normal text-slate-400">
-                                      ({team.wins}-{team.losses})
-                                    </span>
-                                  </div>
-                                  <div className="inline-flex items-center gap-1 text-xs text-slate-300 whitespace-nowrap">
-                                    <span>{aspectLabel}</span>
-                                    <MetricInfoTooltip
-                                      helpKey={helpKey}
-                                      align="left"
-                                      iconClassName="w-3 h-3"
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                              <div className="inline-flex items-center justify-end gap-2">
-                                {team.games.length >= 2 && (
-                                  <MiniSparkline
-                                    values={team.games
-                                      .slice(0, Math.min(10, team.games.length))
-                                      .reverse()
-                                      .map((g) => g.differential)}
-                                    width={52}
-                                    height={16}
-                                    signedZero
-                                    positiveIsGood
-                                    title="Diferencial de puntos últimos 10 PJ"
-                                  />
-                                )}
-                                <div>
-                                  <div
-                                    className={`font-semibold ${
-                                      recDiff >= 0
-                                        ? 'text-emerald-400'
-                                        : 'text-rose-400'
-                                    }`}
-                                  >
-                                    {recWins}-{recGames - recWins} (
-                                    {formatSigned(recDiff)} PTS)
-                                  </div>
-                                  <div className="text-xs text-slate-400">
-                                    {experienceMode === 'advanced'
-                                      ? `NetRtg ${formatSigned(recNet)}`
-                                      : `Racha ${team.streakCode}`}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="py-3 pl-3 pr-4">
-                              <NbaComparisonBar
-                                value={benchInfo.value}
-                                benchmark={benchInfo.benchmark}
-                                compact
-                                showValueLabel={benchInfo.showValueLabel}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {team.games.length >= 2 && (
+                              <MiniSparkline
+                                values={team.games
+                                  .slice(0, Math.min(8, team.games.length))
+                                  .reverse()
+                                  .map((g) => g.differential)}
+                                width={42}
+                                height={14}
+                                signedZero
+                                positiveIsGood
                               />
-                            </td>
-                          </tr>
-                        )
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-          </div>
-        </section>
-
-        {/* Right: Active Statistical Streaks (Positive & Negative) */}
-        <section className="space-y-3 flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Flame className="w-4 h-4 text-orange-400 shrink-0" />
-              <h2 className="text-sm font-semibold text-slate-100 truncate">
-                04. Rachas Estadísticas Activas Hoy
-              </h2>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => setStreakDirection('all')}
-                  className={`min-h-[28px] px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    streakDirection === 'all'
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  Todas
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStreakDirection('positive')}
-                  className={`min-h-[28px] px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    streakDirection === 'positive'
-                      ? 'bg-emerald-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  ▲ Positivas ({radarPulse.posStreakCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStreakDirection('negative')}
-                  className={`min-h-[28px] px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    streakDirection === 'negative'
-                      ? 'bg-rose-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  ▼ Negativas ({radarPulse.negStreakCount})
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onNavigateSection('streaks')}
-                className="inline-flex items-center gap-1 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
-              >
-                <span>Ver ({scopedStreaks.length})</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden flex-1">
-            {featuredStreaks.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-400">
-                Sin rachas activas de este tipo con el corte actual de partidos seguidos.
-              </div>
-            ) : (
-              <>
-                {/* Mobile Cards (< sm) */}
-                <div className="sm:hidden divide-y divide-[#1E293B]">
-                  {featuredStreaks.map((st) => {
-                    const stBench = resolveStreakBenchmark(st, benchmarks);
-                    return (
-                      <div
-                        key={st.id}
-                        onClick={() =>
-                          onInspectEntity(st.entityType, st.entityId)
-                        }
-                        className="p-3.5 space-y-2.5 active:bg-[#182338] cursor-pointer transition-colors"
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <EntityBadge
-                              entityType={st.entityType}
-                              entityId={st.entityId}
-                              name={st.entityName}
-                              teamAbbr={st.teamAbbr}
-                              showTeamBadge={st.entityType === 'player'}
-                              size="sm"
-                            />
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="font-semibold text-sm text-slate-100 truncate">
-                                {st.entityName}
-                              </div>
-                              <div className="text-xs text-slate-400 truncate">
-                                {st.subtitle}
-                              </div>
+                            )}
+                            <div>
                               <div
-                                className={`inline-flex items-center gap-1.5 text-xs font-medium pt-0.5 ${
-                                  st.isPositive
+                                className={`font-semibold ${
+                                  recDiff >= 0
                                     ? 'text-emerald-400'
                                     : 'text-rose-400'
                                 }`}
                               >
-                                <span>
-                                  {st.isPositive ? '▲' : '▼'}{' '}
-                                  {st.thresholdLabel}
-                                </span>
-                                <MetricInfoTooltip
-                                  helpKey="consecutiveStreak"
-                                  align="left"
-                                  iconClassName="w-3 h-3"
-                                />
+                                {recWins}-{recGames - recWins} (
+                                {formatSigned(recDiff)})
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {experienceMode === 'advanced'
+                                  ? `Net ${formatSigned(recNet)}`
+                                  : `Racha ${team.streakCode}`}
                               </div>
                             </div>
                           </div>
-                          <div className="text-right shrink-0">
-                            <div className="font-mono tabular-nums text-sm font-bold text-orange-400">
-                              {st.count} PJ
-                            </div>
-                            <div className="text-[11px] font-mono tabular-nums text-slate-400">
-                              Base {st.seasonBaseline.toFixed(1)}
-                            </div>
-                          </div>
-                        </div>
-
-                        <NbaComparisonBar
-                          value={stBench.value}
-                          benchmark={stBench.benchmark}
-                          showValueLabel={stBench.showValueLabel}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Desktop/Tablet Table (sm+) */}
-                <div className="hidden sm:block overflow-auto max-h-[56vh]">
-                  <table className="w-full text-left border-collapse">
-                    <thead className={STICKY_THEAD_CLASS}>
-                      <tr className="text-xs text-slate-400">
-                        <SortableTh
-                          label="Protagonista y racha"
-                          active={strSortKey === 'name'}
-                          asc={strSortAsc}
-                          onSort={() => toggleStrSort('name')}
-                          align="left"
-                          className="py-2.5 pl-4 pr-3"
-                        />
-                        <SortableTh
-                          label="Racha"
-                          helpKey="consecutiveStreak"
-                          active={strSortKey === 'count'}
-                          asc={strSortAsc}
-                          onSort={() => toggleStrSort('count')}
-                          align="right"
-                          className="py-2.5 px-2"
-                        />
-                        <SortableTh
-                          label="Media en racha vs Media NBA"
-                          helpKey="vsLeagueBar"
-                          active={strSortKey === 'vsNba'}
-                          asc={strSortAsc}
-                          onSort={() => toggleStrSort('vsNba')}
-                          align="left"
-                          className="py-2.5 pl-3 pr-4 min-w-[205px]"
-                        />
+                        </td>
+                        <td className="py-2.5 pl-2.5 pr-3.5">
+                          <NbaComparisonBar
+                            value={benchInfo.value}
+                            benchmark={benchInfo.benchmark}
+                            compact
+                            showValueLabel={benchInfo.showValueLabel}
+                          />
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#1E293B] text-sm">
-                      {sortRows(
-                        featuredStreaks,
-                        (st) => {
-                          switch (strSortKey) {
-                            case 'name':
-                              return st.entityName;
-                            case 'vsNba': {
-                              const b = resolveStreakBenchmark(st, benchmarks);
-                              return evaluateVsLeague(b.value, b.benchmark).pct;
-                            }
-                            case 'count':
-                            default:
-                              return st.count;
-                          }
-                        },
-                        strSortAsc
-                      ).map((st) => {
-                        const stBench = resolveStreakBenchmark(st, benchmarks);
-                        return (
-                          <tr
-                            key={st.id}
-                            onClick={() =>
-                              onInspectEntity(st.entityType, st.entityId)
-                            }
-                            className="hover:bg-[#182338] cursor-pointer transition-colors"
-                          >
-                            <td className="py-3 pl-4 pr-3">
-                              <div className="flex items-center gap-2.5">
-                                <EntityBadge
-                                  entityType={st.entityType}
-                                  entityId={st.entityId}
-                                  name={st.entityName}
-                                  teamAbbr={st.teamAbbr}
-                                  showTeamBadge={st.entityType === 'player'}
-                                  size="sm"
-                                />
-                                <div>
-                                  <div className="font-medium text-slate-100 whitespace-nowrap">
-                                    {st.entityName}
-                                  </div>
-                                  <div
-                                    className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap ${
-                                      st.isPositive
-                                        ? 'text-emerald-400'
-                                        : 'text-rose-400'
-                                    }`}
-                                  >
-                                    <span>
-                                      {st.isPositive ? '▲' : '▼'}{' '}
-                                      {st.thresholdLabel}
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="py-3 px-2 text-right font-mono tabular-nums whitespace-nowrap">
-                              <div className="font-semibold text-orange-400">
-                                {st.count} PJ
-                              </div>
-                              <div className="text-xs text-slate-400">
-                                Base {st.seasonBaseline.toFixed(1)}
-                              </div>
-                            </td>
-                            <td className="py-3 pl-3 pr-4">
-                              <NbaComparisonBar
-                                value={stBench.value}
-                                benchmark={stBench.benchmark}
-                                compact
-                                showValueLabel={stBench.showValueLabel}
-                              />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-          </div>
-        </section>
+                    )
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
+    );
+  };
 
-      {/* BLOCK 03: Guided Exploration by Core Analytical Questions */}
-      <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Compass className="w-4 h-4 text-orange-400 shrink-0" />
-          <h2 className="text-sm font-semibold text-slate-100">
-            05. Profundiza en un Clic: Anomalías, Rachas, Jornadas y Duelos
-          </h2>
+  const orderedKpiIds = useMemo(
+    () => normalizeHomeKpiOrder(dailySummaryConfig.kpiOrder),
+    [dailySummaryConfig.kpiOrder]
+  );
+
+  const kpiCardsById: Record<HomeKpiId, ReactNode> = {
+    top_form_player: (
+      <div
+        key="top_form_player"
+        onClick={() =>
+          topFormHeadline
+            ? onInspectEntity('player', topFormHeadline.playerId)
+            : setDeviationsMode('form')
+        }
+        className="p-3.5 sm:p-4 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors"
+      >
+        <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
+          <span className="truncate">Más en forma ({windowSize}P)</span>
+          <MetricInfoTooltip helpKey="formIndex" />
+        </div>
+        <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
+          {topFormHeadline && (
+            <PlayerAvatar
+              playerId={topFormHeadline.playerId}
+              name={topFormHeadline.playerName}
+              headshotUrl={topFormHeadline.headshotUrl}
+              teamAbbr={topFormHeadline.teamAbbr}
+              showTeamBadge
+              size="sm"
+            />
+          )}
+          <div className="min-w-0">
+            <p className="text-sm sm:text-base font-semibold text-slate-100 truncate leading-tight">
+              {topFormHeadline ? topFormHeadline.playerName : '—'}
+            </p>
+            <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-400 truncate">
+              {topFormHeadline
+                ? `${topFormHeadline.formScore.toFixed(1)}/100 · ${
+                    topFormHeadline.tierLabel
+                  } · ${formatSigned(topFormHeadline.gmScDelta, 1)} GmSc`
+                : 'Sin muestra suficiente'}
+            </p>
+          </div>
+        </div>
+      </div>
+    ),
+
+    top_positive_shift: (
+      <div
+        key="top_positive_shift"
+        onClick={() =>
+          radarPulse.topPositive
+            ? onInspectEntity(
+                radarPulse.topPositive.entityType,
+                radarPulse.topPositive.entityId
+              )
+            : setDeviationsMode('vs_self')
+        }
+        className="p-3.5 sm:p-4 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors"
+      >
+        <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
+          <span className="truncate">Mayor giro (+) vs su media</span>
+          <MetricInfoTooltip helpKey="zScore" />
+        </div>
+        <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
+          {radarPulse.topPositive && (
+            <EntityBadge
+              entityType={radarPulse.topPositive.entityType}
+              entityId={radarPulse.topPositive.entityId}
+              name={radarPulse.topPositive.entityName}
+              teamAbbr={radarPulse.topPositive.teamAbbr}
+              headshotUrl={
+                playersById.get(radarPulse.topPositive.entityId)?.headshotUrl
+              }
+              showTeamBadge
+              size="sm"
+            />
+          )}
+          <div className="min-w-0">
+            <p className="text-sm sm:text-base font-semibold text-slate-100 truncate leading-tight">
+              {radarPulse.topPositive
+                ? radarPulse.topPositive.entityName
+                : '—'}
+            </p>
+            <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-400 truncate">
+              {radarPulse.topPositive
+                ? `▲ ${formatSigned(radarPulse.topPositive.pctDelta, 0, '%')} ${
+                    radarPulse.topPositive.metricLabel
+                  } · ${formatSigned(radarPulse.topPositive.zScore, 1)}σ`
+                : 'Sin repunte destacado'}
+            </p>
+          </div>
+        </div>
+      </div>
+    ),
+
+    top_negative_shift: (
+      <div
+        key="top_negative_shift"
+        onClick={() =>
+          radarPulse.topNegative
+            ? onInspectEntity(
+                radarPulse.topNegative.entityType,
+                radarPulse.topNegative.entityId
+              )
+            : setDeviationsMode('vs_self')
+        }
+        className="p-3.5 sm:p-4 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors"
+      >
+        <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
+          <span className="truncate">Mayor giro (-) vs su media</span>
+          <MetricInfoTooltip helpKey="zScore" />
+        </div>
+        <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
+          {radarPulse.topNegative && (
+            <EntityBadge
+              entityType={radarPulse.topNegative.entityType}
+              entityId={radarPulse.topNegative.entityId}
+              name={radarPulse.topNegative.entityName}
+              teamAbbr={radarPulse.topNegative.teamAbbr}
+              headshotUrl={
+                playersById.get(radarPulse.topNegative.entityId)?.headshotUrl
+              }
+              showTeamBadge
+              size="sm"
+            />
+          )}
+          <div className="min-w-0">
+            <p className="text-sm sm:text-base font-semibold text-slate-100 truncate leading-tight">
+              {radarPulse.topNegative
+                ? radarPulse.topNegative.entityName
+                : '—'}
+            </p>
+            <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-rose-400 truncate">
+              {radarPulse.topNegative
+                ? `▼ ${formatSigned(radarPulse.topNegative.pctDelta, 0, '%')} ${
+                    radarPulse.topNegative.metricLabel
+                  } · ${formatSigned(radarPulse.topNegative.zScore, 1)}σ`
+                : 'Sin bache destacado'}
+            </p>
+          </div>
+        </div>
+      </div>
+    ),
+
+    top_streak: (
+      <div
+        key="top_streak"
+        onClick={() =>
+          radarPulse.topStreak &&
+          onInspectEntity(
+            radarPulse.topStreak.entityType,
+            radarPulse.topStreak.entityId
+          )
+        }
+        className={`p-3.5 sm:p-4 transition-colors ${
+          radarPulse.topStreak
+            ? 'hover:bg-[#182338] active:bg-[#182338] cursor-pointer'
+            : ''
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
+          <span className="truncate">Mayor racha</span>
+          <MetricInfoTooltip helpKey="consecutiveStreak" />
+        </div>
+        <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
+          {radarPulse.topStreak && (
+            <EntityBadge
+              entityType={radarPulse.topStreak.entityType}
+              entityId={radarPulse.topStreak.entityId}
+              name={radarPulse.topStreak.entityName}
+              teamAbbr={radarPulse.topStreak.teamAbbr}
+              headshotUrl={
+                playersById.get(radarPulse.topStreak.entityId)?.headshotUrl
+              }
+              showTeamBadge
+              size="sm"
+            />
+          )}
+          <div className="min-w-0">
+            <p className="text-sm sm:text-base font-semibold text-slate-100 truncate leading-tight">
+              {radarPulse.topStreak ? radarPulse.topStreak.entityName : '—'}
+            </p>
+            <p
+              className={`mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums truncate ${
+                radarPulse.topStreak && !radarPulse.topStreak.isPositive
+                  ? 'text-rose-400'
+                  : 'text-orange-400'
+              }`}
+            >
+              {radarPulse.topStreak
+                ? `${radarPulse.topStreak.count} PJ · ${radarPulse.topStreak.thresholdLabel}`
+                : 'Sin rachas activas'}
+            </p>
+          </div>
+        </div>
+      </div>
+    ),
+
+    top_form_team: (
+      <div
+        key="top_form_team"
+        onClick={() =>
+          topFormTeam && onInspectEntity('team', topFormTeam.team.id)
+        }
+        className={`p-3.5 sm:p-4 transition-colors ${
+          topFormTeam
+            ? 'hover:bg-[#182338] active:bg-[#182338] cursor-pointer'
+            : ''
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
+          <span className="truncate">Equipo más en forma ({windowSize}P)</span>
+          <MetricInfoTooltip helpKey="teamForm" />
+        </div>
+        <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
+          {topFormTeam && (
+            <TeamLogo
+              abbr={topFormTeam.team.abbreviation}
+              teamId={topFormTeam.team.id}
+              logoUrl={topFormTeam.team.logoUrl}
+              size="sm"
+              framed
+              title={topFormTeam.team.name}
+            />
+          )}
+          <div className="min-w-0">
+            <p className="text-sm sm:text-base font-semibold text-slate-100 truncate leading-tight">
+              {topFormTeam ? topFormTeam.team.name : '—'}
+            </p>
+            <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-400 truncate">
+              {topFormTeam
+                ? `${topFormTeam.recWins}-${topFormTeam.recLosses} (${Math.round(
+                    topFormTeam.recWinPct * 100
+                  )}%) · ${formatSigned(topFormTeam.recNet, 1)} NetRtg`
+                : 'Sin datos de tramo'}
+            </p>
+          </div>
+        </div>
+      </div>
+    ),
+
+    radar_balance: (
+      <div
+        key="radar_balance"
+        onClick={() => onNavigateSection('anomalies')}
+        className="p-3.5 sm:p-4 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors"
+      >
+        <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
+          <span className="truncate">Balance anomalía y rachas</span>
+          <MetricInfoTooltip helpKey="pctDelta" />
+        </div>
+        <p className="mt-1.5 text-sm sm:text-base font-semibold font-mono tabular-nums text-slate-100 truncate leading-tight">
+          <span className="text-emerald-400">▲ {radarPulse.posCount}</span>
+          <span className="mx-1.5 text-slate-600">/</span>
+          <span className="text-rose-400">▼ {radarPulse.negCount}</span>
+        </p>
+        <p className="mt-0.5 text-[11px] sm:text-xs text-slate-400 font-mono tabular-nums truncate">
+          Rachas jugadores: {radarPulse.posStreakCount}▲ ·{' '}
+          {radarPulse.negStreakCount}▼
+        </p>
+      </div>
+    ),
+
+    season_mvp: (
+      <div
+        key="season_mvp"
+        onClick={() =>
+          onOpenMvpAwards ? onOpenMvpAwards() : onNavigateSection('awards')
+        }
+        className="p-3.5 sm:p-4 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors"
+      >
+        <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
+          <span className="truncate">MVP de la temporada</span>
+          <MetricInfoTooltip helpKey="seasonMvp" />
+        </div>
+        <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
+          {seasonMvpHeadline && (
+            <div
+              onClick={(e) => {
+                e.stopPropagation();
+                onInspectEntity('player', seasonMvpHeadline.playerId);
+              }}
+              className="shrink-0"
+              title={`Abrir ficha de ${seasonMvpHeadline.playerName}`}
+            >
+              <PlayerAvatar
+                playerId={seasonMvpHeadline.playerId}
+                name={seasonMvpHeadline.playerName}
+                headshotUrl={seasonMvpHeadline.headshotUrl}
+                teamAbbr={seasonMvpHeadline.teamAbbr}
+                showTeamBadge
+                size="sm"
+              />
+            </div>
+          )}
+          <div className="min-w-0">
+            <p
+              onClick={(e) => {
+                if (!seasonMvpHeadline) return;
+                e.stopPropagation();
+                onInspectEntity('player', seasonMvpHeadline.playerId);
+              }}
+              className="text-sm sm:text-base font-semibold text-slate-100 truncate leading-tight hover:text-orange-300 transition-colors"
+            >
+              {seasonMvpHeadline ? seasonMvpHeadline.playerName : '—'}
+            </p>
+            <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-amber-300 truncate">
+              {seasonMvpHeadline
+                ? `${seasonMvpHeadline.ptsAvg.toFixed(1)}/${seasonMvpHeadline.rebAvg.toFixed(
+                    1
+                  )}/${seasonMvpHeadline.astAvg.toFixed(1)} · ${
+                    seasonMvpHeadline.teamWins
+                  }-${seasonMvpHeadline.teamLosses}${
+                    seasonMvpHeadline.isOfficial
+                      ? ` · ${seasonMvpHeadline.awardScore.toFixed(0)} MVP`
+                      : ''
+                  }`
+                : 'Sin candidatos en filtro'}
+            </p>
+          </div>
+        </div>
+      </div>
+    ),
+
+    top_vs_nba: (
+      <div
+        key="top_vs_nba"
+        onClick={() =>
+          topVsNbaComposite
+            ? onInspectEntity('player', topVsNbaComposite.playerId)
+            : setDeviationsMode('vs_nba')
+        }
+        className="p-3.5 sm:p-4 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors"
+      >
+        <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-400">
+          <span className="truncate">Mayor impacto vs Media NBA</span>
+          <MetricInfoTooltip helpKey="vsNbaComposite" />
+        </div>
+        <div className="mt-1.5 flex items-center gap-2.5 min-w-0">
+          {topVsNbaComposite && (
+            <PlayerAvatar
+              playerId={topVsNbaComposite.playerId}
+              name={topVsNbaComposite.playerName}
+              headshotUrl={topVsNbaComposite.headshotUrl}
+              teamAbbr={topVsNbaComposite.teamAbbr}
+              showTeamBadge
+              size="sm"
+            />
+          )}
+          <div className="min-w-0">
+            <p className="text-sm sm:text-base font-semibold text-slate-100 truncate leading-tight">
+              {topVsNbaComposite ? topVsNbaComposite.playerName : '—'}
+            </p>
+            <p className="mt-0.5 text-[11px] sm:text-xs font-mono tabular-nums text-sky-400 truncate">
+              {topVsNbaComposite
+                ? `${formatSigned(topVsNbaComposite.zVsNba, 2)}σ NBA · ${topVsNbaComposite.statLineSummary}`
+                : 'Sin muestra suficiente'}
+            </p>
+          </div>
+        </div>
+      </div>
+    ),
+  };
+
+  return (
+    <div className="space-y-6 sm:space-y-7">
+      {/* TOP PULSE STRIP (8 KPIs in 2 rows) + UNIFIED FILTER BAR */}
+      <div className="space-y-3">
+        <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden [&>*]:border-[#1E293B] [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+6)]:border-b lg:[&>*]:border-r lg:[&>*:nth-child(4n)]:border-r-0 lg:[&>*:nth-child(-n+4)]:border-b lg:[&>*:nth-child(n+5)]:border-b-0">
+          {orderedKpiIds.map((kpiId) => kpiCardsById[kpiId])}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg divide-y md:divide-y-0 md:divide-x divide-[#1E293B]">
-          {guidedQuestions.map((item, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => onNavigateSection(item.target)}
-              className="p-4 text-left hover:bg-[#182338] transition-colors flex flex-col justify-between gap-3 group"
-            >
-              <div>
-                <p className="text-sm font-semibold text-slate-100 group-hover:text-orange-300 transition-colors">
-                  {item.question}
-                </p>
-                <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
-                  {item.answerDesc}
-                </p>
+        <UnifiedEntityFilterBar
+          filters={unifiedFilters}
+          onChange={setUnifiedFilters}
+          players={players}
+          teams={teams}
+          entityScope="mixed"
+        />
+      </div>
+
+      {/* BLOCK 01: Top N Desviaciones Positivas y Negativas (Vs su Media Habitual | Vs Media NBA) */}
+      <section className="space-y-3">
+        <div className="space-y-2.5">
+          {/* Row 1: Title + Info Tooltip cleanly on a single line */}
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono tabular-nums text-xs font-semibold text-orange-400 shrink-0">
+              01.
+            </span>
+            <Activity className="w-4 h-4 text-orange-400 shrink-0" />
+            <h2 className="text-sm sm:text-base font-semibold text-slate-100 truncate">
+              Top {dailySummaryConfig.deviationsLimit} Desviaciones Positivas y Negativas
+            </h2>
+            <span className="shrink-0">
+              <MetricInfoTooltip
+                helpKey={
+                  deviationsMode === 'vs_self'
+                    ? 'zScore'
+                    : deviationsMode === 'vs_nba'
+                    ? 'vsNbaComposite'
+                    : 'formIndex'
+                }
+                align="left"
+              />
+            </span>
+          </div>
+
+          {/* Row 2: Selectors cleanly placed BELOW the title */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="tablist"
+                aria-label="Referencia de comparación"
+                className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={deviationsMode === 'form'}
+                  onClick={() => setDeviationsMode('form')}
+                  className={`min-h-[30px] inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    deviationsMode === 'form'
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  <Flame className="w-3.5 h-3.5 shrink-0" />
+                  <span>Estado de Forma</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={deviationsMode === 'vs_self'}
+                  onClick={() => setDeviationsMode('vs_self')}
+                  className={`min-h-[30px] inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    deviationsMode === 'vs_self'
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  <Activity className="w-3.5 h-3.5 shrink-0" />
+                  <span>Vs su Media Habitual</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={deviationsMode === 'vs_nba'}
+                  onClick={() => setDeviationsMode('vs_nba')}
+                  className={`min-h-[30px] inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    deviationsMode === 'vs_nba'
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Vs Media NBA</span>
+                </button>
               </div>
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-400 whitespace-nowrap">
-                <span>{item.ctaLabel}</span>
-                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+
+              <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
+                <span className="px-1.5 text-[11px] text-slate-400 hidden sm:inline whitespace-nowrap shrink-0">
+                  Ventana:
+                </span>
+                {WINDOW_SIZE_PRESETS.map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => onChangeWindowSize(w)}
+                    className={`min-h-[30px] px-2.5 py-1 text-xs font-mono tabular-nums rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      windowSize === w
+                        ? 'bg-[#1E293B] text-orange-300 font-semibold'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {w} PJ
+                  </button>
+                ))}
+                <label className="inline-flex items-center gap-1 pl-1.5 pr-1 text-[11px] text-slate-400 whitespace-nowrap shrink-0 border-l border-[#1E293B]">
+                  <span className="hidden md:inline">Pers.:</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={82}
+                    value={customWindowInput}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setCustomWindowInput(raw);
+                      if (raw.trim() === '') return;
+                      const parsed = Number(raw);
+                      if (!Number.isFinite(parsed)) return;
+                      const clamped = Math.max(1, Math.min(82, Math.round(parsed)));
+                      if (clamped !== windowSize) onChangeWindowSize(clamped);
+                    }}
+                    onBlur={() => commitCustomWindow(customWindowInput)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        commitCustomWindow(customWindowInput);
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    aria-label="Ventana personalizada en partidos"
+                    className="w-11 py-0.5 px-1 text-center text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded text-orange-300 font-semibold focus:outline-none focus:border-orange-500"
+                  />
+                  <span className="font-mono">PJ</span>
+                </label>
+              </div>
+
+              <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setDeviationsDirection('balanced')}
+                  className={`min-h-[30px] px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    deviationsDirection === 'balanced'
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  + y −
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeviationsDirection('positive')}
+                  className={`min-h-[30px] px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    deviationsDirection === 'positive'
+                      ? 'bg-emerald-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  ▲ Positivas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeviationsDirection('negative')}
+                  className={`min-h-[30px] px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    deviationsDirection === 'negative'
+                      ? 'bg-rose-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  ▼ Negativas
+                </button>
+              </div>
+            </div>
+
+            <ExportImageButton
+              disabled={block01ExportDisabled}
+              onBuildImage={handleBuildBlock01Image}
+            />
+          </div>
+        </div>
+
+        {deviationsMode === 'vs_self' ? (
+          <HomeVsSelfTabPanel
+            breakoutAxesSummary={breakoutAxesSummary}
+            activeBreakoutAxis={breakoutAxisFilter}
+            onChangeBreakoutAxis={setBreakoutAxisFilter}
+            onOpenBreakoutAxisInRadar={onOpenBreakoutAxis}
+            entityScope={vsSelfEntityScope}
+            onChangeEntityScope={setVsSelfEntityScope}
+            protagonistRows={vsSelfRows}
+            totalScopedAnomalies={vsSelfTotalCount}
+            windowSize={windowSize}
+            experienceMode={experienceMode}
+            playersById={playersById}
+            teamsById={teamsById}
+            benchmarks={benchmarks}
+            watchlistIds={watchlistIds}
+            onToggleWatchlist={onToggleWatchlist}
+            onInspectEntity={onInspectEntity}
+            onNavigateSection={onNavigateSection}
+            onResetFilters={handleResetFilters}
+          />
+        ) : deviationsMode === 'vs_nba' ? (
+          <HomeVsNbaTabPanel
+            rows={vsNbaRows}
+            vsNbaMetric={effectiveVsNbaMetric}
+            onChangeVsNbaMetric={setVsNbaMetric}
+            allowedMetrics={allowedVsNbaMetrics}
+            windowSize={windowSize}
+            minMinutes={minMinutes}
+            experienceMode={experienceMode}
+            watchlistIds={watchlistIds}
+            onToggleWatchlist={onToggleWatchlist}
+            onInspectEntity={onInspectEntity}
+            onNavigateSection={onNavigateSection}
+            onResetFilters={handleResetFilters}
+          />
+        ) : (
+          <PlayerFormIndexTable
+            rows={formRows}
+            windowSize={windowSize}
+            minMinutes={minMinutes}
+            formConfig={resolvedFormConfig}
+            experienceMode={experienceMode}
+            watchlistIds={watchlistIds}
+            onToggleWatchlist={onToggleWatchlist}
+            onInspectEntity={onInspectEntity}
+            onNavigateSection={onNavigateSection}
+            onResetFilters={handleResetFilters}
+            includeUnavailable={includeUnavailableForm}
+            onToggleIncludeUnavailable={setIncludeUnavailableForm}
+            excludedUnavailableCount={formData.excludedUnavailableCount}
+          />
+        )}
+      </section>
+
+      {/* BLOCK 02: Rachas Consecutivas Activas */}
+      <HomeStreaksSection
+        streaksRows={activeStreakRows}
+        totalScopedStreaks={playerStreaksPool.length}
+        posStreakCount={radarPulse.posStreakCount}
+        negStreakCount={radarPulse.negStreakCount}
+        streakCategory={streakCategory}
+        onChangeStreakCategory={setStreakCategory}
+        directionFilter={streaksDirection}
+        onChangeDirectionFilter={setStreaksDirection}
+        playersById={playersById}
+        benchmarks={benchmarks}
+        watchlistIds={watchlistIds}
+        onToggleWatchlist={onToggleWatchlist}
+        onInspectEntity={onInspectEntity}
+        onNavigateSection={onNavigateSection}
+        onResetFilters={handleResetFilters}
+      />
+
+      {/* BLOCK 03: Extremos Absolutos Recientes (con indicadores avanzados ampliados) */}
+      <HomeAbsoluteExtremesSection
+        absoluteMetric={effectiveAbsoluteMetric}
+        onChangeAbsoluteMetric={setAbsoluteMetric}
+        allowedAbsoluteMetrics={allowedAbsoluteMetrics}
+        topLeaders={absoluteExtremes.topLeaders}
+        bottomFloors={absoluteExtremes.bottomFloors}
+        directionFilter={extremesDirection}
+        onChangeDirectionFilter={setExtremesDirection}
+        windowSize={windowSize}
+        minMinutes={minMinutes}
+        watchlistIds={watchlistIds}
+        onToggleWatchlist={onToggleWatchlist}
+        onInspectEntity={onInspectEntity}
+      />
+
+      {/* BLOCK 04: Equipos Destacados en dos columnas (Dominantes | En Bache) */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono tabular-nums text-xs font-semibold text-orange-400 shrink-0">
+              04.
+            </span>
+            <Shield className="w-4 h-4 text-orange-400 shrink-0" />
+            <h2 className="text-sm sm:text-base font-semibold text-slate-100 truncate">
+              Equipos Destacados (Últimos {windowSize} PJ)
+            </h2>
+            <MetricInfoTooltip
+              helpKey={experienceMode === 'advanced' ? 'netRtg' : 'differential'}
+              align="left"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigateSection('teams')}
+            className="inline-flex items-center gap-1 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>Ver 30 equipos</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-stretch">
+          {renderTeamColumn(
+            '▲ Equipos Dominantes',
+            'positive',
+            dominantTeams,
+            domSortKey,
+            domSortAsc,
+            toggleDomSort
+          )}
+          {renderTeamColumn(
+            '▼ Equipos en Bache',
+            'negative',
+            slumpTeams,
+            slumpSortKey,
+            slumpSortAsc,
+            toggleSlumpSort
+          )}
+        </div>
+      </section>
+
+      {/* BLOCK 05: Parte de Lesiones e Impacto en Rotaciones */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono tabular-nums text-xs font-semibold text-orange-400 shrink-0">
+              05.
+            </span>
+            <HeartPulse className="w-4 h-4 text-rose-400 shrink-0" />
+            <h2 className="text-sm sm:text-base font-semibold text-slate-100 truncate">
+              Parte de Lesiones e Impacto en Rotaciones
+            </h2>
+            {injuriesData && injuriesData.summary.totalReported > 0 && (
+              <span className="hidden sm:inline text-xs text-slate-400 font-mono tabular-nums whitespace-nowrap">
+                · {injuriesData.summary.outOrIrCount} Out/IR ·{' '}
+                {injuriesData.summary.doubtfulCount +
+                  injuriesData.summary.questionableOrDtdCount}{' '}
+                dudas · {injuriesData.summary.totalVacatedMinutes.toFixed(0)}m
+                vacantes
               </span>
-            </button>
-          ))}
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigateSection('injuries')}
+            className="inline-flex items-center gap-1 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>Ver parte completo</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden">
+          {injuriesData && injuriesData.summary.totalReported > 0 ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#1E293B]">
+              {/* Left: Teams most affected */}
+              <div className="min-w-0">
+                <div className="px-3.5 py-2.5 border-b border-[#1E293B] flex items-center justify-between gap-2 bg-[#0F172A]/60">
+                  <span className="text-xs font-semibold text-slate-200 truncate">
+                    Equipos más condicionados (minutos y puntos vacantes)
+                  </span>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
+                    Top{' '}
+                    {Math.min(
+                      dailySummaryConfig.injuriesPerColumn,
+                      injuriesData.teams.length
+                    )}{' '}
+                    equipos
+                  </span>
+                </div>
+                <div className="divide-y divide-[#1E293B]/80">
+                  {injuriesData.teams
+                    .slice(0, dailySummaryConfig.injuriesPerColumn)
+                    .map((t) => (
+                    <button
+                      key={t.teamAbbr}
+                      type="button"
+                      onClick={() => onInspectEntity('team', t.teamId)}
+                      className="w-full px-3.5 py-2.5 hover:bg-[#182338] active:bg-[#182338] transition-colors flex items-center justify-between gap-3 text-left"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <TeamLogo
+                          abbr={t.teamAbbr}
+                          teamId={t.teamId}
+                          logoUrl={t.logoUrl}
+                          size="sm"
+                          framed
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-slate-100 truncate">
+                            {t.teamName}
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {t.injuries
+                              .slice(0, 3)
+                              .map((i) => `${i.name} (${i.shortTag})`)
+                              .join(' · ')}
+                            {t.injuries.length > 3
+                              ? ` +${t.injuries.length - 3}`
+                              : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums text-xs shrink-0 whitespace-nowrap">
+                        <div className="text-rose-400 font-semibold">
+                          -{t.vacatedMinutes.toFixed(0)} MIN
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          -{t.vacatedPoints.toFixed(0)} PTS
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Right: Projected Rotation Beneficiaries */}
+              <div className="min-w-0">
+                <div className="px-3.5 py-2.5 border-b border-[#1E293B] flex items-center justify-between gap-2 bg-[#0F172A]/60">
+                  <span className="text-xs font-semibold text-slate-200 truncate">
+                    Beneficiarios proyectados en rotación (+MIN / +PTS)
+                  </span>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
+                    Top{' '}
+                    {Math.min(
+                      dailySummaryConfig.injuriesPerColumn,
+                      injuriesData.topBeneficiaries.length
+                    )}{' '}
+                    jugadores
+                  </span>
+                </div>
+                <div className="divide-y divide-[#1E293B]/80">
+                  {injuriesData.topBeneficiaries
+                    .slice(0, dailySummaryConfig.injuriesPerColumn)
+                    .map((b) => (
+                    <button
+                      key={`${b.teamAbbr}:${b.playerId}`}
+                      type="button"
+                      onClick={() => onInspectEntity('player', b.playerId)}
+                      className="w-full px-3.5 py-2.5 hover:bg-[#182338] active:bg-[#182338] transition-colors flex items-center justify-between gap-3 text-left"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <PlayerAvatar
+                          playerId={b.playerId}
+                          name={b.name}
+                          headshotUrl={b.headshotUrl}
+                          teamAbbr={b.teamAbbr}
+                          showTeamBadge
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-slate-100 truncate">
+                            {b.name}{' '}
+                            <span className="text-xs font-normal text-slate-400">
+                              · {b.teamAbbr}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {b.roleShiftLabel}
+                            {b.triggeredBy[0]
+                              ? ` · por ${b.triggeredBy[0].name}`
+                              : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums text-xs shrink-0 whitespace-nowrap">
+                        <div className="text-emerald-400 font-semibold">
+                          +{b.projectedMinDelta.toFixed(1)} MIN
+                        </div>
+                        <div className="text-[11px] text-sky-300 font-medium">
+                          +{b.projectedPtsDelta.toFixed(1)} PTS
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="py-8 px-6 text-center space-y-2">
+              <p className="text-xs text-slate-400">
+                Sin bajas relevantes registradas en este momento.
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigateSection('injuries')}
+                className="text-xs font-semibold text-orange-400 hover:text-orange-300 transition-colors"
+              >
+                Consultar enfermería oficial
+              </button>
+            </div>
+          )}
         </div>
       </section>
     </div>

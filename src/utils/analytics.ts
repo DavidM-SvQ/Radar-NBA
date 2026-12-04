@@ -831,20 +831,21 @@ export function detectAnomalies(
     const winTs = calcWeightedTsPct(winGames);
     const tsDelta = winTs - baseTs;
 
-    // A) Primary Boxscore & Game Score impact outlier
+    // A) Primary Boxscore & Game Score impact outliers
     const metricsToCheck: Array<{
       key: 'points' | 'rebounds' | 'assists' | 'pra' | 'gameScore';
       label: string;
       minBase: number;
+      minAbsDelta: number;
     }> = [
-      { key: 'points', label: 'Puntos (PTS)', minBase: 10 },
-      { key: 'rebounds', label: 'Rebotes (REB)', minBase: 4.5 },
-      { key: 'assists', label: 'Asistencias (AST)', minBase: 3.5 },
-      { key: 'pra', label: 'PTS+REB+AST', minBase: 18 },
-      { key: 'gameScore', label: 'Valoración (GmSc)', minBase: 9.5 },
+      { key: 'points', label: 'Puntos (PTS)', minBase: 10, minAbsDelta: 3.5 },
+      { key: 'rebounds', label: 'Rebotes (REB)', minBase: 4.5, minAbsDelta: 2.0 },
+      { key: 'assists', label: 'Asistencias (AST)', minBase: 3.5, minAbsDelta: 1.8 },
+      { key: 'pra', label: 'PTS+REB+AST', minBase: 18, minAbsDelta: 5.0 },
+      { key: 'gameScore', label: 'Valoración (GmSc)', minBase: 9.5, minAbsDelta: 3.5 },
     ];
 
-    let bestMetricSignal: AnomalySignal | null = null;
+    let bestCompositeSignal: AnomalySignal | null = null;
 
     for (const m of metricsToCheck) {
       const series = games.map((g) => g[m.key]);
@@ -853,11 +854,12 @@ export function detectAnomalies(
       const sd = Math.max(stdDev(series), base * 0.13);
       const winVal = mean(winGames.map((g) => g[m.key]));
       const absDelta = winVal - base;
+      if (Math.abs(absDelta) < m.minAbsDelta) continue;
       const pctDelta = (absDelta / base) * 100;
       const zScore = absDelta / sd;
 
       const passesThreshold =
-        Math.abs(zScore) >= minZScore || Math.abs(pctDelta) >= minPctDelta;
+        Math.abs(zScore) >= minZScore && Math.abs(pctDelta) >= minPctDelta * 0.78;
       if (!passesThreshold) continue;
 
       const isPositive = absDelta > 0;
@@ -917,19 +919,21 @@ export function detectAnomalies(
         activeStreakCount: generalStreak ? generalStreak.count : 0,
       };
 
-      if (
-        !bestMetricSignal ||
-        Math.abs(candidate.zScore) > Math.abs(bestMetricSignal.zScore)
+      if (m.key === 'points' || m.key === 'rebounds' || m.key === 'assists') {
+        signals.push(candidate);
+      } else if (
+        !bestCompositeSignal ||
+        Math.abs(candidate.zScore) > Math.abs(bestCompositeSignal.zScore)
       ) {
-        bestMetricSignal = candidate;
+        bestCompositeSignal = candidate;
       }
     }
 
-    if (bestMetricSignal) {
-      signals.push(bestMetricSignal);
+    if (bestCompositeSignal) {
+      signals.push(bestCompositeSignal);
     }
 
-    // B) Usage Rate (USG%) or Minutes structural Role Shift
+    // B) Usage Rate (USG%), Minutes (MIN), Field Goal Attempts (FGA) & Free Throw Attempts (FTA)
     const usgSeries = games.map((g) => g.usgEst);
     const usgSd = Math.max(stdDev(usgSeries), 3.2);
     const usgZ = usgDelta / usgSd;
@@ -976,47 +980,135 @@ export function detectAnomalies(
         activeStreakLabel: roleStreak ? roleStreak.thresholdLabel : null,
         activeStreakCount: roleStreak ? roleStreak.count : 0,
       });
-    } else {
-      const minSeries = games.map((g) => g.minutes);
-      const minSd = Math.max(stdDev(minSeries), 2.5);
-      const minZ = minDelta / minSd;
-      const minPct = (minDelta / Math.max(1, avgMin)) * 100;
-      if (
-        Math.abs(minDelta) >= 4.2 &&
-        (Math.abs(minZ) >= minZScore * 0.9 || Math.abs(minPct) >= minPctDelta * 0.88)
-      ) {
-        signals.push({
-          id: `player-${player.id}-minutes`,
-          entityType: 'player',
-          entityId: player.id,
-          entityName: player.name,
-          subtitle,
-          teamAbbr: player.teamAbbr,
-          category: 'role_shift',
-          categoryLabel: 'Cambio de rotación / MIN',
-          metricKey: 'minutes',
-          metricLabel: 'Minutos (MIN)',
-          unit: ' MIN',
-          baselineAvg: round1(avgMin),
-          windowAvg: round1(winMin),
-          absDelta: round1(minDelta),
-          pctDelta: round1(minPct),
-          zScore: round1(minZ),
-          sampleGames: effWinSize,
-          baselineGames: games.length,
-          sustainabilityLabel:
-            minDelta > 0
-              ? `Uso ${formatSigned(usgDelta, 1, '% USG')} · ${formatSigned(fgaDelta, 1, ' TCI')}`
-              : 'Recorte de rotación',
-          sustainabilityTone: minDelta > 0 ? 'solid' : 'negative',
-          contextNote: takeaways[0] || '',
-          takeaways,
-          breakoutAxis: 'minutes_usage',
-          windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.minutes))),
-          activeStreakLabel: roleStreak ? roleStreak.thresholdLabel : null,
-          activeStreakCount: roleStreak ? roleStreak.count : 0,
-        });
-      }
+    }
+
+    // B2) Minutes (independent from USG% so "Minutos" filter captures every rotation shift)
+    const minSeries = games.map((g) => g.minutes);
+    const minSd = Math.max(stdDev(minSeries), 2.5);
+    const minZ = minDelta / minSd;
+    const minPct = (minDelta / Math.max(1, avgMin)) * 100;
+    if (
+      Math.abs(minDelta) >= 4.2 &&
+      (Math.abs(minZ) >= minZScore * 0.9 || Math.abs(minPct) >= minPctDelta * 0.88)
+    ) {
+      signals.push({
+        id: `player-${player.id}-minutes`,
+        entityType: 'player',
+        entityId: player.id,
+        entityName: player.name,
+        subtitle,
+        teamAbbr: player.teamAbbr,
+        category: 'role_shift',
+        categoryLabel: minDelta > 0 ? 'Aumento de minutos' : 'Recorte de minutos',
+        metricKey: 'minutes',
+        metricLabel: 'Minutos (MIN)',
+        unit: ' MIN',
+        baselineAvg: round1(avgMin),
+        windowAvg: round1(winMin),
+        absDelta: round1(minDelta),
+        pctDelta: round1(minPct),
+        zScore: round1(minZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          minDelta > 0
+            ? `Uso ${formatSigned(usgDelta, 1, '% USG')} · ${formatSigned(fgaDelta, 1, ' TCI')}`
+            : 'Recorte de rotación',
+        sustainabilityTone: minDelta > 0 ? 'solid' : 'negative',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        breakoutAxis: 'minutes_usage',
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.minutes))),
+        activeStreakLabel: roleStreak ? roleStreak.thresholdLabel : null,
+        activeStreakCount: roleStreak ? roleStreak.count : 0,
+      });
+    }
+
+    // B3) Field Goal Attempts (Tiros intentados — FGA)
+    const fgaSeries = games.map((g) => g.fga);
+    const fgaSd = Math.max(stdDev(fgaSeries), 2.1);
+    const fgaZ = fgaDelta / fgaSd;
+    const fgaPct = (fgaDelta / Math.max(4, baseFga)) * 100;
+    if (
+      (baseFga >= 6.5 || winFga >= 8.0) &&
+      Math.abs(fgaDelta) >= 2.8 &&
+      Math.abs(fgaZ) >= minZScore * 0.9
+    ) {
+      signals.push({
+        id: `player-${player.id}-fga`,
+        entityType: 'player',
+        entityId: player.id,
+        entityName: player.name,
+        subtitle,
+        teamAbbr: player.teamAbbr,
+        category: 'role_shift',
+        categoryLabel:
+          fgaDelta > 0 ? 'Más volumen de tiro (TCI)' : 'Menos volumen de tiro (TCI)',
+        metricKey: 'fga',
+        metricLabel: 'Tiros intentados (TCI)',
+        unit: ' TCI',
+        baselineAvg: round1(baseFga),
+        windowAvg: round1(winFga),
+        absDelta: round1(fgaDelta),
+        pctDelta: round1(fgaPct),
+        zScore: round1(fgaZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          fgaDelta > 0
+            ? `Asume más lanzamientos (${formatSigned(minDelta, 1, ' MIN')})`
+            : `Reduce lanzamientos (${formatSigned(minDelta, 1, ' MIN')})`,
+        sustainabilityTone: fgaDelta > 0 ? 'solid' : 'negative',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        breakoutAxis: 'minutes_usage',
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.fga))),
+        activeStreakLabel: roleStreak ? roleStreak.thresholdLabel : null,
+        activeStreakCount: roleStreak ? roleStreak.count : 0,
+      });
+    }
+
+    // B4) Free Throw Attempts (Tiros libres intentados — FTA)
+    const baseFta = mean(games.map((g) => g.fta));
+    const winFta = mean(winGames.map((g) => g.fta));
+    const ftaDelta = winFta - baseFta;
+    const ftaSd = Math.max(stdDev(games.map((g) => g.fta)), 1.5);
+    const ftaZ = ftaDelta / ftaSd;
+    const ftaPct = (ftaDelta / Math.max(1.5, baseFta)) * 100;
+    if (
+      (baseFta >= 2.5 || winFta >= 3.8) &&
+      Math.abs(ftaDelta) >= 1.9 &&
+      Math.abs(ftaZ) >= minZScore * 0.95
+    ) {
+      signals.push({
+        id: `player-${player.id}-fta`,
+        entityType: 'player',
+        entityId: player.id,
+        entityName: player.name,
+        subtitle,
+        teamAbbr: player.teamAbbr,
+        category: ftaDelta > 0 ? 'surge' : 'slump',
+        categoryLabel:
+          ftaDelta > 0 ? 'Más viajes a la línea (TL)' : 'Menos tiros libres (TL)',
+        metricKey: 'fta',
+        metricLabel: 'Tiros libres intentados (TLI)',
+        unit: ' TLI',
+        baselineAvg: round1(baseFta),
+        windowAvg: round1(winFta),
+        absDelta: round1(ftaDelta),
+        pctDelta: round1(ftaPct),
+        zScore: round1(ftaZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          ftaDelta > 0 ? 'Agresividad atacando el aro' : 'Menor generación de faltas',
+        sustainabilityTone: ftaDelta > 0 ? 'solid' : 'warning',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.fta))),
+        activeStreakLabel: generalStreak ? generalStreak.thresholdLabel : null,
+        activeStreakCount: generalStreak ? generalStreak.count : 0,
+      });
     }
 
     // C) Exterior 3-Point Shooting Divergence (3PM / 3P% with real volume guard)
@@ -1173,6 +1265,178 @@ export function detectAnomalies(
           });
         }
       }
+    }
+
+    // D2) Field Goal Percentage (FG% — weighted across window, available in Simple & Advanced)
+    const calcWeightedFgPct = (arr: PlayerGameLog[]) => {
+      const made = arr.reduce((s, g) => s + g.fgm, 0);
+      const att = arr.reduce((s, g) => s + g.fga, 0);
+      return att > 0 ? (made / att) * 100 : mean(arr.map((g) => g.fgPct));
+    };
+    const winFgaSum = winGames.reduce((s, g) => s + g.fga, 0);
+    if (winFgaSum >= Math.max(18, effWinSize * 6.5) && games.length >= 3) {
+      const baseFgPct = calcWeightedFgPct(games);
+      const winFgPct = calcWeightedFgPct(winGames);
+      const fgPctDelta = winFgPct - baseFgPct;
+      if (Math.abs(fgPctDelta) >= Math.max(8.5, minPctDelta * 0.55)) {
+        const fgPctZ =
+          fgPctDelta / Math.max(stdDev(games.map((g) => g.fgPct)) * 0.78, 7.5);
+        if (Math.abs(fgPctZ) >= minZScore * 0.9) {
+          signals.push({
+            id: `player-${player.id}-fgPct`,
+            entityType: 'player',
+            entityId: player.id,
+            entityName: player.name,
+            subtitle,
+            teamAbbr: player.teamAbbr,
+            category: 'shooting_variance',
+            categoryLabel:
+              fgPctDelta > 0 ? 'Racha de acierto (TC%)' : 'Bajón de acierto (TC%)',
+            metricKey: 'fgPct',
+            metricLabel: 'Acierto de campo (TC%)',
+            unit: '%',
+            baselineAvg: round1(baseFgPct),
+            windowAvg: round1(winFgPct),
+            absDelta: round1(fgPctDelta),
+            pctDelta: round1((fgPctDelta / Math.max(30, baseFgPct)) * 100),
+            zScore: round1(fgPctZ),
+            sampleGames: effWinSize,
+            baselineGames: games.length,
+            sustainabilityLabel:
+              fgPctDelta > 0
+                ? `${winFga.toFixed(1)} TCI/PJ con mano caliente`
+                : `${winFga.toFixed(1)} TCI/PJ con bache de puntería`,
+            sustainabilityTone: 'warning',
+            contextNote: takeaways[0] || '',
+            takeaways,
+            breakoutAxis: 'efficiency',
+            windows: buildWindowStrip(games, calcWeightedFgPct),
+            activeStreakLabel: generalStreak ? generalStreak.thresholdLabel : null,
+            activeStreakCount: generalStreak ? generalStreak.count : 0,
+          });
+        }
+      }
+    }
+
+    // E) Defense (Steals & Blocks) and Turnovers
+    const baseStl = mean(games.map((g) => g.steals));
+    const winStl = mean(winGames.map((g) => g.steals));
+    const stlDelta = winStl - baseStl;
+    const stlZ = stlDelta / Math.max(stdDev(games.map((g) => g.steals)), 0.72);
+    if (
+      (baseStl >= 0.9 || winStl >= 1.8) &&
+      Math.abs(stlDelta) >= 0.9 &&
+      Math.abs(stlZ) >= minZScore
+    ) {
+      signals.push({
+        id: `player-${player.id}-steals`,
+        entityType: 'player',
+        entityId: player.id,
+        entityName: player.name,
+        subtitle,
+        teamAbbr: player.teamAbbr,
+        category: stlDelta > 0 ? 'surge' : 'slump',
+        categoryLabel:
+          stlDelta > 0 ? 'Pico defensivo en robos' : 'Bajada en robos de balón',
+        metricKey: 'steals',
+        metricLabel: 'Robos (ROB)',
+        unit: ' ROB',
+        baselineAvg: round1(baseStl),
+        windowAvg: round1(winStl),
+        absDelta: round1(stlDelta),
+        pctDelta: round1((stlDelta / Math.max(0.5, baseStl)) * 100),
+        zScore: round1(stlZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          stlDelta > 0 ? 'Actividad en líneas de pase' : 'Menor actividad defensiva',
+        sustainabilityTone: stlDelta > 0 ? 'solid' : 'warning',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.steals))),
+        activeStreakLabel: generalStreak ? generalStreak.thresholdLabel : null,
+        activeStreakCount: generalStreak ? generalStreak.count : 0,
+      });
+    }
+
+    const baseBlk = mean(games.map((g) => g.blocks));
+    const winBlk = mean(winGames.map((g) => g.blocks));
+    const blkDelta = winBlk - baseBlk;
+    const blkZ = blkDelta / Math.max(stdDev(games.map((g) => g.blocks)), 0.7);
+    if (
+      (baseBlk >= 0.8 || winBlk >= 1.6) &&
+      Math.abs(blkDelta) >= 0.85 &&
+      Math.abs(blkZ) >= minZScore
+    ) {
+      signals.push({
+        id: `player-${player.id}-blocks`,
+        entityType: 'player',
+        entityId: player.id,
+        entityName: player.name,
+        subtitle,
+        teamAbbr: player.teamAbbr,
+        category: blkDelta > 0 ? 'surge' : 'slump',
+        categoryLabel:
+          blkDelta > 0 ? 'Protección del aro (Tapones)' : 'Menor intimidación (Tapones)',
+        metricKey: 'blocks',
+        metricLabel: 'Tapones (TAP)',
+        unit: ' TAP',
+        baselineAvg: round1(baseBlk),
+        windowAvg: round1(winBlk),
+        absDelta: round1(blkDelta),
+        pctDelta: round1((blkDelta / Math.max(0.5, baseBlk)) * 100),
+        zScore: round1(blkZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          blkDelta > 0 ? 'Presencia intimidatoria en pintura' : 'Menos tapones recientes',
+        sustainabilityTone: blkDelta > 0 ? 'solid' : 'warning',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.blocks))),
+        activeStreakLabel: generalStreak ? generalStreak.thresholdLabel : null,
+        activeStreakCount: generalStreak ? generalStreak.count : 0,
+      });
+    }
+
+    const baseTov = mean(games.map((g) => g.turnovers));
+    const winTov = mean(winGames.map((g) => g.turnovers));
+    const tovDelta = winTov - baseTov;
+    const tovZ = tovDelta / Math.max(stdDev(games.map((g) => g.turnovers)), 0.95);
+    if (
+      (baseTov >= 1.6 || winTov >= 2.8) &&
+      Math.abs(tovDelta) >= 1.15 &&
+      Math.abs(tovZ) >= minZScore
+    ) {
+      signals.push({
+        id: `player-${player.id}-turnovers`,
+        entityType: 'player',
+        entityId: player.id,
+        entityName: player.name,
+        subtitle,
+        teamAbbr: player.teamAbbr,
+        category: tovDelta < 0 ? 'surge' : 'slump',
+        categoryLabel:
+          tovDelta < 0 ? 'Mejor cuidado del balón (PER ↓)' : 'Alerta en pérdidas (PER ↑)',
+        metricKey: 'turnovers',
+        metricLabel: 'Pérdidas (PER)',
+        unit: ' PER',
+        baselineAvg: round1(baseTov),
+        windowAvg: round1(winTov),
+        absDelta: round1(tovDelta),
+        pctDelta: round1((tovDelta / Math.max(0.8, baseTov)) * 100),
+        zScore: round1(tovZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          tovDelta < 0 ? 'Toma de decisiones más limpia' : 'Pérdidas por encima de su media',
+        sustainabilityTone: tovDelta < 0 ? 'solid' : 'negative',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.turnovers))),
+        activeStreakLabel: generalStreak ? generalStreak.thresholdLabel : null,
+        activeStreakCount: generalStreak ? generalStreak.count : 0,
+      });
     }
   }
 
@@ -1484,6 +1748,352 @@ export function detectAnomalies(
         contextNote: takeaways[0] || '',
         takeaways,
         windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.differential))),
+        activeStreakLabel: teamStreak ? teamStreak.streakLabel : null,
+        activeStreakCount: teamStreak ? teamStreak.count : 0,
+      });
+    }
+
+    // H) Team 3-Pointers Made (Triples anotados / partido)
+    const t3mSeries = games.map((g) => g.fg3m);
+    const baseT3m = mean(t3mSeries);
+    const winT3m = mean(winGames.map((g) => g.fg3m));
+    const t3mDelta = winT3m - baseT3m;
+    const t3mZ = t3mDelta / Math.max(stdDev(t3mSeries), 2.5);
+    if (Math.abs(t3mDelta) >= 2.2 && Math.abs(t3mZ) >= minZScore * 0.65) {
+      signals.push({
+        id: `team-${team.id}-fg3m`,
+        entityType: 'team',
+        entityId: team.id,
+        entityName: team.name,
+        subtitle,
+        teamAbbr: team.abbreviation,
+        category: 'team_shift',
+        categoryLabel:
+          t3mDelta > 0 ? 'Lluvia de triples (Equipo)' : 'Sequía exterior (Equipo)',
+        metricKey: 'fg3m',
+        metricLabel: 'Triples anotados / partido',
+        unit: ' 3PM',
+        baselineAvg: round1(baseT3m),
+        windowAvg: round1(winT3m),
+        absDelta: round1(t3mDelta),
+        pctDelta: round1((t3mDelta / Math.max(6, baseT3m)) * 100),
+        zScore: round1(t3mZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          t3mDelta > 0 ? 'Producción exterior al alza' : 'Bajón en acierto/volumen triple',
+        sustainabilityTone: t3mDelta > 0 ? 'solid' : 'warning',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.fg3m))),
+        activeStreakLabel: teamStreak ? teamStreak.streakLabel : null,
+        activeStreakCount: teamStreak ? teamStreak.count : 0,
+      });
+    }
+
+    // I) Team Field Goal Percentage (Acierto de campo FG%)
+    const calcTeamFgPct = (arr: TeamSummary['games']) => {
+      const m = arr.reduce((s, g) => s + g.fgm, 0);
+      const a = arr.reduce((s, g) => s + g.fga, 0);
+      return a > 0 ? (m / a) * 100 : 47;
+    };
+    const baseTFg = calcTeamFgPct(games);
+    const winTFg = calcTeamFgPct(winGames);
+    const tFgDelta = winTFg - baseTFg;
+    const tFgSeries = games.map((g) => (g.fga > 0 ? (g.fgm / g.fga) * 100 : 47));
+    const tFgZ = tFgDelta / Math.max(stdDev(tFgSeries), 3.2);
+    if (Math.abs(tFgDelta) >= 2.8 && Math.abs(tFgZ) >= minZScore * 0.65) {
+      signals.push({
+        id: `team-${team.id}-fgPct`,
+        entityType: 'team',
+        entityId: team.id,
+        entityName: team.name,
+        subtitle,
+        teamAbbr: team.abbreviation,
+        category: 'team_shift',
+        categoryLabel:
+          tFgDelta > 0 ? 'Acierto colectivo disparado (TC%)' : 'Atasco de tiro colectivo (TC%)',
+        metricKey: 'fgPct',
+        metricLabel: 'Acierto de campo (TC%)',
+        unit: '%',
+        baselineAvg: round1(baseTFg),
+        windowAvg: round1(winTFg),
+        absDelta: round1(tFgDelta),
+        pctDelta: round1((tFgDelta / Math.max(35, baseTFg)) * 100),
+        zScore: round1(tFgZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          tFgDelta > 0 ? 'Eficacia muy superior en tiro' : 'Dificultad para convertir tiros',
+        sustainabilityTone: 'warning',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, calcTeamFgPct),
+        activeStreakLabel: teamStreak ? teamStreak.streakLabel : null,
+        activeStreakCount: teamStreak ? teamStreak.count : 0,
+      });
+    }
+
+    // J) Team Rebounds (Rebotes totales / partido)
+    const tRebSeries = games.map((g) => g.reb);
+    const baseTReb = mean(tRebSeries);
+    const winTReb = mean(winGames.map((g) => g.reb));
+    const tRebDelta = winTReb - baseTReb;
+    const tRebZ = tRebDelta / Math.max(stdDev(tRebSeries), 4.0);
+    if (Math.abs(tRebDelta) >= 3.4 && Math.abs(tRebZ) >= minZScore * 0.65) {
+      signals.push({
+        id: `team-${team.id}-reb`,
+        entityType: 'team',
+        entityId: team.id,
+        entityName: team.name,
+        subtitle,
+        teamAbbr: team.abbreviation,
+        category: 'team_shift',
+        categoryLabel:
+          tRebDelta > 0 ? 'Dominio del rebote (Equipo)' : 'Problemas en el rebote (Equipo)',
+        metricKey: 'reb',
+        metricLabel: 'Rebotes totales / partido',
+        unit: ' REB',
+        baselineAvg: round1(baseTReb),
+        windowAvg: round1(winTReb),
+        absDelta: round1(tRebDelta),
+        pctDelta: round1((tRebDelta / Math.max(30, baseTReb)) * 100),
+        zScore: round1(tRebZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          tRebDelta > 0 ? 'Control de los tableros' : 'Cediendo capturas en el aro',
+        sustainabilityTone: tRebDelta > 0 ? 'solid' : 'negative',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.reb))),
+        activeStreakLabel: teamStreak ? teamStreak.streakLabel : null,
+        activeStreakCount: teamStreak ? teamStreak.count : 0,
+      });
+    }
+
+    // K) Team Offensive Rebounds (Rebotes ofensivos / partido)
+    const tOrebSeries = games.map((g) => g.oreb);
+    const baseTOreb = mean(tOrebSeries);
+    const winTOreb = mean(winGames.map((g) => g.oreb));
+    const tOrebDelta = winTOreb - baseTOreb;
+    const tOrebZ = tOrebDelta / Math.max(stdDev(tOrebSeries), 2.5);
+    if (Math.abs(tOrebDelta) >= 2.1 && Math.abs(tOrebZ) >= minZScore * 0.65) {
+      signals.push({
+        id: `team-${team.id}-oreb`,
+        entityType: 'team',
+        entityId: team.id,
+        entityName: team.name,
+        subtitle,
+        teamAbbr: team.abbreviation,
+        category: 'team_shift',
+        categoryLabel:
+          tOrebDelta > 0 ? 'Fuerza en rebote ofensivo' : 'Menos segundas opciones',
+        metricKey: 'oreb',
+        metricLabel: 'Rebotes ofensivos / partido',
+        unit: ' OR',
+        baselineAvg: round1(baseTOreb),
+        windowAvg: round1(winTOreb),
+        absDelta: round1(tOrebDelta),
+        pctDelta: round1((tOrebDelta / Math.max(5, baseTOreb)) * 100),
+        zScore: round1(tOrebZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          tOrebDelta > 0 ? 'Más posesiones extra en ataque' : 'Menor carga al rebote ofensivo',
+        sustainabilityTone: tOrebDelta > 0 ? 'solid' : 'warning',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.oreb))),
+        activeStreakLabel: teamStreak ? teamStreak.streakLabel : null,
+        activeStreakCount: teamStreak ? teamStreak.count : 0,
+      });
+    }
+
+    // L) Team Assists (Asistencias / partido)
+    const tAstSeries = games.map((g) => g.ast);
+    const baseTAst = mean(tAstSeries);
+    const winTAst = mean(winGames.map((g) => g.ast));
+    const tAstDelta = winTAst - baseTAst;
+    const tAstZ = tAstDelta / Math.max(stdDev(tAstSeries), 3.4);
+    if (Math.abs(tAstDelta) >= 2.8 && Math.abs(tAstZ) >= minZScore * 0.65) {
+      signals.push({
+        id: `team-${team.id}-ast`,
+        entityType: 'team',
+        entityId: team.id,
+        entityName: team.name,
+        subtitle,
+        teamAbbr: team.abbreviation,
+        category: 'team_shift',
+        categoryLabel:
+          tAstDelta > 0 ? 'Circulación fluida (Asistencias)' : 'Juego más estático (Asistencias)',
+        metricKey: 'ast',
+        metricLabel: 'Asistencias / partido',
+        unit: ' AST',
+        baselineAvg: round1(baseTAst),
+        windowAvg: round1(winTAst),
+        absDelta: round1(tAstDelta),
+        pctDelta: round1((tAstDelta / Math.max(15, baseTAst)) * 100),
+        zScore: round1(tAstZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          tAstDelta > 0 ? 'Más juego compartido en ataque' : 'Menos pases de canasta',
+        sustainabilityTone: tAstDelta > 0 ? 'solid' : 'warning',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.ast))),
+        activeStreakLabel: teamStreak ? teamStreak.streakLabel : null,
+        activeStreakCount: teamStreak ? teamStreak.count : 0,
+      });
+    }
+
+    // M) Team Turnovers (Pérdidas / partido — lower is better!)
+    const tTovSeries = games.map((g) => g.tov);
+    const baseTTov = mean(tTovSeries);
+    const winTTov = mean(winGames.map((g) => g.tov));
+    const tTovDelta = winTTov - baseTTov;
+    const tTovZ = tTovDelta / Math.max(stdDev(tTovSeries), 2.6);
+    if (Math.abs(tTovDelta) >= 2.0 && Math.abs(tTovZ) >= minZScore * 0.65) {
+      signals.push({
+        id: `team-${team.id}-tov`,
+        entityType: 'team',
+        entityId: team.id,
+        entityName: team.name,
+        subtitle,
+        teamAbbr: team.abbreviation,
+        category: 'team_shift',
+        categoryLabel:
+          tTovDelta < 0 ? 'Cuidado del balón (Pérdidas ↓)' : 'Sangría de pérdidas (Pérdidas ↑)',
+        metricKey: 'tov',
+        metricLabel: 'Pérdidas / partido',
+        unit: ' PER',
+        baselineAvg: round1(baseTTov),
+        windowAvg: round1(winTTov),
+        absDelta: round1(tTovDelta),
+        pctDelta: round1((tTovDelta / Math.max(8, baseTTov)) * 100),
+        zScore: round1(tTovZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          tTovDelta < 0 ? 'Protección sólida de la posesión' : 'Regalando posesiones al rival',
+        sustainabilityTone: tTovDelta < 0 ? 'solid' : 'negative',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.tov))),
+        activeStreakLabel: teamStreak ? teamStreak.streakLabel : null,
+        activeStreakCount: teamStreak ? teamStreak.count : 0,
+      });
+    }
+
+    // N) Team Steals & Blocks (Defensa activa: Robos / Tapones)
+    const tStlSeries = games.map((g) => g.stl);
+    const baseTStl = mean(tStlSeries);
+    const winTStl = mean(winGames.map((g) => g.stl));
+    const tStlDelta = winTStl - baseTStl;
+    const tStlZ = tStlDelta / Math.max(stdDev(tStlSeries), 1.9);
+    if (Math.abs(tStlDelta) >= 1.6 && Math.abs(tStlZ) >= minZScore * 0.68) {
+      signals.push({
+        id: `team-${team.id}-stl`,
+        entityType: 'team',
+        entityId: team.id,
+        entityName: team.name,
+        subtitle,
+        teamAbbr: team.abbreviation,
+        category: 'team_shift',
+        categoryLabel:
+          tStlDelta > 0 ? 'Presión defensiva (Robos ↑)' : 'Menor presión en pase (Robos ↓)',
+        metricKey: 'stl',
+        metricLabel: 'Robos / partido',
+        unit: ' ROB',
+        baselineAvg: round1(baseTStl),
+        windowAvg: round1(winTStl),
+        absDelta: round1(tStlDelta),
+        pctDelta: round1((tStlDelta / Math.max(4, baseTStl)) * 100),
+        zScore: round1(tStlZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          tStlDelta > 0 ? 'Generando transiciones desde defensa' : 'Menos balones robados',
+        sustainabilityTone: tStlDelta > 0 ? 'solid' : 'warning',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.stl))),
+        activeStreakLabel: teamStreak ? teamStreak.streakLabel : null,
+        activeStreakCount: teamStreak ? teamStreak.count : 0,
+      });
+    }
+
+    const tBlkSeries = games.map((g) => g.blk);
+    const baseTBlk = mean(tBlkSeries);
+    const winTBlk = mean(winGames.map((g) => g.blk));
+    const tBlkDelta = winTBlk - baseTBlk;
+    const tBlkZ = tBlkDelta / Math.max(stdDev(tBlkSeries), 1.6);
+    if (Math.abs(tBlkDelta) >= 1.4 && Math.abs(tBlkZ) >= minZScore * 0.68) {
+      signals.push({
+        id: `team-${team.id}-blk`,
+        entityType: 'team',
+        entityId: team.id,
+        entityName: team.name,
+        subtitle,
+        teamAbbr: team.abbreviation,
+        category: 'team_shift',
+        categoryLabel:
+          tBlkDelta > 0 ? 'Protección del aro (Tapones ↑)' : 'Menos intimidación (Tapones ↓)',
+        metricKey: 'blk',
+        metricLabel: 'Tapones / partido',
+        unit: ' TAP',
+        baselineAvg: round1(baseTBlk),
+        windowAvg: round1(winTBlk),
+        absDelta: round1(tBlkDelta),
+        pctDelta: round1((tBlkDelta / Math.max(3, baseTBlk)) * 100),
+        zScore: round1(tBlkZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          tBlkDelta > 0 ? 'Cerrando la pintura con tapones' : 'Descenso en tapones por noche',
+        sustainabilityTone: tBlkDelta > 0 ? 'solid' : 'warning',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.blk))),
+        activeStreakLabel: teamStreak ? teamStreak.streakLabel : null,
+        activeStreakCount: teamStreak ? teamStreak.count : 0,
+      });
+    }
+
+    // O) Team Effective FG% (Tiro efectivo eFG% — Avanzado)
+    const tEfgSeries = games.map((g) => g.efgPct);
+    const baseTEfg = mean(tEfgSeries);
+    const winTEfg = mean(winGames.map((g) => g.efgPct));
+    const tEfgDelta = winTEfg - baseTEfg;
+    const tEfgZ = tEfgDelta / Math.max(stdDev(tEfgSeries), 3.6);
+    if (Math.abs(tEfgDelta) >= 3.2 && Math.abs(tEfgZ) >= minZScore * 0.68) {
+      signals.push({
+        id: `team-${team.id}-efgPct`,
+        entityType: 'team',
+        entityId: team.id,
+        entityName: team.name,
+        subtitle,
+        teamAbbr: team.abbreviation,
+        category: 'team_shift',
+        categoryLabel:
+          tEfgDelta > 0 ? 'Eficiencia de tiro élite (eFG%)' : 'Bajón en tiro efectivo (eFG%)',
+        metricKey: 'efgPct',
+        metricLabel: 'Tiro Efectivo (eFG%)',
+        unit: '%',
+        baselineAvg: round1(baseTEfg),
+        windowAvg: round1(winTEfg),
+        absDelta: round1(tEfgDelta),
+        pctDelta: round1((tEfgDelta / Math.max(40, baseTEfg)) * 100),
+        zScore: round1(tEfgZ),
+        sampleGames: effWinSize,
+        baselineGames: games.length,
+        sustainabilityLabel:
+          tEfgDelta > 0 ? 'Alta conversión ponderada 2P/3P' : 'Varianza negativa en el tiro',
+        sustainabilityTone: 'warning',
+        contextNote: takeaways[0] || '',
+        takeaways,
+        windows: buildWindowStrip(games, (arr) => mean(arr.map((g) => g.efgPct))),
         activeStreakLabel: teamStreak ? teamStreak.streakLabel : null,
         activeStreakCount: teamStreak ? teamStreak.count : 0,
       });

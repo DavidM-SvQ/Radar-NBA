@@ -1,7 +1,6 @@
 import type { ComponentType, Dispatch, SetStateAction } from "react";
 import {
   Activity,
-  Bell,
   CalendarDays,
   Check,
   Compass,
@@ -20,15 +19,12 @@ import {
 import type {
   ActiveSection,
   ExperienceMode,
-  MilestoneNotificationsPayload,
   ScoreboardGame,
 } from "../../types/nba";
 import { TeamLogo } from "../NbaVisuals";
-import { NotificationCenterPopover } from "../NotificationCenterPopover";
 import {
   GlobalCommandPalette,
   preloadSectionChunk,
-  type AdminZoneSection,
 } from "./appLazyViews";
 
 export interface NavItemMeta {
@@ -701,17 +697,11 @@ export interface AppTopHeaderProps {
   activeNavMeta: NavItemMeta;
   activeGroupLabel: string | null;
   experienceMode: ExperienceMode;
-  watchlistIds: Set<string>;
-  milestoneNotifications: MilestoneNotificationsPayload | null;
   setMobileMenuOpen: Dispatch<SetStateAction<boolean>>;
   setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>;
-  setAdminZoneSection: Dispatch<SetStateAction<AdminZoneSection>>;
   handleChangeExperienceMode: (mode: ExperienceMode) => void;
   handleCopyShareUrl: () => Promise<void>;
   handleManualRefresh: () => void;
-  handleNavigateSection: (section: ActiveSection, opts?: { replace?: boolean }) => void;
-  handleInspectEntity: (type: "player" | "team", id: string) => void;
-  handleOpenGamedayDate: (dateIso: string) => void;
 }
 
 export function AppTopHeader(props: AppTopHeaderProps) {
@@ -729,17 +719,11 @@ export function AppTopHeader(props: AppTopHeaderProps) {
     activeNavMeta,
     activeGroupLabel,
     experienceMode,
-    watchlistIds,
-    milestoneNotifications,
     setMobileMenuOpen,
     setCommandPaletteOpen,
-    setAdminZoneSection,
     handleChangeExperienceMode,
     handleCopyShareUrl,
     handleManualRefresh,
-    handleNavigateSection,
-    handleInspectEntity,
-    handleOpenGamedayDate,
   } = props;
 
   return (
@@ -822,17 +806,6 @@ export function AppTopHeader(props: AppTopHeaderProps) {
                 Avanzado
               </button>
             </div>
-
-            <NotificationCenterPopover
-              payload={milestoneNotifications}
-              watchlistIds={watchlistIds}
-              onInspectEntity={handleInspectEntity}
-              onOpenGamedayDate={handleOpenGamedayDate}
-              onOpenAdminNotifications={() => {
-                setAdminZoneSection('notifications');
-                handleNavigateSection('fantasy_espn');
-              }}
-            />
 
             <button
               type="button"

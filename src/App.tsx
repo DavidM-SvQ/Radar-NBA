@@ -41,7 +41,6 @@ import type {
   InjuriesRotationPayload,
   LeagueContractsPayload,
   InspectorDefaultKpisConfig,
-  MilestoneNotificationsPayload,
   MilestonesPayload,
   PlayerSummary,
   ScoreboardGame,
@@ -92,9 +91,11 @@ import {
 import {
   CLIENT_DEFAULT_INSPECTOR_KPI_CONFIG,
   fetchPublicAutoStreaksConfig,
+  fetchPublicDailySummaryConfig,
   fetchPublicExperienceMetricsConfig,
+  fetchPublicFormIndexConfig,
+  fetchPublicGamedayLayoutConfig,
   fetchPublicInspectorKpiDefaults,
-  fetchPublicMilestoneNotifications,
   fetchPublicSidebarMenuConfig,
   fetchPublicWebFeatureFlags,
   logoutAdminSession,
@@ -102,6 +103,21 @@ import {
   verifyStoredAdminSession,
 } from './utils/adminAuthClient';
 import { DEFAULT_AUTO_STREAKS_CONFIG } from './utils/autoStreaksConfig';
+import {
+  DEFAULT_DAILY_SUMMARY_CONFIG,
+  readLocalDailySummaryConfig,
+  type DailySummaryConfig,
+} from './utils/dailySummaryConfig';
+import {
+  DEFAULT_FORM_INDEX_CONFIG,
+  readLocalFormIndexConfig,
+  type FormIndexConfig,
+} from './utils/formIndexConfig';
+import {
+  DEFAULT_GAMEDAY_LAYOUT_CONFIG,
+  readLocalGamedayLayoutConfig,
+  type GamedayLayoutConfig,
+} from './utils/gamedayLayoutConfig';
 import {
   fetchInjuriesReportClient,
   peekCachedInjuriesReportClient,
@@ -242,6 +258,9 @@ export default function App() {
     return parts.length > 0 ? parts : ['2027'];
   }, [seasonMode]);
 
+  const homeAwardsScope: AwardSeasonScope =
+    selectedSeasonTokens[0] === '2026' ? '2026' : '2027';
+
   const handleToggleSeasonMode = useCallback((seasonId: string) => {
     const current = String(seasonMode || '2027')
       .split(/[,+]/)
@@ -366,6 +385,7 @@ export default function App() {
   const [awardsSeasonScope, setAwardsSeasonScope] = useState<AwardSeasonScope>('2027');
   const [awardsLoading, setAwardsLoading] = useState(false);
   const [awardsError, setAwardsError] = useState<string | null>(null);
+  const homeAwardsPrefetchRef = useRef<Set<AwardSeasonScope>>(new Set());
   const [gamedayRefreshCounter, setGamedayRefreshCounter] = useState(0);
   const [heroicRefreshCounter, setHeroicRefreshCounter] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -377,8 +397,6 @@ export default function App() {
   const dailyChronicleWarmedRef = useRef<boolean>(false);
   const dailyChronicleWarmAbortRef = useRef<AbortController | null>(null);
   const dailyChronicleWarmTimerRef = useRef<number | null>(null);
-  const [milestoneNotifications, setMilestoneNotifications] =
-    useState<MilestoneNotificationsPayload | null>(null);
   const [autoStreaksConfig, setAutoStreaksConfig] = useState<AutoStreaksConfig>(
     () => readLocalAutoStreaksConfig() || DEFAULT_AUTO_STREAKS_CONFIG
   );
@@ -386,6 +404,16 @@ export default function App() {
     useState<ExperienceMetricsConfig>(DEFAULT_EXPERIENCE_METRICS_CONFIG);
   const [sidebarMenuConfig, setSidebarMenuConfig] = useState<SidebarMenuConfig>(
     () => readLocalSidebarMenuConfig() || DEFAULT_SIDEBAR_MENU_CONFIG
+  );
+  const [dailySummaryConfig, setDailySummaryConfig] =
+    useState<DailySummaryConfig>(
+      () => readLocalDailySummaryConfig() || DEFAULT_DAILY_SUMMARY_CONFIG
+    );
+  const [formIndexConfig, setFormIndexConfig] = useState<FormIndexConfig>(
+    () => readLocalFormIndexConfig() || DEFAULT_FORM_INDEX_CONFIG
+  );
+  const [gamedayLayoutConfig, setGamedayLayoutConfig] = useState<GamedayLayoutConfig>(
+    () => readLocalGamedayLayoutConfig() || DEFAULT_GAMEDAY_LAYOUT_CONFIG
   );
   const [adminZoneSection, setAdminZoneSection] = useState<AdminZoneSection>('fantasy');
   const [lastManualSyncAt, setLastManualSyncAt] = useState<number | null>(null);
@@ -610,11 +638,6 @@ export default function App() {
   const handleNavigateSection = useCallback(
     (section: ActiveSection) => {
       setMobileMenuOpen(false);
-      if (section === 'anomalies') {
-        setSettings((prev) =>
-          prev.windowSize === 5 ? prev : { ...prev, windowSize: 5 }
-        );
-      }
       commitRoute(
         (prev) => ({
           ...prev,
@@ -911,13 +934,6 @@ export default function App() {
     void fetchBootstrap(seasonMode, false, false);
   }, [seasonMode, fetchBootstrap]);
 
-  const refreshMilestoneNotifications = useCallback(async (forceRefresh = false) => {
-    const payload = await fetchPublicMilestoneNotifications(forceRefresh);
-    if (payload) {
-      setMilestoneNotifications(payload);
-    }
-  }, []);
-
   useEffect(() => {
     let cancelled = false;
     void fetchPublicWebFeatureFlags().then((flags) => {
@@ -969,14 +985,30 @@ export default function App() {
         setSidebarMenuConfig(cfg);
       }
     });
+    void fetchPublicDailySummaryConfig().then((cfg) => {
+      if (!cancelled) {
+        setDailySummaryConfig(cfg);
+        if (cfg.updatedAt > 0) {
+          setSettings((prev) => ({
+            ...prev,
+            windowSize: cfg.defaultWindowSize,
+          }));
+        }
+      }
+    });
+    void fetchPublicFormIndexConfig().then((cfg) => {
+      if (!cancelled) {
+        setFormIndexConfig(cfg);
+      }
+    });
+    void fetchPublicGamedayLayoutConfig().then((cfg) => {
+      if (!cancelled) {
+        setGamedayLayoutConfig(cfg);
+      }
+    });
     void fetchPublicInspectorKpiDefaults().then((cfg) => {
       if (!cancelled) {
         setInspectorDefaultKpis(cfg);
-      }
-    });
-    void fetchPublicMilestoneNotifications(false).then((payload) => {
-      if (!cancelled && payload) {
-        setMilestoneNotifications(payload);
       }
     });
     void fetchInjuriesReport(false);
@@ -1044,6 +1076,33 @@ export default function App() {
   }, [activeSection, awardsSeasonScope, awardsByScope, fetchAwards]);
 
   useEffect(() => {
+    if (activeSection !== 'home' || loading || teams.length === 0) return;
+    if (awardsByScope[homeAwardsScope]) return;
+    if (homeAwardsPrefetchRef.current.has(homeAwardsScope)) return;
+    homeAwardsPrefetchRef.current.add(homeAwardsScope);
+    const controller = new AbortController();
+    void fetch(`/api/nba/awards?season=${encodeURIComponent(homeAwardsScope)}`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? (res.json() as Promise<SeasonAwardsPayload>) : null))
+      .then((payload) => {
+        if (payload) {
+          setAwardsByScope((prev) => ({
+            ...prev,
+            [homeAwardsScope]: payload,
+          }));
+        }
+      })
+      .catch(() => {
+        homeAwardsPrefetchRef.current.delete(homeAwardsScope);
+      });
+    return () => {
+      controller.abort();
+      homeAwardsPrefetchRef.current.delete(homeAwardsScope);
+    };
+  }, [activeSection, loading, teams.length, homeAwardsScope, awardsByScope]);
+
+  useEffect(() => {
     if (activeSection !== 'scatter' || loading) return;
     const { s2027 } = getCachedSeasonSlicesClient();
     if (!s2027) {
@@ -1091,7 +1150,6 @@ export default function App() {
       void fetchAwards(awardsSeasonScope, true);
     }
     setGamedayRefreshCounter((c) => c + 1);
-    void refreshMilestoneNotifications(true);
     if (activeSection === 'heroic') {
       setHeroicRefreshCounter((c) => c + 1);
     }
@@ -1102,7 +1160,6 @@ export default function App() {
     fetchInjuriesReport,
     fetchMilestones,
     fetchAwards,
-    refreshMilestoneNotifications,
     seasonMode,
     allPlayersLoaded,
     activeSection,
@@ -1826,18 +1883,12 @@ export default function App() {
           activeSection={activeSection}
           activeNavMeta={activeNavMeta}
           experienceMode={experienceMode}
-          watchlistIds={watchlistIds}
-          milestoneNotifications={milestoneNotifications}
           activeGroupLabel={activeGroupLabel}
           setMobileMenuOpen={setMobileMenuOpen}
           setCommandPaletteOpen={setCommandPaletteOpen}
-          setAdminZoneSection={setAdminZoneSection}
           handleChangeExperienceMode={handleChangeExperienceMode}
           handleCopyShareUrl={handleCopyShareUrl}
           handleManualRefresh={handleManualRefresh}
-          handleNavigateSection={handleNavigateSection}
-          handleInspectEntity={handleInspectEntity}
-          handleOpenGamedayDate={handleOpenGamedayDate}
         />
 
         {/* Collapsible Top Scoreboard Ribbon (exclusively in Broadcast 3.0) */}
@@ -1918,7 +1969,10 @@ export default function App() {
 
           <Suspense fallback={<SectionViewSkeleton />}>
             {activeSection === 'glossary' ? (
-              <GlossaryView onNavigateSection={handleNavigateSection} />
+              <GlossaryView
+                onNavigateSection={handleNavigateSection}
+                formIndexConfig={formIndexConfig}
+              />
             ) : activeSection === 'fantasy_espn' ? (
               <AppAdminWorkspace
                 checkingAdminSession={checkingAdminSession}
@@ -1936,6 +1990,18 @@ export default function App() {
                 setExperienceMetricsConfig={setExperienceMetricsConfig}
                 sidebarMenuConfig={sidebarMenuConfig}
                 setSidebarMenuConfig={setSidebarMenuConfig}
+                dailySummaryConfig={dailySummaryConfig}
+                onDailySummaryConfigSaved={(saved) => {
+                  setDailySummaryConfig(saved);
+                  setSettings((prev) => ({
+                    ...prev,
+                    windowSize: saved.defaultWindowSize,
+                  }));
+                }}
+                formIndexConfig={formIndexConfig}
+                onFormIndexConfigSaved={setFormIndexConfig}
+                gamedayLayoutConfig={gamedayLayoutConfig}
+                onGamedayLayoutConfigSaved={setGamedayLayoutConfig}
                 fantasyTab={fantasyTab}
                 handleFantasyTabChange={handleFantasyTabChange}
                 injuriesData={injuriesData}
@@ -1948,7 +2014,6 @@ export default function App() {
                 inspectorDefaultKpis={inspectorDefaultKpis}
                 setInspectorDefaultKpis={setInspectorDefaultKpis}
                 setGamedayRefreshCounter={setGamedayRefreshCounter}
-                refreshMilestoneNotifications={refreshMilestoneNotifications}
                 handleOpenBreakoutAxis={handleOpenBreakoutAxis}
                 handleInspectEntity={handleInspectEntity}
                 handleLockAdminSession={handleLockAdminSession}
@@ -1967,6 +2032,7 @@ export default function App() {
                 selectedReportEventIdProp={gamedayReportId}
                 onChangeReportEventId={handleGamedayReportChange}
                 injuriesData={injuriesData}
+                layoutConfig={gamedayLayoutConfig}
               />
             ) : activeSection === 'injuries' ? (
               <InjuriesRotationView
@@ -2065,6 +2131,7 @@ export default function App() {
                     streaks={streaks}
                     benchmarks={benchmarks}
                     windowSize={settings.windowSize}
+                    minMinutes={settings.minMinutes}
                     onChangeWindowSize={handleChangeWindowSize}
                     onOpenBreakoutAxis={handleOpenBreakoutAxis}
                     experienceMode={experienceMode}
@@ -2074,6 +2141,13 @@ export default function App() {
                     onInspectEntity={handleInspectEntity}
                     onNavigateSection={handleNavigateSection}
                     injuriesData={injuriesData}
+                    dailySummaryConfig={dailySummaryConfig}
+                    formIndexConfig={formIndexConfig}
+                    seasonAwardsData={awardsByScope[homeAwardsScope]}
+                    onOpenMvpAwards={() => {
+                      setAwardsSeasonScope(homeAwardsScope);
+                      handleNavigateAwardFromPalette('mvp');
+                    }}
                   />
                 )}
 
@@ -2081,6 +2155,7 @@ export default function App() {
                   <AnomalyRadarView
                     signals={anomalies}
                     trendBreakouts={trendBreakouts}
+                    streaks={streaks}
                     players={players}
                     teams={teams}
                     benchmarks={benchmarks}
@@ -2094,10 +2169,13 @@ export default function App() {
                       setOnlyWatchlist(false);
                     }}
                     windowSize={settings.windowSize}
+                    minMinutes={settings.minMinutes}
                     onChangeWindowSize={handleChangeWindowSize}
                     initialBreakoutAxis={requestedBreakoutAxis}
                     onConsumeInitialAxis={() => setRequestedBreakoutAxis('all')}
                     onNavigateStreaks={() => handleNavigateSection('streaks')}
+                    injuriesData={injuriesData}
+                    formIndexConfig={formIndexConfig}
                   />
                 )}
 
@@ -2212,6 +2290,7 @@ export default function App() {
                     loadingAllPlayers={loadingAllPlayers}
                     onLoadAllPlayers={handleLoadAllPlayers}
                     windowSize={settings.windowSize}
+                    formConfig={formIndexConfig}
                     watchlistIds={watchlistIds}
                     onlyWatchlist={onlyWatchlist}
                     onToggleWatchlist={handleToggleWatchlist}

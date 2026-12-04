@@ -55,6 +55,12 @@ import { useThemeStyle } from '../context/ThemeStyleContext';
 import { buildInjuriesLookupIndex, findPlayerInjury } from '../utils/injuriesClient';
 import { InjuryStatusBadge } from './InjuryStatusBadge';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
+import { buildPlayerFormMap, type PlayerFormIndexRow } from '../utils/formIndex';
+import {
+  DEFAULT_FORM_INDEX_CONFIG,
+  normalizeFormIndexConfig,
+  type FormIndexConfig,
+} from '../utils/formIndexConfig';
 
 interface PlayersExplorerViewProps {
   players: PlayerSummary[];
@@ -68,6 +74,7 @@ interface PlayersExplorerViewProps {
   loadingAllPlayers: boolean;
   onLoadAllPlayers: () => void;
   windowSize: WindowSize;
+  formConfig?: FormIndexConfig;
   watchlistIds: Set<string>;
   onlyWatchlist: boolean;
   onToggleWatchlist: (entityKey: string) => void;
@@ -131,14 +138,14 @@ const PLAYER_LAYERS: PlayerLayerDef[] = [
     id: 'basic',
     label: '1. Básicas & Caja',
     defaultSortKey: 'ptsBase',
-    defaultCols: ['minBase', 'ptsBase', 'ptsWin', 'pctDelta', 'rebBase', 'orebBase', 'astBase', 'stocksBase', 'fgPct', 'plusMinusBase'],
+    defaultCols: ['minBase', 'formScore', 'ptsBase', 'ptsWin', 'pctDelta', 'rebBase', 'orebBase', 'astBase', 'stocksBase', 'fgPct', 'plusMinusBase'],
   },
   {
     id: 'advanced',
     label: '2. Avanzadas e Impacto',
     categoryToFetch: 'four_factors',
     defaultSortKey: 'pie',
-    defaultCols: ['minBase', 'usgPct', 'usgWin', 'tsPct', 'efgPct', 'offRtg', 'defRtg', 'netRtg', 'pie', 'gmSc'],
+    defaultCols: ['minBase', 'formScore', 'usgPct', 'usgWin', 'tsPct', 'efgPct', 'offRtg', 'defRtg', 'netRtg', 'pie', 'gmSc'],
   },
   {
     id: 'scoring',
@@ -231,6 +238,8 @@ function findPtPct(summary: NbaPlaytypeEntitySummary | undefined, playTypeKey: s
 
 interface EnrichedPlayerRow extends PlayerSummary {
   statMode: StatScaleMode;
+  formScore: number;
+  formRow: PlayerFormIndexRow | null;
   minBase: number;
   ptsBase: number;
   ptsPerGameAvg: number;
@@ -305,6 +314,7 @@ interface EnrichedPlayerRow extends PlayerSummary {
 const PLAYER_COLUMNS_BY_LAYER: Record<TableViewMode, PlayerColDef[]> = {
   basic: [
     { key: 'minBase', label: 'MIN', helpKey: 'minBase', getValue: (r) => r.minBase, format: (r) => r.minBase.toFixed(1) },
+    { key: 'formScore', label: 'Forma', helpKey: 'formIndex', getValue: (r) => (!r.formRow ? -2 : r.formRow.isUnavailable ? -1 : r.formScore), format: (r) => (!r.formRow ? '—' : r.formRow.isUnavailable ? (r.formRow.unavailableReason || 'Inactivo / Baja') : `${r.formScore.toFixed(1)} · ${r.formRow.tierLabel}`), tone: (r) => (!r.formRow ? 'neutral' : r.formRow.isUnavailable ? 'negative' : r.formRow.tierId === 'hot' || r.formRow.tierId === 'strong' ? 'positive' : r.formRow.tierId === 'slump' ? 'negative' : r.formRow.tierId === 'rising' ? 'accent' : 'neutral') },
     { key: 'ptsBase', label: 'PTS Base', helpKey: 'ptsBase', getValue: (r) => r.ptsBase, format: (r) => r.ptsBase.toFixed(r.statMode === 'totals' ? 0 : 1), tone: () => 'accent' },
     { key: 'ptsWin', label: 'PTS Rec.', helpKey: 'ptsWin', getValue: (r) => r.ptsWin, format: (r) => r.ptsWin.toFixed(r.statMode === 'totals' ? 0 : 1) },
     { key: 'pctDelta', label: 'Delta %', helpKey: 'pctDelta', getValue: (r) => r.pctDelta, format: (r) => `${r.pctDelta > 2 ? '▲ ' : r.pctDelta < -2 ? '▼ ' : ''}${formatSigned(r.pctDelta, 1, '%')}`, tone: (r) => (r.pctDelta >= 4 ? 'positive' : r.pctDelta <= -4 ? 'negative' : 'neutral') },
@@ -329,6 +339,7 @@ const PLAYER_COLUMNS_BY_LAYER: Record<TableViewMode, PlayerColDef[]> = {
   ],
   advanced: [
     { key: 'minBase', label: 'MIN', helpKey: 'minBase', getValue: (r) => r.minBase, format: (r) => r.minBase.toFixed(1) },
+    { key: 'formScore', label: 'Forma', helpKey: 'formIndex', getValue: (r) => (!r.formRow ? -2 : r.formRow.isUnavailable ? -1 : r.formScore), format: (r) => (!r.formRow ? '—' : r.formRow.isUnavailable ? (r.formRow.unavailableReason || 'Inactivo / Baja') : `${r.formScore.toFixed(1)} · ${r.formRow.tierLabel}`), tone: (r) => (!r.formRow ? 'neutral' : r.formRow.isUnavailable ? 'negative' : r.formRow.tierId === 'hot' || r.formRow.tierId === 'strong' ? 'positive' : r.formRow.tierId === 'slump' ? 'negative' : r.formRow.tierId === 'rising' ? 'accent' : 'neutral') },
     { key: 'usgPct', label: 'USG% Base', helpKey: 'usgPct', getValue: (r) => r.usgPct, format: (r) => `${r.usgPct.toFixed(1)}%` },
     { key: 'usgWin', label: 'USG Rec.', helpKey: 'usgWin', getValue: (r) => r.usgWin, format: (r) => `${r.usgWin.toFixed(1)}%`, tone: () => 'accent' },
     { key: 'tsPct', label: 'TS%', helpKey: 'tsPct', getValue: (r) => r.tsPct, format: (r) => `${r.tsPct.toFixed(1)}%`, tone: (r) => (r.tsPct >= 60 ? 'positive' : r.tsPct < 53 ? 'warning' : 'neutral') },
@@ -550,6 +561,7 @@ const PLAYER_COLUMNS_BY_LAYER: Record<TableViewMode, PlayerColDef[]> = {
 };
 
 function formatPlayerColHeader(col: PlayerColDef, statMode: StatScaleMode, windowSize: number): string {
+  if (col.key === 'formScore') return `Forma ${windowSize}P`;
   if (col.key === 'ptsWin') return statMode === 'totals' ? `PTS Últ.${windowSize}` : `Últ. ${windowSize}`;
   if (col.key === 'usgWin') return `USG Últ.${windowSize}`;
   if (statMode === 'totals') {
@@ -594,6 +606,7 @@ export function PlayersExplorerView({
   loadingAllPlayers,
   onLoadAllPlayers,
   windowSize,
+  formConfig,
   watchlistIds,
   onlyWatchlist,
   onToggleWatchlist,
@@ -603,6 +616,10 @@ export function PlayersExplorerView({
   showHeroicBadges = false,
   injuriesData = null,
 }: PlayersExplorerViewProps) {
+  const resolvedFormConfig = useMemo(
+    () => (formConfig ? normalizeFormIndexConfig(formConfig) : DEFAULT_FORM_INDEX_CONFIG),
+    [formConfig]
+  );
   const { isV3 } = useThemeStyle();
   const injuriesIndex = useMemo(
     () => buildInjuriesLookupIndex(injuriesData),
@@ -652,6 +669,7 @@ export function PlayersExplorerView({
         sortKey !== 'watched' &&
         sortKey !== 'name' &&
         sortKey !== 'ptsVsNba' &&
+        sortKey !== 'formScore' &&
         sortKey !== 'minBase' &&
         sortKey !== 'ptsBase' &&
         sortKey !== 'ptsWin' &&
@@ -757,6 +775,16 @@ export function PlayersExplorerView({
       setSearchingRemote(false);
     }
   };
+
+  const formMap = useMemo(
+    () =>
+      buildPlayerFormMap(players, windowSize, benchmarks, {
+        teams,
+        injuriesData,
+        formConfig: resolvedFormConfig,
+      }),
+    [players, windowSize, benchmarks, teams, injuriesData, resolvedFormConfig]
+  );
 
   const rows: EnrichedPlayerRow[] = useMemo(() => {
     const scoringMap = advCache[`${seasonToken}:scoring`] || {};
@@ -1050,10 +1078,13 @@ export function PlayersExplorerView({
         : undefined;
 
       const scaleBase = (pgVal: number, exactTot: number) => (isTotals ? exactTot : pgVal);
+      const formRow = formMap.get(p.id) ?? null;
 
       return {
         ...p,
         statMode,
+        formScore: formRow ? (formRow.isUnavailable ? -1 : formRow.formScore) : -2,
+        formRow,
         minBase: isTotals ? minTot : minAvg,
         ptsBase: isTotals ? ptsTot : ptsAvg,
         ptsPerGameAvg: ptsAvg,
@@ -1127,7 +1158,7 @@ export function PlayersExplorerView({
         gameWinners: heroicMap[p.id]?.gameWinners ?? 0,
       };
     });
-  }, [players, windowSize, advCache, heroicCache, seasonToken, statMode]);
+  }, [players, windowSize, advCache, heroicCache, seasonToken, statMode, formMap]);
 
   const activePtsBenchmark: MetricBenchmark = useMemo(() => {
     if (statMode === 'per_game' || rows.length === 0) return benchmarks.player.pts;
@@ -1265,12 +1296,13 @@ export function PlayersExplorerView({
     const snapshotCols =
       experienceMode === 'simple'
         ? [
-            { key: 'min', label: 'MIN', align: 'right' as const, widthWeight: 0.8 },
-            { key: 'pts', label: 'PTS', align: 'right' as const, widthWeight: 0.9 },
-            { key: 'win', label: `ÚLT. ${windowSize} PJ`, align: 'right' as const, widthWeight: 1.05 },
-            { key: 'reb', label: 'REB', align: 'right' as const, widthWeight: 0.85 },
-            { key: 'ast', label: 'AST', align: 'right' as const, widthWeight: 0.85 },
-            { key: 'ts', label: 'TS%', align: 'right' as const, widthWeight: 0.95 },
+            { key: 'min', label: 'MIN', align: 'right' as const, widthWeight: 0.75 },
+            { key: 'form', label: `FORMA ${windowSize}P`, align: 'right' as const, widthWeight: 1.05 },
+            { key: 'pts', label: 'PTS', align: 'right' as const, widthWeight: 0.85 },
+            { key: 'win', label: `ÚLT. ${windowSize} PJ`, align: 'right' as const, widthWeight: 1.0 },
+            { key: 'reb', label: 'REB', align: 'right' as const, widthWeight: 0.8 },
+            { key: 'ast', label: 'AST', align: 'right' as const, widthWeight: 0.8 },
+            { key: 'ts', label: 'TS%', align: 'right' as const, widthWeight: 0.9 },
           ]
         : activeLayerColumns.slice(0, 7).map((col) => ({
             key: col.key,
@@ -1318,6 +1350,26 @@ export function PlayersExplorerView({
         const dec = statMode === 'totals' ? 0 : 1;
         if (experienceMode === 'simple') {
           cells.min = { text: r.minBase.toFixed(1) };
+          cells.form = {
+            text: !r.formRow
+              ? '—'
+              : r.formRow.isUnavailable
+              ? resolvedFormConfig.unavailableLabel
+              : `${r.formRow.formScore.toFixed(1)}/100`,
+            subtext: r.formRow?.isUnavailable
+              ? r.formRow.unavailableReason || undefined
+              : r.formRow?.tierLabel,
+            tone:
+              !r.formRow
+                ? 'neutral'
+                : r.formRow.isUnavailable
+                ? 'negative'
+                : r.formRow.formScore >= resolvedFormConfig.strongMin
+                ? 'positive'
+                : r.formRow.formScore < resolvedFormConfig.steadyMin
+                ? 'negative'
+                : 'accent',
+          };
           cells.pts = { text: r.ptsBase.toFixed(dec), tone: 'accent' };
           cells.win = {
             text: r.ptsWin.toFixed(dec),
@@ -1391,6 +1443,7 @@ export function PlayersExplorerView({
   const mobileSortOptions: Array<{ id: string; label: string }> =
     experienceMode === 'simple'
       ? [
+          { id: 'formScore', label: `Forma (${windowSize}P)` },
           { id: 'ptsBase', label: 'Puntos' },
           { id: 'ptsWin', label: `Últ. ${windowSize} PJ` },
           { id: 'rebBase', label: 'Rebotes' },
@@ -2006,8 +2059,31 @@ export function PlayersExplorerView({
                             </div>
                           </div>
                           <div className="flex items-center justify-between gap-2 px-0.5">
-                            <span className="text-[10px] text-slate-400">
-                              Ritmo últimos 10 PJ vs media
+                            <span className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
+                              {p.formRow ? (
+                                p.formRow.isUnavailable ? (
+                                  <span className="text-rose-400 font-medium">
+                                    {p.formRow.unavailableReason || resolvedFormConfig.unavailableLabel}
+                                  </span>
+                                ) : (
+                                  <>
+                                    Forma {windowSize}P:{' '}
+                                    <span
+                                      className={
+                                        p.formRow.formScore >= resolvedFormConfig.strongMin
+                                          ? 'text-emerald-400 font-semibold'
+                                          : p.formRow.formScore < resolvedFormConfig.steadyMin
+                                          ? 'text-rose-400 font-semibold'
+                                          : 'text-sky-400 font-semibold'
+                                      }
+                                    >
+                                      {p.formRow.formScore.toFixed(1)}/100 · {p.formRow.tierLabel}
+                                    </span>
+                                  </>
+                                )
+                              ) : (
+                                `Ritmo últimos 10 PJ vs media`
+                              )}
                             </span>
                             <MiniSparkline
                               values={[...p.games.slice(0, 10)]
@@ -2076,6 +2152,7 @@ export function PlayersExplorerView({
                         <SH label="Minutos" k="minBase" />
                         <SH label="Puntos" k="ptsBase" />
                         <SH label={`Últ. ${windowSize} PJ`} k="ptsWin" />
+                        <SH label={`Forma ${windowSize}P`} k="formScore" helpKey="formIndex" />
                         <th className="py-3 px-2.5 text-center font-medium text-slate-400 whitespace-nowrap">
                           Ritmo (10 PJ)
                         </th>
@@ -2235,6 +2312,44 @@ export function PlayersExplorerView({
                                 {p.pctDelta > 2 ? '▲ ' : p.pctDelta < -2 ? '▼ ' : ''}
                                 {formHint.label}
                               </div>
+                            </td>
+                            <td className="py-2.5 px-2.5 text-right whitespace-nowrap font-mono tabular-nums">
+                              {p.formRow ? (
+                                p.formRow.isUnavailable ? (
+                                  <>
+                                    <div className="text-xs font-sans font-medium text-rose-400">
+                                      {resolvedFormConfig.unavailableLabel}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {p.formRow.unavailableReason || `Pre-baja ${p.formRow.formScore.toFixed(0)}/100`}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <>
+                                    <div
+                                      className={`font-semibold ${
+                                        p.formRow.formScore >= resolvedFormConfig.strongMin
+                                          ? 'text-emerald-400'
+                                          : p.formRow.formScore < resolvedFormConfig.steadyMin
+                                          ? 'text-rose-400'
+                                          : p.formRow.formScore >= resolvedFormConfig.risingMin
+                                          ? 'text-sky-400'
+                                          : 'text-slate-200'
+                                      }`}
+                                    >
+                                      {p.formRow.formScore.toFixed(1)}
+                                      <span className="text-[11px] font-normal text-slate-500">
+                                        /100
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] font-sans text-slate-400">
+                                      {p.formRow.tierLabel}
+                                    </div>
+                                  </>
+                                )
+                              ) : (
+                                <span className="text-slate-500">—</span>
+                              )}
                             </td>
                             <td className="py-2.5 px-2.5 text-center">
                               <div className="inline-flex items-center justify-center">

@@ -36,6 +36,12 @@ export interface LeagueBenchmarks {
     gmSc: MetricBenchmark;
     pie: MetricBenchmark;
     min: MetricBenchmark;
+    fga: MetricBenchmark;
+    fta: MetricBenchmark;
+    fgPct: MetricBenchmark;
+    steals: MetricBenchmark;
+    blocks: MetricBenchmark;
+    turnovers: MetricBenchmark;
   };
   team: {
     winPct: MetricBenchmark;
@@ -240,6 +246,18 @@ export function computeLeagueBenchmarks(
   const pPie = pPool
     .map((p) => p.advanced?.pie ?? 0)
     .filter((v) => v > 0);
+  const pFga = pPool.map((p) => mean(p.games.map((g) => g.fga)));
+  const pFta = pPool.map((p) => mean(p.games.map((g) => g.fta)));
+  const pFgPct = pPool
+    .map((p) => {
+      const m = p.games.reduce((s, g) => s + g.fgm, 0);
+      const a = p.games.reduce((s, g) => s + g.fga, 0);
+      return a >= 15 ? (m / a) * 100 : null;
+    })
+    .filter((v): v is number => v !== null);
+  const pStl = pPool.map((p) => mean(p.games.map((g) => g.steals)));
+  const pBlk = pPool.map((p) => mean(p.games.map((g) => g.blocks)));
+  const pTov = pPool.map((p) => mean(p.games.map((g) => g.turnovers)));
 
   const tPool = teams.filter(
     (t) => t.games.length > 0 || t.wins + t.losses > 0
@@ -340,6 +358,12 @@ export function computeLeagueBenchmarks(
       gmSc: buildStat(pGmSc, 10.6, 4.9),
       pie: buildStat(pPie, 10.2, 3.4, { suffix: '%' }),
       min: buildStat(pMin, 25.5, 6.0),
+      fga: buildStat(pFga, 10.8, 4.6),
+      fta: buildStat(pFta, 2.8, 2.0),
+      fgPct: buildStat(pFgPct, 47.4, 5.8, { suffix: '%' }),
+      steals: buildStat(pStl, 0.9, 0.45),
+      blocks: buildStat(pBlk, 0.6, 0.5),
+      turnovers: buildStat(pTov, 1.6, 0.9, { lowerIsBetter: true }),
     },
     team: {
       winPct: buildStat(getTeamPool('winPct'), 50, 15, { suffix: '%' }),
@@ -534,9 +558,9 @@ export function plainMetricName(metricKey: string, fallback: string): string {
       return 'Rebotes en ataque';
     case 'assists':
     case 'ast':
-      return 'Asistencias (pases de canasta)';
+      return 'Asistencias';
     case 'pra':
-      return 'Producción total (Puntos+Reb+Asist)';
+      return 'Producción total (PTS+REB+AST)';
     case 'gameScore':
       return 'Valoración global del partido';
     case 'usgEst':
@@ -544,16 +568,41 @@ export function plainMetricName(metricKey: string, fallback: string): string {
     case 'minutes':
     case 'min':
       return 'Minutos jugados';
+    case 'fga':
+      return 'Tiros intentados';
+    case 'fta':
+      return 'Tiros libres intentados';
+    case 'fgPct':
+      return 'Acierto en tiros de campo';
     case 'tsPct':
       return 'Acierto real de tiro';
     case 'efgPct':
       return 'Puntería en tiros de campo';
     case 'fg3m':
-      return 'Triples anotados por partido';
+      return 'Triples anotados';
     case 'fg3Pct':
       return 'Acierto desde el triple';
     case 'fg3a':
-      return 'Triples intentados por partido';
+      return 'Triples intentados';
+    case 'steals':
+    case 'stl':
+      return 'Robos de balón';
+    case 'blocks':
+    case 'blk':
+      return 'Tapones';
+    case 'stocks':
+      return 'Robos + Tapones';
+    case 'turnovers':
+    case 'tov':
+      return 'Pérdidas de balón';
+    case 'pointsFor':
+    case 'avgPointsFor':
+      return 'Puntos anotados';
+    case 'pointsAgainst':
+    case 'avgPointsAgainst':
+      return 'Puntos recibidos';
+    case 'differential':
+      return 'Margen de puntos';
     case 'netRtg':
       return 'Dominio real del equipo';
     case 'offRtg':
@@ -570,7 +619,13 @@ export function plainMetricName(metricKey: string, fallback: string): string {
 export function isAnomalyPositive(
   sig: Pick<AnomalySignal, 'metricKey' | 'absDelta'>
 ): boolean {
-  if (sig.metricKey === 'defRtg') {
+  if (
+    sig.metricKey === 'defRtg' ||
+    sig.metricKey === 'pointsAgainst' ||
+    sig.metricKey === 'turnovers' ||
+    sig.metricKey === 'tov' ||
+    sig.metricKey === 'tovPct'
+  ) {
     return sig.absDelta < 0;
   }
   return sig.absDelta >= 0;
@@ -623,12 +678,84 @@ export function resolveSignalBenchmark(
           showValueLabel: `${formatSigned(val, 1)} PTS`,
           shortUnit: 'PTS dif.',
         };
+      case 'pointsFor':
       case 'avgPointsFor':
         return {
           value: val,
           benchmark: { ...benchmarks.team.avgPointsFor, suffix: ' PTS' },
           showValueLabel: `${val.toFixed(1)} PTS`,
           shortUnit: 'PTS',
+        };
+      case 'pointsAgainst':
+      case 'avgPointsAgainst':
+        return {
+          value: val,
+          benchmark: { ...benchmarks.team.avgPointsAgainst, suffix: ' PTS' },
+          showValueLabel: `${val.toFixed(1)} PTS rec.`,
+          shortUnit: 'PTS rec.',
+        };
+      case 'fg3m':
+        return {
+          value: val,
+          benchmark: { ...benchmarks.team.fg3mAvg, suffix: ' 3PM' },
+          showValueLabel: `${val.toFixed(1)} 3PM`,
+          shortUnit: '3PM',
+        };
+      case 'fgPct':
+        return {
+          value: val,
+          benchmark: { ...benchmarks.team.fgPct, suffix: '% TC' },
+          showValueLabel: `${val.toFixed(1)}% TC`,
+          shortUnit: 'TC%',
+        };
+      case 'efgPct':
+        return {
+          value: val,
+          benchmark: { ...benchmarks.team.efgPct, suffix: '% eFG' },
+          showValueLabel: `${val.toFixed(1)}% eFG`,
+          shortUnit: 'eFG%',
+        };
+      case 'reb':
+        return {
+          value: val,
+          benchmark: { ...benchmarks.team.rebAvg, suffix: ' REB' },
+          showValueLabel: `${val.toFixed(1)} REB`,
+          shortUnit: 'REB',
+        };
+      case 'oreb':
+        return {
+          value: val,
+          benchmark: { ...benchmarks.team.orebAvg, suffix: ' OR' },
+          showValueLabel: `${val.toFixed(1)} OR`,
+          shortUnit: 'OR',
+        };
+      case 'ast':
+        return {
+          value: val,
+          benchmark: { ...benchmarks.team.astAvg, suffix: ' AST' },
+          showValueLabel: `${val.toFixed(1)} AST`,
+          shortUnit: 'AST',
+        };
+      case 'tov':
+        return {
+          value: val,
+          benchmark: { ...benchmarks.team.tovAvg, suffix: ' PER' },
+          showValueLabel: `${val.toFixed(1)} PER`,
+          shortUnit: 'PER',
+        };
+      case 'stl':
+        return {
+          value: val,
+          benchmark: { ...benchmarks.team.stlAvg, suffix: ' ROB' },
+          showValueLabel: `${val.toFixed(1)} ROB`,
+          shortUnit: 'ROB',
+        };
+      case 'blk':
+        return {
+          value: val,
+          benchmark: { ...benchmarks.team.blkAvg, suffix: ' TAP' },
+          showValueLabel: `${val.toFixed(1)} TAP`,
+          shortUnit: 'TAP',
         };
       case 'netRtg':
       default:
@@ -700,6 +827,27 @@ export function resolveSignalBenchmark(
         showValueLabel: `${val.toFixed(1)} MIN`,
         shortUnit: 'MIN',
       };
+    case 'fga':
+      return {
+        value: val,
+        benchmark: { ...benchmarks.player.fga, suffix: ' TCI' },
+        showValueLabel: `${val.toFixed(1)} TCI`,
+        shortUnit: 'TCI',
+      };
+    case 'fta':
+      return {
+        value: val,
+        benchmark: { ...benchmarks.player.fta, suffix: ' TLI' },
+        showValueLabel: `${val.toFixed(1)} TLI`,
+        shortUnit: 'TLI',
+      };
+    case 'fgPct':
+      return {
+        value: val,
+        benchmark: { ...benchmarks.player.fgPct, suffix: '% TC' },
+        showValueLabel: `${val.toFixed(1)}% TC`,
+        shortUnit: 'TC%',
+      };
     case 'tsPct':
       return {
         value: val,
@@ -727,6 +875,37 @@ export function resolveSignalBenchmark(
         benchmark: { ...benchmarks.player.fg3Pct, suffix: '% 3P' },
         showValueLabel: `${val.toFixed(1)}% 3P`,
         shortUnit: '3P%',
+      };
+    case 'steals':
+    case 'stl':
+      return {
+        value: val,
+        benchmark: { ...benchmarks.player.steals, suffix: ' ROB' },
+        showValueLabel: `${val.toFixed(1)} ROB`,
+        shortUnit: 'ROB',
+      };
+    case 'blocks':
+    case 'blk':
+      return {
+        value: val,
+        benchmark: { ...benchmarks.player.blocks, suffix: ' TAP' },
+        showValueLabel: `${val.toFixed(1)} TAP`,
+        shortUnit: 'TAP',
+      };
+    case 'stocks':
+      return {
+        value: val,
+        benchmark: { ...benchmarks.player.stocks, suffix: ' STK' },
+        showValueLabel: `${val.toFixed(1)} STK`,
+        shortUnit: 'STK',
+      };
+    case 'turnovers':
+    case 'tov':
+      return {
+        value: val,
+        benchmark: { ...benchmarks.player.turnovers, suffix: ' PER' },
+        showValueLabel: `${val.toFixed(1)} PER`,
+        shortUnit: 'PER',
       };
     case 'points':
     case 'pts':
@@ -1333,6 +1512,87 @@ export function computePlainComparisonInsights(
 }
 
 export const COLUMN_HELP: Record<string, ColumnHelpEntry> = {
+  vsNbaComposite: {
+    title: 'Índice Global frente a la Media NBA (σ)',
+    simpleDesc:
+      'Mide a cuántas desviaciones estándar por encima o por debajo de la media de rotación NBA está rindiendo un jugador en el tramo reciente.',
+    calculation:
+      'Media ponderada de los Z-scores frente a la liga en PTS (28%), AST (18%), REB (16%), TS% (16%), Stocks (12%) y Triples (10%) sobre los últimos N partidos.',
+    benchmarkText:
+      '0.00σ equivale al jugador medio de rotación NBA; +1.30σ o más indica nivel Élite NBA.',
+  },
+  formIndex: {
+    title: 'Índice de Estado de Forma (0–100)',
+    simpleDesc:
+      'Responde quién está más en forma en la ventana de partidos seleccionada, combinando rendimiento frente a la NBA, mejora respecto a su nivel habitual y regularidad.',
+    calculation:
+      'Ponderación configurable (por defecto 45% Nivel NBA reciente + 35% Salto vs Media Propia + 20% Consistencia en la ventana activa). Excluye bajas médicas (Out/IR/Susp) y jugadores con partidos perdidos o días inactivos por encima del umbral.',
+    benchmarkText:
+      'Por defecto: 80+ = En llamas · 67–79 = Muy en forma · 56–66 = Al alza · 43–55 = Estable · <43 = En bache (personalizable en Zona Admin).',
+  },
+  formLevel: {
+    title: 'Pilar 1 · Nivel NBA en la ventana',
+    simpleDesc:
+      'Evalúa la producción bruta y eficiencia real del jugador frente al estándar de rotación de la liga durante la ventana seleccionada.',
+    calculation:
+      'Combina Z-scores frente a la NBA de Game Score, PTS, AST, REB, TS%, Robos+Tapones y Triples escalados de 0 a 100 (50 = jugador medio de rotación).',
+    benchmarkText:
+      'Evita que un suplente de pocos minutos lidere el ranking por duplicar una media baja.',
+  },
+  formSurge: {
+    title: 'Pilar 2 · Salto frente a su propia media',
+    simpleDesc:
+      'Mide cuánto ha mejorado o empeorado este jugador en la ventana reciente respecto a su línea base de toda la temporada.',
+    calculation:
+      'Cruza la variación de Game Score, Puntos, PRA y TS% frente a su promedio anual, suavizado por el tamaño de la muestra (50 = igual que su media).',
+    benchmarkText:
+      '65+ indica irrupción clara; por debajo de 40 refleja un bajón notable respecto a su estándar.',
+  },
+  formConsistency: {
+    title: 'Pilar 3 · Regularidad en la ventana',
+    simpleDesc:
+      'Comprueba si el buen momento se sostiene partido a partido o si depende de una única noche aislada.',
+    calculation:
+      'Porcentaje de partidos cumpliendo su estándar + estabilidad (baja dispersión) + suelo mínimo de rendimiento dentro de la ventana activa.',
+    benchmarkText:
+      '75+ garantiza fiabilidad sostenida noche tras noche.',
+  },
+  teamForm: {
+    title: 'Equipo más en forma en la ventana',
+    simpleDesc:
+      'Identifica la franquicia con mejores resultados recientes en la ventana de partidos seleccionada.',
+    calculation:
+      'Ordena primero por porcentaje de victorias (V-D) en los últimos N partidos; en caso de empate, desempata por Net Rating (NetRtg) y diferencial de puntos en esa misma ventana.',
+    benchmarkText:
+      'Un NetRtg positivo sostenido junto a alto % de victorias confirma dominio real de juego.',
+  },
+  seasonMvp: {
+    title: 'Líder en la Carrera al MVP de Temporada',
+    simpleDesc:
+      'Muestra al jugador que encabeza la clasificación oficial al Jugador Más Valioso en la temporada activa.',
+    calculation:
+      'Combina valoración integral (Game Score), eficiencia (TS%, +/-, NetRtg), victorias y puesto en conferencia de su equipo, momento reciente y proyección de elegibilidad (≥65 partidos).',
+    benchmarkText:
+      'Pulsa sobre el jugador para abrir su ficha o sobre la tarjeta para ver el ranking completo en Premios de Temporada.',
+  },
+  absoluteExtremes: {
+    title: 'Extremos Absolutos Recientes (Líderes y Suelos)',
+    simpleDesc:
+      'Enfrenta en paralelo a los jugadores con mayor producción bruta del tramo frente a los titulares o piezas de rotación con cifras más bajas.',
+    calculation:
+      'Promedio real en la ventana de partidos seleccionada. Los suelos exigen minutos de rotación y volumen acorde al rol (ej. tiradores ≥3 3PA en triples) para evitar ruido de banquillo.',
+    benchmarkText:
+      'Complementa a las rachas consecutivas mostrando quién domina o sufre en volumen puro reciente.',
+  },
+  stabilityContext: {
+    title: 'Contexto vs su Media Habitual',
+    simpleDesc:
+      'Indica si el nivel actual frente a la media NBA coincide con el estándar habitual del jugador o si responde a un pico o bache reciente.',
+    calculation:
+      'Compara su distancia actual frente a la liga (Z NBA reciente) con su distancia de temporada (Z NBA anual): ±0.45σ marca Pico o Bache reciente.',
+    benchmarkText:
+      'Permite distinguir estrellas constantemente dominantes (Estándar habitual) de irrupciones temporales.',
+  },
   trendBreakouts: {
     title: 'Alertas de Rupturas de Tendencia',
     simpleDesc:
@@ -2186,13 +2446,13 @@ export const COLUMN_HELP: Record<string, ColumnHelpEntry> = {
       'Combina siempre dos dimensiones complementarias del partido · Pulsa la tarjeta para abrir el informe completo.',
   },
   gamedayExplosions: {
-    title: '03A. Noches de Explosión vs Media Previa 25 PJ (▲)',
+    title: 'Noches de Explosión vs Media Previa 25 PJ (▲)',
     simpleDesc:
-      'Evalúa de forma independiente las 7 categorías de explosión (Récord personal de carrera, Exhibición anotadora, Explosión de puntería TS%, Explosión desde el triple, Dominio en el rebote, Recital en la dirección y Muralla defensiva en stocks). Muestra la etiqueta más relevante según la jerarquía configurada en Administración y lista aparte cualquier otra métrica en la que el jugador también haya destacado. Los picos de minutos y rol se analizan aparte en 04A.',
+      'Evalúa de forma independiente las 7 categorías de explosión (Récord personal de carrera, Exhibición anotadora, Explosión de puntería TS%, Explosión desde el triple, Dominio en el rebote, Recital en la dirección y Muralla defensiva en stocks). Muestra la etiqueta más relevante según la jerarquía configurada en Administración y lista aparte cualquier otra métrica en la que el jugador también haya destacado. Los picos de minutos y rol se analizan en el filtro "Minutos y Rol" de Rendimiento y Rotación.',
     calculation:
-      'Referencia comparativa: media móvil de los últimos hasta 25 partidos previos del jugador (excluyendo el partido evaluado; completa con 2025-26/2024-25 o estándar NBA si acumula <15 PJ). Los Career Highs se verifican contra el historial completo NBA (≥15 PJ de carrera). Si se activan varias métricas en una misma noche, la tarjeta destaca la de mayor prioridad y agrupa el resto bajo el desglose multi-métrica.',
+      'Referencia comparativa: media móvil de los últimos hasta 25 partidos previos del jugador (excluyendo el partido evaluado; completa con 2025-26/2024-25 o estándar NBA si acumula <15 PJ). Los Career Highs se verifican contra el historial completo NBA (≥15 PJ de carrera). Si se activan varias métricas en una misma noche, la fila destaca la de mayor prioridad y permite desplegar el resto en el detalle.',
     benchmarkText:
-      'El orden de prioridad entre las 7 categorías es personalizable desde Zona Admin → Criterios de Jornada.',
+      'El orden de prioridad entre las 7 categorías es personalizable desde Zona Admin → Analizador de Jornada.',
   },
   gamedaySlumps: {
     title: '03B. Batacazos de Titulares vs Media Previa 25 PJ (▼)',

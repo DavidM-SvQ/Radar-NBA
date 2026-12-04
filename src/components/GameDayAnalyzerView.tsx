@@ -1,7 +1,8 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Bell,
   BookOpen,
   CalendarDays,
   Check,
@@ -12,29 +13,39 @@ import {
   Copy,
   ExternalLink,
   FileText,
-  Flame,
   MessageSquareQuote,
   RefreshCw,
+  Search,
   Shield,
   Sparkles,
   Star,
   Target,
-  TrendingDown,
   TrendingUp,
   Trophy,
   Zap,
 } from 'lucide-react';
 import type {
   ExperienceMode,
+  GameDayAlertsPayload,
   GameDayChroniclePayload,
   GameDayHeroicClincher,
   GameDayMatchupCard,
   GameDayPayload,
   GameDayPlayerLine,
   InjuriesRotationPayload,
+  MilestoneNotificationCategory,
+  MilestoneNotificationItem,
   PlayerSummary,
   TeamSummary,
 } from '../types/nba';
+import { fetchGameDayAlerts } from '../utils/adminAuthClient';
+import {
+  DEFAULT_GAMEDAY_LAYOUT_CONFIG,
+  GAMEDAY_SECTION_META,
+  normalizeGamedayLayoutConfig,
+  type GamedayLayoutConfig,
+  type GamedaySectionId,
+} from '../utils/gamedayLayoutConfig';
 import { buildInjuriesLookupIndex } from '../utils/injuriesClient';
 import { formatSigned } from '../utils/analytics';
 import {
@@ -47,7 +58,11 @@ const GameScoutingReportModal = lazy(() =>
     default: m.GameScoutingReportModal,
   }))
 );
-import { MetricInfoTooltip, SortableTh } from './MetricUiHelpers';
+import {
+  ButtonWithHoverTooltip,
+  MetricInfoTooltip,
+  SortableTh,
+} from './MetricUiHelpers';
 import {
   STICKY_THEAD_CLASS,
   sortRows,
@@ -95,6 +110,87 @@ interface GameDayAnalyzerViewProps {
   selectedReportEventIdProp?: string | null;
   onChangeReportEventId?: (eventId: string | null) => void;
   injuriesData?: InjuriesRotationPayload | null;
+  layoutConfig?: GamedayLayoutConfig;
+}
+
+type AlertsCategoryFilter =
+  | 'all'
+  | 'records'
+  | 'game'
+  | 'heroic'
+  | 'cumulative_imminent'
+  | 'streak';
+
+type PerformanceTypeFilter = 'all' | 'explosion' | 'slump' | 'role';
+
+interface UnifiedPerformanceRow {
+  rowKey: string;
+  kind: 'explosion' | 'slump' | 'role';
+  signalRank: number;
+  signalLabel: string;
+  playerId: string;
+  playerName: string;
+  teamAbbr: string;
+  position: string;
+  opponentAbbr: string;
+  isHome: boolean;
+  result: string;
+  driverTag: string;
+  nightDisplay: string;
+  deltaDisplay: string;
+  baselineDisplay: string;
+  deltaSortValue: number;
+  points: number;
+  rebounds: number;
+  assists: number;
+  minutes: number;
+  fgm?: number;
+  fga?: number;
+  gameScore: number;
+  usgEst?: number;
+  usgDelta?: number;
+  fgaAvg?: number;
+  roleHeadline?: string;
+  visibleSecondary: any[];
+  visibleTriggered: any[];
+}
+
+function mapAlertCategoryToGroup(cat: MilestoneNotificationCategory): Exclude<AlertsCategoryFilter, 'all'> {
+  if (cat === 'record') return 'records';
+  if (cat === 'heroic') return 'heroic';
+  if (cat === 'cumulative' || cat === 'imminent') return 'cumulative_imminent';
+  if (cat === 'streak') return 'streak';
+  return 'game';
+}
+
+function formatAlertCategoryLabelEs(item: MilestoneNotificationItem): string {
+  if (item.isImminent || item.category === 'imminent') return 'Hito inminente';
+  switch (item.category) {
+    case 'record':
+      return 'Récord';
+    case 'heroic':
+      return 'Clutch / Heroica';
+    case 'triple_double':
+      return 'Exhibición múltiple';
+    case 'defense':
+      return 'Impacto defensivo';
+    case 'team':
+      return 'Exhibición colectiva';
+    case 'cumulative':
+      return 'Barrera acumulada';
+    case 'streak':
+      return 'Racha';
+    case 'scoring':
+    default:
+      return 'Actuación individual';
+  }
+}
+
+function getAlertSeverityRank(item: MilestoneNotificationItem): number {
+  if (item.severity === 'epic') return 4;
+  if (item.severity === 'high') return 3;
+  if (item.isImminent || item.category === 'imminent') return 2;
+  return 1;
 }
 
 const SHORT_WEEKDAYS_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -147,6 +243,7 @@ export function GameDayAnalyzerView({
   selectedReportEventIdProp,
   onChangeReportEventId,
   injuriesData = null,
+  layoutConfig,
 }: GameDayAnalyzerViewProps) {
   const { isV2, isV3 } = useThemeStyle();
   const injuriesIndex = useMemo(
@@ -161,29 +258,50 @@ export function GameDayAnalyzerView({
   const [switchingDate, setSwitchingDate] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Unified Alerts & Milestones state (date-scoped, uncapped)
+  const [alertsData, setAlertsData] = useState<GameDayAlertsPayload | null>(null);
+  const [loadingAlerts, setLoadingAlerts] = useState<boolean>(false);
+  const [alertsCategoryFilter, setAlertsCategoryFilter] =
+    useState<AlertsCategoryFilter>('all');
+  const [alertsEntityFilter, setAlertsEntityFilter] = useState<
+    'all' | 'player' | 'team'
+  >('all');
+  const [alertsSeverityFilter, setAlertsSeverityFilter] = useState<
+    'all' | 'high' | 'epic'
+  >('all');
+  const [alertsOnlyWatchlist, setAlertsOnlyWatchlist] = useState<boolean>(false);
+  const [alertsSearchQuery, setAlertsSearchQuery] = useState<string>('');
+  const {
+    sortKey: alertsSortKey,
+    sortAsc: alertsSortAsc,
+    toggleSort: toggleAlertsSort,
+  } = useTableSort<'entityName' | 'categorySort' | 'metricSort' | 'matchupSort'>(
+    'categorySort',
+    false,
+    ['entityName', 'matchupSort']
+  );
+
+  // Unified Performance & Rotation table state (04A + 04B + 05A)
+  const [performanceTypeFilter, setPerformanceTypeFilter] =
+    useState<PerformanceTypeFilter>('all');
+  const {
+    sortKey: perfSortKey,
+    sortAsc: perfSortAsc,
+    toggleSort: togglePerfSort,
+  } = useTableSort<'playerName' | 'signalRank' | 'deltaValue' | 'gameScore'>(
+    'signalRank',
+    false,
+    ['playerName']
+  );
+
   // Interactive UI filters & expanded states
   const [mobileSectionTab, setMobileSectionTab] = useState<
-    'all' | 'games' | 'outliers' | 'rotation'
+    'all' | 'alerts' | 'games' | 'performance'
   >('all');
   const [matchupFilter, setMatchupFilter] = useState<'all' | 'close' | 'watchlist'>(
     'all'
   );
   const [expandedEventIds, setExpandedEventIds] = useState<Set<string>>(new Set());
-  const [mobileOutlierTab, setMobileOutlierTab] = useState<'explosions' | 'slumps'>(
-    'explosions'
-  );
-  const [streakFilter, setStreakFilter] = useState<'all' | 'broken' | 'extended'>(
-    'all'
-  );
-  const {
-    sortKey: roleSortKey,
-    sortAsc: roleSortAsc,
-    toggleSort: toggleRoleSort,
-  } = useTableSort<'name' | 'minutesDelta' | 'usage' | 'gameScore'>(
-    'minutesDelta',
-    false,
-    ['name']
-  );
 
   // Global Daily Chronicle (folded by default every morning) + Match Report Modal state
   const [chronicleOpen, setChronicleOpen] = useState<boolean>(false);
@@ -265,6 +383,21 @@ export function GameDayAnalyzerView({
       }
     },
     [data, onChangeDateParam]
+  );
+
+  const loadAlertsForDate = useCallback(
+    async (targetDate?: string, forceRefresh = false) => {
+      setLoadingAlerts(true);
+      try {
+        const res = await fetchGameDayAlerts(targetDate, forceRefresh);
+        if (res) {
+          setAlertsData(res);
+        }
+      } finally {
+        setLoadingAlerts(false);
+      }
+    },
+    []
   );
 
   const fetchDailyChronicle = useCallback(
@@ -353,15 +486,24 @@ export function GameDayAnalyzerView({
       .map((item, idx) => `${idx + 1}. **${item.title}**: ${item.detail}`)
       .join('\n');
 
+    const pizarrasCollectiveMd =
+      ch.tacticalCollective && ch.engineMode !== 'upcoming_not_played'
+        ? ch.tacticalCollective.chalkboardLeaders?.length
+          ? `Líderes de Pizarra Oficial: ${ch.tacticalCollective.chalkboardLeaders
+              .map((c) => `${c.label}: ${c.teamAbbr} ${c.value} PTS (${c.matchupLabel})`)
+              .join(' · ')}`
+          : ''
+        : '';
+
     const text = [
       `# ${ch.headline}`,
       `_${ch.lead}_`,
       '',
-      radarMd,
-      radarMd ? '' : null,
       dynamicMd,
       '',
       '## Pizarras',
+      radarMd,
+      pizarrasCollectiveMd,
       ch.pizarrasSection,
       '',
       '## Hitos',
@@ -399,6 +541,7 @@ export function GameDayAnalyzerView({
       false,
       selectedDateParam ? 'none' : 'replace'
     );
+    void loadAlertsForDate(selectedDateParam || undefined, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -414,6 +557,7 @@ export function GameDayAnalyzerView({
       setChronicleOpen(false);
       setChronicleError(null);
       void fetchGameDay(selectedDateParam, false, 'none');
+      void loadAlertsForDate(selectedDateParam, false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedDateParam]);
@@ -421,6 +565,7 @@ export function GameDayAnalyzerView({
   useEffect(() => {
     if (externalRefreshCounter > 0) {
       void fetchGameDay(selectedDate || undefined, true, 'none');
+      void loadAlertsForDate(selectedDate || undefined, true);
       if (chronicleOpen && selectedDate) {
         void fetchDailyChronicle(selectedDate, true);
       }
@@ -437,8 +582,9 @@ export function GameDayAnalyzerView({
       setChronicleError(null);
       onChangeDateParam?.(nextDate, 'push');
       void fetchGameDay(nextDate, false, 'none');
+      void loadAlertsForDate(nextDate, false);
     },
-    [selectedDate, fetchGameDay, onChangeDateParam]
+    [selectedDate, fetchGameDay, loadAlertsForDate, onChangeDateParam]
   );
 
   const toggleExpandMatchup = useCallback((eventId: string) => {
@@ -544,13 +690,38 @@ export function GameDayAnalyzerView({
     );
   }, [data, isMetricAllowed]);
 
-  const filteredStreaks = useMemo(() => {
-    return allowedStreakShifts.filter((s: any) => {
-      if (streakFilter === 'broken' && s.status !== 'broken') return false;
-      if (streakFilter === 'extended' && s.status !== 'extended') return false;
-      return true;
-    });
-  }, [allowedStreakShifts, streakFilter]);
+  const normalizedLayout = useMemo(
+    () => normalizeGamedayLayoutConfig(layoutConfig ?? DEFAULT_GAMEDAY_LAYOUT_CONFIG),
+    [layoutConfig]
+  );
+
+  const orderedVisibleSections = useMemo(() => {
+    const hiddenSet = new Set<GamedaySectionId>(normalizedLayout.hiddenSections);
+    return normalizedLayout.sectionOrder.filter((id) => !hiddenSet.has(id));
+  }, [normalizedLayout]);
+
+  const visibleSectionNumberMap = useMemo(() => {
+    const map = new Map<GamedaySectionId, string>();
+    let idx = 0;
+    for (const id of orderedVisibleSections) {
+      if (GAMEDAY_SECTION_META[id].supportsNumbering) {
+        idx += 1;
+        map.set(id, `0${idx}`);
+      }
+    }
+    return map;
+  }, [orderedVisibleSections]);
+
+  useEffect(() => {
+    const visibleSet = new Set(orderedVisibleSections);
+    if (
+      (mobileSectionTab === 'alerts' && !visibleSet.has('alerts_table')) ||
+      (mobileSectionTab === 'games' && !visibleSet.has('matchups')) ||
+      (mobileSectionTab === 'performance' && !visibleSet.has('performance_table'))
+    ) {
+      setMobileSectionTab('all');
+    }
+  }, [orderedVisibleSections, mobileSectionTab]);
 
   const chronicleHighlightEntities = useMemo(() => {
     if (!data) return [];
@@ -583,6 +754,318 @@ export function GameDayAnalyzerView({
     }
     return Array.from(set);
   }, [data]);
+
+  const matchupLookup = useMemo(() => {
+    const byEvent = new Map<string, GameDayMatchupCard>();
+    const byTeam = new Map<string, GameDayMatchupCard>();
+    for (const m of data?.matchups || []) {
+      if (m.eventId) byEvent.set(m.eventId, m);
+      if (m.away?.abbr) byTeam.set(m.away.abbr.toUpperCase(), m);
+      if (m.home?.abbr) byTeam.set(m.home.abbr.toUpperCase(), m);
+    }
+    return { byEvent, byTeam };
+  }, [data?.matchups]);
+
+  const dateAlerts = useMemo(() => alertsData?.alerts || [], [alertsData]);
+  const alertsCategoryCounts = useMemo(() => {
+    const counts = {
+      all: dateAlerts.length,
+      records: 0,
+      game: 0,
+      heroic: 0,
+      cumulative_imminent: 0,
+      streak: 0,
+    };
+    for (const item of dateAlerts) {
+      counts[mapAlertCategoryToGroup(item.category)] += 1;
+    }
+    return counts;
+  }, [dateAlerts]);
+
+  const filteredDateAlerts = useMemo(() => {
+    const q = alertsSearchQuery.trim().toLowerCase();
+    return dateAlerts.filter((item) => {
+      if (
+        alertsCategoryFilter !== 'all' &&
+        mapAlertCategoryToGroup(item.category) !== alertsCategoryFilter
+      ) {
+        return false;
+      }
+      if (alertsEntityFilter !== 'all' && item.entityType !== alertsEntityFilter) {
+        return false;
+      }
+      if (alertsSeverityFilter === 'epic' && item.severity !== 'epic') {
+        return false;
+      }
+      if (
+        alertsSeverityFilter === 'high' &&
+        item.severity !== 'epic' &&
+        item.severity !== 'high'
+      ) {
+        return false;
+      }
+      if (
+        alertsOnlyWatchlist &&
+        !watchlistIds.has(`${item.entityType}:${item.entityId}`)
+      ) {
+        return false;
+      }
+      if (q) {
+        const haystack = `${item.title} ${item.detail} ${item.entityName} ${item.teamAbbr} ${item.badgeText}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [
+    dateAlerts,
+    alertsCategoryFilter,
+    alertsEntityFilter,
+    alertsSeverityFilter,
+    alertsOnlyWatchlist,
+    alertsSearchQuery,
+    watchlistIds,
+  ]);
+
+  const enrichedAlertsRows = useMemo(() => {
+    return filteredDateAlerts.map((item) => {
+      const directMatchup = item.eventId
+        ? matchupLookup.byEvent.get(item.eventId)
+        : undefined;
+      const teamMatchup =
+        !item.isImminent && item.teamAbbr
+          ? matchupLookup.byTeam.get(item.teamAbbr.toUpperCase())
+          : undefined;
+      const matchup = directMatchup || teamMatchup;
+      const resolvedEventId =
+        item.eventId || (!item.isImminent && matchup?.eventId ? matchup.eventId : null);
+      const matchupLabel = matchup
+        ? `${matchup.away.abbr} @ ${matchup.home.abbr} · ${matchup.away.score}-${matchup.home.score}`
+        : item.opponentAbbr && item.teamAbbr
+        ? `${item.teamAbbr} vs ${item.opponentAbbr}`
+        : item.isImminent
+        ? 'Próximo partido'
+        : 'Temporada 2026-27';
+
+      return {
+        item,
+        resolvedEventId,
+        matchupLabel,
+        severityRank: getAlertSeverityRank(item),
+        categoryLabel: formatAlertCategoryLabelEs(item),
+      };
+    });
+  }, [filteredDateAlerts, matchupLookup]);
+
+  const sortedAlertsRows = useMemo(() => {
+    return sortRows(
+      enrichedAlertsRows,
+      (row) => {
+        switch (alertsSortKey) {
+          case 'entityName':
+            return row.item.entityName;
+          case 'matchupSort':
+            return row.matchupLabel;
+          case 'metricSort':
+            return `${row.item.title || ''} ${row.item.badgeText || ''}`.trim();
+          case 'categorySort':
+          default:
+            return row.severityRank * 100 + (row.item.mergedCount ?? 1);
+        }
+      },
+      alertsSortAsc
+    );
+  }, [enrichedAlertsRows, alertsSortKey, alertsSortAsc]);
+
+  const unifiedPerformanceRows = useMemo<UnifiedPerformanceRow[]>(() => {
+    const rows: UnifiedPerformanceRow[] = [];
+
+    for (const item of allowedExplosions) {
+      const rawTriggered = Array.isArray(item.triggeredMetrics)
+        ? item.triggeredMetrics
+        : [];
+      const visibleTriggered = rawTriggered.filter(
+        (m: any) =>
+          m.id === 'career_high' || !m.metricKey || isMetricAllowed(m.metricKey)
+      );
+      // Avoid redundancy with Tabla 1 (Récords): skip pure Career-High-only records that had no relative 25-game spike
+      const hasOnlyCareerHigh =
+        (visibleTriggered.length > 0 &&
+          visibleTriggered.every((m: any) => m.id === 'career_high')) ||
+        (item.triggerCategoryId === 'career_high' && visibleTriggered.length === 0);
+      if (hasOnlyCareerHigh) continue;
+
+      const relativeTriggered = visibleTriggered.filter(
+        (m: any) => m.id !== 'career_high'
+      );
+      const rawSecondary = Array.isArray(item.secondaryHighlights)
+        ? item.secondaryHighlights
+        : [];
+      const visibleSecondaryAll = rawSecondary.filter(
+        (m: any) =>
+          m.id !== 'career_high' && (!m.metricKey || isMetricAllowed(m.metricKey))
+      );
+
+      let driverTag = String(item.driverTag || 'Explosión');
+      let nightDisplay = String(item.triggerNightDisplay || `${item.points} PTS`);
+      let deltaDisplay = item.triggerDeltaDisplay?.startsWith('+')
+        ? item.triggerDeltaDisplay
+        : `+${item.triggerDeltaDisplay || formatSigned(item.ptsDelta, 1)}`;
+      let baselineDisplay = String(
+        item.triggerBaselineDisplay || Number(item.ptsAvg ?? 0).toFixed(1)
+      );
+      let deltaNumeric = Number(item.triggerDeltaNumeric ?? item.ptsDelta ?? 0);
+      let secondaryList = visibleSecondaryAll;
+
+      if (item.triggerCategoryId === 'career_high' && relativeTriggered.length > 0) {
+        const rel = relativeTriggered[0];
+        driverTag = rel.tag || driverTag;
+        nightDisplay = rel.nightDisplay || nightDisplay;
+        deltaDisplay = rel.deltaDisplay || deltaDisplay;
+        baselineDisplay = rel.baselineDisplay || baselineDisplay;
+        deltaNumeric = Number(rel.deltaNumeric ?? deltaNumeric);
+        secondaryList = relativeTriggered.slice(1);
+      }
+
+      rows.push({
+        rowKey: `exp:${item.playerId}`,
+        kind: 'explosion',
+        signalRank: 300 + Math.abs(deltaNumeric),
+        signalLabel: 'Explosión ▲',
+        playerId: item.playerId,
+        playerName: item.playerName,
+        teamAbbr: item.teamAbbr,
+        position: item.position || '',
+        opponentAbbr: item.opponentAbbr,
+        isHome: Boolean(item.isHome),
+        result: item.result || '',
+        driverTag,
+        nightDisplay,
+        deltaDisplay: `▲ ${deltaDisplay}`,
+        baselineDisplay,
+        deltaSortValue: deltaNumeric,
+        points: Number(item.points ?? 0),
+        rebounds: Number(item.rebounds ?? 0),
+        assists: Number(item.assists ?? 0),
+        minutes: Number(item.minutes ?? 0),
+        fgm: item.fgm,
+        fga: item.fga,
+        gameScore: Number(item.gameScore ?? 0),
+        visibleSecondary: secondaryList,
+        visibleTriggered: relativeTriggered,
+      });
+    }
+
+    for (const item of allowedSlumps) {
+      const rawDelta = String(item.triggerDeltaDisplay || formatSigned(item.ptsDelta, 1));
+      const cleanDelta = rawDelta.startsWith('-') || rawDelta.startsWith('+')
+        ? rawDelta
+        : `-${rawDelta}`;
+      rows.push({
+        rowKey: `slump:${item.playerId}`,
+        kind: 'slump',
+        signalRank: 200 + Math.abs(Number(item.ptsDelta ?? 0)),
+        signalLabel: 'Batacazo ▼',
+        playerId: item.playerId,
+        playerName: item.playerName,
+        teamAbbr: item.teamAbbr,
+        position: item.position || '',
+        opponentAbbr: item.opponentAbbr,
+        isHome: Boolean(item.isHome),
+        result: item.result || '',
+        driverTag: String(item.driverTag || 'Batacazo'),
+        nightDisplay: String(item.triggerNightDisplay || `${item.points} PTS`),
+        deltaDisplay: `▼ ${cleanDelta}`,
+        baselineDisplay: String(
+          item.triggerBaselineDisplay || Number(item.ptsAvg ?? 0).toFixed(1)
+        ),
+        deltaSortValue: -Math.abs(Number(item.triggerDeltaNumeric ?? item.ptsDelta ?? 0)),
+        points: Number(item.points ?? 0),
+        rebounds: Number(item.rebounds ?? 0),
+        assists: Number(item.assists ?? 0),
+        minutes: Number(item.minutes ?? 0),
+        fgm: item.fgm,
+        fga: item.fga,
+        gameScore: Number(item.gameScore ?? 0),
+        visibleSecondary: [],
+        visibleTriggered: [],
+      });
+    }
+
+    for (const r of allowedRoleShifts) {
+      const driverTag =
+        r.shiftType === 'dual_breakout'
+          ? 'Minutos + Uso'
+          : r.shiftType === 'minutes_spike'
+          ? 'Pico de Minutos'
+          : 'Pico de Uso (USG%)';
+      rows.push({
+        rowKey: `role:${r.playerId}`,
+        kind: 'role',
+        signalRank: 100 + Math.abs(Number(r.minutesDelta ?? 0)),
+        signalLabel: 'Minutos y Rol',
+        playerId: r.playerId,
+        playerName: r.playerName,
+        teamAbbr: r.teamAbbr,
+        position: r.position || '',
+        opponentAbbr: r.opponentAbbr,
+        isHome: Boolean(r.isHome),
+        result: r.result || '',
+        driverTag,
+        nightDisplay: `${Number(r.minutes ?? 0).toFixed(0)} MIN`,
+        deltaDisplay: `▲ ${formatSigned(Number(r.minutesDelta ?? 0), 1)}m`,
+        baselineDisplay: `${Number(r.minutesAvg ?? 0).toFixed(1)}m base`,
+        deltaSortValue: Number(r.minutesDelta ?? 0),
+        points: Number(r.points ?? 0),
+        rebounds: Number(r.rebounds ?? 0),
+        assists: Number(r.assists ?? 0),
+        minutes: Number(r.minutes ?? 0),
+        fga: r.fga,
+        gameScore: Number(r.gameScore ?? 0),
+        usgEst: Number(r.usgEst ?? 0),
+        usgDelta: Number(r.usgDelta ?? 0),
+        fgaAvg: Number(r.fgaAvg ?? 0),
+        roleHeadline:
+          experienceMode === 'simple' ? r.headlineSimple : r.headlineAdvanced,
+        visibleSecondary: [],
+        visibleTriggered: [],
+      });
+    }
+
+    return rows;
+  }, [allowedExplosions, allowedSlumps, allowedRoleShifts, isMetricAllowed, experienceMode]);
+
+  const performanceCounts = useMemo(() => {
+    const counts = { all: unifiedPerformanceRows.length, explosion: 0, slump: 0, role: 0 };
+    for (const row of unifiedPerformanceRows) {
+      counts[row.kind] += 1;
+    }
+    return counts;
+  }, [unifiedPerformanceRows]);
+
+  const filteredPerformanceRows = useMemo(() => {
+    if (performanceTypeFilter === 'all') return unifiedPerformanceRows;
+    return unifiedPerformanceRows.filter((row) => row.kind === performanceTypeFilter);
+  }, [unifiedPerformanceRows, performanceTypeFilter]);
+
+  const sortedPerformanceRows = useMemo(() => {
+    return sortRows(
+      filteredPerformanceRows,
+      (row) => {
+        switch (perfSortKey) {
+          case 'playerName':
+            return row.playerName;
+          case 'deltaValue':
+            return row.deltaSortValue;
+          case 'gameScore':
+            return row.gameScore;
+          case 'signalRank':
+          default:
+            return row.signalRank;
+        }
+      },
+      perfSortAsc
+    );
+  }, [filteredPerformanceRows, perfSortKey, perfSortAsc]);
 
   if (loading && !data) {
     return (
@@ -650,12 +1133,13 @@ export function GameDayAnalyzerView({
     (s: any) => s.status === 'extended'
   ).length;
 
-  const showGamesBlock =
-    mobileSectionTab === 'all' || mobileSectionTab === 'games';
-  const showOutliersBlock =
-    mobileSectionTab === 'all' || mobileSectionTab === 'outliers';
-  const showRotationBlock =
-    mobileSectionTab === 'all' || mobileSectionTab === 'rotation';
+  const isSectionHiddenOnMobile = (id: GamedaySectionId): boolean => {
+    if (mobileSectionTab === 'all') return false;
+    if (mobileSectionTab === 'alerts') return id !== 'alerts_table';
+    if (mobileSectionTab === 'games') return id !== 'matchups';
+    if (mobileSectionTab === 'performance') return id !== 'performance_table';
+    return false;
+  };
 
   const getPositionSortRank = (rawPos: string): number => {
     const p = String(rawPos || '').trim().toUpperCase();
@@ -1350,8 +1834,55 @@ export function GameDayAnalyzerView({
         )}
       </section>
 
-      {/* ROW 1: Homogeneous 4-Column KPI Summary Strip (with (i) Info Tooltips) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-hidden [&>*:nth-child(odd)]:border-r [&>*:nth-child(odd)]:border-[#1E293B] [&>*:nth-child(-n+2)]:border-b [&>*:nth-child(-n+2)]:border-[#1E293B] lg:[&>*]:border-b-0 lg:[&>*]:border-r lg:[&>*:last-child]:border-r-0">
+      {/* Mobile Ergonomic Sub-Tab Bar (respects Admin block visibility) */}
+      {(() => {
+        const visibleSet = new Set(orderedVisibleSections);
+        const mobileTabs: Array<{
+          id: 'all' | 'alerts' | 'games' | 'performance';
+          label: string;
+        }> = [{ id: 'all', label: 'Todo' }];
+        if (visibleSet.has('alerts_table')) {
+          mobileTabs.push({ id: 'alerts', label: `Alertas (${dateAlerts.length})` });
+        }
+        if (visibleSet.has('matchups')) {
+          mobileTabs.push({ id: 'games', label: `Partidos (${data.matchups.length})` });
+        }
+        if (visibleSet.has('performance_table')) {
+          mobileTabs.push({
+            id: 'performance',
+            label: `Rendimiento (${unifiedPerformanceRows.length})`,
+          });
+        }
+        if (mobileTabs.length <= 1) return null;
+        return (
+          <div className="lg:hidden flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-xl overflow-x-auto no-scrollbar">
+            {mobileTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setMobileSectionTab(tab.id)}
+                className={`min-h-[38px] px-3 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  mobileSectionTab === tab.id
+                    ? 'bg-orange-500 text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
+
+      {orderedVisibleSections.map((sectionId) => {
+        if (sectionId === 'kpi_pulse') {
+          return (
+            <div
+              key={sectionId}
+              className={isSectionHiddenOnMobile(sectionId) ? 'hidden lg:block' : ''}
+            >
+              {/* Homogeneous 4-Column KPI Summary Strip (with (i) Info Tooltips) */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-hidden [&>*:nth-child(odd)]:border-r [&>*:nth-child(odd)]:border-[#1E293B] [&>*:nth-child(-n+2)]:border-b [&>*:nth-child(-n+2)]:border-[#1E293B] lg:[&>*]:border-b-0 lg:[&>*]:border-r lg:[&>*:last-child]:border-r-0">
         {/* KPI 1: Pulso de la Jornada */}
         <div className="p-3.5 sm:p-4 min-w-0 flex flex-col">
           <div className="flex items-start justify-between gap-1.5 text-[11px] sm:text-xs text-slate-400 leading-snug">
@@ -1554,9 +2085,18 @@ export function GameDayAnalyzerView({
           </div>
         </div>
       </div>
+            </div>
+          );
+        }
 
-      {/* COLLAPSIBLE GLOBAL DAILY CHRONICLE (Folded by default every morning) */}
-      <section className="bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-hidden">
+        if (sectionId === 'chronicle') {
+          return (
+            <div
+              key={sectionId}
+              className={isSectionHiddenOnMobile(sectionId) ? 'hidden lg:block' : ''}
+            >
+              {/* COLLAPSIBLE GLOBAL DAILY CHRONICLE (Folded by default every morning) */}
+              <section className="bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-hidden">
         <div className="px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
@@ -1670,17 +2210,8 @@ export function GameDayAnalyzerView({
             ) : chronicleByDate[data.selectedDate] ? (
               (() => {
                 const ch = chronicleByDate[data.selectedDate];
-                const topChalkboardMatchups = [...data.matchups]
-                  .map((m) => {
-                    const winner = m.away.isWinner ? m.away : m.home;
-                    const loser = m.away.isWinner ? m.home : m.away;
-                    return { m, winner, loser };
-                  })
-                  .sort(
-                    (a, b) =>
-                      b.winner.efgPct - a.winner.efgPct || b.m.margin - a.m.margin
-                  )
-                  .slice(0, 3);
+                const effectiveTacticalCollective =
+                  ch.engineMode !== 'upcoming_not_played' ? ch.tacticalCollective : undefined;
 
                 const hasNightQuotes = Boolean(ch.nightQuotes && ch.nightQuotes.length > 0);
                 const clincherMap = new Map<string, GameDayHeroicClincher>();
@@ -1743,17 +2274,18 @@ export function GameDayAnalyzerView({
                   return matched;
                 };
 
+                let anchorIdx = 1;
                 const jumpAnchors = [
-                  ...(ch.tacticalRadar ? [{ id: 'chron-sec-radar', label: 'Radar Táctico' }] : []),
                   ...ch.dynamicSections.map((sec, i) => ({
                     id: `chron-dyn-${i}`,
-                    label: sec.title,
+                    label: `${String(anchorIdx++).padStart(2, '0')}. ${i === 0 ? 'Foco principal' : i === 1 ? 'Segundo foco' : 'Panorama de la cartelera'}`,
                   })),
-                  { id: 'chron-sec-pizarras', label: 'Pizarras' },
-                  { id: 'chron-sec-hitos', label: 'Hitos' },
-                  { id: 'chron-sec-espanoles', label: 'Españoles' },
-                  ...(hasNightQuotes ? [{ id: 'chron-sec-voces', label: 'Voces' }] : []),
-                  { id: 'chron-sec-claves', label: 'Claves' },
+                  { id: 'chron-sec-pizarras', label: `${String(anchorIdx++).padStart(2, '0')}. Pizarras` },
+                  ...(ch.tacticalRadar ? [{ id: 'chron-sec-radar', label: `${String(anchorIdx++).padStart(2, '0')}. Radar Táctico` }] : []),
+                  { id: 'chron-sec-hitos', label: `${String(anchorIdx++).padStart(2, '0')}. Hitos` },
+                  { id: 'chron-sec-espanoles', label: `${String(anchorIdx++).padStart(2, '0')}. Españoles` },
+                  ...(hasNightQuotes ? [{ id: 'chron-sec-voces', label: `${String(anchorIdx++).padStart(2, '0')}. Voces` }] : []),
+                  { id: 'chron-sec-claves', label: `${String(anchorIdx++).padStart(2, '0')}. Claves` },
                 ];
 
                 return (
@@ -1952,96 +2484,38 @@ export function GameDayAnalyzerView({
                       </nav>
                     </header>
 
-                    {/* V2 TACTICAL BLOCK: RADAR TÁCTICO DE LA NOCHE */}
-                    {ch.tacticalRadar && (
-                      <section
-                        id="chron-sec-radar"
-                        className="space-y-4 border-b border-[#1E293B] pb-6"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <Shield className="w-4 h-4 text-orange-400 shrink-0" />
-                            <h4 className="font-display text-base sm:text-lg font-bold text-slate-100">
-                              Radar Táctico de la Noche
-                            </h4>
-                          </div>
-                          <span className="text-[11px] font-mono text-slate-400">
-                            Four Factors · Cartelera completa
-                          </span>
-                        </div>
+                    {/* DYNAMIC CHAPTERS (1-3 AI-Curated Chapters for Tonight's Slate) */}
+                    {ch.dynamicSections.map((sec, idx) => {
+                      const isPanoramaSec =
+                        idx >= 2 || /panorama de la cartelera/i.test(String(sec.kicker || ''));
+                      const rawTitle = String(sec.title || '').trim();
+                      const rawBody = String(sec.body || '').trim();
+                      const titleIsMatchupScoreline =
+                        isPanoramaSec && /\b\d{2,3}\s*[-–—]\s*\d{2,3}\b/.test(rawTitle);
+                      const displayTitle = titleIsMatchupScoreline
+                        ? 'Resumen del resto de la cartelera'
+                        : rawTitle;
+                      const rawParagraphs = rawBody
+                        .split(/\n{2,}/)
+                        .map((b) => b.trim().replace(/^\*{1,2}\s+(?=\S)/, ''))
+                        .filter(Boolean);
+                      const displayParagraphs = rawParagraphs.map((para, pIdx) => {
+                        if (titleIsMatchupScoreline && pIdx === 0) {
+                          const cleanLead = rawTitle.replace(/[.:—–-]+$/, '').trim();
+                          return `**${cleanLead}.** ${para}`;
+                        }
+                        if (isPanoramaSec) {
+                          const sepMatch = /^([^\n:]{4,120}?)\s*::\s*(.+)$/s.exec(para);
+                          if (sepMatch) {
+                            const lead = sepMatch[1].replace(/\*\*/g, '').replace(/[.:—–-]+$/, '').trim();
+                            const rest = sepMatch[2].trim().replace(/^\*{1,2}\s+(?=\S)/, '');
+                            if (lead && rest) return `**${lead}.** ${rest}`;
+                          }
+                        }
+                        return para;
+                      });
 
-                        {/* 3 Concise Causal Tactical Keys */}
-                        {ch.tacticalRadar.keys.length > 0 && (
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                            {ch.tacticalRadar.keys.slice(0, 3).map((k, kIdx) => (
-                              <div
-                                key={kIdx}
-                                className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-3.5 space-y-1.5"
-                              >
-                                <div className="flex items-baseline gap-2">
-                                  <span className="font-mono tabular-nums text-[11px] font-bold text-orange-400">
-                                    0{kIdx + 1}
-                                  </span>
-                                  <h5 className="text-xs sm:text-[13px] font-semibold text-slate-100 leading-snug">
-                                    {k.title}
-                                  </h5>
-                                </div>
-                                <p className="text-xs text-slate-300 leading-relaxed">
-                                  {renderHighlightedInline(
-                                    k.summary,
-                                    chronicleHighlightEntities
-                                  )}
-                                </p>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {/* 4 Clickable Four Factors & Defensive Extremes */}
-                        {ch.tacticalRadar.extremes.length > 0 && (
-                          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-                            {ch.tacticalRadar.extremes.map((ext, eIdx) => {
-                              const extClincher = (clinchersByEvent.get(ext.eventId) || [])[0];
-                              return (
-                                <button
-                                  key={`${ext.eventId}-${eIdx}`}
-                                  type="button"
-                                  onClick={() => setSelectedReportEventId(ext.eventId)}
-                                  className="text-left bg-[#0B1120] hover:bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/50 rounded-lg p-3 transition-colors group"
-                                >
-                                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                                    <span className="truncate inline-flex items-center gap-1">
-                                      {extClincher && (
-                                        extClincher.shotType === 'buzzer_beater' ? (
-                                          <Zap className="w-3 h-3 text-orange-400 shrink-0" />
-                                        ) : (
-                                          <Target className="w-3 h-3 text-emerald-400 shrink-0" />
-                                        )
-                                      )}
-                                      <span className="truncate">{ext.label}</span>
-                                    </span>
-                                    <span className="font-mono font-bold text-orange-400 group-hover:text-orange-300">
-                                      {ext.teamAbbr}
-                                    </span>
-                                  </div>
-                                  <div className="mt-1 flex items-baseline justify-between gap-2">
-                                    <span className="font-mono tabular-nums text-base sm:text-lg font-bold text-slate-100">
-                                      {ext.valueDisplay}
-                                    </span>
-                                    <span className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
-                                      {ext.matchupLabel}
-                                    </span>
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </section>
-                    )}
-
-                    {/* DYNAMIC CHAPTERS (1-2 AI-Curated Chapters for Tonight's Slate) */}
-                    {ch.dynamicSections.map((sec, idx) => (
+                      return (
                       <section
                         key={idx}
                         id={`chron-dyn-${idx}`}
@@ -2062,14 +2536,10 @@ export function GameDayAnalyzerView({
                             0{idx + 1} · {sec.kicker || 'Tema de Apertura'}
                           </p>
                           <h4 className="font-display text-base sm:text-lg font-bold text-slate-100 text-balance">
-                            {sec.title}
+                            {displayTitle}
                           </h4>
                           <div className="space-y-3.5 text-[14px] sm:text-[15px] leading-[1.76] text-slate-300 w-full">
-                            {String(sec.body || '')
-                              .split(/\n{2,}/)
-                              .map((b) => b.trim())
-                              .filter(Boolean)
-                              .map((para, pIdx) => {
+                            {displayParagraphs.map((para, pIdx) => {
                                 const paraClinchers = matchParagraphClinchers(para);
                                 return (
                                   <div key={pIdx} className="space-y-2">
@@ -2201,81 +2671,196 @@ export function GameDayAnalyzerView({
                           </aside>
                         )}
                       </section>
-                    ))}
+                      );
+                    })}
 
-                    {/* FIXED SECTION: PIZARRAS (70% Prose / 30% Top Team Chalkboards) */}
+                    {/* FIXED SECTION: PIZARRAS (Radar Táctico de la Noche + 70% Tactical Prose / 30% Vertical Chalkboard Leaders) */}
                     <section
                       id="chron-sec-pizarras"
-                      className="pt-6 border-t border-[#1E293B] grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+                      className="pt-6 border-t border-[#1E293B] space-y-5"
                     >
-                      <div className={`lg:col-span-8 space-y-2.5${isV3 ? ' v3-editorial-prose' : ''}`}>
-                        <p className="text-[11px] font-medium text-orange-400 tracking-wide">
-                          0{ch.dynamicSections.length + 1} · Lectura Táctica Colectiva
-                        </p>
-                        <h4 className="font-display text-base sm:text-lg font-bold text-slate-100">
-                          Pizarras
-                        </h4>
-                        {renderEditorialParagraphs(ch.pizarrasSection, {
-                          highlightEntities: chronicleHighlightEntities,
-                        })}
+                      <div className="flex flex-wrap items-end justify-between gap-3">
+                        <div className="space-y-1">
+                          <p className="text-[11px] font-medium text-orange-400 tracking-wide">
+                            0{ch.dynamicSections.length + 1} · Lectura Táctica Colectiva
+                          </p>
+                          <h4 className="font-display text-base sm:text-lg font-bold text-slate-100">
+                            Pizarras
+                          </h4>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400 font-mono tabular-nums">
+                          <span>Pace medio {data.pulse.avgPace.toFixed(1)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{ch.gamesCount} partidos</span>
+                          {effectiveTacticalCollective?.b2bSplit ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-amber-300">
+                                B2B {effectiveTacticalCollective.b2bSplit.b2bWins}-
+                                {effectiveTacticalCollective.b2bSplit.b2bLosses} (
+                                {effectiveTacticalCollective.b2bSplit.b2bNetRtg >= 0 ? '+' : ''}
+                                {effectiveTacticalCollective.b2bSplit.b2bNetRtg.toFixed(1)} NetRtg)
+                              </span>
+                            </>
+                          ) : null}
+                        </div>
                       </div>
 
-                      <aside className="lg:col-span-4 bg-[#131C2E] border border-[#1E293B] rounded-lg p-4 space-y-3">
-                        <div className="flex items-center justify-between gap-2 border-b border-[#1E293B] pb-2">
-                          <span className="text-xs font-semibold text-slate-200">
-                            Pizarras Dominantes
-                          </span>
-                          <span className="font-mono tabular-nums text-[11px] text-slate-400">
-                            Pace {data.pulse.avgPace.toFixed(1)}
-                          </span>
-                        </div>
+                      {/* RADAR TÁCTICO DE LA NOCHE (Relocated into Section 04) */}
+                      {ch.tacticalRadar && (
+                        <div
+                          id="chron-sec-radar"
+                          className="space-y-4 border-b border-[#1E293B] pb-5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Shield className="w-4 h-4 text-orange-400 shrink-0" />
+                              <h5 className="font-display text-sm sm:text-base font-bold text-slate-100">
+                                Radar Táctico de la Noche
+                              </h5>
+                            </div>
+                            <span className="text-[11px] font-mono text-slate-400">
+                              Four Factors · Cartelera completa
+                            </span>
+                          </div>
 
-                        <div className="divide-y divide-[#1E293B]/80">
-                          {topChalkboardMatchups.map(({ m, winner, loser }) => {
-                            const pizClincher = (clinchersByEvent.get(m.eventId) || [])[0];
-                            return (
-                              <button
-                                key={m.eventId}
-                                type="button"
-                                onClick={() => setSelectedReportEventId(m.eventId)}
-                                className="w-full py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2 text-left hover:text-orange-300 transition-colors"
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <TeamLogo
-                                    abbr={winner.abbr}
-                                    teamId={winner.teamId}
-                                    size="xs"
-                                  />
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-semibold text-slate-100 truncate flex items-center gap-1">
-                                      <span className="font-mono text-orange-400">
-                                        {winner.abbr}
-                                      </span>
-                                      <span>
-                                        {winner.score}-{loser.score} vs {loser.abbr}
-                                      </span>
-                                      {pizClincher && (
-                                        pizClincher.shotType === 'buzzer_beater' ? (
-                                          <Zap className="w-3 h-3 text-orange-400 shrink-0" />
-                                        ) : (
-                                          <Target className="w-3 h-3 text-emerald-400 shrink-0" />
-                                        )
-                                      )}
-                                    </p>
-                                    <p className="font-mono tabular-nums text-[11px] text-slate-400">
-                                      OffRtg {winner.offRtg.toFixed(1)} ·{' '}
-                                      {winner.efgPct.toFixed(1)}% eFG · {winner.fg3m} T3
-                                    </p>
+                          {/* 3 Concise Causal Tactical Keys */}
+                          {ch.tacticalRadar.keys.length > 0 && (
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                              {ch.tacticalRadar.keys.slice(0, 3).map((k, kIdx) => (
+                                <div
+                                  key={kIdx}
+                                  className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-3.5 space-y-1.5"
+                                >
+                                  <div className="flex items-baseline gap-2">
+                                    <span className="font-mono tabular-nums text-[11px] font-bold text-orange-400">
+                                      0{kIdx + 1}
+                                    </span>
+                                    <h6 className="text-xs sm:text-[13px] font-semibold text-slate-100 leading-snug">
+                                      {k.title}
+                                    </h6>
                                   </div>
+                                  <p className="text-xs text-slate-300 leading-relaxed">
+                                    {renderHighlightedInline(
+                                      k.summary,
+                                      chronicleHighlightEntities
+                                    )}
+                                  </p>
                                 </div>
-                                <span className="text-[11px] text-orange-400 font-medium shrink-0">
-                                  Informe →
-                                </span>
-                              </button>
-                            );
+                              ))}
+                            </div>
+                          )}
+
+                          {/* 4 Clickable Four Factors & Defensive Extremes */}
+                          {ch.tacticalRadar.extremes.length > 0 && (
+                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                              {ch.tacticalRadar.extremes.map((ext, eIdx) => {
+                                const extClincher = (clinchersByEvent.get(ext.eventId) || [])[0];
+                                return (
+                                  <button
+                                    key={`${ext.eventId}-${eIdx}`}
+                                    type="button"
+                                    onClick={() => setSelectedReportEventId(ext.eventId)}
+                                    className="text-left bg-[#0B1120] hover:bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 rounded-lg p-3 transition-colors group"
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                                      <span className="truncate inline-flex items-center gap-1">
+                                        {extClincher && (
+                                          extClincher.shotType === 'buzzer_beater' ? (
+                                            <Zap className="w-3 h-3 text-orange-400 shrink-0" />
+                                          ) : (
+                                            <Target className="w-3 h-3 text-emerald-400 shrink-0" />
+                                          )
+                                        )}
+                                        <span className="truncate">{ext.label}</span>
+                                      </span>
+                                      <span className="inline-flex items-center gap-1.5 font-mono font-bold text-orange-400 group-hover:text-orange-300">
+                                        <TeamLogo abbr={ext.teamAbbr} size="xs" />
+                                        <span>{ext.teamAbbr}</span>
+                                      </span>
+                                    </div>
+                                    <div className="mt-1 flex items-baseline justify-between gap-2">
+                                      <span className="font-mono tabular-nums text-base sm:text-lg font-bold text-slate-100">
+                                        {ext.valueDisplay}
+                                      </span>
+                                      <span className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
+                                        {ext.matchupLabel}
+                                      </span>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* 3-4 Tactical Prose Paragraphs (Left) + Vertical Official Chalkboard Leaders (Right) */}
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                        <div
+                          className={`${
+                            effectiveTacticalCollective &&
+                            effectiveTacticalCollective.chalkboardLeaders.length > 0
+                              ? 'lg:col-span-8'
+                              : 'lg:col-span-12'
+                          } space-y-2.5${isV3 ? ' v3-editorial-prose' : ''}`}
+                        >
+                          {renderEditorialParagraphs(ch.pizarrasSection, {
+                            highlightEntities: chronicleHighlightEntities,
                           })}
                         </div>
-                      </aside>
+
+                        {effectiveTacticalCollective &&
+                          effectiveTacticalCollective.chalkboardLeaders.length > 0 && (
+                            <aside className="lg:col-span-4 bg-[#131C2E] border border-[#1E293B] rounded-lg p-4 space-y-3">
+                              <div className="flex items-center justify-between gap-2 border-b border-[#1E293B] pb-2">
+                                <span className="text-xs font-semibold text-slate-200">
+                                  Líderes de Pizarra Oficial
+                                </span>
+                                <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                                  Acta oficial
+                                </span>
+                              </div>
+
+                              <div className="divide-y divide-[#1E293B]/80 text-xs">
+                                {effectiveTacticalCollective.chalkboardLeaders.map((leader) => (
+                                  <button
+                                    key={`${leader.key}-${leader.eventId}-${leader.teamAbbr}`}
+                                    type="button"
+                                    onClick={() => setSelectedReportEventId(leader.eventId)}
+                                    className="w-full py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2.5 text-left hover:text-orange-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 rounded transition-colors group"
+                                  >
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <TeamLogo abbr={leader.teamAbbr} size="sm" />
+                                      <div className="min-w-0">
+                                        <p className="text-[11px] text-slate-400 truncate">
+                                          {leader.label}
+                                        </p>
+                                        <p className="font-semibold text-slate-100 group-hover:text-orange-300 truncate transition-colors">
+                                          {leader.teamAbbr}{' '}
+                                          <span className="font-mono font-normal text-[11px] text-slate-400">
+                                            · {leader.matchupLabel}
+                                          </span>
+                                        </p>
+                                        <p className="text-[11px] text-slate-400 truncate">
+                                          {leader.detailText}
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <div className="text-right shrink-0 space-y-0.5">
+                                      <p className="font-mono tabular-nums text-xs font-semibold text-orange-300">
+                                        {leader.value} PTS
+                                      </p>
+                                      <p className="text-[10px] text-slate-500 group-hover:text-orange-400 font-medium transition-colors">
+                                        Acta →
+                                      </p>
+                                    </div>
+                                  </button>
+                                ))}
+                              </div>
+                            </aside>
+                          )}
+                      </div>
                     </section>
 
                     {/* FIXED SECTION: HITOS (70% Prose / 30% Explosions & Streaks Card) */}
@@ -2571,915 +3156,983 @@ export function GameDayAnalyzerView({
           </div>
         )}
       </section>
-
-      {/* Mobile Ergonomic Sub-Tab Bar (avoids endless scrolling on smartphone) */}
-      <div className="lg:hidden grid grid-cols-4 gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-xl">
-        {(
-          [
-            { id: 'all', label: 'Todo' },
-            { id: 'games', label: `Partidos (${data.matchups.length})` },
-            { id: 'outliers', label: 'Explosiones' },
-            { id: 'rotation', label: 'Rol y Rachas' },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setMobileSectionTab(tab.id)}
-            className={`min-h-[38px] px-2 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap truncate ${
-              mobileSectionTab === tab.id
-                ? 'bg-orange-500 text-slate-950 font-semibold'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* SECTION 01: Quinteto Ideal de la Jornada (Top 5 GmSc) */}
-      {mobileSectionTab === 'all' && data.idealFive.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Trophy className="w-4 h-4 text-orange-400 shrink-0" />
-              <h2 className="text-sm font-semibold text-slate-100 truncate">
-                01. Quinteto Ideal de la Noche (Los 5 Reyes de la Jornada)
-              </h2>
-              <MetricInfoTooltip helpKey="gamedayIdealFive" align="left" />
             </div>
-            <span className="text-xs text-slate-400 hidden sm:inline whitespace-nowrap">
-              Ordenados por valoración integral Game Score
-            </span>
-          </div>
+          );
+        }
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5">
-            {data.idealFive.map((p, idx) => {
-              const watched = watchlistIds.has(`player:${p.playerId}`);
-              const playerBrand = getTeamBrandColors(p.teamAbbr, null);
-              return (
-                <div
-                  key={p.playerId}
-                  onClick={() => onInspectEntity('player', p.playerId)}
-                  style={
-                    isV2
-                      ? {
-                          borderTopColor: idx === 0 ? '#F59E0B' : `${playerBrand.primary}88`,
-                          borderTopWidth: '2px',
-                          background:
-                            idx === 0
-                              ? 'linear-gradient(180deg, rgba(245, 158, 11, 0.08) 0%, #0F182B 55%)'
-                              : `linear-gradient(180deg, ${playerBrand.primary}14 0%, #0F182B 50%)`,
-                        }
-                      : undefined
-                  }
-                  className="min-w-0 bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/40 hover:bg-[#182338] active:bg-[#182338] rounded-lg p-3 cursor-pointer transition-colors flex flex-col justify-between gap-2.5"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-start justify-between gap-1.5 min-w-0">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <PlayerAvatar
-                          playerId={p.playerId}
-                          name={p.playerName}
-                          teamAbbr={p.teamAbbr}
-                          showTeamBadge
-                          size="sm"
-                          accentTone={idx === 0 ? 'orange' : 'default'}
-                        />
-                        <div className="min-w-0">
-                          <p className="font-mono text-[10px] text-orange-400 font-semibold truncate">
-                            #{idx + 1} {idx === 0 ? '· MVP Noche' : '· Quinteto'}
-                          </p>
-                          <p
-                            title={p.playerName}
-                            className="text-xs font-semibold text-slate-100 truncate"
-                          >
-                            {p.playerName}
-                          </p>
-                          <p className="text-[11px] text-slate-400 truncate">
-                            {p.teamAbbr} · {p.isHome ? 'vs' : '@'} {p.opponentAbbr} ({p.result})
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label={`Alternar seguimiento ${p.playerName}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleWatchlist(`player:${p.playerId}`);
-                        }}
-                        className="w-7 h-7 -m-1 flex items-center justify-center rounded-md text-slate-400 hover:text-orange-400 shrink-0"
-                      >
-                        <Star
-                          className={`w-3.5 h-3.5 ${
-                            watched ? 'fill-orange-400 text-orange-400' : ''
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    <div className="mt-2.5 pt-2 border-t border-[#1E293B] font-mono tabular-nums min-w-0">
-                      <p className="text-sm font-bold text-slate-100 truncate">
-                        {p.points}P · {p.rebounds}R · {p.assists}A
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-slate-300 truncate">
-                        {allowGmSc ? `GmSc ${p.gameScore.toFixed(1)} · ` : ''}
-                        {allowTsPct
-                          ? `${p.tsPct.toFixed(0)}% TS · `
-                          : p.fga > 0
-                          ? `${Math.round((p.fgm / p.fga) * 100)}% TC · `
-                          : ''}
-                        {p.plusMinus >= 0 ? `+${p.plusMinus}` : p.plusMinus}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-emerald-400 truncate">
-                        {p.ptsDelta >= 0
-                          ? `▲ +${p.ptsDelta.toFixed(1)} vs media (${p.ptsBaselineAvg.toFixed(
-                              1
-                            )})`
-                          : `Media: ${p.ptsBaselineAvg.toFixed(1)} PTS`}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-0.5 text-[11px] text-slate-400">
-                    <span className="truncate">{p.position} · {p.minutes.toFixed(0)} MIN</span>
-                    <span className="text-orange-400/90 font-medium shrink-0">Ficha →</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* SECTION 02: Marcadores Rápidos con Radiografía de Claves por Partido */}
-      {showGamesBlock && (
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Activity className="w-4 h-4 text-orange-400 shrink-0" />
-              <h2 className="text-sm font-semibold text-slate-100">
-                02. Radiografía de los {data.matchups.length} Partidos y Claves del Resultado
-              </h2>
-              <MetricInfoTooltip helpKey="gamedayMatchKeys" align="left" />
-            </div>
-
-            {/* Interactive Matchup Filter Buttons */}
-            <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar">
-              {(
-                [
-                  { id: 'all', label: `Todos (${data.matchups.length})` },
-                  {
-                    id: 'close',
-                    label: `Apretados (${data.pulse.closeGamesCount})`,
-                  },
-                  { id: 'watchlist', label: 'Mis favoritos' },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setMatchupFilter(f.id)}
-                  className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                    matchupFilter === f.id
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {filteredMatchups.length === 0 ? (
-            <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg py-10 px-6 text-center">
-              <p className="text-sm font-medium text-slate-200">
-                No hay partidos en esta fecha que coincidan con el filtro seleccionado.
-              </p>
-              <button
-                type="button"
-                onClick={() => setMatchupFilter('all')}
-                className="mt-3 px-3.5 py-1.5 text-xs font-semibold bg-orange-500 text-slate-950 rounded-lg hover:bg-orange-400 transition-colors"
-              >
-                Mostrar todos los partidos ({data.matchups.length})
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-              {filteredMatchups.map(renderMatchupCard)}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* SECTION 03: Explosiones (▲) y Batacazos (▼) frente a su Media Habitual */}
-      {showOutliersBlock && (
-        <section className="space-y-3">
-          {/* Mobile Switcher between Explosions & Slumps */}
-          <div className="xl:hidden flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-100">
-              03. Explosiones y Batacazos vs Media
-            </h2>
-            <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg">
-              <button
-                type="button"
-                onClick={() => setMobileOutlierTab('explosions')}
-                className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                  mobileOutlierTab === 'explosions'
-                    ? 'bg-orange-500 text-slate-950 font-semibold'
-                    : 'text-slate-300'
-                }`}
-              >
-                Explosiones ({allowedExplosions.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileOutlierTab('slumps')}
-                className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                  mobileOutlierTab === 'slumps'
-                    ? 'bg-orange-500 text-slate-950 font-semibold'
-                    : 'text-slate-300'
-                }`}
-              >
-                Batacazos ({allowedSlumps.length})
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-stretch">
-            {/* 03A: Explosions */}
-            <div
-              className={`space-y-3 flex flex-col ${
-                mobileOutlierTab !== 'explosions' ? 'hidden xl:flex' : 'flex'
-              }`}
+        if (sectionId === 'ideal_five') {
+          if (data.idealFive.length === 0) return null;
+          const secNum = visibleSectionNumberMap.get('ideal_five') || '01';
+          return (
+            <section
+              key={sectionId}
+              className={`space-y-3 ${isSectionHiddenOnMobile(sectionId) ? 'hidden lg:block' : ''}`}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <h3 className="text-sm font-semibold text-slate-100 truncate">
-                    03A. Noches de Explosión vs Media Previa 25 PJ (▲)
-                  </h3>
-                  <MetricInfoTooltip helpKey="gamedayExplosions" align="left" />
-                </div>
-                <span className="text-xs font-mono tabular-nums text-slate-400 shrink-0">
-                  {allowedExplosions.length} casos
-                </span>
-              </div>
-
-              <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-y-auto max-h-[500px] xl:max-h-[620px] flex-1 divide-y divide-[#1E293B]">
-                {allowedExplosions.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-slate-400">
-                    Ningún jugador superó el umbral de explosión atípica en esta jornada.
-                  </div>
-                ) : (
-                  allowedExplosions.map((item) => {
-                    const isCareerHigh = item.triggerCategoryId === 'career_high';
-                    const rawTriggered = Array.isArray(item.triggeredMetrics)
-                      ? item.triggeredMetrics
-                      : [];
-                    const visibleTriggered = rawTriggered.filter(
-                      (m: any) =>
-                        m.id === 'career_high' ||
-                        !m.metricKey ||
-                        isMetricAllowed(m.metricKey)
-                    );
-                    const rawSecondary = Array.isArray(item.secondaryHighlights)
-                      ? item.secondaryHighlights
-                      : [];
-                    const visibleSecondary = rawSecondary.filter(
-                      (m: any) =>
-                        m.id === 'career_high' ||
-                        !m.metricKey ||
-                        isMetricAllowed(m.metricKey)
-                    );
-                    const isExpanded = Boolean(expandedExplosionIds[item.playerId]);
-
-                    return (
-                      <div
-                        key={item.playerId}
-                        onClick={() => onInspectEntity('player', item.playerId)}
-                        className="p-2.5 sm:px-3.5 sm:py-2.5 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors space-y-1.5"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0 flex-1">
-                            <PlayerAvatar
-                              playerId={item.playerId}
-                              name={item.playerName}
-                              teamAbbr={item.teamAbbr}
-                              showTeamBadge
-                              size="sm"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                                <span className="font-semibold text-sm text-slate-100 truncate">
-                                  {item.playerName}
-                                </span>
-                                <span
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap shrink-0 border ${
-                                    isCareerHigh
-                                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                      : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                                  }`}
-                                >
-                                  {isCareerHigh && (
-                                    <Trophy className="w-2.5 h-2.5 text-amber-400 shrink-0" />
-                                  )}
-                                  <span>{item.driverTag}</span>
-                                </span>
-                              </div>
-                              <div className="mt-0.5 text-xs text-slate-400 whitespace-nowrap truncate">
-                                {item.teamAbbr} · {item.position} ·{' '}
-                                {item.isHome ? 'vs' : '@'} {item.opponentAbbr} ({item.result})
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="text-right font-mono tabular-nums shrink-0">
-                            <div
-                              className={`text-sm font-bold whitespace-nowrap ${
-                                isCareerHigh ? 'text-amber-300' : 'text-emerald-400'
-                              }`}
-                            >
-                              {item.triggerNightDisplay || `${item.points} PTS`}
-                            </div>
-                            <div
-                              className={`text-[11px] font-semibold whitespace-nowrap ${
-                                isCareerHigh
-                                  ? 'text-amber-200/90'
-                                  : 'text-emerald-300/90'
-                              }`}
-                            >
-                              ▲{' '}
-                              {item.triggerDeltaDisplay?.startsWith('+')
-                                ? item.triggerDeltaDisplay
-                                : `+${item.triggerDeltaDisplay || formatSigned(item.ptsDelta, 1)}`}{' '}
-                              <span className="text-slate-400 font-normal hidden sm:inline">
-                                vs {item.triggerBaselineDisplay || item.ptsAvg.toFixed(1)}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Fila compacta de estadísticas de partido sin solapamiento */}
-                        <div className="flex items-center justify-between gap-2 text-xs text-slate-300 bg-[#0B1120]/70 px-2.5 py-1 rounded border border-[#1E293B]/80 font-mono tabular-nums">
-                          <div className="flex items-center gap-1.5 min-w-0 truncate">
-                            <span className="font-semibold text-slate-100 whitespace-nowrap">
-                              {item.points} PTS · {item.rebounds} REB · {item.assists} AST
-                            </span>
-                            {item.fgm !== undefined && item.fga !== undefined && (
-                              <span className="text-slate-400 text-[11px] whitespace-nowrap hidden sm:inline">
-                                ({item.fgm}/{item.fga} TC)
-                              </span>
-                            )}
-                          </div>
-                          {allowGmSc && item.gameScore !== undefined && (
-                            <div className="text-[11px] text-slate-400 shrink-0 font-sans whitespace-nowrap">
-                              GmSc{' '}
-                              <span className="font-semibold font-mono text-slate-200">
-                                {item.gameScore.toFixed(1)}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Indicador multi-métrica cuando el jugador explotó en varias facetas */}
-                        {visibleSecondary.length > 0 && (
-                          <div
-                            onClick={(e) => e.stopPropagation()}
-                            className="bg-[#0B1120]/50 border border-[#1E293B]/70 rounded px-2.5 py-1.5 space-y-1.5"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <p className="text-[11px] text-slate-300 leading-snug min-w-0">
-                                <span className="text-emerald-400/90 font-semibold">
-                                  También destacó en (+{visibleSecondary.length}):{' '}
-                                </span>
-                                {visibleSecondary.map((sec: any, idx: number) => (
-                                  <span key={sec.id}>
-                                    {idx > 0 && (
-                                      <span className="text-slate-500"> · </span>
-                                    )}
-                                    <span className="text-slate-200 font-medium">
-                                      {sec.shortLabel || sec.metricLabel}
-                                    </span>{' '}
-                                    <span className="font-mono tabular-nums text-slate-300">
-                                      {sec.nightDisplay} ({sec.deltaDisplay})
-                                    </span>
-                                  </span>
-                                ))}
-                              </p>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  toggleExplosionDetails(item.playerId);
-                                }}
-                                className="inline-flex items-center gap-0.5 text-[10px] font-medium text-slate-400 hover:text-emerald-300 transition-colors shrink-0 whitespace-nowrap pt-0.5"
-                                title="Ver todas las métricas destacadas de esta noche"
-                              >
-                                <span>
-                                  {isExpanded
-                                    ? 'Ocultar'
-                                    : `Ver todas (${visibleTriggered.length})`}
-                                </span>
-                                <ChevronDown
-                                  className={`w-3 h-3 transition-transform ${
-                                    isExpanded ? 'rotate-180' : ''
-                                  }`}
-                                />
-                              </button>
-                            </div>
-
-                            {isExpanded && visibleTriggered.length > 0 && (
-                              <div className="pt-1.5 border-t border-[#1E293B]/80 space-y-1">
-                                {visibleTriggered.map((m: any, idx: number) => {
-                                  const isMain = idx === 0;
-                                  const isCh = m.id === 'career_high';
-                                  return (
-                                    <div
-                                      key={m.id}
-                                      className="flex items-center justify-between gap-2 text-[11px] py-0.5"
-                                    >
-                                      <div className="flex items-center gap-1.5 min-w-0">
-                                        <span className="font-mono text-[10px] text-slate-500 shrink-0 tabular-nums">
-                                          #{idx + 1}
-                                        </span>
-                                        <span
-                                          className={`font-medium truncate ${
-                                            isCh
-                                              ? 'text-amber-300'
-                                              : isMain
-                                              ? 'text-emerald-300'
-                                              : 'text-slate-200'
-                                          }`}
-                                        >
-                                          {m.tag}
-                                        </span>
-                                      </div>
-                                      <div className="font-mono tabular-nums text-right shrink-0 whitespace-nowrap">
-                                        <span
-                                          className={`font-semibold ${
-                                            isCh
-                                              ? 'text-amber-300'
-                                              : 'text-emerald-300'
-                                          }`}
-                                        >
-                                          {m.nightDisplay}
-                                        </span>{' '}
-                                        <span className="text-slate-400">
-                                          ({m.deltaDisplay} vs {m.baselineDisplay})
-                                        </span>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* 03B: Slumps / Batacazos */}
-            <div
-              className={`space-y-3 flex flex-col ${
-                mobileOutlierTab !== 'slumps' ? 'hidden xl:flex' : 'flex'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <TrendingDown className="w-4 h-4 text-rose-400 shrink-0" />
-                  <h3 className="text-sm font-semibold text-slate-100 truncate">
-                    03B. Batacazos de Titulares vs Media Previa 25 PJ (▼)
-                  </h3>
-                  <MetricInfoTooltip helpKey="gamedaySlumps" align="left" />
-                </div>
-                <span className="text-xs font-mono tabular-nums text-slate-400 shrink-0">
-                  {allowedSlumps.length} casos
-                </span>
-              </div>
-
-              <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-y-auto max-h-[500px] xl:max-h-[620px] flex-1 divide-y divide-[#1E293B]">
-                {allowedSlumps.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-slate-400">
-                    Los titulares principales cumplieron con su suelo estadístico en esta fecha.
-                  </div>
-                ) : (
-                  allowedSlumps.map((item) => (
-                    <div
-                      key={item.playerId}
-                      onClick={() => onInspectEntity('player', item.playerId)}
-                      className="p-2.5 sm:px-3.5 sm:py-2.5 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors space-y-1.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <PlayerAvatar
-                            playerId={item.playerId}
-                            name={item.playerName}
-                            teamAbbr={item.teamAbbr}
-                            showTeamBadge
-                            size="sm"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                              <span className="font-semibold text-sm text-slate-100 truncate">
-                                {item.playerName}
-                              </span>
-                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-500/10 text-rose-400 border border-rose-500/20 whitespace-nowrap shrink-0">
-                                {item.driverTag}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 text-xs text-slate-400 whitespace-nowrap truncate">
-                              {item.teamAbbr} · {item.position} ·{' '}
-                              {item.isHome ? 'vs' : '@'} {item.opponentAbbr} ({item.result})
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="text-right font-mono tabular-nums shrink-0">
-                          <div className="text-sm font-bold text-rose-400 whitespace-nowrap">
-                            {item.triggerNightDisplay || `${item.points} PTS`}
-                          </div>
-                          <div className="text-[11px] font-semibold text-rose-300/90 whitespace-nowrap">
-                            ▼ {item.triggerDeltaDisplay?.startsWith('-') ? item.triggerDeltaDisplay : `-${item.triggerDeltaDisplay || formatSigned(item.ptsDelta, 1)}`}{' '}
-                            <span className="text-slate-400 font-normal hidden sm:inline">
-                              vs {item.triggerBaselineDisplay || item.ptsAvg.toFixed(1)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Fila compacta de estadísticas de partido sin solapamiento */}
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-300 bg-[#0B1120]/70 px-2.5 py-1 rounded border border-[#1E293B]/80 font-mono tabular-nums">
-                        <div className="flex items-center gap-1.5 min-w-0 truncate">
-                          <span className="font-semibold text-slate-100 whitespace-nowrap">
-                            {item.points} PTS · {item.rebounds} REB · {item.assists} AST
-                          </span>
-                          {item.fgm !== undefined && item.fga !== undefined && (
-                            <span className="text-slate-400 text-[11px] whitespace-nowrap hidden sm:inline">
-                              ({item.fgm}/{item.fga} TC)
-                            </span>
-                          )}
-                        </div>
-                        {allowGmSc && item.gameScore !== undefined && (
-                          <div className="text-[11px] text-slate-400 shrink-0 font-sans whitespace-nowrap">
-                            GmSc <span className="font-semibold font-mono text-slate-200">{item.gameScore.toFixed(1)}</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* SECTION 04: Radar de Rotación (Picos de Minutos / Rol) & Termómetro de Rachas */}
-      {showRotationBlock && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-stretch">
-            {/* 04A: Cambios de Rol y Minutos Inusuales */}
-            <section className="space-y-3 flex flex-col">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <TrendingUp className="w-4 h-4 text-orange-400 shrink-0" />
+                  <Trophy className="w-4 h-4 text-orange-400 shrink-0" />
                   <h2 className="text-sm font-semibold text-slate-100 truncate">
-                    04A. Picos de Minutos y Nuevos Roles en Pista
+                    {secNum}. Quinteto Ideal de la Noche (Los 5 Reyes de la Jornada)
                   </h2>
-                  <MetricInfoTooltip helpKey="gamedayRoleShift" align="left" />
+                  <MetricInfoTooltip helpKey="gamedayIdealFive" align="left" />
                 </div>
-                <span className="text-xs font-mono tabular-nums text-slate-400 shrink-0">
-                  {allowedRoleShifts.length} alertas
+                <span className="text-xs text-slate-400 hidden sm:inline whitespace-nowrap">
+                  Ordenados por valoración integral Game Score
                 </span>
               </div>
 
-              <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-hidden flex-1 flex flex-col">
-                {allowedRoleShifts.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-400">
-                    {allowUsg
-                      ? 'Sin saltos bruscos de minutos (+6.5 MIN) ni uso ofensivo (+6% USG) en esta jornada.'
-                      : 'Sin saltos bruscos de minutos ni volumen de tiros en esta jornada.'}
-                  </div>
-                ) : (
-                  <>
-                    {/* Mobile list */}
-                    <div className="sm:hidden divide-y divide-[#1E293B] max-h-[720px] overflow-y-auto">
-                      {allowedRoleShifts.map((r) => (
-                      <div
-                        key={r.playerId}
-                        onClick={() => onInspectEntity('player', r.playerId)}
-                        className="p-3.5 space-y-1.5 active:bg-[#182338] cursor-pointer transition-colors"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5 min-w-0">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5">
+                {data.idealFive.map((p, idx) => {
+                  const watched = watchlistIds.has(`player:${p.playerId}`);
+                  const playerBrand = getTeamBrandColors(p.teamAbbr, null);
+                  return (
+                    <div
+                      key={p.playerId}
+                      onClick={() => onInspectEntity('player', p.playerId)}
+                      style={
+                        isV2
+                          ? {
+                              borderTopColor: idx === 0 ? '#F59E0B' : `${playerBrand.primary}88`,
+                              borderTopWidth: '2px',
+                              background:
+                                idx === 0
+                                  ? 'linear-gradient(180deg, rgba(245, 158, 11, 0.08) 0%, #0F182B 55%)'
+                                  : `linear-gradient(180deg, ${playerBrand.primary}14 0%, #0F182B 50%)`,
+                            }
+                          : undefined
+                      }
+                      className="min-w-0 bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/40 hover:bg-[#182338] active:bg-[#182338] rounded-lg p-3 cursor-pointer transition-colors flex flex-col justify-between gap-2.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-start justify-between gap-1.5 min-w-0">
+                          <div className="flex items-center gap-2 min-w-0">
                             <PlayerAvatar
-                              playerId={r.playerId}
-                              name={r.playerName}
-                              teamAbbr={r.teamAbbr}
+                              playerId={p.playerId}
+                              name={p.playerName}
+                              teamAbbr={p.teamAbbr}
                               showTeamBadge
                               size="sm"
+                              accentTone={idx === 0 ? 'orange' : 'default'}
                             />
                             <div className="min-w-0">
-                              <p className="text-sm font-semibold text-slate-100 truncate">
-                                {r.playerName}
+                              <p className="font-mono text-[10px] text-orange-400 font-semibold truncate">
+                                #{idx + 1} {idx === 0 ? '· MVP Noche' : '· Quinteto'}
                               </p>
-                              <p className="text-xs text-slate-400">
-                                {r.teamAbbr} · {r.position} ·{' '}
-                                {r.isHome ? 'vs' : '@'} {r.opponentAbbr}
+                              <p
+                                title={p.playerName}
+                                className="text-xs font-semibold text-slate-100 truncate"
+                              >
+                                {p.playerName}
+                              </p>
+                              <p className="text-[11px] text-slate-400 truncate">
+                                {p.teamAbbr} · {p.isHome ? 'vs' : '@'} {p.opponentAbbr} ({p.result})
                               </p>
                             </div>
                           </div>
-                          <div className="text-right font-mono tabular-nums shrink-0">
-                            <p className="text-sm font-bold text-emerald-400">
-                              {r.minutes.toFixed(0)} MIN (▲{' '}
-                              {formatSigned(r.minutesDelta, 0)})
-                            </p>
-                            <p className="text-[11px] text-slate-300">
-                              {r.points}P · {r.rebounds}R · {r.assists}A
-                            </p>
-                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Alternar seguimiento ${p.playerName}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleWatchlist(`player:${p.playerId}`);
+                            }}
+                            className="w-7 h-7 -m-1 flex items-center justify-center rounded-md text-slate-400 hover:text-orange-400 shrink-0"
+                          >
+                            <Star
+                              className={`w-3.5 h-3.5 ${
+                                watched ? 'fill-orange-400 text-orange-400' : ''
+                              }`}
+                            />
+                          </button>
                         </div>
-                        <p className="text-xs text-slate-300">
-                          {experienceMode === 'simple'
-                            ? r.headlineSimple
-                            : r.headlineAdvanced}
-                        </p>
+
+                        <div className="mt-2.5 pt-2 border-t border-[#1E293B] font-mono tabular-nums min-w-0">
+                          <p className="text-sm font-bold text-slate-100 truncate">
+                            {p.points}P · {p.rebounds}R · {p.assists}A
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-slate-300 truncate">
+                            {allowGmSc ? `GmSc ${p.gameScore.toFixed(1)} · ` : ''}
+                            {allowTsPct
+                              ? `${p.tsPct.toFixed(0)}% TS · `
+                              : p.fga > 0
+                              ? `${Math.round((p.fgm / p.fga) * 100)}% TC · `
+                              : ''}
+                            {p.plusMinus >= 0 ? `+${p.plusMinus}` : p.plusMinus}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-emerald-400 truncate">
+                            {p.ptsDelta >= 0
+                              ? `▲ +${p.ptsDelta.toFixed(1)} vs media (${p.ptsBaselineAvg.toFixed(
+                                  1
+                                )})`
+                              : `Media: ${p.ptsBaselineAvg.toFixed(1)} PTS`}
+                          </p>
+                        </div>
                       </div>
+
+                      <div className="flex items-center justify-between pt-0.5 text-[11px] text-slate-400">
+                        <span className="truncate">{p.position} · {p.minutes.toFixed(0)} MIN</span>
+                        <span className="text-orange-400/90 font-medium shrink-0">Ficha →</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        }
+
+        if (sectionId === 'alerts_table') {
+          const secNum = visibleSectionNumberMap.get('alerts_table') || '02';
+          return (
+            <section
+              key={sectionId}
+              className={`space-y-3 ${isSectionHiddenOnMobile(sectionId) ? 'hidden lg:block' : ''}`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Bell className="w-4 h-4 text-orange-400 shrink-0" />
+                    <h2 className="text-sm font-semibold text-slate-100 truncate">
+                      {secNum}. Hitos, Récords y Alertas (incluye Rachas)
+                    </h2>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 font-mono tabular-nums">
+                    <span>{activeDateFormatted.fullLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{dateAlerts.length} alertas registradas</span>
+                    {alertsData && !alertsData.isLatestDate && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-sans text-slate-500">
+                          Hitos inminentes visibles solo en la fecha más reciente
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-hidden">
+                {/* Filter Controls Toolbar */}
+                <div className="p-3 border-b border-[#1E293B] bg-[#0F172A]/60 space-y-2.5">
+                  <div className="flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar">
+                    {(
+                      [
+                        {
+                          id: 'all',
+                          label: `Todas (${alertsCategoryCounts.all})`,
+                          helpTitle: 'Todas las alertas de la jornada',
+                          helpDescription:
+                            'Muestra el listado completo sin filtrar: récords, acciones heroicas, proezas de partido, rachas y barreras acumuladas o inminentes.',
+                        },
+                        {
+                          id: 'records',
+                          label: `Récords (${alertsCategoryCounts.records})`,
+                          helpTitle: 'Récords personales y de temporada',
+                          helpDescription:
+                            'Máximos históricos de carrera NBA (Career Highs verificados) y mejores marcas de la temporada 2026-27 en puntos, rebotes, asistencias, triples, robos o tapones.',
+                        },
+                        {
+                          id: 'heroic',
+                          label: `Heroicas (${alertsCategoryCounts.heroic})`,
+                          helpTitle: 'Acciones Heroicas y Clutch',
+                          helpDescription:
+                            'Canastas decisivas sobre la bocina (buzzer beaters 0.0s), tiros para forzar prórroga, game winners en los segundos finales y lanzamientos lejanos anotados.',
+                        },
+                        {
+                          id: 'game',
+                          label: `Partido (${alertsCategoryCounts.game})`,
+                          helpTitle: 'Proezas estadísticas en el partido',
+                          helpDescription:
+                            'Triples-dobles, dobles-dobles destacados, exhibiciones combinadas (20-15 / 20-20), explosiones anotadoras, lluvias de triples, muros defensivos y exhibiciones colectivas.',
+                        },
+                        {
+                          id: 'streak',
+                          label: `Rachas (${alertsCategoryCounts.streak})`,
+                          helpTitle: 'Rachas activas y rachas rotas',
+                          helpDescription:
+                            'Series estadísticas prolongadas que siguen vigentes y rachas destacadas que se cortaron en la jornada tanto de jugadores como de equipos.',
+                        },
+                        {
+                          id: 'cumulative_imminent',
+                          label: `Acumulados e Inminentes (${alertsCategoryCounts.cumulative_imminent})`,
+                          helpTitle: 'Barreras acumuladas e hitos inminentes',
+                          helpDescription:
+                            'Cifras redondas de carrera o temporada superadas esa noche (PTS, 3PM, REB, AST, ROB, TAP) y jugadores que quedan a las puertas de un hito en su próximo partido.',
+                        },
+                      ] as const
+                    ).map((tab) => (
+                      <ButtonWithHoverTooltip
+                        key={tab.id}
+                        label={tab.label}
+                        helpTitle={tab.helpTitle}
+                        helpDescription={tab.helpDescription}
+                        onClick={() => setAlertsCategoryFilter(tab.id)}
+                        className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                          alertsCategoryFilter === tab.id
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      />
                     ))}
                   </div>
 
-                  {/* Desktop compact table */}
-                  <div className="hidden sm:block overflow-auto max-h-[570px] flex-1">
-                    <table className="w-full table-fixed text-left border-collapse">
-                      <colgroup>
-                        <col className="w-[33%]" />
-                        <col className="w-[23%]" />
-                        <col className="w-[22%]" />
-                        <col className="w-[22%]" />
-                      </colgroup>
-                      <thead className={STICKY_THEAD_CLASS}>
-                        <tr className="text-xs text-slate-400">
-                          <SortableTh
-                            label="Jugador"
-                            active={roleSortKey === 'name'}
-                            asc={roleSortAsc}
-                            onSort={() => toggleRoleSort('name')}
-                            align="left"
-                            className="py-2 pl-3 pr-1.5 text-xs"
-                          />
-                          <SortableTh
-                            label="Minutos vs Media"
-                            helpKey="minBase"
-                            active={roleSortKey === 'minutesDelta'}
-                            asc={roleSortAsc}
-                            onSort={() => toggleRoleSort('minutesDelta')}
-                            align="right"
-                            className="py-2 px-1.5 text-xs text-right"
-                          />
-                          <SortableTh
-                            label={
-                              experienceMode === 'advanced'
-                                ? 'USG% Noche'
-                                : 'Tiros (TCI)'
-                            }
-                            helpKey={
-                              experienceMode === 'advanced' ? 'usgPct' : 'fga'
-                            }
-                            active={roleSortKey === 'usage'}
-                            asc={roleSortAsc}
-                            onSort={() => toggleRoleSort('usage')}
-                            align="right"
-                            className="py-2 px-1.5 text-xs text-right"
-                          />
-                          <SortableTh
-                            label="Línea"
-                            active={roleSortKey === 'gameScore'}
-                            asc={roleSortAsc}
-                            onSort={() => toggleRoleSort('gameScore')}
-                            align="right"
-                            className="py-2 pl-1.5 pr-3 text-xs text-right"
-                          />
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#1E293B] text-sm">
-                        {sortRows(
-                          allowedRoleShifts,
-                          (r) => {
-                            switch (roleSortKey) {
-                              case 'name':
-                                return r.playerName;
-                              case 'minutesDelta':
-                                return r.minutesDelta;
-                              case 'usage':
-                                return experienceMode === 'advanced'
-                                  ? r.usgEst
-                                  : r.fga;
-                              case 'gameScore':
-                              default:
-                                return r.gameScore;
-                            }
-                          },
-                          roleSortAsc
-                        ).map((r) => (
-                          <tr
-                            key={r.playerId}
-                            onClick={() => onInspectEntity('player', r.playerId)}
-                            className="hover:bg-[#182338] cursor-pointer transition-colors"
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
+                        {(
+                          [
+                            { id: 'all', label: 'Todos' },
+                            { id: 'player', label: 'Jugadores' },
+                            { id: 'team', label: 'Equipos' },
+                          ] as const
+                        ).map((ent) => (
+                          <button
+                            key={ent.id}
+                            type="button"
+                            onClick={() => setAlertsEntityFilter(ent.id)}
+                            className={`min-h-[28px] px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                              alertsEntityFilter === ent.id
+                                ? 'bg-orange-500 text-slate-950 font-semibold'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
                           >
-                            <td className="py-2.5 pl-3 pr-1.5 min-w-0">
-                              <div className="flex items-center gap-2 min-w-0">
+                            {ent.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
+                        {(
+                          [
+                            { id: 'all', label: 'Todas sev.' },
+                            { id: 'high', label: 'Destacadas+' },
+                            { id: 'epic', label: 'Solo Épicas' },
+                          ] as const
+                        ).map((sev) => (
+                          <button
+                            key={sev.id}
+                            type="button"
+                            onClick={() => setAlertsSeverityFilter(sev.id)}
+                            className={`min-h-[28px] px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                              alertsSeverityFilter === sev.id
+                                ? 'bg-orange-500 text-slate-950 font-semibold'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {sev.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setAlertsOnlyWatchlist((v) => !v)}
+                        className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                          alertsOnlyWatchlist
+                            ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
+                            : 'bg-[#0B1120] border-[#1E293B] text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Star className="w-3 h-3 shrink-0" />
+                        <span>Favoritos</span>
+                      </button>
+                    </div>
+
+                    <div className="relative flex-1 min-w-[200px] sm:max-w-[260px]">
+                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={alertsSearchQuery}
+                        onChange={(e) => setAlertsSearchQuery(e.target.value)}
+                        placeholder="Filtrar jugador, equipo o hito..."
+                        className="w-full min-h-[34px] pl-8 pr-3 py-1 bg-[#0B1120] border border-[#1E293B] rounded-lg text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500/60"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Alerts Table States */}
+                {loadingAlerts && !alertsData ? (
+                  <div className="divide-y divide-[#1E293B]">
+                    {[0, 1, 2, 3].map((i) => (
+                      <div key={i} className="p-3.5 flex items-center justify-between gap-3 animate-pulse">
+                        <div className="flex items-center gap-3 flex-1 min-w-0">
+                          <div className="w-9 h-9 rounded-full bg-[#1E293B] shrink-0" />
+                          <div className="space-y-1.5 flex-1">
+                            <div className="h-3.5 w-56 bg-[#1E293B] rounded" />
+                            <div className="h-3 w-72 bg-[#1E293B] rounded" />
+                          </div>
+                        </div>
+                        <div className="h-5 w-28 bg-[#1E293B] rounded shrink-0" />
+                      </div>
+                    ))}
+                  </div>
+                ) : alertsData && !alertsData.enabled ? (
+                  <div className="p-8 text-center space-y-1.5">
+                    <p className="text-sm font-medium text-slate-200">
+                      El sistema de alertas e hitos está desactivado en Zona Admin.
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      Actívalo desde la pestaña Alertas de Jornada en Administración para detectar récords, rachas e hitos en cada fecha.
+                    </p>
+                  </div>
+                ) : sortedAlertsRows.length === 0 ? (
+                  <div className="p-8 text-center space-y-2.5">
+                    <p className="text-sm font-medium text-slate-200">
+                      {dateAlerts.length === 0
+                        ? 'No se superaron umbrales de alerta configurados en esta fecha.'
+                        : 'Ninguna alerta de esta jornada coincide con los filtros activos.'}
+                    </p>
+                    {dateAlerts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlertsCategoryFilter('all');
+                          setAlertsEntityFilter('all');
+                          setAlertsSeverityFilter('all');
+                          setAlertsOnlyWatchlist(false);
+                          setAlertsSearchQuery('');
+                        }}
+                        className="px-3.5 py-1.5 text-xs font-semibold bg-orange-500 text-slate-950 rounded-lg hover:bg-orange-400 transition-colors whitespace-nowrap"
+                      >
+                        Restablecer filtros ({dateAlerts.length})
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {/* Mobile Compact Rows */}
+                    <div className="sm:hidden divide-y divide-[#1E293B] max-h-[620px] overflow-y-auto">
+                      {sortedAlertsRows.map(({ item, resolvedEventId, matchupLabel, categoryLabel }) => {
+                        const sevText = item.isImminent
+                          ? 'Inminente'
+                          : item.severity === 'epic'
+                          ? 'Épica'
+                          : item.severity === 'high'
+                          ? 'Destacada'
+                          : 'Aviso';
+                        const sevColor = item.isImminent
+                          ? 'text-cyan-300'
+                          : item.severity === 'epic'
+                          ? 'text-amber-300'
+                          : item.severity === 'high'
+                          ? 'text-orange-400'
+                          : 'text-slate-400';
+
+                        return (
+                          <div
+                            key={item.id}
+                            onClick={() => {
+                              if (resolvedEventId) {
+                                handleSetReportEventId(resolvedEventId);
+                              } else {
+                                onInspectEntity(item.entityType, item.entityId);
+                              }
+                            }}
+                            className="px-3.5 py-3 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors space-y-1.5"
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              {item.entityType === 'player' ? (
                                 <PlayerAvatar
-                                  playerId={r.playerId}
-                                  name={r.playerName}
-                                  teamAbbr={r.teamAbbr}
+                                  playerId={item.entityId}
+                                  name={item.entityName}
+                                  teamAbbr={item.teamAbbr}
+                                  showTeamBadge
+                                  size="sm"
+                                />
+                              ) : (
+                                <TeamLogo
+                                  abbr={item.teamAbbr}
+                                  teamId={item.entityId}
+                                  size="sm"
+                                  framed
+                                />
+                              )}
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs">
+                                  <span className={`font-semibold ${sevColor}`}>{sevText}</span>
+                                  <span className="text-slate-600" aria-hidden="true">·</span>
+                                  <span className="text-slate-400">{categoryLabel}</span>
+                                  <span className="text-slate-600" aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums font-semibold text-slate-200">
+                                    {item.badgeText}
+                                  </span>
+                                </div>
+                                <p className="text-sm font-semibold text-slate-100 leading-snug">
+                                  {item.title}
+                                </p>
+                                <p className="text-xs text-slate-300 tabular-nums leading-relaxed">
+                                  {item.detail}
+                                </p>
+                                <div className="pt-0.5 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
+                                  <span>{matchupLabel}</span>
+                                  <span className="text-orange-400 font-sans font-medium">
+                                    {resolvedEventId ? 'Acta →' : 'Ficha →'}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Desktop Sortable Table */}
+                    <div className="hidden sm:block overflow-auto max-h-[620px]">
+                      <table className="w-full table-fixed text-left border-collapse">
+                        <colgroup>
+                          <col className="w-[26%]" />
+                          <col className="w-[19%]" />
+                          <col className="w-[35%]" />
+                          <col className="w-[20%]" />
+                        </colgroup>
+                        <thead className={STICKY_THEAD_CLASS}>
+                          <tr className="text-xs text-slate-400">
+                            <SortableTh
+                              label="Entidad"
+                              active={alertsSortKey === 'entityName'}
+                              asc={alertsSortAsc}
+                              onSort={() => toggleAlertsSort('entityName')}
+                              align="left"
+                              className="py-2.5 pl-4 pr-2 text-xs"
+                            />
+                            <SortableTh
+                              label="Tipo"
+                              active={alertsSortKey === 'categorySort'}
+                              asc={alertsSortAsc}
+                              onSort={() => toggleAlertsSort('categorySort')}
+                              align="left"
+                              className="py-2.5 px-2 text-xs"
+                            />
+                            <SortableTh
+                              label="Hito"
+                              active={alertsSortKey === 'metricSort'}
+                              asc={alertsSortAsc}
+                              onSort={() => toggleAlertsSort('metricSort')}
+                              align="left"
+                              className="py-2.5 px-2 text-xs"
+                            />
+                            <SortableTh
+                              label="Partido"
+                              active={alertsSortKey === 'matchupSort'}
+                              asc={alertsSortAsc}
+                              onSort={() => toggleAlertsSort('matchupSort')}
+                              align="right"
+                              className="py-2.5 pl-2 pr-4 text-xs text-right"
+                            />
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#1E293B] text-sm">
+                          {sortedAlertsRows.map(({ item, resolvedEventId, matchupLabel, categoryLabel }) => {
+                            const sevText = item.isImminent
+                              ? 'Inminente'
+                              : item.severity === 'epic'
+                              ? 'Épica'
+                              : item.severity === 'high'
+                              ? 'Destacada'
+                              : 'Aviso';
+                            const sevColor = item.isImminent
+                              ? 'text-cyan-300'
+                              : item.severity === 'epic'
+                              ? 'text-amber-300'
+                              : item.severity === 'high'
+                              ? 'text-orange-400'
+                              : 'text-slate-400';
+
+                            return (
+                              <tr
+                                key={item.id}
+                                onClick={() => {
+                                  if (resolvedEventId) {
+                                    handleSetReportEventId(resolvedEventId);
+                                  } else {
+                                    onInspectEntity(item.entityType, item.entityId);
+                                  }
+                                }}
+                                className="hover:bg-[#182338] cursor-pointer transition-colors"
+                              >
+                                <td className="py-2.5 pl-4 pr-2 min-w-0 align-middle">
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    {item.entityType === 'player' ? (
+                                      <PlayerAvatar
+                                        playerId={item.entityId}
+                                        name={item.entityName}
+                                        teamAbbr={item.teamAbbr}
+                                        showTeamBadge
+                                        size="sm"
+                                      />
+                                    ) : (
+                                      <TeamLogo
+                                        abbr={item.teamAbbr}
+                                        teamId={item.entityId}
+                                        size="sm"
+                                        framed
+                                      />
+                                    )}
+                                    <div className="min-w-0 flex-1">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onInspectEntity(item.entityType, item.entityId);
+                                        }}
+                                        className="font-semibold text-xs sm:text-sm text-slate-100 hover:text-orange-300 truncate block max-w-full text-left"
+                                        title={`Ver ficha de ${item.entityName}`}
+                                      >
+                                        {item.entityName}
+                                      </button>
+                                      <div className="text-[11px] font-mono text-slate-400 truncate">
+                                        {item.teamAbbr}
+                                        {item.entityType === 'team' ? ' · Equipo' : ''}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+
+                                <td className="py-2.5 px-2 min-w-0 align-middle">
+                                  <div className={`text-xs font-semibold truncate ${sevColor}`}>
+                                    {sevText}
+                                  </div>
+                                  <div className="text-[11px] text-slate-400 truncate">
+                                    {categoryLabel}
+                                  </div>
+                                </td>
+
+                                <td className="py-2.5 px-2 min-w-0 align-middle">
+                                  <div className="flex items-baseline gap-1.5 min-w-0">
+                                    <span className="font-mono tabular-nums text-xs font-bold text-slate-100 shrink-0">
+                                      {item.badgeText}
+                                    </span>
+                                    <span className="text-slate-600 shrink-0" aria-hidden="true">·</span>
+                                    <span className="text-xs font-semibold text-slate-200 truncate" title={item.title}>
+                                      {item.title}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-400 tabular-nums truncate mt-0.5" title={item.detail}>
+                                    {item.detail}
+                                  </p>
+                                </td>
+
+                                <td className="py-2.5 pl-2 pr-4 text-right align-middle">
+                                  <div className="font-mono tabular-nums text-xs font-medium text-slate-200 whitespace-nowrap">
+                                    {matchupLabel}
+                                  </div>
+                                  <div className="text-[11px] text-orange-400 font-medium whitespace-nowrap">
+                                    {resolvedEventId ? 'Acta →' : 'Ficha →'}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            </section>
+          );
+        }
+
+        if (sectionId === 'matchups') {
+          const secNum = visibleSectionNumberMap.get('matchups') || '03';
+          return (
+            <section
+              key={sectionId}
+              className={`space-y-3 ${isSectionHiddenOnMobile(sectionId) ? 'hidden lg:block' : ''}`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Activity className="w-4 h-4 text-orange-400 shrink-0" />
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    {secNum}. Radiografía de los {data.matchups.length} Partidos y Claves del Resultado
+                  </h2>
+                  <MetricInfoTooltip helpKey="gamedayMatchKeys" align="left" />
+                </div>
+
+                {/* Interactive Matchup Filter Buttons */}
+                <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar">
+                  {(
+                    [
+                      { id: 'all', label: `Todos (${data.matchups.length})` },
+                      {
+                        id: 'close',
+                        label: `Apretados (${data.pulse.closeGamesCount})`,
+                      },
+                      { id: 'watchlist', label: 'Mis favoritos' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setMatchupFilter(f.id)}
+                      className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                        matchupFilter === f.id
+                          ? 'bg-orange-500 text-slate-950 font-semibold'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredMatchups.length === 0 ? (
+                <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg py-10 px-6 text-center">
+                  <p className="text-sm font-medium text-slate-200">
+                    No hay partidos en esta fecha que coincidan con el filtro seleccionado.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setMatchupFilter('all')}
+                    className="mt-3 px-3.5 py-1.5 text-xs font-semibold bg-orange-500 text-slate-950 rounded-lg hover:bg-orange-400 transition-colors"
+                  >
+                    Mostrar todos los partidos ({data.matchups.length})
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+                  {filteredMatchups.map(renderMatchupCard)}
+                </div>
+              )}
+            </section>
+          );
+        }
+
+        if (sectionId === 'performance_table') {
+          const secNum = visibleSectionNumberMap.get('performance_table') || '04';
+          return (
+            <section
+              key={sectionId}
+              className={`space-y-3 ${isSectionHiddenOnMobile(sectionId) ? 'hidden lg:block' : ''}`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <h2 className="text-sm font-semibold text-slate-100 truncate">
+                    {secNum}. Rendimiento y Rotación vs Media 25 PJ
+                  </h2>
+                  <MetricInfoTooltip helpKey="gamedayExplosions" align="left" />
+                </div>
+
+                {/* Segmented Signal Type Filter */}
+                <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar">
+                  {(
+                    [
+                      { id: 'all', label: `Todo (${performanceCounts.all})` },
+                      { id: 'explosion', label: `Explosiones ▲ (${performanceCounts.explosion})` },
+                      { id: 'slump', label: `Batacazos ▼ (${performanceCounts.slump})` },
+                      { id: 'role', label: `Minutos y Rol (${performanceCounts.role})` },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setPerformanceTypeFilter(tab.id)}
+                      className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                        performanceTypeFilter === tab.id
+                          ? 'bg-orange-500 text-slate-950 font-semibold'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-hidden">
+                {sortedPerformanceRows.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-400">
+                    Sin desviaciones estadísticas ni cambios de rol destacados con este filtro en la jornada seleccionada.
+                  </div>
+                ) : (
+                  <>
+                    {/* Mobile Compact List */}
+                    <div className="sm:hidden divide-y divide-[#1E293B] max-h-[680px] overflow-y-auto">
+                      {sortedPerformanceRows.map((row) => {
+                        const isExpanded = Boolean(expandedExplosionIds[row.rowKey]);
+                        const toneText =
+                          row.kind === 'explosion'
+                            ? 'text-emerald-400'
+                            : row.kind === 'slump'
+                            ? 'text-rose-400'
+                            : 'text-orange-400';
+                        return (
+                          <div
+                            key={row.rowKey}
+                            onClick={() => onInspectEntity('player', row.playerId)}
+                            className="p-3.5 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors space-y-1.5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <PlayerAvatar
+                                  playerId={row.playerId}
+                                  name={row.playerName}
+                                  teamAbbr={row.teamAbbr}
                                   showTeamBadge
                                   size="sm"
                                 />
                                 <div className="min-w-0 flex-1">
-                                  <div
-                                    className="font-medium text-xs sm:text-sm text-slate-100 truncate"
-                                    title={r.playerName}
-                                  >
-                                    {r.playerName}
-                                  </div>
-                                  <div className="text-[11px] text-slate-400 truncate">
-                                    {r.teamAbbr} {r.isHome ? 'vs' : '@'}{' '}
-                                    {r.opponentAbbr} ({r.result})
-                                  </div>
+                                  <p className="text-sm font-semibold text-slate-100 truncate">
+                                    {row.playerName}
+                                  </p>
+                                  <p className="text-xs text-slate-400 truncate">
+                                    <span className={`font-semibold ${toneText}`}>{row.signalLabel}</span>
+                                    <span className="text-slate-600 mx-1">·</span>
+                                    <span>{row.driverTag}</span>
+                                  </p>
+                                  <p className="text-[11px] text-slate-400 truncate">
+                                    {row.teamAbbr} {row.isHome ? 'vs' : '@'} {row.opponentAbbr}
+                                    {row.result ? ` (${row.result})` : ''}
+                                  </p>
                                 </div>
                               </div>
-                            </td>
-                            <td className="py-2.5 px-1.5 text-right font-mono tabular-nums">
-                              <div className="font-semibold text-xs sm:text-sm text-emerald-400 whitespace-nowrap">
-                                {r.minutes.toFixed(0)}m (▲{formatSigned(r.minutesDelta, 0)})
-                              </div>
-                              <div className="text-[11px] text-slate-400 whitespace-nowrap">
-                                Med {r.minutesAvg.toFixed(1)}m
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-1.5 text-right font-mono tabular-nums">
-                              {experienceMode === 'advanced' ? (
-                                <>
-                                  <div className="font-semibold text-xs sm:text-sm text-slate-100 whitespace-nowrap">
-                                    {r.usgEst.toFixed(1)}%
-                                  </div>
-                                  <div className="text-[11px] text-orange-300 whitespace-nowrap">
-                                    {formatSigned(r.usgDelta, 1)}% base
-                                  </div>
-                                </>
-                              ) : (
-                                <>
-                                  <div className="font-semibold text-xs sm:text-sm text-slate-100 whitespace-nowrap">
-                                    {r.fga} TC
-                                  </div>
-                                  <div className="text-[11px] text-slate-400 whitespace-nowrap">
-                                    Med {r.fgaAvg.toFixed(1)}
-                                  </div>
-                                </>
-                              )}
-                            </td>
-                            <td className="py-2.5 pl-1.5 pr-3 text-right font-mono tabular-nums">
-                              <div className="font-semibold text-xs sm:text-sm text-slate-100 whitespace-nowrap">
-                                {r.points}P · {r.rebounds}R · {r.assists}A
-                              </div>
-                              {allowGmSc && (
-                                <div className="text-[11px] text-slate-400 whitespace-nowrap">
-                                  GmSc {r.gameScore.toFixed(1)}
+                              <div className="text-right font-mono tabular-nums shrink-0">
+                                <div className={`text-sm font-bold whitespace-nowrap ${toneText}`}>
+                                  {row.nightDisplay}
                                 </div>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-            </div>
-          </section>
-
-          {/* 04B: Rachas Prolongadas y Rachas Rotas en la Jornada */}
-          <section className="space-y-3 flex flex-col">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Flame className="w-4 h-4 text-orange-400 shrink-0" />
-                <h2 className="text-sm font-semibold text-slate-100 truncate">
-                  04B. Rachas Rotas y Prolongadas en la Noche
-                </h2>
-                <MetricInfoTooltip helpKey="gamedayStreakShift" align="left" />
-              </div>
-
-              <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg">
-                {(
-                  [
-                    {
-                      id: 'all',
-                      label: `Todas (${allowedStreakShifts.length})`,
-                    },
-                    { id: 'broken', label: `Rotas (${brokenCount})` },
-                    { id: 'extended', label: `Vivas (${extendedCount})` },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setStreakFilter(tab.id)}
-                    className={`min-h-[28px] px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
-                      streakFilter === tab.id
-                        ? 'bg-orange-500 text-slate-950 font-semibold'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl sm:rounded-lg overflow-y-auto max-h-[580px] flex-1 divide-y divide-[#1E293B]">
-              {filteredStreaks.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-400">
-                  Sin rachas activas alteradas con este filtro según los umbrales de Zona Admin.
-                </div>
-              ) : (
-                filteredStreaks.map((st) => {
-                  const isBroken = st.status === 'broken';
-                  return (
-                    <div
-                      key={st.id}
-                      onClick={() => onInspectEntity('player', st.playerId)}
-                      className="p-3.5 sm:px-4 sm:py-3 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors space-y-1.5"
-                    >
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <PlayerAvatar
-                            playerId={st.playerId}
-                            name={st.playerName}
-                            teamAbbr={st.teamAbbr}
-                            showTeamBadge
-                            size="sm"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="font-semibold text-sm text-slate-100 truncate">
-                              {st.playerName}
+                                <div className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">
+                                  {row.deltaDisplay}
+                                </div>
+                                <div className="text-[10px] text-slate-400 whitespace-nowrap">
+                                  vs {row.baselineDisplay}
+                                </div>
+                              </div>
                             </div>
-                            <div className="mt-0.5 text-xs text-slate-400 whitespace-nowrap truncate">
-                              {st.teamAbbr} · {st.isHome ? 'vs' : '@'} {st.opponentAbbr}
-                              <span className="sm:hidden">
-                                {' '}· Media: {st.avgDuringStreak.toFixed(1)} {st.unit}
+
+                            <div className="flex items-center justify-between gap-2 text-xs text-slate-300 font-mono tabular-nums pt-0.5">
+                              <span>
+                                {row.points}P · {row.rebounds}R · {row.assists}A · {row.minutes.toFixed(0)}m
                               </span>
+                              {allowGmSc && (
+                                <span className="text-[11px] text-slate-400">
+                                  GmSc {row.gameScore.toFixed(1)}
+                                </span>
+                              )}
                             </div>
-                          </div>
-                        </div>
 
-                        <div className="text-right font-mono tabular-nums shrink-0">
-                          <div
-                            className={`text-sm font-bold whitespace-nowrap ${
-                              isBroken ? 'text-rose-400' : 'text-orange-400'
-                            }`}
-                          >
-                            {isBroken
-                              ? `Fin a ${st.streakCount} PJ`
-                              : `${st.streakCount} seguidos`}
+                            {row.visibleSecondary.length > 0 && (
+                              <div onClick={(e) => e.stopPropagation()} className="pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExplosionDetails(row.rowKey)}
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 hover:text-emerald-300"
+                                >
+                                  <span>
+                                    {isExpanded
+                                      ? 'Ocultar métricas extra'
+                                      : `+${row.visibleSecondary.length} métricas destacadas`}
+                                  </span>
+                                  <ChevronDown
+                                    className={`w-3 h-3 transition-transform ${
+                                      isExpanded ? 'rotate-180' : ''
+                                    }`}
+                                  />
+                                </button>
+                                {isExpanded && (
+                                  <div className="mt-1.5 space-y-1 text-[11px] text-slate-300 border-t border-[#1E293B] pt-1.5">
+                                    {row.visibleSecondary.map((sec: any) => (
+                                      <div key={sec.id} className="flex items-center justify-between gap-2">
+                                        <span>{sec.shortLabel || sec.metricLabel}</span>
+                                        <span className="font-mono tabular-nums">
+                                          {sec.nightDisplay} ({sec.deltaDisplay} vs {sec.baselineDisplay})
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
-                          <div className="hidden sm:block text-[11px] text-slate-400 whitespace-nowrap">
-                            Media racha: {st.avgDuringStreak.toFixed(1)} {st.unit}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="text-xs flex flex-wrap items-center gap-x-1.5 gap-y-0.5 sm:pl-[42px]">
-                        <span
-                          className={`font-semibold ${
-                            isBroken ? 'text-rose-400' : 'text-emerald-400'
-                          }`}
-                        >
-                          {isBroken
-                            ? `▼ Racha rota (${st.thresholdLabel})`
-                            : `▲ Racha activa (${st.thresholdLabel})`}
-                        </span>
-                        <span className="text-slate-600" aria-hidden="true">
-                          ·
-                        </span>
-                        <span className="text-slate-300 font-mono tabular-nums">
-                          {st.nightValueDisplay}
-                        </span>
-                      </div>
+                        );
+                      })}
                     </div>
-                  );
-                })
-              )}
-            </div>
-          </section>
-          </div>
-        </div>
-      )}
+
+                    {/* Desktop Sortable Table */}
+                    <div className="hidden sm:block overflow-auto max-h-[640px]">
+                      <table className="w-full table-fixed text-left border-collapse">
+                        <colgroup>
+                          <col className="w-[29%]" />
+                          <col className="w-[24%]" />
+                          <col className="w-[25%]" />
+                          <col className="w-[22%]" />
+                        </colgroup>
+                        <thead className={STICKY_THEAD_CLASS}>
+                          <tr className="text-xs text-slate-400">
+                            <SortableTh
+                              label="Jugador"
+                              active={perfSortKey === 'playerName'}
+                              asc={perfSortAsc}
+                              onSort={() => togglePerfSort('playerName')}
+                              align="left"
+                              className="py-2.5 pl-4 pr-2 text-xs"
+                            />
+                            <SortableTh
+                              label="Señal"
+                              active={perfSortKey === 'signalRank'}
+                              asc={perfSortAsc}
+                              onSort={() => togglePerfSort('signalRank')}
+                              align="left"
+                              className="py-2.5 px-2 text-xs"
+                            />
+                            <SortableTh
+                              label="Desviación vs Media 25 PJ"
+                              active={perfSortKey === 'deltaValue'}
+                              asc={perfSortAsc}
+                              onSort={() => togglePerfSort('deltaValue')}
+                              align="right"
+                              className="py-2.5 px-2 text-xs text-right"
+                            />
+                            <SortableTh
+                              label="Línea / Impacto"
+                              active={perfSortKey === 'gameScore'}
+                              asc={perfSortAsc}
+                              onSort={() => togglePerfSort('gameScore')}
+                              align="right"
+                              className="py-2.5 pl-2 pr-4 text-xs text-right"
+                            />
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#1E293B] text-sm">
+                          {sortedPerformanceRows.map((row) => {
+                            const isExpanded = Boolean(expandedExplosionIds[row.rowKey]);
+                            const toneText =
+                              row.kind === 'explosion'
+                                ? 'text-emerald-400'
+                                : row.kind === 'slump'
+                                ? 'text-rose-400'
+                                : 'text-orange-400';
+
+                            return (
+                              <Fragment key={row.rowKey}>
+                                <tr
+                                  onClick={() => onInspectEntity('player', row.playerId)}
+                                  className="hover:bg-[#182338] cursor-pointer transition-colors"
+                                >
+                                  <td className="py-2.5 pl-4 pr-2 min-w-0 align-middle">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <PlayerAvatar
+                                        playerId={row.playerId}
+                                        name={row.playerName}
+                                        teamAbbr={row.teamAbbr}
+                                        showTeamBadge
+                                        size="sm"
+                                      />
+                                      <div className="min-w-0 flex-1">
+                                        <div
+                                          className="font-semibold text-xs sm:text-sm text-slate-100 truncate"
+                                          title={row.playerName}
+                                        >
+                                          {row.playerName}
+                                        </div>
+                                        <div className="text-[11px] text-slate-400 truncate">
+                                          {row.teamAbbr}
+                                          {row.position ? ` · ${row.position}` : ''} ·{' '}
+                                          {row.isHome ? 'vs' : '@'} {row.opponentAbbr}
+                                          {row.result ? ` (${row.result})` : ''}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </td>
+
+                                  <td className="py-2.5 px-2 min-w-0 align-middle">
+                                    <div className={`text-xs font-semibold truncate ${toneText}`}>
+                                      {row.signalLabel}
+                                    </div>
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span className="text-[11px] text-slate-300 truncate" title={row.driverTag}>
+                                        {row.driverTag}
+                                      </span>
+                                      {row.visibleSecondary.length > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            toggleExplosionDetails(row.rowKey);
+                                          }}
+                                          className="inline-flex items-center gap-0.5 text-[10px] font-mono text-emerald-400 hover:text-emerald-300 shrink-0 whitespace-nowrap"
+                                          title="Ver métricas secundarias destacadas"
+                                        >
+                                          <span>+{row.visibleSecondary.length}</span>
+                                          <ChevronDown
+                                            className={`w-3 h-3 transition-transform ${
+                                              isExpanded ? 'rotate-180' : ''
+                                            }`}
+                                          />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+
+                                  <td className="py-2.5 px-2 text-right font-mono tabular-nums align-middle">
+                                    <div className={`text-xs sm:text-sm font-bold whitespace-nowrap ${toneText}`}>
+                                      {row.nightDisplay}
+                                    </div>
+                                    <div className="text-[11px] text-slate-300 whitespace-nowrap">
+                                      <span className="font-semibold">{row.deltaDisplay}</span>{' '}
+                                      <span className="text-slate-400">vs {row.baselineDisplay}</span>
+                                    </div>
+                                  </td>
+
+                                  <td className="py-2.5 pl-2 pr-4 text-right font-mono tabular-nums align-middle">
+                                    <div className="font-semibold text-xs sm:text-sm text-slate-100 whitespace-nowrap">
+                                      {row.points}P · {row.rebounds}R · {row.assists}A
+                                    </div>
+                                    <div className="text-[11px] text-slate-400 whitespace-nowrap">
+                                      {row.minutes.toFixed(0)}m
+                                      {row.kind === 'role' && allowUsg && row.usgEst !== undefined
+                                        ? ` · ${row.usgEst.toFixed(1)}% USG (${formatSigned(row.usgDelta ?? 0, 1)})`
+                                        : row.kind === 'role' && row.fga !== undefined
+                                        ? ` · ${row.fga} TCI`
+                                        : allowGmSc
+                                        ? ` · GmSc ${row.gameScore.toFixed(1)}`
+                                        : row.fgm !== undefined && row.fga !== undefined
+                                        ? ` · ${row.fgm}/${row.fga} TC`
+                                        : ''}
+                                    </div>
+                                  </td>
+                                </tr>
+
+                                {isExpanded && row.visibleSecondary.length > 0 && (
+                                  <tr className="bg-[#0B1120]/65">
+                                    <td colSpan={4} className="px-4 py-2 text-[11px] text-slate-300">
+                                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                                        <span className="font-semibold text-emerald-400">
+                                          También destacó en:
+                                        </span>
+                                        {row.visibleSecondary.map((sec: any) => (
+                                          <span key={sec.id} className="font-mono tabular-nums">
+                                            <strong className="font-sans font-medium text-slate-200">
+                                              {sec.shortLabel || sec.metricLabel}:
+                                            </strong>{' '}
+                                            {sec.nightDisplay}{' '}
+                                            <span className="text-slate-400">
+                                              ({sec.deltaDisplay} vs {sec.baselineDisplay})
+                                            </span>
+                                          </span>
+                                        ))}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </Fragment>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            </section>
+          );
+        }
+
+        return null;
+      })}
 
       {/* FULL PASO B + NBA.COM GAME BOOK SCOUTING REPORT MODAL (lazy-loaded on demand) */}
       {activeReportEventId && (

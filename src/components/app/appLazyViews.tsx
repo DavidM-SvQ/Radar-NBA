@@ -21,6 +21,8 @@ import { computeLeagueBenchmarks } from "../../utils/humanize";
 
 export type AdminZoneSection =
   | "fantasy"
+  | "daily_summary"
+  | "form_index"
   | "thresholds"
   | "streaks"
   | "experience_metrics"
@@ -183,6 +185,16 @@ export const AdminSidebarMenuPanel = lazyWithPreload(() =>
     default: m.AdminSidebarMenuPanel,
   }))
 );
+export const AdminDailySummaryPanel = lazyWithPreload(() =>
+  import('../AdminDailySummaryPanel').then((m) => ({
+    default: m.AdminDailySummaryPanel,
+  }))
+);
+export const AdminFormIndexPanel = lazyWithPreload(() =>
+  import('../AdminFormIndexPanel').then((m) => ({
+    default: m.AdminFormIndexPanel,
+  }))
+);
 export const EntityInspectorDrawer = lazyWithPreload(() =>
   import('../EntityInspectorDrawer').then((m) => ({
     default: m.EntityInspectorDrawer,
@@ -251,6 +263,8 @@ export function preloadSectionChunk(section: ActiveSection): void {
       void AdminExperienceMetricsPanel.preload();
       void AdminDataSourcesPanel.preload();
       void AdminSidebarMenuPanel.preload();
+      void AdminDailySummaryPanel.preload();
+      void AdminFormIndexPanel.preload();
       break;
   }
 }
@@ -348,7 +362,12 @@ export function loadSavedThresholds(): ThresholdSettings {
     if (!raw) return DEFAULT_THRESHOLDS;
     const parsed = JSON.parse(raw) as Partial<ThresholdSettings>;
     return {
-      windowSize: DEFAULT_THRESHOLDS.windowSize,
+      windowSize:
+        typeof parsed.windowSize === 'number' &&
+        parsed.windowSize >= 1 &&
+        parsed.windowSize <= 82
+          ? Math.round(parsed.windowSize)
+          : DEFAULT_THRESHOLDS.windowSize,
       defaultPlayerMatchWindow:
         typeof parsed.defaultPlayerMatchWindow === 'number' &&
         parsed.defaultPlayerMatchWindow >= 1 &&

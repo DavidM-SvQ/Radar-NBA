@@ -5,6 +5,8 @@ import {
   Calculator,
   Database,
   Flame,
+  Gauge,
+  HeartPulse,
   Lightbulb,
   Search,
   Sparkles,
@@ -13,6 +15,11 @@ import {
 } from 'lucide-react';
 import type { ActiveSection } from '../types/nba';
 import { normalizeSearchText } from '../utils/analytics';
+import {
+  DEFAULT_FORM_INDEX_CONFIG,
+  normalizeFormIndexConfig,
+  type FormIndexConfig,
+} from '../utils/formIndexConfig';
 import { MetricInfoTooltip, SortableTh } from './MetricUiHelpers';
 import {
   STICKY_THEAD_CLASS,
@@ -22,6 +29,7 @@ import {
 
 interface GlossaryViewProps {
   onNavigateSection: (section: ActiveSection) => void;
+  formIndexConfig?: FormIndexConfig;
 }
 
 type GlossaryFilter =
@@ -78,11 +86,11 @@ const APP_SECTIONS_DOCS: AppSectionDoc[] = [
     id: 'home',
     title: 'Resumen del Día (Portada Guiada)',
     purpose:
-      'Punto de partida pensado para entender de un vistazo qué está ocurriendo hoy en la NBA en lenguaje cotidiano y con comparación visual frente a la media de la liga.',
+      'Punto de partida pensado para entender de un vistazo qué está ocurriendo hoy en la NBA en lenguaje cotidiano, abriendo por defecto con el ranking de Estado de Forma (0–100) y comparación visual frente a la media de la liga.',
     measuredStats:
-      'Jugadores más en forma, equipos dominantes, rachas activas destacadas y termómetro visual frente a la Media NBA (tanto en Modo Sencillo como en Modo Avanzado).',
+      'Índice de Estado de Forma (0–100), desviaciones vs Media Habitual y Media NBA en la ventana seleccionada (3, 5, 7, 10, 15, 20 o 1–82 PJ), equipos dominantes, rachas activas y parte médico.',
     whenToUse:
-      'Nada más entrar en la aplicación si quieres las historias más importantes de la jornada explicadas sin tecnicismos ni siglas complejas.',
+      'Nada más entrar en la aplicación si quieres saber quién está más en forma y las historias más importantes de la jornada sin tecnicismos.',
   },
   {
     id: 'gameday',
@@ -98,11 +106,11 @@ const APP_SECTIONS_DOCS: AppSectionDoc[] = [
     id: 'anomalies',
     title: 'Radar de Anomalías',
     purpose:
-      'Detecta automáticamente jugadores y equipos cuyo rendimiento reciente (Últimos 3, 5 o 10 PJ) se desvía de forma extraordinaria respecto a su media habitual.',
+      'Detecta automáticamente qué jugadores están más en forma (Estado de Forma 0–100) y qué jugadores o equipos se desvían de forma extraordinaria respecto a su media habitual o la Media NBA en la Ventana seleccionada (3, 5, 7, 10, 15, 20 o 1–82 PJ).',
     measuredStats:
-      'Z-Score (σ), % Delta, Puntos, Rebotes, Asistencias, PRA, Minutos, Uso Ofensivo (USG%), True Shooting (TS%), Impacto Game Score (GmSc), NetRtg, OffRtg, DefRtg y Pace.',
+      'Índice de Forma (Nivel NBA + Salto + Regularidad), Z-Score (σ), % Delta, Puntos, Rebotes, Asistencias, PRA, Minutos, Uso Ofensivo (USG%), True Shooting (TS%), Impacto Game Score (GmSc), NetRtg, OffRtg, DefRtg y Pace.',
     whenToUse:
-      'Al empezar la jornada para localizar brotes sostenibles por subida de USG%/MIN, alertas de regresión por TS%/3P% inflado y cambios bruscos de eficiencia ofensiva o defensiva en equipos.',
+      'Para localizar al jugador más en forma en cualquier ventana de partidos, detectar brotes sostenibles por subida de USG%/MIN, alertas de regresión por TS%/3P% inflado y cambios bruscos en equipos.',
   },
   {
     id: 'streaks',
@@ -911,6 +919,47 @@ const METRICS_DICTIONARY: MetricDefinition[] = [
 
   // Motor de Anomalías y Contexto
   {
+    code: 'Estado de Forma (0–100)',
+    name: 'Índice Compuesto de Estado de Forma Reciente',
+    category: 'Motor de Anomalías',
+    description:
+      'Responde quién es el jugador más en forma en la Ventana seleccionada (3, 5, 7, 10, 15, 20 o 1–82 PJ). Combina rendimiento absoluto frente a la NBA, mejora respecto a su propia media y regularidad partido a partido, excluyendo automáticamente lesionados o inactivos.',
+    formula:
+      'Forma = (Peso₁ × Nivel NBA) + (Peso₂ × Salto vs Media) + (Peso₃ × Regularidad) · por defecto 45% + 35% + 20% (configurable en Admin)',
+    benchmark:
+      '80+ En llamas · 67–79 Muy en forma · 56–66 Al alza · 43–55 Estable · <43 En bache (baremos configurables en Zona Admin)',
+  },
+  {
+    code: 'Nivel NBA (Forma)',
+    name: 'Pilar 1 del Estado de Forma · Producción Real frente a la Liga',
+    category: 'Motor de Anomalías',
+    description:
+      'Evalúa la producción bruta y eficiencia real del jugador en la ventana frente al estándar de rotación NBA (50 = media de rotación), evitando que un suplente de pocos minutos lidere el ranking por duplicar un promedio muy bajo.',
+    formula:
+      'Z-scores vs NBA en Game Score, PTS, AST, REB, TS%, Stocks y Triples escalados a 0–100',
+    benchmark: '70+ rendimiento de estrella NBA en el tramo · 50 jugador medio de rotación',
+  },
+  {
+    code: 'Salto vs Media (Forma)',
+    name: 'Pilar 2 del Estado de Forma · Impulso frente a su Línea Base',
+    category: 'Motor de Anomalías',
+    description:
+      'Mide cuánto ha mejorado o caído el jugador durante la ventana activa respecto a su propio promedio de temporada (50 = exactamente en su media anual).',
+    formula:
+      'Variación suavizada por muestra de Game Score, PTS, PRA y TS% frente a su promedio anual',
+    benchmark: '65+ irrupción clara sobre su estándar · <40 bajón notable respecto a su temporada',
+  },
+  {
+    code: 'Regularidad (Forma)',
+    name: 'Pilar 3 del Estado de Forma · Consistencia en la Ventana',
+    category: 'Motor de Anomalías',
+    description:
+      'Comprueba si el buen momento se sostiene noche tras noche dentro de la ventana o si está inflado por una sola noche aislada.',
+    formula:
+      'Tasa de partidos cumpliendo su estándar + baja dispersión (CV) + suelo mínimo de rendimiento en la ventana',
+    benchmark: '75+ fiabilidad alta partido a partido · <45 rendimiento muy irregular',
+  },
+  {
     code: 'Z-Score (σ)',
     name: 'Puntuación de Desviación Típica Propia',
     category: 'Motor de Anomalías',
@@ -924,7 +973,7 @@ const METRICS_DICTIONARY: MetricDefinition[] = [
     name: 'Variación Porcentual Reciente',
     category: 'Motor de Anomalías',
     description:
-      'Porcentaje relativo de subida o caída entre la ventana activa (Últimos 3, 5 o 10 PJ) y la media base de referencia.',
+      'Porcentaje relativo de subida o caída entre la ventana activa (3, 5, 7, 10, 15, 20 o 1–82 PJ) y la media base de referencia.',
     formula: '((Media Ventana − Media Base) / Media Base) × 100',
     benchmark: '±15% variación moderada · ±25% o superior cambio drástico de producción',
   },
@@ -1297,6 +1346,12 @@ const PRACTICAL_RULES: PracticalRule[] = [
     interpretation:
       'Los especialistas en intangibles (Hustle) mantienen minutos estables aunque tengan una mala noche de tiro porque sostienen la defensa y generan segundas oportunidades constantes.',
   },
+  {
+    title: '07. Cómo leer el Estado de Forma (0–100) y evitar falsos positivos por lesión',
+    signalExample: 'Jugador con 78/100 en Forma tras promediar 34 MIN y jugar los últimos partidos de su franquicia',
+    interpretation:
+      'El ranking de Estado de Forma descarta automáticamente a jugadores de baja médica (Out/IR/Susp) o que llevan partidos/días sin jugar con su equipo, evitando que un lesionado antiguo aparezca "En forma" por sus últimos partidos jugados semanas atrás.',
+  },
 ];
 
 const METRIC_CATEGORIES: MetricCategoryFilter[] = [
@@ -1311,7 +1366,14 @@ const METRIC_CATEGORIES: MetricCategoryFilter[] = [
   'Equipo y Contexto',
 ];
 
-export function GlossaryView({ onNavigateSection }: GlossaryViewProps) {
+export function GlossaryView({
+  onNavigateSection,
+  formIndexConfig = DEFAULT_FORM_INDEX_CONFIG,
+}: GlossaryViewProps) {
+  const formConfig = useMemo(
+    () => normalizeFormIndexConfig(formIndexConfig),
+    [formIndexConfig]
+  );
   const [filter, setFilter] = useState<GlossaryFilter>('all');
   const [metricCategory, setMetricCategory] = useState<MetricCategoryFilter>('Todas');
   const [query, setQuery] = useState('');
@@ -1879,6 +1941,98 @@ export function GlossaryView({ onNavigateSection }: GlossaryViewProps) {
                 </p>
               </div>
             ))}
+          </div>
+
+          {/* Guía dedicada del Índice de Estado de Forma (0–100) */}
+          <div className="bg-[#131C2E] border border-orange-500/30 rounded-lg p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#1E293B]">
+              <div className="flex items-center gap-2">
+                <Gauge className="w-4 h-4 text-orange-400 shrink-0" />
+                <h3 className="text-sm font-semibold text-slate-100">
+                  Cómo se calcula el Índice de Estado de Forma (0–100) y sus Estados
+                </h3>
+              </div>
+              <span className="text-[11px] font-mono text-orange-300">
+                Configuración activa · {formConfig.levelWeightPct}% / {formConfig.surgeWeightPct}% / {formConfig.consistencyWeightPct}%
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Disponible en <strong>Resumen del Día</strong>, <strong>Radar de Anomalías</strong> y <strong>Jugadores NBA</strong> sobre la <strong>Ventana</strong> global activa (3, 5, 7, 10, 15, 20 o cualquier tramo de 1–82 PJ). Cruza tres pilares ponderados para distinguir a quien realmente domina hoy frente a rachas puntuales de banquillo:
+            </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="p-3 rounded-lg bg-[#0B1120] border border-[#1E293B] space-y-1">
+                <div className="flex items-center justify-between text-xs font-semibold text-orange-400">
+                  <span>1. Nivel NBA reciente</span>
+                  <span className="font-mono tabular-nums">{formConfig.levelWeightPct}%</span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Z-scores frente a la liga en GmSc, PTS, AST, REB, TS%, Stocks y Triples en la ventana (50 = rotación media NBA).
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0B1120] border border-[#1E293B] space-y-1">
+                <div className="flex items-center justify-between text-xs font-semibold text-emerald-400">
+                  <span>2. Salto vs su media</span>
+                  <span className="font-mono tabular-nums">{formConfig.surgeWeightPct}%</span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Mejora o caída de GmSc, PTS, PRA y TS% en la ventana respecto a su promedio anual, suavizado por número de partidos.
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0B1120] border border-[#1E293B] space-y-1">
+                <div className="flex items-center justify-between text-xs font-semibold text-sky-400">
+                  <span>3. Regularidad en el tramo</span>
+                  <span className="font-mono tabular-nums">{formConfig.consistencyWeightPct}%</span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Mide cuántas noches cumple su estándar dentro de la ventana, estabilidad (baja dispersión) y suelo mínimo.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-200">
+                Baremos y etiquetas activas (configurables en Zona Privada Admin):
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                <div className="p-2.5 rounded-lg bg-orange-500/10 border border-orange-500/30 text-center">
+                  <div className="text-xs font-semibold text-orange-300">{formConfig.hotLabel}</div>
+                  <div className="mt-0.5 font-mono text-[11px] text-orange-400 tabular-nums">≥ {formConfig.hotMin}</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-center">
+                  <div className="text-xs font-semibold text-emerald-300">{formConfig.strongLabel}</div>
+                  <div className="mt-0.5 font-mono text-[11px] text-emerald-400 tabular-nums">{formConfig.strongMin}–{formConfig.hotMin - 1}</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-sky-500/10 border border-sky-500/30 text-center">
+                  <div className="text-xs font-semibold text-sky-300">{formConfig.risingLabel}</div>
+                  <div className="mt-0.5 font-mono text-[11px] text-sky-400 tabular-nums">{formConfig.risingMin}–{formConfig.strongMin - 1}</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-center">
+                  <div className="text-xs font-semibold text-slate-200">{formConfig.steadyLabel}</div>
+                  <div className="mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums">{formConfig.steadyMin}–{formConfig.risingMin - 1}</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-center">
+                  <div className="text-xs font-semibold text-rose-300">{formConfig.slumpLabel}</div>
+                  <div className="mt-0.5 font-mono text-[11px] text-rose-400 tabular-nums">&lt; {formConfig.steadyMin}</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-800/40 border border-slate-700/60 text-center">
+                  <div className="text-xs font-semibold text-slate-300">{formConfig.unavailableLabel}</div>
+                  <div className="mt-0.5 font-mono text-[11px] text-slate-400">Excluido Top</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-lg bg-[#0B1120] border border-rose-500/20 flex items-start gap-2.5 text-xs text-slate-300 leading-relaxed">
+              <HeartPulse className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold text-slate-100">Protección contra bajas y lesiones:</span>{' '}
+                Se excluyen del ranking activo los jugadores con estado médico <strong>Out / IR / Suspensión</strong> en el parte oficial, quienes hayan faltado a{' '}
+                <strong className="font-mono text-rose-300">{formConfig.maxMissedTeamGames}+</strong> partidos recientes de su equipo, lleven{' '}
+                <strong className="font-mono text-rose-300">{formConfig.maxDaysInactive}+ días</strong> sin disputar un encuentro o promedien menos del suelo de{' '}
+                <strong className="font-mono text-slate-100">{formConfig.minMinutesFloor} MIN</strong>.
+              </div>
+            </div>
           </div>
         </section>
       )}

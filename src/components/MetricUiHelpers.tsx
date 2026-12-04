@@ -162,6 +162,109 @@ export function MetricInfoTooltip({
   );
 }
 
+interface ButtonWithHoverTooltipProps {
+  label: string;
+  helpTitle: string;
+  helpDescription: string;
+  onClick: () => void;
+  className?: string;
+}
+
+export function ButtonWithHoverTooltip({
+  label,
+  helpTitle,
+  helpDescription,
+  onClick,
+  className = '',
+}: ButtonWithHoverTooltipProps) {
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{
+    top: number;
+    left: number;
+    flipAbove: boolean;
+  } | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+
+  const updatePosition = () => {
+    if (!btnRef.current || typeof window === 'undefined') return;
+    const rect = btnRef.current.getBoundingClientRect();
+    const tooltipWidth = Math.min(280, window.innerWidth - 24);
+    let left = rect.left + rect.width / 2 - tooltipWidth / 2;
+    left = Math.max(12, Math.min(window.innerWidth - tooltipWidth - 12, left));
+
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const flipAbove = spaceBelow < 150 && rect.top > spaceBelow;
+    const rawTop = flipAbove ? rect.top - 8 : rect.bottom + 8;
+    const top = flipAbove
+      ? Math.max(16, rawTop)
+      : Math.min(window.innerHeight - 24, rawTop);
+
+    setCoords({ top, left, flipAbove });
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const close = () => setOpen(false);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        aria-label={`${label}: ${helpDescription}`}
+        onMouseEnter={() => {
+          updatePosition();
+          setOpen(true);
+        }}
+        onMouseLeave={() => setOpen(false)}
+        onFocus={() => {
+          updatePosition();
+          setOpen(true);
+        }}
+        onBlur={() => setOpen(false)}
+        onClick={() => {
+          setOpen(false);
+          onClick();
+        }}
+        className={className}
+      >
+        {label}
+      </button>
+
+      {open &&
+        coords &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="tooltip"
+            style={{
+              top: coords.top,
+              left: coords.left,
+              transform: coords.flipAbove ? 'translateY(-100%)' : undefined,
+            }}
+            className="fixed z-[95] w-[280px] max-w-[calc(100vw-24px)] p-3 rounded-xl bg-[#0B1120]/98 backdrop-blur-md border border-[#283548] shadow-2xl text-left pointer-events-none"
+          >
+            <p className="text-xs font-semibold text-orange-400 leading-snug">
+              {helpTitle}
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-200 font-normal whitespace-normal">
+              {helpDescription}
+            </p>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
+
 interface MetricLabelWithInfoProps {
   label: ReactNode;
   helpKey?: string;

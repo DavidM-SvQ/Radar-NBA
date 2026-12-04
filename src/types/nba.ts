@@ -36,7 +36,9 @@ export type DataSourceKind =
   | 'snapshot_hybrid'
   | string;
 
-export type WindowSize = 3 | 5 | 10;
+export type WindowSize = number;
+
+export const WINDOW_SIZE_PRESETS = [3, 5, 7, 10, 15, 20] as const;
 
 export interface ThresholdSettings {
   windowSize: WindowSize;
@@ -954,6 +956,51 @@ export interface GameDayNightQuote {
   sourceTitle?: string;
 }
 
+export interface GameDayTacticalWinnerLoserMetric {
+  key: string;
+  label: string;
+  winnersAvg: number;
+  losersAvg: number;
+  delta: number;
+  unit: '%' | 'pts' | 'rtg';
+  higherIsBetter: boolean;
+}
+
+export interface GameDayTacticalB2BSplit {
+  b2bGamesCount: number;
+  b2bWins: number;
+  b2bLosses: number;
+  b2bNetRtg: number;
+  restedNetRtg: number;
+  b2bFgPct: number;
+  restedFgPct: number;
+  b2bPtsDeltaVsSeason: number;
+}
+
+export interface GameDayChalkboardLeader {
+  key: 'paint' | 'fastBreak' | 'ptsOffTov' | 'secondChance' | 'bench';
+  label: string;
+  teamAbbr: string;
+  teamName: string;
+  value: number;
+  sharePct?: number;
+  detailText: string;
+  matchupLabel: string;
+  eventId: string;
+}
+
+export interface GameDayTacticalCollective {
+  winnersVsLosers: GameDayTacticalWinnerLoserMetric[];
+  b2bSplit?: GameDayTacticalB2BSplit | null;
+  chalkboardLeaders: GameDayChalkboardLeader[];
+  startersVsBenchSummary?: {
+    winnersStarterPtsAvg: number;
+    winnersBenchPtsAvg: number;
+    losersStarterPtsAvg: number;
+    losersBenchPtsAvg: number;
+  } | null;
+}
+
 export interface GameDayChroniclePayload {
   date: string;
   seasonLabel: string;
@@ -971,6 +1018,7 @@ export interface GameDayChroniclePayload {
   headline: string;
   lead: string;
   tacticalRadar?: GameDayTacticalRadar;
+  tacticalCollective?: GameDayTacticalCollective;
   dynamicSections: Array<{
     kicker: string;
     title: string;
@@ -2056,7 +2104,10 @@ export interface MilestoneNotificationsConfigValues {
   careerHighMin3pm: number;
   careerHighMinStlBlk: number;
   seasonHighPtsEnabled: boolean;
-  seasonHighMinGames: number;
+  /** Porcentaje mínimo de PJ previos respecto a los partidos disputados por los equipos en la temporada actual (5–90%). */
+  seasonHighMinGamesPct: number;
+  /** @deprecated Reemplazado por seasonHighMinGamesPct. */
+  seasonHighMinGames?: number;
   seasonHighMinPts: number;
   seasonHighMinReb: number;
   seasonHighMinAst: number;
@@ -2137,6 +2188,16 @@ export interface MilestoneNotificationsConfigValues {
   teamWinStreakEnabled: boolean;
   /** Filtro opcional de campana para equipos: 0 = hereda exacto de Rachas Automáticas; >0 = avisar solo si lleva >= max(regla, N) PJ. */
   teamWinStreakMin: number;
+  /** Claves de disparadores que nunca se agrupan/fusionan por jugador y partido. */
+  noGroupTriggerKeys: string[];
+  /** Claves de disparadores prioritarios: se muestran primero y quedan exentos del corte máximo. */
+  priorityTriggerKeys: string[];
+  /** Si true, las horquillas se recalibran automáticamente con la Media NBA de la temporada actual. */
+  nbaAvgAutoEnabled: boolean;
+  /** Porcentaje mínimo de PJ exigido a los jugadores en el cálculo automático de Media NBA (10–90%). */
+  nbaAvgMinGamesPct: number;
+  /** Claves numéricas editadas manualmente que se respetan incluso con Auto Media NBA activo. */
+  nbaAvgManualOverrideKeys: string[];
 }
 
 export interface MilestoneNotificationsConfig extends MilestoneNotificationsConfigValues {
@@ -2178,6 +2239,7 @@ export interface MilestoneNotificationItem {
   eventId?: string;
   opponentAbbr?: string;
   isImminent?: boolean;
+  triggerKey?: string | null;
   mergedCount?: number;
   mergedItems?: MilestoneGroupedSubItem[];
 }
@@ -2196,6 +2258,89 @@ export interface MilestoneNotificationsPayload {
   };
 }
 
+export interface GameDayAlertsPayload {
+  enabled: boolean;
+  selectedDate: string;
+  latestDate: string;
+  seasonLabel: string;
+  isLatestDate: boolean;
+  generatedAt: string;
+  alerts: MilestoneNotificationItem[];
+  summary: {
+    total: number;
+    epicCount: number;
+    highCount: number;
+    infoCount: number;
+    imminentCount: number;
+    recordsCount: number;
+    streaksCount: number;
+  };
+}
+
+export interface GameDayAlertsReadStatePayload {
+  ok?: boolean;
+  readIds: string[];
+  updatedAt: number;
+}
+
+export interface MilestoneNbaBenchmarks {
+  season: string;
+  maxTeamGames: number;
+  avgPlayerGames: number;
+  avgPlayerGamesPct: number;
+  pts: number;
+  reb: number;
+  oreb: number;
+  ast: number;
+  fg3m: number;
+  stl: number;
+  blk: number;
+  gmsc: number;
+  fgPct: number;
+  effMin8FgaPts: number;
+  effMin8FgaFgPctP99: number;
+  plusMinusPosAvg: number;
+  plusMinusP99: number;
+  ddAvgPts: number;
+  cleanAvgAst: number;
+  cleanAvgPts: number;
+  p99Pts: number;
+  p99Reb: number;
+  p99Oreb: number;
+  p99Ast: number;
+  p99Fg3m: number;
+  p99Stl: number;
+  p99Blk: number;
+  p99GmSc: number;
+  avgSeasonHighPts: number;
+  avgSeasonHighReb: number;
+  avgSeasonHighAst: number;
+  avgSeasonHigh3pm: number;
+  avgSeasonHighStlBlk: number;
+  cumAvgPts: number;
+  cumMaxPts: number;
+  cumAvg3pm: number;
+  cumMax3pm: number;
+  cumAvgReb: number;
+  cumMaxReb: number;
+  cumAvgOreb: number;
+  cumMaxOreb: number;
+  cumAvgAst: number;
+  cumMaxAst: number;
+  cumAvgStl: number;
+  cumMaxStl: number;
+  cumAvgBlk: number;
+  cumMaxBlk: number;
+  teamAvgPts: number;
+  teamAvgWinMargin: number;
+  teamAvgWins: number;
+  teamMaxWins: number;
+  teamAvgWinStreak: number;
+  teamMaxWinStreak: number;
+  heroicAvgGwSec: number | null;
+  heroicAvgDistFt: number | null;
+}
+
 export interface MilestoneNotificationCountsPreview {
   seasonCounts: Record<string, number>;
   recentCounts: Record<string, number>;
@@ -2207,6 +2352,36 @@ export interface MilestoneNotificationCountsPreview {
   totalEnabledRecentAlerts: number;
   estimatedFinalAlerts?: number;
   cappedBellTotal?: number;
+  nbaBenchmarks?: MilestoneNbaBenchmarks;
+  nbaAvgMeta?: MilestoneNbaAvgCalibrationMeta;
+}
+
+export interface MilestoneNbaAvgCalibrationMeta {
+  season: string;
+  minGamesPct: number;
+  minGamesRequired: number;
+  maxTeamGames: number;
+  qualifiedPlayersCount: number;
+  totalPlayersCount: number;
+  qualifiedGamesCount: number;
+  leagueAverages: {
+    pts: number;
+    reb: number;
+    oreb: number;
+    ast: number;
+    fg3m: number;
+    stl: number;
+    blk: number;
+    gmsc: number;
+    fgPct: number;
+    teamPts: number;
+    winMargin: number;
+  };
+}
+
+export interface MilestoneNbaAvgCalibrationPayload {
+  thresholds: Partial<MilestoneNotificationsConfigValues>;
+  meta: MilestoneNbaAvgCalibrationMeta;
 }
 
 // ---------------------------------------------------------------------------

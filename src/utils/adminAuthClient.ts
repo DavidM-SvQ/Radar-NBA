@@ -6,10 +6,14 @@ import type {
   ExperienceMetricsConfig,
   ExperienceMetricsConfigValues,
   ExplosionCategoryId,
+  GameDayAlertsPayload,
+  GameDayAlertsReadStatePayload,
   GamedayThresholdsConfig,
   GamedayThresholdsConfigValues,
   GamedayThresholdsNumericKey,
   InspectorDefaultKpisConfig,
+  MilestoneNbaAvgCalibrationMeta,
+  MilestoneNbaAvgCalibrationPayload,
   MilestoneNotificationCountsPreview,
   MilestoneNotificationsConfig,
   MilestoneNotificationsConfigValues,
@@ -39,6 +43,33 @@ import {
   type SidebarMenuConfig,
   type SidebarMenuConfigValues,
 } from './sidebarMenuConfig';
+import {
+  DEFAULT_DAILY_SUMMARY_CONFIG,
+  DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+  normalizeDailySummaryConfig,
+  readLocalDailySummaryConfig,
+  writeLocalDailySummaryConfig,
+  type DailySummaryConfig,
+  type DailySummaryConfigValues,
+} from './dailySummaryConfig';
+import {
+  DEFAULT_FORM_INDEX_CONFIG,
+  DEFAULT_FORM_INDEX_CONFIG_VALUES,
+  normalizeFormIndexConfig,
+  readLocalFormIndexConfig,
+  writeLocalFormIndexConfig,
+  type FormIndexConfig,
+  type FormIndexConfigValues,
+} from './formIndexConfig';
+import {
+  DEFAULT_GAMEDAY_LAYOUT_CONFIG,
+  DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
+  normalizeGamedayLayoutConfig,
+  readLocalGamedayLayoutConfig,
+  writeLocalGamedayLayoutConfig,
+  type GamedayLayoutConfig,
+  type GamedayLayoutConfigValues,
+} from './gamedayLayoutConfig';
 
 const LEGACY_TOKEN_V2_STORAGE_KEY = 'radarnba_admin_token_v2';
 const LEGACY_TOKEN_V1_STORAGE_KEY = 'radarnba_admin_token_v1';
@@ -1592,16 +1623,16 @@ const MILESTONE_NOTIFICATIONS_BACKUP_KEY = 'radarnba_milestone_notifications_cfg
 
 export const DEFAULT_MILESTONE_NOTIFICATIONS_VALUES: MilestoneNotificationsConfigValues = {
   enabled: true,
-  lookbackDays: 2,
-  maxNotifications: 40,
+  lookbackDays: 1,
+  maxNotifications: 50,
   minSeverity: 'all',
   dedupePlayerGame: true,
 
   scoringMilestoneEnabled: true,
-  scoringThreshold: 40,
+  scoringThreshold: 35,
   seasonHighPtsEnabled: true,
   seasonHighMinPts: 35,
-  seasonHighMinGames: 8,
+  seasonHighMinGamesPct: 35,
   seasonHighMinReb: 16,
   seasonHighMinAst: 13,
   seasonHighMin3pm: 7,
@@ -1614,11 +1645,11 @@ export const DEFAULT_MILESTONE_NOTIFICATIONS_VALUES: MilestoneNotificationsConfi
   careerHighMin3pm: 7,
   careerHighMinStlBlk: 5,
   threePointExplosionEnabled: true,
-  threePointThreshold: 8,
+  threePointThreshold: 7,
   assistExplosionEnabled: true,
-  assistExplosionThreshold: 14,
+  assistExplosionThreshold: 12,
   reboundExplosionEnabled: true,
-  reboundExplosionThreshold: 18,
+  reboundExplosionThreshold: 16,
   orebExplosionEnabled: true,
   orebExplosionThreshold: 7,
   tripleDoubleEnabled: true,
@@ -1640,12 +1671,12 @@ export const DEFAULT_MILESTONE_NOTIFICATIONS_VALUES: MilestoneNotificationsConfi
   defenseMinStl: 5,
   defenseComboMinEach: 3,
   gameScoreMilestoneEnabled: true,
-  gameScoreThreshold: 38,
+  gameScoreThreshold: 32,
   plusMinusMilestoneEnabled: false,
   plusMinusThreshold: 25,
   teamBlowoutEnabled: true,
-  teamMarginThreshold: 25,
-  teamPointsThreshold: 135,
+  teamMarginThreshold: 20,
+  teamPointsThreshold: 130,
 
   heroicBuzzerEnabled: true,
   heroicOtTieEnabled: true,
@@ -1661,24 +1692,55 @@ export const DEFAULT_MILESTONE_NOTIFICATIONS_VALUES: MilestoneNotificationsConfi
   cumRebEnabled: true,
   seasonRebStep: 200,
   cumOrebEnabled: true,
-  seasonOrebStep: 50,
+  seasonOrebStep: 75,
   cumAstEnabled: true,
   seasonAstStep: 150,
   cumStlEnabled: true,
-  seasonStlStep: 30,
+  seasonStlStep: 40,
   cumBlkEnabled: true,
-  seasonBlkStep: 30,
+  seasonBlkStep: 40,
   teamSeasonWinsMilestoneEnabled: true,
-  teamSeasonWinsStep: 10,
+  teamSeasonWinsStep: 15,
 
   imminentMilestonesEnabled: true,
   imminentPtsWithin: 15,
   imminentOtherWithin: 3,
   streakMilestoneEnabled: true,
   streakBrokenEnabled: true,
-  streakMinGames: 0,
+  streakMinGames: 8,
   teamWinStreakEnabled: true,
-  teamWinStreakMin: 0,
+  teamWinStreakMin: 5,
+  noGroupTriggerKeys: [
+    'heroicBuzzerEnabled',
+    'heroicOtTieEnabled',
+    'heroicGameWinnerEnabled',
+    'heroicLongRangeEnabled',
+  ],
+  priorityTriggerKeys: [
+    'scoringMilestoneEnabled',
+    'seasonHighPtsEnabled',
+    'careerHighEnabled',
+    'threePointExplosionEnabled',
+    'assistExplosionEnabled',
+    'reboundExplosionEnabled',
+    'orebExplosionEnabled',
+    'tripleDoubleEnabled',
+    'twentyTwentyEnabled',
+    'doubleDoubleEnabled',
+    'efficiencySniperEnabled',
+    'cleanPlaymakerEnabled',
+    'defenseMilestoneEnabled',
+    'gameScoreMilestoneEnabled',
+    'plusMinusMilestoneEnabled',
+    'teamBlowoutEnabled',
+    'heroicBuzzerEnabled',
+    'heroicOtTieEnabled',
+    'heroicGameWinnerEnabled',
+    'heroicLongRangeEnabled',
+  ],
+  nbaAvgAutoEnabled: true,
+  nbaAvgMinGamesPct: 60,
+  nbaAvgManualOverrideKeys: [],
 };
 
 export const MILESTONE_NOTIFICATIONS_BOUNDS = {
@@ -1687,7 +1749,7 @@ export const MILESTONE_NOTIFICATIONS_BOUNDS = {
 
   scoringThreshold: { min: 20, max: 80, step: 5, unit: 'PTS' },
   seasonHighMinPts: { min: 15, max: 65, step: 1, unit: 'PTS' },
-  seasonHighMinGames: { min: 2, max: 30, step: 1, unit: 'PJ' },
+  seasonHighMinGamesPct: { min: 5, max: 90, step: 5, unit: '% PJ' },
   seasonHighMinReb: { min: 8, max: 30, step: 1, unit: 'REB' },
   seasonHighMinAst: { min: 6, max: 25, step: 1, unit: 'AST' },
   seasonHighMin3pm: { min: 4, max: 16, step: 1, unit: '3PM' },
@@ -1764,7 +1826,15 @@ function sanitizeClientMilestoneNotificationsConfig(
     scoringThreshold: clampInt(obj.scoringThreshold, d.scoringThreshold, 20, 80),
     seasonHighPtsEnabled: b(obj.seasonHighPtsEnabled, d.seasonHighPtsEnabled),
     seasonHighMinPts: clampInt(obj.seasonHighMinPts, d.seasonHighMinPts, 15, 65),
-    seasonHighMinGames: clampInt(obj.seasonHighMinGames, d.seasonHighMinGames, 2, 30),
+    seasonHighMinGamesPct: clampInt(
+      obj.seasonHighMinGamesPct ??
+        (typeof obj.seasonHighMinGames === 'number'
+          ? Math.round(((obj.seasonHighMinGames / 23) * 100) / 5) * 5
+          : undefined),
+      d.seasonHighMinGamesPct,
+      5,
+      90
+    ),
     seasonHighMinReb: clampInt(obj.seasonHighMinReb, d.seasonHighMinReb, 8, 30),
     seasonHighMinAst: clampInt(obj.seasonHighMinAst, d.seasonHighMinAst, 6, 25),
     seasonHighMin3pm: clampInt(obj.seasonHighMin3pm, d.seasonHighMin3pm, 4, 16),
@@ -1842,6 +1912,17 @@ function sanitizeClientMilestoneNotificationsConfig(
     streakMinGames: clampInt(obj.streakMinGames, d.streakMinGames, 0, 25),
     teamWinStreakEnabled: b(obj.teamWinStreakEnabled, d.teamWinStreakEnabled),
     teamWinStreakMin: clampInt(obj.teamWinStreakMin, d.teamWinStreakMin, 0, 25),
+    noGroupTriggerKeys: Array.isArray(obj.noGroupTriggerKeys)
+      ? Array.from(new Set(obj.noGroupTriggerKeys.map((k) => String(k || '').trim()).filter(Boolean)))
+      : [...d.noGroupTriggerKeys],
+    priorityTriggerKeys: Array.isArray(obj.priorityTriggerKeys)
+      ? Array.from(new Set(obj.priorityTriggerKeys.map((k) => String(k || '').trim()).filter(Boolean)))
+      : [...d.priorityTriggerKeys],
+    nbaAvgAutoEnabled: b(obj.nbaAvgAutoEnabled, d.nbaAvgAutoEnabled),
+    nbaAvgMinGamesPct: clampInt(obj.nbaAvgMinGamesPct, d.nbaAvgMinGamesPct, 10, 90),
+    nbaAvgManualOverrideKeys: Array.isArray(obj.nbaAvgManualOverrideKeys)
+      ? Array.from(new Set(obj.nbaAvgManualOverrideKeys.map((k) => String(k || '').trim()).filter(Boolean)))
+      : [...d.nbaAvgManualOverrideKeys],
     updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : 0,
   };
 }
@@ -1877,7 +1958,7 @@ export async function fetchPublicMilestoneNotifications(
     const url = forceRefresh ? '/api/nba/notifications?refresh=1' : '/api/nba/notifications';
     const res = await fetch(url, {
       method: 'GET',
-      cache: forceRefresh ? 'no-store' : 'default',
+      cache: 'no-store',
     });
     if (!res.ok) return null;
     const data = await res.json().catch(() => null);
@@ -1890,10 +1971,90 @@ export async function fetchPublicMilestoneNotifications(
   return null;
 }
 
+export async function fetchGameDayAlerts(
+  date?: string,
+  forceRefresh = false
+): Promise<GameDayAlertsPayload | null> {
+  try {
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (forceRefresh) params.set('refresh', '1');
+    const qs = params.toString();
+    const res = await fetch(`/api/nba/gameday/alerts${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (data && typeof data.enabled === 'boolean' && Array.isArray(data.alerts)) {
+      return data as GameDayAlertsPayload;
+    }
+  } catch {
+    // Non-blocking fallback
+  }
+  return null;
+}
+
+export async function fetchGameDayAlertsReadState(): Promise<GameDayAlertsReadStatePayload | null> {
+  try {
+    const res = await fetch('/api/nba/gameday/alerts-state', {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (data && Array.isArray(data.readIds)) {
+      return {
+        ok: true,
+        readIds: data.readIds.filter((x: unknown): x is string => typeof x === 'string'),
+        updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : 0,
+      };
+    }
+  } catch {
+    // Non-blocking fallback
+  }
+  return null;
+}
+
+export async function updateGameDayAlertsReadState(
+  add?: string[],
+  remove?: string[]
+): Promise<GameDayAlertsReadStatePayload | null> {
+  const cleanAdd = Array.isArray(add) ? add.filter((x) => typeof x === 'string' && x.trim().length > 0).slice(0, 600) : undefined;
+  const cleanRemove = Array.isArray(remove) ? remove.filter((x) => typeof x === 'string' && x.trim().length > 0).slice(0, 600) : undefined;
+  if ((!cleanAdd || cleanAdd.length === 0) && (!cleanRemove || cleanRemove.length === 0)) {
+    return null;
+  }
+  try {
+    const res = await fetch('/api/nba/gameday/alerts-state', {
+      method: 'PUT',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...(cleanAdd && cleanAdd.length > 0 ? { add: cleanAdd } : {}),
+        ...(cleanRemove && cleanRemove.length > 0 ? { remove: cleanRemove } : {}),
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (data && Array.isArray(data.readIds)) {
+      return {
+        ok: true,
+        readIds: data.readIds.filter((x: unknown): x is string => typeof x === 'string'),
+        updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : 0,
+      };
+    }
+  } catch {
+    // Non-blocking fallback
+  }
+  return null;
+}
+
 export interface AdminMilestoneNotificationsResponse {
   ok: boolean;
   unauthorized?: boolean;
   config?: MilestoneNotificationsConfig;
+  nbaAvgMeta?: MilestoneNbaAvgCalibrationMeta;
   defaults?: MilestoneNotificationsConfigValues;
   error?: string;
 }
@@ -1916,6 +2077,7 @@ export async function fetchAdminMilestoneNotificationsConfig(): Promise<AdminMil
       return {
         ok: true,
         config: normalized,
+        nbaAvgMeta: data.nbaAvgMeta || undefined,
         defaults: data.defaults || DEFAULT_MILESTONE_NOTIFICATIONS_VALUES,
       };
     }
@@ -1952,6 +2114,7 @@ export async function updateAdminMilestoneNotificationsConfig(
       return {
         ok: true,
         config: normalized,
+        nbaAvgMeta: data.nbaAvgMeta || undefined,
         defaults: data.defaults || DEFAULT_MILESTONE_NOTIFICATIONS_VALUES,
       };
     }
@@ -1990,6 +2153,7 @@ export async function resetAdminMilestoneNotificationsDefaults(): Promise<AdminM
       return {
         ok: true,
         config: normalized,
+        nbaAvgMeta: data.nbaAvgMeta || undefined,
         defaults: data.defaults || DEFAULT_MILESTONE_NOTIFICATIONS_VALUES,
       };
     }
@@ -2054,6 +2218,8 @@ export async function previewAdminMilestoneNotificationsCounts(
             typeof data.cappedBellTotal === 'number'
               ? data.cappedBellTotal
               : undefined,
+          nbaBenchmarks: data.nbaBenchmarks || undefined,
+          nbaAvgMeta: data.nbaAvgMeta || undefined,
         },
       };
     }
@@ -2066,6 +2232,50 @@ export async function previewAdminMilestoneNotificationsCounts(
       return { ok: false };
     }
     return { ok: false, error: 'Error al consultar la simulación.' };
+  }
+}
+
+export interface AdminMilestoneNbaAvgCalibrationResponse {
+  ok: boolean;
+  unauthorized?: boolean;
+  calibration?: MilestoneNbaAvgCalibrationPayload;
+  error?: string;
+}
+
+export async function calibrateAdminMilestoneThresholdsNbaAvg(
+  minGamesPct: number,
+  signal?: AbortSignal
+): Promise<AdminMilestoneNbaAvgCalibrationResponse> {
+  try {
+    const res = await fetch('/api/admin/milestone-notifications/calibrate-nba-avg', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ minGamesPct }),
+      signal,
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.thresholds && data?.meta) {
+      return {
+        ok: true,
+        calibration: {
+          thresholds: data.thresholds,
+          meta: data.meta,
+        },
+      };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudieron calibrar las horquillas con la media NBA.',
+    };
+  } catch (err: unknown) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { ok: false };
+    }
+    return { ok: false, error: 'Error al calibrar las horquillas con la media NBA.' };
   }
 }
 
@@ -2735,6 +2945,429 @@ export async function resetAdminSidebarMenuConfigDefaults(): Promise<AdminSideba
     defaults: DEFAULT_SIDEBAR_MENU_CONFIG_VALUES,
   };
 }
+
+// ── Daily Summary Config (Resumen del Día) ──
+
+export interface AdminDailySummaryConfigResponse {
+  ok: boolean;
+  unauthorized?: boolean;
+  config?: DailySummaryConfig;
+  defaults?: DailySummaryConfigValues;
+  error?: string;
+}
+
+export async function fetchPublicDailySummaryConfig(): Promise<DailySummaryConfig> {
+  try {
+    const res = await fetch('/api/nba/daily-summary-config', {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeDailySummaryConfig(data.config);
+      writeLocalDailySummaryConfig(normalized);
+      return normalized;
+    }
+  } catch {
+    // Network fallback
+  }
+  return (
+    readLocalDailySummaryConfig() ??
+    normalizeDailySummaryConfig(DEFAULT_DAILY_SUMMARY_CONFIG)
+  );
+}
+
+export async function fetchAdminDailySummaryConfig(): Promise<AdminDailySummaryConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/daily-summary-config', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeDailySummaryConfig(data.config);
+      writeLocalDailySummaryConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+      };
+    }
+  } catch {
+    // Network fallback
+  }
+  return {
+    ok: true,
+    config:
+      readLocalDailySummaryConfig() ??
+      normalizeDailySummaryConfig(DEFAULT_DAILY_SUMMARY_CONFIG),
+    defaults: DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+  };
+}
+
+export async function updateAdminDailySummaryConfig(
+  values: DailySummaryConfigValues
+): Promise<AdminDailySummaryConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/daily-summary-config', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(values),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeDailySummaryConfig(data.config);
+      writeLocalDailySummaryConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error:
+        data?.error || 'No se pudo guardar la configuración de Resumen del Día.',
+    };
+  } catch {
+    const fallback = normalizeDailySummaryConfig({
+      ...values,
+      updatedAt: Date.now(),
+    });
+    writeLocalDailySummaryConfig(fallback);
+    return {
+      ok: true,
+      config: fallback,
+      defaults: DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+    };
+  }
+}
+
+export async function resetAdminDailySummaryConfigDefaults(): Promise<AdminDailySummaryConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/daily-summary-config/reset-defaults', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeDailySummaryConfig(data.config);
+      writeLocalDailySummaryConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+      };
+    }
+  } catch {
+    // Network fallback
+  }
+  const reset = normalizeDailySummaryConfig({
+    ...DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+    updatedAt: Date.now(),
+  });
+  writeLocalDailySummaryConfig(reset);
+  return {
+    ok: true,
+    config: reset,
+    defaults: DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+  };
+}
+
+// ── Form Index Config (Estados de Forma: Baremos, Pesos y Etiquetas) ──
+
+export interface AdminFormIndexConfigResponse {
+  ok: boolean;
+  unauthorized?: boolean;
+  config?: FormIndexConfig;
+  defaults?: FormIndexConfigValues;
+  error?: string;
+}
+
+export async function fetchPublicFormIndexConfig(): Promise<FormIndexConfig> {
+  try {
+    const res = await fetch('/api/nba/form-index-config', {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeFormIndexConfig(data.config);
+      writeLocalFormIndexConfig(normalized);
+      return normalized;
+    }
+  } catch {
+    // Network fallback
+  }
+  return (
+    readLocalFormIndexConfig() ??
+    normalizeFormIndexConfig(DEFAULT_FORM_INDEX_CONFIG)
+  );
+}
+
+export async function fetchAdminFormIndexConfig(): Promise<AdminFormIndexConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/form-index-config', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeFormIndexConfig(data.config);
+      writeLocalFormIndexConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_FORM_INDEX_CONFIG_VALUES,
+      };
+    }
+  } catch {
+    // Network fallback
+  }
+  return {
+    ok: true,
+    config:
+      readLocalFormIndexConfig() ??
+      normalizeFormIndexConfig(DEFAULT_FORM_INDEX_CONFIG),
+    defaults: DEFAULT_FORM_INDEX_CONFIG_VALUES,
+  };
+}
+
+export async function updateAdminFormIndexConfig(
+  values: FormIndexConfigValues
+): Promise<AdminFormIndexConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/form-index-config', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(values),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeFormIndexConfig(data.config);
+      writeLocalFormIndexConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_FORM_INDEX_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error:
+        data?.error || 'No se pudo guardar la configuración de Estados de Forma.',
+    };
+  } catch {
+    const fallback = normalizeFormIndexConfig({
+      ...values,
+      updatedAt: Date.now(),
+    });
+    writeLocalFormIndexConfig(fallback);
+    return {
+      ok: true,
+      config: fallback,
+      defaults: DEFAULT_FORM_INDEX_CONFIG_VALUES,
+    };
+  }
+}
+
+export async function resetAdminFormIndexConfigDefaults(): Promise<AdminFormIndexConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/form-index-config/reset-defaults', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeFormIndexConfig(data.config);
+      writeLocalFormIndexConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_FORM_INDEX_CONFIG_VALUES,
+      };
+    }
+  } catch {
+    // Network fallback
+  }
+  const reset = normalizeFormIndexConfig({
+    ...DEFAULT_FORM_INDEX_CONFIG_VALUES,
+    updatedAt: Date.now(),
+  });
+  writeLocalFormIndexConfig(reset);
+  return {
+    ok: true,
+    config: reset,
+    defaults: DEFAULT_FORM_INDEX_CONFIG_VALUES,
+  };
+}
+
+// ── Gameday Layout Config (Orden y Visibilidad de Bloques en Analizador de Jornada) ──
+
+export interface AdminGamedayLayoutConfigResponse {
+  ok: boolean;
+  unauthorized?: boolean;
+  config?: GamedayLayoutConfig;
+  defaults?: GamedayLayoutConfigValues;
+  error?: string;
+}
+
+export async function fetchPublicGamedayLayoutConfig(): Promise<GamedayLayoutConfig> {
+  try {
+    const res = await fetch('/api/nba/gameday/layout', {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeGamedayLayoutConfig(data.config);
+      writeLocalGamedayLayoutConfig(normalized);
+      return normalized;
+    }
+  } catch {
+    // Network fallback
+  }
+  return (
+    readLocalGamedayLayoutConfig() ??
+    normalizeGamedayLayoutConfig(DEFAULT_GAMEDAY_LAYOUT_CONFIG)
+  );
+}
+
+export async function fetchAdminGamedayLayoutConfig(): Promise<AdminGamedayLayoutConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/gameday-layout', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeGamedayLayoutConfig(data.config);
+      writeLocalGamedayLayoutConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudo cargar la disposición del Analizador de Jornada.',
+    };
+  } catch {
+    return {
+      ok: true,
+      config:
+        readLocalGamedayLayoutConfig() ??
+        normalizeGamedayLayoutConfig(DEFAULT_GAMEDAY_LAYOUT_CONFIG),
+      defaults: DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
+    };
+  }
+}
+
+export async function updateAdminGamedayLayoutConfig(
+  values: GamedayLayoutConfigValues
+): Promise<AdminGamedayLayoutConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/gameday-layout', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(values),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeGamedayLayoutConfig(data.config);
+      writeLocalGamedayLayoutConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error:
+        data?.error ||
+        'No se pudo guardar el orden de bloques del Analizador de Jornada.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al guardar la disposición en el servidor.',
+    };
+  }
+}
+
+export async function resetAdminGamedayLayoutConfigDefaults(): Promise<AdminGamedayLayoutConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/gameday-layout/reset-defaults', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeGamedayLayoutConfig(data.config);
+      writeLocalGamedayLayoutConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error:
+        data?.error ||
+        'No se pudo restablecer la disposición por defecto del Analizador.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al restablecer la disposición en el servidor.',
+    };
+  }
+}
+
 
 
 

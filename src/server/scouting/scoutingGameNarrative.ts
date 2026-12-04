@@ -9,16 +9,20 @@ import {
   writeSharedPersistedNarrative,
 } from "./scoutingNarrativeCache.ts";
 import {
+  buildGameRosterJerseyEntries,
   computeGameTacticalProfile,
+  normalizeEditorialParagraphBreaks,
   parseClavesList,
   parseDelimitedSections,
   parsePostgameQuotes,
   parseSpotlight,
   parseTacticalKeys,
   reconcileVerifiedFoulOutTimings,
+  resolveBareJerseysInNarrative,
   sanitizeEditorialSpanishGrammar,
   sanitizeUnverifiedCoachClaims,
   stripInlineWrapper,
+  stripUnverifiedMetaDisclaimers,
 } from "./scoutingTextAndSanitizers.ts";
 import { generateWithGeminiCascade, getGeminiClient } from "./geminiCascade.ts";
 
@@ -64,10 +68,34 @@ export function createScoutingGameNarrative(
       ? `**${winner.name}** (${winner.recordAfter}) selló una victoria inolvidable ${report.away.isWinner ? "a domicilio" : "en su pista"} gracias a **#${clincher.jersey} ${clincher.playerName}**, autor del ${clincherIsBB ? "Buzzer Beater (BB)" : "Game Winner (GW)"} mediante un ${clincher.actionEs} ${clincherTiming} ante **${loser.name}** (${loser.recordAfter}).`
       : `**${winner.name}** (${winner.recordAfter}) sell\xF3 el triunfo ${report.away.isWinner ? "a domicilio" : "en su pista"} apoyado en un ${wt.efgPct.toFixed(1)}% de tiro efectivo y **el golpe t\xE1ctico asestado en ${report.decisivePeriodLabel}**, dejando sin premio la resistencia de **${loser.name}** (${loser.recordAfter}).`;
     const paceSignStr = report.paceDiffVsLeague >= 0 ? `+${report.paceDiffVsLeague.toFixed(1)}` : report.paceDiffVsLeague.toFixed(1);
-    let quarterNarrative = report.periods.length >= 4 ? `El guion por parciales (${report.periods.map((p) => `${p.label}: ${p.awayScore}-${p.homeScore}`).join(", ")}) **encontr\xF3 su punto de ruptura definitivo en ${report.decisivePeriodLabel}**${report.leadChanges !== null ? `, tras un intercambio t\xE1ctico con ${report.leadChanges} cambios de mando y ${report.timesTied ?? 0} empates` : ""}, disput\xE1ndose a un ritmo de ${wt.pace.toFixed(1)} posesiones (${paceSignStr} frente a las ${report.leagueAvgPace.toFixed(1)} de media NBA esta temporada).` : `El encuentro entre **${report.away.shortName}** y **${report.home.shortName}** se defini\xF3 por una renta final de ${margin} tantos (${report.away.score}-${report.home.score}), **imponiendo el control del ritmo competitivo** con ${wt.pace.toFixed(1)} posesiones (${paceSignStr} respecto a las ${report.leagueAvgPace.toFixed(1)} de promedio NBA).`;
-    if (report.pbpHighlights?.breakpoint?.summary) {
-      quarterNarrative += ` ${report.pbpHighlights.breakpoint.summary}.`;
+    const periods = Array.isArray(report.periods) ? report.periods : [];
+    let openingPacePara = "";
+    if (periods.length >= 4) {
+      const halfAway = (periods[0]?.awayScore || 0) + (periods[1]?.awayScore || 0);
+      const halfHome = (periods[0]?.homeScore || 0) + (periods[1]?.homeScore || 0);
+      openingPacePara = `El duelo arrancó con parciales iniciales de ${periods[0].label} (${periods[0].awayScore}-${periods[0].homeScore}) y ${periods[1].label} (${periods[1].awayScore}-${periods[1].homeScore}) para llegar al descanso con ${report.away.shortName} ${halfAway}-${halfHome} ${report.home.shortName}. Desde el salto inicial el ritmo se situó en ${wt.pace.toFixed(1)} posesiones (${paceSignStr} respecto a las ${report.leagueAvgPace.toFixed(1)} de media NBA esta temporada)${report.leadChanges !== null ? `, en una primera mitad marcada por ${report.leadChanges} cambios de mando y ${report.timesTied ?? 0} empates globales` : ""}.`;
+    } else {
+      openingPacePara = `El encuentro entre **${report.away.shortName}** y **${report.home.shortName}** se disputó a un ritmo de ${wt.pace.toFixed(1)} posesiones (${paceSignStr} respecto a las ${report.leagueAvgPace.toFixed(1)} de promedio NBA), **imponiendo el control del tempo competitivo** desde los primeros intercambios.`;
     }
+
+    let turningPointPara = wt.biggestLead !== null && wt.biggestRun !== null
+      ? `El punto de ruptura del guion llegó en ${report.decisivePeriodLabel}, tramo donde **${winner.shortName}** estiró su máxima renta hasta los +${wt.biggestLead} puntos tras encadenar un parcial de ${wt.biggestRun}-0 que **desarmó el balance defensivo rival**.`
+      : `El equilibrio terminó de inclinarse en ${report.decisivePeriodLabel}, donde **${winner.shortName}** **encontró el punto de ruptura definitivo** para tomar el mando frente a **${loser.shortName}**.`;
+    if (report.pbpHighlights?.breakpoint?.summary) {
+      turningPointPara += ` ${report.pbpHighlights.breakpoint.summary}.`;
+    }
+    if (report.pbpHighlights?.keyRun?.summary) {
+      turningPointPara += ` El flujo anotador quedó marcado por el ${report.pbpHighlights.keyRun.summary}.`;
+    }
+
+    const q4Period = periods.length >= 4 ? periods[3] : null;
+    const otPeriods = periods.slice(4);
+    const closingPeriodsLabel = otPeriods.length > 0
+      ? `${q4Period ? `${q4Period.label} (${q4Period.awayScore}-${q4Period.homeScore})` : "el último cuarto"} y ${otPeriods.map((p) => `${p.label} (${p.awayScore}-${p.homeScore})`).join(", ")}`
+      : q4Period
+      ? `el último cuarto (${q4Period.awayScore}-${q4Period.homeScore})`
+      : "el tramo decisivo";
+    const closingExecutionPara = `En ${closingPeriodsLabel}, **la gestión quirúrgica del tempo ofensivo** (${wt.offRtg.toFixed(1)} de eficiencia ofensiva frente a ${lt.offRtg.toFixed(1)}) permitió a **${winner.shortName}** sostener el pulso hasta el definitivo ${report.away.score}-${report.home.score} ante **${loser.shortName}** (${margin} puntos de margen final).`;
 
     let dynamicSpotlight = null;
     if (report.isOvertime) {
@@ -90,20 +118,18 @@ export function createScoutingGameNarrative(
       dynamicSpotlight = { title: `Desequilibrio en los tramos de segunda unidad`, body: `La brecha de banquillos (${wt.benchPoints}-${lt.benchPoints} en puntos de suplentes) **alteró los minutos de descanso titular**, dando aire constante a la rotación de **${benchWinner}**.` };
     }
 
-    let runAndClutchProse = wt.biggestLead !== null && wt.biggestRun !== null ? `**${winner.shortName}** llegó a estirar su ventaja máxima hasta los +${wt.biggestLead} puntos gracias a una racha de ${wt.biggestRun}-0 que **desarmó el balance defensivo rival**, sabiendo administrar las posesiones finales ante **${loser.shortName}** sin conceder segundas vidas.` : `En el tramo decisivo, **la gestión quirúrgica del tempo ofensivo** (${wt.offRtg.toFixed(1)} de eficiencia ofensiva frente a ${lt.offRtg.toFixed(1)}) permitió a **${winner.shortName}** blindar el electrónico frente a **${loser.shortName}**.`;
-    if (report.pbpHighlights?.keyRun?.summary) {
-      runAndClutchProse += ` El flujo anotador quedó marcado por el ${report.pbpHighlights.keyRun.summary}.`;
-    }
+    let clutchClosingPara = "";
     if (clincher) {
-      runAndClutchProse += ` La última palabra perteneció a **#${clincher.jersey} ${clincher.playerName}**, firmando ese ${clincherIsBB ? "Buzzer Beater (BB)" : "Game Winner (GW)"} (${clincher.actionEs}) ${clincherTiming} que dejó sin réplica a **${loser.shortName}**.`;
-    } else if (dynamicSpotlight?.title?.includes("dos minutos finales")) {
-      runAndClutchProse += ` En los compases finales con el marcador en un puño, **${winner.shortName}** impuso su temple en cada posesión para no ceder el liderato ante el empuje de **${loser.shortName}**.`;
+      clutchClosingPara = `La última palabra en el clutch perteneció a **#${clincher.jersey} ${clincher.playerName}**, firmando ese ${clincherIsBB ? "Buzzer Beater (BB)" : "Game Winner (GW)"} (${clincher.actionEs}) ${clincherTiming} que dejó sin margen de réplica a **${loser.shortName}**.`;
     } else if (report.pbpHighlights?.clutchExecution?.isClutchGame && report.pbpHighlights.clutchExecution.summaryNarrative) {
-      runAndClutchProse += ` ${report.pbpHighlights.clutchExecution.summaryNarrative}.`;
+      clutchClosingPara = `Ya en las posesiones calientes de los dos últimos minutos, **${winner.shortName}** impuso su temple sin ceder el mando: ${report.pbpHighlights.clutchExecution.summaryNarrative}.`;
     } else if (report.pbpHighlights?.clutchPlays && report.pbpHighlights.clutchPlays.length > 0) {
       const clutchSummary = report.pbpHighlights.clutchPlays.slice(0, 3).map((c) => `[${c.periodLabel} ${c.clock}] ${c.description}`).join("; ");
-      runAndClutchProse += ` En los minutos calientes del clutch, destacaron estas acciones clave: ${clutchSummary}.`;
+      clutchClosingPara = `En los compases calientes del cierre, las acciones determinantes del Play-by-Play terminaron de inclinar la balanza: ${clutchSummary}.`;
+    } else if (report.isOvertime || margin <= 8) {
+      clutchClosingPara = `En las últimas posesiones, **la seguridad en el cuidado del balón** y el control del rebote defensivo evitaron cualquier intento de remontada de **${loser.shortName}**.`;
     }
+    const gameFlowParagraphs = [openingPacePara, turningPointPara, closingExecutionPara, clutchClosingPara].filter(Boolean);
 
     const paintAndThreeBattle = wt.ptsPaint !== null && lt.ptsPaint !== null ? `En la pizarra de espacios, **${winner.name}** **dominó la selección de tiro interior y exterior** con un ${wt.efgPct.toFixed(1)}% en tiro efectivo (${wt.fg3m}/${wt.fg3a} en triples) y ${wt.ptsPaint} puntos en la pintura frente a los ${lt.ptsPaint} de **${loser.shortName}**, mientras que en el rebote el pulso cerró ${wt.reb}-${lt.reb} (${wt.oreb} capturas ofensivas del ganador por ${lt.oreb} del rival).` : `En el pulso de los Cuatro Factores, **${winner.name}** **marcó diferencias desde la eficiencia real de tiro** con un ${wt.efgPct.toFixed(1)}% de acierto efectivo (${wt.fg3m}/${wt.fg3a} desde el perímetro) frente al ${lt.efgPct.toFixed(1)}% de **${loser.name}**, acompañando el acierto con un balance reboteador de ${wt.reb}-${lt.reb}.`;
     const isNonTechnicalAbsence = __name((a) => a.statusType !== "coach_decision" && a.statusType !== "gleague" && a.statusType !== "foul_out", "isNonTechnicalAbsence");
@@ -142,7 +168,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       groundingUsed: false,
       pressHeadline: sanitizeEditorialSpanishGrammar(pressHeadline),
       pressLead: sanitizeEditorialSpanishGrammar(pressLead),
-      gameFlowSection: sanitizeEditorialSpanishGrammar(`${quarterNarrative}\n\n${runAndClutchProse}`),
+      gameFlowSection: sanitizeEditorialSpanishGrammar(gameFlowParagraphs.join("\n\n")),
       chalkboardSection: sanitizeEditorialSpanishGrammar(`${paintAndThreeBattle}\n\n${benchAndAbsences}`),
       dynamicSpotlight: dynamicSpotlight ? { title: sanitizeEditorialSpanishGrammar(dynamicSpotlight.title), body: sanitizeEditorialSpanishGrammar(dynamicSpotlight.body) } : null,
       xFactorSection: sanitizeEditorialSpanishGrammar(xFactorSection),
@@ -186,7 +212,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
     const editorialCfg = await loadEditorialConfig(forceRefresh);
     const gameVersion: "v1_classic" | "v2_tactical" =
       editorialCfg.gameChronicleVersion === "v1_classic" ? "v1_classic" : "v2_tactical";
-    const cacheSchemaTag = gameVersion === "v2_tactical" ? "game_narrative_v20" : "game_narrative_v18";
+    const cacheSchemaTag = gameVersion === "v2_tactical" ? "game_narrative_v21" : "game_narrative_v19";
     const cacheKey = `${cacheSchemaTag}:${gameVersion}:e${editorialCfg.cacheEpoch}:${eventId}`;
     if (!forceRefresh) {
       const persisted = await readSharedPersistedNarrative(cacheKey);
@@ -347,14 +373,15 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           "3. ESTILO PERIODÍSTICO, PROSA SELECTIVA Y JERARQUÍA EN NEGRITA (**...**)",
           '- Redacción natural sin volcado telegráfico ni relleno: Escribe en español de España ágil y analítico, con léxico táctico auténtico (espaciado, pintura, bloqueo directo, ajuste tras descanso, transición defensiva, segunda unidad, rebote ofensivo, clutch). El dato sirve al relato: evita atiborrar una misma frase con 6 o 7 métricas seguidas entre paréntesis; selecciona las 2 o 3 cifras más reveladoras por argumento e intégralas con fluidez. Prohibido usar "En conclusión", "Cabe destacar", "Sin lugar a dudas", "Sin duda", "dar un golpe sobre la mesa", "arma de destrucción masiva", listas con viñetas, tablas Markdown o metatexto. Distribuye los datos armónicamente para NO repetir la misma cifra o secuencia exacta en dos secciones distintas.',
           '- Gramática y anglicismos técnicos NBA: Jamás dupliques el artículo delante de franquicias que empiezan por "Los" (escribe siempre **Los Angeles Lakers** o los **Lakers**, nunca "los Los Angeles Lakers"). Nunca traduzcas literalmente anglicismos técnicos: escribe siempre "back-to-back" (jamás "espalda con espalda" ni variantes), "clutch", "pick and roll", "box score" o "play-in".',
-          '- Jerarquía estricta de negritas (**...**): En todos los párrafos del cuerpo (ENTRADILLA, GUION_Y_QUIEBRE, PIZARRA_Y_ROTACION, cuerpo de FOCO_ESPECIAL, FACTOR_X_Y_LIDERES, ESPANOLES —excepto si es una sola frase confirmando ausencia de españoles— y VEREDICTO_E_HITOS), utiliza negrita Markdown (**texto**) EXCLUSIVAMENTE para: (a) nombres de jugadores con su dorsal cuando lo cites (ej. **#15 Nikola Jokić**), (b) nombres o apodos oficiales de equipos/franquicias (ej. **Boston Celtics**, **Knicks**), y (c) UNA sola idea táctica clave por párrafo (frase breve de 4 a 10 palabras que sintetice la clave causal, ej. **colapsando la pintura tras cada bloqueo directo**). PROHIBIDO poner negritas en cifras o estadísticas sueltas (como "49 puntos", "12 rebotes" o "58.4%"), marcadores, TITULAR_PRENSA ni antes de || en FOCO_ESPECIAL.',
+          '- Jerarquía estricta de negritas (**...**) y prohibición de dorsales sueltos: En todos los párrafos del cuerpo (ENTRADILLA, GUION_Y_QUIEBRE, PIZARRA_Y_ROTACION, cuerpo de FOCO_ESPECIAL, FACTOR_X_Y_LIDERES, ESPANOLES —excepto si es una sola frase confirmando ausencia de españoles— y VEREDICTO_E_HITOS), utiliza negrita Markdown (**texto**) EXCLUSIVAMENTE para: (a) nombres de jugadores con su dorsal cuando lo cites (ej. **#15 Nikola Jokić**), (b) nombres o apodos oficiales de equipos/franquicias (ej. **Boston Celtics**, **Knicks**), y (c) UNA sola idea táctica clave por párrafo (frase breve de 4 a 10 palabras que sintetice la clave causal, ej. **colapsando la pintura tras cada bloqueo directo**). PROHIBIDO dejar un dorsal suelto sin su nombre completo (NUNCA escribas "#3", "#22", "el #3" o "los titulares #3 y #22" sin poner el nombre de cada jugador). PROHIBIDO poner negritas en cifras o estadísticas sueltas (como "49 puntos", "12 rebotes" o "58.4%"), marcadores, TITULAR_PRENSA ni antes de || en FOCO_ESPECIAL.',
+          '- Cero frases negativas de descargo: NUNCA escribas frases aclarando qué datos no constan o no han sido verificados (ej. "Ninguna otra información sobre... ha sido verificada", "No consta información verificada sobre..."). Redacta únicamente hechos confirmados.',
           "4. ESTRUCTURA EXACTA DE SALIDA (8 ETIQUETAS EN MAYÚSCULAS)",
           "===TITULAR_PRENSA===",
           "(Titular periodístico vibrante y directo de 1 línea sobre el ángulo táctico o protagonista del partido, sin # ni **).",
           "===ENTRADILLA===",
           "(2 líneas sintetizando la tesis táctica del encuentro y el protagonista principal, aplicando la regla de negritas).",
           "===GUION_Y_QUIEBRE===",
-          "(2 párrafos fluidos: evolución por cuartos (PARCIALES POR CUARTOS), ritmo (RITMO DEL ENCUENTRO) comparado con la media NBA, cambios de líder, parciales de FLUJO DE MARCADOR y HITOS PLAY-BY-PLAY que forzaron tiempos muertos, problemas de faltas relevantes y el punto exacto donde se rompió o decidió el choque en el clutch).",
+          "(3 o 4 párrafos fluidos separados por una línea en blanco con progresión cronológica clara: [1] arranque del partido en Q1-Q2, tono competitivo inicial y comparación del ritmo (RITMO DEL ENCUENTRO) frente a la media NBA; [2] paso por vestuarios, cambios de líder, parciales de FLUJO DE MARCADOR y el hito de HITOS PLAY-BY-PLAY que rompió el equilibrio o forzó tiempos muertos; [3] desarrollo del último cuarto (y prórroga si la hubo), problemas de faltas relevantes y resolución táctica del tramo decisivo; [4, cuando el duelo tuvo clutch apretado, prórroga o respuesta final] detalle de las posesiones finales de cierre y cómo se selló el marcador).",
           "===PIZARRA_Y_ROTACION===",
           "(1 o 2 párrafos de scouting colectivo profundo según la riqueza del encuentro —sin paja si fue un choque unilateral—: cruza la eficiencia ofensiva (OffRtg y eFG%) con el origen de la anotación (puntos en la pintura frente al volumen y acierto en el triple), el castigo tras pérdida y en contraataque, las segundas oportunidades por rebote ofensivo, el desgaste por back-to-back si aplica, el diferencial de las segundas unidades y el impacto real de las bajas médicas, descartes técnicos o expulsiones con su cuarto/reloj, seleccionando siempre las cifras clave con prosa limpia).",
           "===FOCO_ESPECIAL===",
@@ -387,8 +414,16 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           const safeRawText = reconcileVerifiedFoulOutTimings(sanitizeUnverifiedCoachClaims(rawText, verifiedGamePlayers, verifiedGameCoaches, verifiedPressText), verifiedFoulOuts)
             .replace(/\n+(?:CHECKLIST FINAL[^\n]*[\s\S]*)$/i, "")
             .trim();
+          const { entries: rosterEntries, teamAliases } = buildGameRosterJerseyEntries(report);
+          const cleanField = (txt: string) =>
+            resolveBareJerseysInNarrative(
+              sanitizeEditorialSpanishGrammar(stripUnverifiedMetaDisclaimers(txt)),
+              rosterEntries,
+              teamAliases
+            );
           const parsed = parseDelimitedSections(safeRawText, ["TITULAR_PRENSA", "ENTRADILLA", "GUION_Y_QUIEBRE", "PIZARRA_Y_ROTACION", "FOCO_ESPECIAL", "FACTOR_X_Y_LIDERES", "ESPANOLES", "VEREDICTO_E_HITOS"]);
           const fallback = buildDeterministicGameNarrative(report, "v1_classic");
+          const rawSpotlight = parseSpotlight(parsed.FOCO_ESPECIAL, fallback.dynamicSpotlight);
           const payload = {
             eventId: report.eventId,
             generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -397,14 +432,14 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
             groundingUsed: false,
             modelUsed,
             generationTimeMs: Date.now() - startTime,
-            pressHeadline: parsed.TITULAR_PRENSA && parsed.TITULAR_PRENSA.length > 12 ? stripInlineWrapper(parsed.TITULAR_PRENSA) : fallback.pressHeadline,
-            pressLead: parsed.ENTRADILLA && parsed.ENTRADILLA.length > 25 ? parsed.ENTRADILLA : fallback.pressLead,
-            gameFlowSection: parsed.GUION_Y_QUIEBRE && parsed.GUION_Y_QUIEBRE.length > 60 ? parsed.GUION_Y_QUIEBRE : fallback.gameFlowSection,
-            chalkboardSection: parsed.PIZARRA_Y_ROTACION && parsed.PIZARRA_Y_ROTACION.length > 60 ? parsed.PIZARRA_Y_ROTACION : fallback.chalkboardSection,
-            dynamicSpotlight: parseSpotlight(parsed.FOCO_ESPECIAL, fallback.dynamicSpotlight),
-            xFactorSection: parsed.FACTOR_X_Y_LIDERES && parsed.FACTOR_X_Y_LIDERES.length > 50 ? parsed.FACTOR_X_Y_LIDERES : fallback.xFactorSection,
-            spanishSection: parsed.ESPANOLES && parsed.ESPANOLES.length > 12 ? parsed.ESPANOLES : fallback.spanishSection,
-            verdictSection: parsed.VEREDICTO_E_HITOS && parsed.VEREDICTO_E_HITOS.length > 45 ? parsed.VEREDICTO_E_HITOS : fallback.verdictSection,
+            pressHeadline: parsed.TITULAR_PRENSA && parsed.TITULAR_PRENSA.length > 12 ? cleanField(stripInlineWrapper(parsed.TITULAR_PRENSA)) : fallback.pressHeadline,
+            pressLead: parsed.ENTRADILLA && parsed.ENTRADILLA.length > 25 ? cleanField(parsed.ENTRADILLA) : fallback.pressLead,
+            gameFlowSection: parsed.GUION_Y_QUIEBRE && parsed.GUION_Y_QUIEBRE.length > 60 ? normalizeEditorialParagraphBreaks(cleanField(parsed.GUION_Y_QUIEBRE)) : fallback.gameFlowSection,
+            chalkboardSection: parsed.PIZARRA_Y_ROTACION && parsed.PIZARRA_Y_ROTACION.length > 60 ? normalizeEditorialParagraphBreaks(cleanField(parsed.PIZARRA_Y_ROTACION)) : fallback.chalkboardSection,
+            dynamicSpotlight: rawSpotlight ? { title: cleanField(rawSpotlight.title), body: cleanField(rawSpotlight.body) } : null,
+            xFactorSection: parsed.FACTOR_X_Y_LIDERES && parsed.FACTOR_X_Y_LIDERES.length > 50 ? normalizeEditorialParagraphBreaks(cleanField(parsed.FACTOR_X_Y_LIDERES)) : fallback.xFactorSection,
+            spanishSection: parsed.ESPANOLES && parsed.ESPANOLES.length > 12 ? cleanField(parsed.ESPANOLES) : fallback.spanishSection,
+            verdictSection: parsed.VEREDICTO_E_HITOS && parsed.VEREDICTO_E_HITOS.length > 45 ? normalizeEditorialParagraphBreaks(cleanField(parsed.VEREDICTO_E_HITOS)) : fallback.verdictSection,
             sources,
           };
           const persistTtlMs = report.seasonLabel === "2026-27" ? 7 * 24 * 60 * 60 * 1e3 : 30 * 24 * 60 * 60 * 1e3;
@@ -519,7 +554,8 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         "2. PROFUNDIDAD TÁCTICA CAUSAL Y CONCISIÓN (CERO REPETICIÓN)",
         "- Explica el PORQUÉ de la victoria y de la derrota con claridad para todo público: qué rompió el partido (Four Factors, ritmo, volumen exterior vs pintura, pérdidas castigadas, rebote ofensivo, quintetos de cierre) y cómo respondió o colapsó el rival.",
         "- Prosa más incisiva y concisa: cada sección aporta un ángulo distinto SIN repetir cifras ni frases ya dichas en bloques anteriores. Evita volcar listas telegráficas de 6 números seguidos; integra 2 o 3 datos reveladores por argumento.",
-        '- Español natural y negritas limpias: Jamás escribas "los Los Angeles Lakers" ni "espalda con espalda" (usa "back-to-back", "clutch", "pick and roll", "drop", "switch"). Prohibido usar clichés ("En conclusión", "Cabe destacar", "Sin lugar a dudas", "dar un golpe sobre la mesa"). En párrafos de prosa, usa **negrita** únicamente para jugadores con dorsal (**#15 Nikola Jokić**), equipos (**Denver Nuggets**, **Nuggets**) y UNA sola idea táctica clave breve por párrafo. Cero cifras sueltas en negrita.',
+        '- Español natural, dorsales siempre con nombre y negritas limpias: Jamás escribas "los Los Angeles Lakers" ni "espalda con espalda" (usa "back-to-back", "clutch", "pick and roll", "drop", "switch"). Prohibido usar clichés ("En conclusión", "Cabe destacar", "Sin lugar a dudas", "dar un golpe sobre la mesa"). En párrafos de prosa, usa **negrita** únicamente para jugadores con dorsal (**#15 Nikola Jokić**), equipos (**Denver Nuggets**, **Nuggets**) y UNA sola idea táctica clave breve por párrafo. Cero cifras sueltas en negrita. PROHIBIDO dejar dorsales sueltos sin el nombre del jugador: NUNCA escribas "#3", "#22", "el #3" ni "los titulares #3 y #22" sin poner inmediatamente el nombre completo de cada jugador.',
+        '- PROHIBIDO escribir descargos negativos sobre falta de datos: NUNCA escribas frases como "NINGUNA otra información sobre ajustes de zona o blitz ha sido verificada", "No consta información verificada sobre..." ni aclaraciones sobre qué información falta. Redacta únicamente hechos reales confirmados; si un bloque opcional (===EMPAREJAMIENTOS_Y_DEFENSA=== o ===VOCES_VESTUARIO===) no tiene datos reales, escribe como única palabra del bloque: NINGUNA (jamás añadas la palabra NINGUNA dentro o al final de un párrafo analítico).',
         "3. ESTRUCTURA EXACTA DE SALIDA (11 ETIQUETAS EN MAYÚSCULAS)",
         "===TITULAR_PRENSA===",
         "(Titular periodístico conciso y potente de 1 línea con el ángulo táctico decisivo, sin # ni **).",
@@ -528,11 +564,11 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         "===CLAVES_TACTICAS===",
         "(Exactamente 3 líneas, una por clave causal de por qué ganó/perdió cada equipo, formato exacto: Título corto sin ** (3-7 palabras) || Explicación concisa de 1 a 2 frases con dato exacto que demuestre causa y efecto. Sin numeración ni viñetas).",
         "===GUION_Y_QUIEBRE===",
-        "(1 o 2 párrafos ágiles y concisos: evolución por cuartos, ritmo, cambios de líder, parcial decisivo que forzó tiempos muertos y ejecución del clutch/tramo final, apoyándote en MOMENTOS DEFINITORIOS si están presentes).",
+        "(3 o 4 párrafos ágiles y bien estructurados separados por una línea en blanco: [1] puesta en escena de la primera mitad (Q1-Q2), ritmo del encuentro frente al promedio NBA y primer reparto de ventajas; [2] punto de inflexión tras el descanso, parcial decisivo que forzó tiempos muertos, cambios de líder y momentos definitorios del Play-by-Play; [3] desarrollo del último cuarto (y prórroga si hubo), manejo de faltas o rotaciones y ejecución en el tramo clave; [4, cuando el duelo tuvo clutch apretado, prórroga o respuesta final] detalle táctico de las posesiones de cierre y cómo se selló el resultado).",
         "===PIZARRA_Y_ROTACION===",
         "(1 o 2 párrafos concisos: perfil ofensivo y Four Factors —pintura vs triple, tiros asistidos AST%, transición, rebote ofensivo—, gravedad ofensiva si consta en NBA Blueprint, lectura de quintetos de cierre, impacto del banquillo, desgaste back-to-back si aplica y bajas/expulsiones relevantes).",
         "===EMPAREJAMIENTOS_Y_DEFENSA===",
-        "(OPCIONAL — SOLO SI EXISTE INFORMACIÓN REAL VERIFICADA EN <tracking_oficial_nba_blueprint_y_matchups>, <cronica_oficial_ap_espn> O BÚSQUEDA WEB DE ESTE PARTIDO: 1 o 2 párrafos periodísticos concisos integrados en la crónica que detallen los emparejamientos defensivos 1v1 más determinantes —minutos de emparejamiento, acierto permitido y gravedad atraída según NBA Blueprint / Matchups oficiales— junto con los ajustes tácticos de los entrenadores —zona, switch, blitz/2x1, drop o ajustes tras el descanso— documentados en prensa. PROHIBIDO rellenar este bloque comparando robos/tapones del Play-by-Play o repitiendo estadísticas generales del acta. Si NO dispones de tracking oficial NBA Blueprint/Matchups NI información verificada de emparejamientos o ajustes de entrenadores en las fuentes externas, escribe ÚNICAMENTE: NINGUNA).",
+        "(OPCIONAL — SOLO SI EXISTE INFORMACIÓN REAL VERIFICADA EN <tracking_oficial_nba_blueprint_y_matchups>, <cronica_oficial_ap_espn> O BÚSQUEDA WEB DE ESTE PARTIDO: 1 o 2 párrafos periodísticos concisos integrados en la crónica que detallen los emparejamientos defensivos 1v1 más determinantes —minutos de emparejamiento, acierto permitido y gravedad atraída según NBA Blueprint / Matchups oficiales— junto con los ajustes tácticos de los entrenadores —zona, switch, blitz/2x1, drop o ajustes tras el descanso— documentados en prensa. PROHIBIDO rellenar este bloque comparando robos/tapones del Play-by-Play o repitiendo estadísticas generales del acta. Si dispones de emparejamientos oficiales pero NO de notas de zona/blitz, redacta SOLO los emparejamientos verificados y NO añadas ninguna frase diciendo que no se verificó otra información. Si NO dispones de ningún dato verificado en tracking ni prensa, escribe ÚNICAMENTE: NINGUNA).",
         "===FOCO_ESPECIAL===",
         '(Si el choque tuvo un ángulo singular —prórroga, remontada, Buzzer Beater/Game Winner verificado, Career High verificado, clínica defensiva o incidencia física—, escribe: Título corto sin ** || 1 párrafo conciso. Si no aplica, escribe únicamente: NINGUNO).',
         "===FACTOR_X_Y_LIDERES===",
@@ -564,6 +600,13 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         const safeRawText = reconcileVerifiedFoulOutTimings(rawText, verifiedFoulOuts)
           .replace(/\n+(?:CHECKLIST FINAL[^\n]*[\s\S]*)$/i, "")
           .trim();
+        const { entries: rosterEntries, teamAliases } = buildGameRosterJerseyEntries(report);
+        const cleanField = (txt: string) =>
+          resolveBareJerseysInNarrative(
+            sanitizeEditorialSpanishGrammar(stripUnverifiedMetaDisclaimers(txt)),
+            rosterEntries,
+            teamAliases
+          );
         const parsed = parseDelimitedSections(safeRawText, [
           "TITULAR_PRENSA",
           "ENTRADILLA",
@@ -579,12 +622,17 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         ]);
         const fallback = buildDeterministicGameNarrative(report, "v2_tactical");
         const parsedQuotes = parsePostgameQuotes(parsed.VOCES_VESTUARIO || "");
-        const rawDefensiveSection = (parsed.EMPAREJAMIENTOS_Y_DEFENSA || "").trim();
+        const rawDefensiveSection = cleanField((parsed.EMPAREJAMIENTOS_Y_DEFENSA || "").trim());
         const hasVerifiedDefensiveSection =
           rawDefensiveSection.length >= 60 &&
           !/^(?:ningun[ao]|no aplica|no hay|sin datos|sin informaci[oó]n|n\/a|none)\b/i.test(
             rawDefensiveSection
           );
+        const rawSpotlight = parseSpotlight(parsed.FOCO_ESPECIAL, fallback.dynamicSpotlight);
+        const parsedKeys = parseTacticalKeys(parsed.CLAVES_TACTICAS || "", fallback.tacticalKeys || []).map((tk) => ({
+          title: cleanField(tk.title),
+          summary: cleanField(tk.summary),
+        }));
         const payload = {
           eventId: report.eventId,
           generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -593,19 +641,19 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           groundingUsed: Boolean(groundingUsed || espnRecap || officialTracking),
           modelUsed,
           generationTimeMs: Date.now() - startTime,
-          pressHeadline: parsed.TITULAR_PRENSA && parsed.TITULAR_PRENSA.length > 12 ? stripInlineWrapper(parsed.TITULAR_PRENSA) : fallback.pressHeadline,
-          pressLead: parsed.ENTRADILLA && parsed.ENTRADILLA.length > 25 ? parsed.ENTRADILLA : fallback.pressLead,
-          tacticalKeys: parseTacticalKeys(parsed.CLAVES_TACTICAS || "", fallback.tacticalKeys || []),
-          gameFlowSection: parsed.GUION_Y_QUIEBRE && parsed.GUION_Y_QUIEBRE.length > 60 ? parsed.GUION_Y_QUIEBRE : fallback.gameFlowSection,
-          chalkboardSection: parsed.PIZARRA_Y_ROTACION && parsed.PIZARRA_Y_ROTACION.length > 60 ? parsed.PIZARRA_Y_ROTACION : fallback.chalkboardSection,
-          defensiveMatchupsSection: hasVerifiedDefensiveSection ? rawDefensiveSection : undefined,
+          pressHeadline: parsed.TITULAR_PRENSA && parsed.TITULAR_PRENSA.length > 12 ? cleanField(stripInlineWrapper(parsed.TITULAR_PRENSA)) : fallback.pressHeadline,
+          pressLead: parsed.ENTRADILLA && parsed.ENTRADILLA.length > 25 ? cleanField(parsed.ENTRADILLA) : fallback.pressLead,
+          tacticalKeys: parsedKeys,
+          gameFlowSection: parsed.GUION_Y_QUIEBRE && parsed.GUION_Y_QUIEBRE.length > 60 ? normalizeEditorialParagraphBreaks(cleanField(parsed.GUION_Y_QUIEBRE)) : fallback.gameFlowSection,
+          chalkboardSection: parsed.PIZARRA_Y_ROTACION && parsed.PIZARRA_Y_ROTACION.length > 60 ? normalizeEditorialParagraphBreaks(cleanField(parsed.PIZARRA_Y_ROTACION)) : fallback.chalkboardSection,
+          defensiveMatchupsSection: hasVerifiedDefensiveSection ? normalizeEditorialParagraphBreaks(rawDefensiveSection) : undefined,
           tacticalProfile,
           officialTracking: officialTracking || undefined,
           postgameQuotes: parsedQuotes,
-          dynamicSpotlight: parseSpotlight(parsed.FOCO_ESPECIAL, fallback.dynamicSpotlight),
-          xFactorSection: parsed.FACTOR_X_Y_LIDERES && parsed.FACTOR_X_Y_LIDERES.length > 50 ? parsed.FACTOR_X_Y_LIDERES : fallback.xFactorSection,
-          spanishSection: parsed.ESPANOLES && parsed.ESPANOLES.length > 12 ? parsed.ESPANOLES : fallback.spanishSection,
-          verdictSection: parsed.VEREDICTO_E_HITOS && parsed.VEREDICTO_E_HITOS.length > 45 ? parsed.VEREDICTO_E_HITOS : fallback.verdictSection,
+          dynamicSpotlight: rawSpotlight ? { title: cleanField(rawSpotlight.title), body: cleanField(rawSpotlight.body) } : null,
+          xFactorSection: parsed.FACTOR_X_Y_LIDERES && parsed.FACTOR_X_Y_LIDERES.length > 50 ? normalizeEditorialParagraphBreaks(cleanField(parsed.FACTOR_X_Y_LIDERES)) : fallback.xFactorSection,
+          spanishSection: parsed.ESPANOLES && parsed.ESPANOLES.length > 12 ? cleanField(parsed.ESPANOLES) : fallback.spanishSection,
+          verdictSection: parsed.VEREDICTO_E_HITOS && parsed.VEREDICTO_E_HITOS.length > 45 ? normalizeEditorialParagraphBreaks(cleanField(parsed.VEREDICTO_E_HITOS)) : fallback.verdictSection,
           sources,
         };
         const persistTtlMs = report.seasonLabel === "2026-27" ? 7 * 24 * 60 * 60 * 1e3 : 30 * 24 * 60 * 60 * 1e3;

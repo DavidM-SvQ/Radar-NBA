@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import {
   BookOpen,
   CalendarDays,
@@ -6,12 +6,12 @@ import {
   SlidersHorizontal,
   Star,
 } from "lucide-react";
-import type {
-  ActiveSection,
-  ExperienceMode,
-  SeasonMode,
-  ThresholdSettings,
-  WindowSize,
+import {
+  WINDOW_SIZE_PRESETS,
+  type ActiveSection,
+  type ExperienceMode,
+  type SeasonMode,
+  type ThresholdSettings,
 } from "../../types/nba";
 import {
   FILTER_PRESETS,
@@ -61,6 +61,27 @@ export function AppTemporalControlsBar(props: AppTemporalControlsBarProps) {
     handleToggleSeasonMode,
     handleNavigateSection,
   } = props;
+
+  const [customWindowInput, setCustomWindowInput] = useState(
+    String(settings.windowSize)
+  );
+
+  useEffect(() => {
+    setCustomWindowInput(String(settings.windowSize));
+  }, [settings.windowSize]);
+
+  const commitCustomWindow = (raw: string) => {
+    const parsed = Number(raw);
+    if (!raw.trim() || !Number.isFinite(parsed)) {
+      setCustomWindowInput(String(settings.windowSize));
+      return;
+    }
+    const clamped = Math.max(1, Math.min(82, Math.round(parsed)));
+    setCustomWindowInput(String(clamped));
+    if (clamped !== settings.windowSize) {
+      setSettings((prev) => ({ ...prev, windowSize: clamped }));
+    }
+  };
 
   return (
     <>
@@ -250,12 +271,12 @@ export function AppTemporalControlsBar(props: AppTemporalControlsBarProps) {
                       </div>
 
                       {/* 2. Rolling Window Selector */}
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 max-w-full">
                         <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
                           Ventana:
                         </span>
-                        <div className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B1120] border border-[#1E293B] rounded-lg">
-                          {([3, 5, 10] as WindowSize[]).map((w) => (
+                        <div className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B1120] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
+                          {WINDOW_SIZE_PRESETS.map((w) => (
                             <button
                               key={w}
                               type="button"
@@ -268,10 +289,40 @@ export function AppTemporalControlsBar(props: AppTemporalControlsBarProps) {
                                   : 'text-slate-300 hover:text-white'
                               }`}
                             >
-                              Últ. {w} PJ
+                              {w} PJ
                             </button>
                           ))}
                         </div>
+                        <label className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#0B1120] border border-[#1E293B] rounded-lg text-xs text-slate-300 whitespace-nowrap shrink-0">
+                          <span className="text-[11px] text-slate-400">Pers.:</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={82}
+                            value={customWindowInput}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setCustomWindowInput(raw);
+                              if (raw.trim() === '') return;
+                              const parsed = Number(raw);
+                              if (!Number.isFinite(parsed)) return;
+                              const clamped = Math.max(1, Math.min(82, Math.round(parsed)));
+                              if (clamped !== settings.windowSize) {
+                                setSettings((prev) => ({ ...prev, windowSize: clamped }));
+                              }
+                            }}
+                            onBlur={() => commitCustomWindow(customWindowInput)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                commitCustomWindow(customWindowInput);
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            aria-label="Ventana personalizada en partidos"
+                            className="w-11 py-0.5 px-1 text-center text-xs font-mono tabular-nums bg-[#131C2E] border border-[#1E293B] rounded text-orange-300 font-semibold focus:outline-none focus:border-orange-500"
+                          />
+                          <span className="text-[11px] font-mono text-slate-400">PJ</span>
+                        </label>
                       </div>
 
                       {/* 3. Sensitivity Presets */}

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import fs from "fs";
 import path from "path";
+import { executeUpstashCommand, getRedisRestConfig } from "../upstashRedis.ts";
 import { DEFAULT_PLAYER_NBA_KPI_KEYS, DEFAULT_TEAM_NBA_KPI_KEYS } from "../../utils/nbaInspectorAllKpis.ts";
 import { DEFAULT_EXPERIENCE_METRICS_CONFIG, DEFAULT_SIMPLE_METRIC_IDS, normalizeExperienceMetricsConfig } from "../../utils/experienceMetricsCatalog.ts";
 import {
@@ -13,6 +14,21 @@ import {
   DEFAULT_SIDEBAR_MENU_CONFIG_VALUES,
   normalizeSidebarMenuConfig,
 } from "../../utils/sidebarMenuConfig.ts";
+import {
+  DEFAULT_DAILY_SUMMARY_CONFIG,
+  DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+  normalizeDailySummaryConfig,
+} from "../../utils/dailySummaryConfig.ts";
+import {
+  DEFAULT_FORM_INDEX_CONFIG,
+  DEFAULT_FORM_INDEX_CONFIG_VALUES,
+  normalizeFormIndexConfig,
+} from "../../utils/formIndexConfig.ts";
+import {
+  DEFAULT_GAMEDAY_LAYOUT_CONFIG,
+  DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
+  normalizeGamedayLayoutConfig,
+} from "../../utils/gamedayLayoutConfig.ts";
 
 export const milestoneNotificationsCache = { value: null as any };
 
@@ -467,6 +483,130 @@ function resetSidebarMenuConfigDefaults() {
   return getSidebarMenuConfig();
 }
 
+const DAILY_SUMMARY_CONFIG_FILE = path.resolve(process.cwd(), "data", "daily-summary-config.json");
+const DAILY_SUMMARY_CONFIG_TMP_FILE = path.resolve("/tmp", "radarnba-daily-summary-config.json");
+
+let activeDailySummaryConfig = normalizeDailySummaryConfig(DEFAULT_DAILY_SUMMARY_CONFIG);
+
+function initDailySummaryConfigFromDisk() {
+  for (const candidatePath of [DAILY_SUMMARY_CONFIG_FILE, DAILY_SUMMARY_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(candidatePath)) {
+        const raw = fs.readFileSync(candidatePath, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          activeDailySummaryConfig = normalizeDailySummaryConfig(parsed);
+          return;
+        }
+      }
+    } catch {
+      // Try next path
+    }
+  }
+}
+initDailySummaryConfigFromDisk();
+
+function getDailySummaryConfig() {
+  return { ...activeDailySummaryConfig };
+}
+
+function updateDailySummaryConfig(values) {
+  const normalized = normalizeDailySummaryConfig({
+    ...values,
+    updatedAt: Date.now(),
+  });
+  activeDailySummaryConfig = normalized;
+  for (const targetPath of [DAILY_SUMMARY_CONFIG_FILE, DAILY_SUMMARY_CONFIG_TMP_FILE]) {
+    try {
+      const dir = path.dirname(targetPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(targetPath, JSON.stringify(normalized, null, 2), "utf-8");
+      break;
+    } catch {
+      // Fallback to /tmp in read-only runtimes
+    }
+  }
+  return getDailySummaryConfig();
+}
+
+function resetDailySummaryConfigDefaults() {
+  const reset = normalizeDailySummaryConfig({
+    ...DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+    updatedAt: Date.now(),
+  });
+  activeDailySummaryConfig = reset;
+  for (const targetPath of [DAILY_SUMMARY_CONFIG_FILE, DAILY_SUMMARY_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+    } catch {
+      // Ignore unlink errors
+    }
+  }
+  return getDailySummaryConfig();
+}
+
+const FORM_INDEX_CONFIG_FILE = path.resolve(process.cwd(), "data", "form-index-config.json");
+const FORM_INDEX_CONFIG_TMP_FILE = path.resolve("/tmp", "radarnba-form-index-config.json");
+
+let activeFormIndexConfig = normalizeFormIndexConfig(DEFAULT_FORM_INDEX_CONFIG);
+
+function initFormIndexConfigFromDisk() {
+  for (const candidatePath of [FORM_INDEX_CONFIG_FILE, FORM_INDEX_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(candidatePath)) {
+        const raw = fs.readFileSync(candidatePath, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          activeFormIndexConfig = normalizeFormIndexConfig(parsed);
+          return;
+        }
+      }
+    } catch {
+      // Try next path
+    }
+  }
+}
+initFormIndexConfigFromDisk();
+
+function getFormIndexConfig() {
+  return { ...activeFormIndexConfig };
+}
+
+function updateFormIndexConfig(values) {
+  const normalized = normalizeFormIndexConfig({
+    ...values,
+    updatedAt: Date.now(),
+  });
+  activeFormIndexConfig = normalized;
+  for (const targetPath of [FORM_INDEX_CONFIG_FILE, FORM_INDEX_CONFIG_TMP_FILE]) {
+    try {
+      const dir = path.dirname(targetPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(targetPath, JSON.stringify(normalized, null, 2), "utf-8");
+      break;
+    } catch {
+      // Fallback to /tmp in read-only runtimes
+    }
+  }
+  return getFormIndexConfig();
+}
+
+function resetFormIndexConfigDefaults() {
+  const reset = normalizeFormIndexConfig({
+    ...DEFAULT_FORM_INDEX_CONFIG_VALUES,
+    updatedAt: Date.now(),
+  });
+  activeFormIndexConfig = reset;
+  for (const targetPath of [FORM_INDEX_CONFIG_FILE, FORM_INDEX_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+    } catch {
+      // Ignore unlink errors
+    }
+  }
+  return getFormIndexConfig();
+}
+
 const INSPECTOR_KPI_DEFAULTS_FILE = path.resolve(process.cwd(), "data", "inspector-kpi-defaults.json");
 
 export const DEFAULT_INSPECTOR_KPI_CONFIG = {
@@ -555,20 +695,107 @@ function resetInspectorKpiDefaultsConfig() {
   return getInspectorKpiDefaultsConfig();
 }
 
-const MILESTONE_NOTIFICATIONS_FILE = path.resolve(process.cwd(), "data", "milestone-notifications-config.json");
+const MILESTONE_NOTIFICATIONS_REPO_FILE = path.resolve(process.cwd(), "data", "milestone-notifications-config.json");
+const MILESTONE_NOTIFICATIONS_FILE = process.env.VERCEL
+  ? "/tmp/radarnba-milestone-notifications-config.json"
+  : MILESTONE_NOTIFICATIONS_REPO_FILE;
+const MILESTONE_NOTIFICATIONS_REDIS_KEY = "radarnba:milestone-notifications:config:v1";
+const MILESTONE_CONFIG_MEMORY_TTL_MS = 15_000;
+
+const READ_ALERTS_DISK_FILE = process.env.VERCEL
+  ? "/tmp/radarnba-gameday-read-alerts.json"
+  : path.resolve(process.cwd(), "data", "gameday-read-alerts.json");
+const READ_ALERTS_REDIS_KEY = "radarnba:gameday:read-alerts:v1";
+const READ_ALERTS_MEMORY_TTL_MS = 10_000;
+const MAX_PERSISTED_READ_ALERT_IDS = 1200;
+
+const VALID_MILESTONE_TRIGGER_KEYS = new Set([
+  "scoringMilestoneEnabled",
+  "seasonHighPtsEnabled",
+  "careerHighEnabled",
+  "threePointExplosionEnabled",
+  "assistExplosionEnabled",
+  "reboundExplosionEnabled",
+  "orebExplosionEnabled",
+  "tripleDoubleEnabled",
+  "twentyTwentyEnabled",
+  "doubleDoubleEnabled",
+  "efficiencySniperEnabled",
+  "cleanPlaymakerEnabled",
+  "defenseMilestoneEnabled",
+  "gameScoreMilestoneEnabled",
+  "plusMinusMilestoneEnabled",
+  "teamBlowoutEnabled",
+  "heroicBuzzerEnabled",
+  "heroicOtTieEnabled",
+  "heroicGameWinnerEnabled",
+  "heroicLongRangeEnabled",
+  "cumPointsEnabled",
+  "cum3pmEnabled",
+  "cumRebEnabled",
+  "cumOrebEnabled",
+  "cumAstEnabled",
+  "cumStlEnabled",
+  "cumBlkEnabled",
+  "teamSeasonWinsMilestoneEnabled",
+  "imminentMilestonesEnabled",
+  "streakMilestoneEnabled",
+  "teamWinStreakEnabled",
+]);
+
+const VALID_NBA_AVG_THRESHOLD_KEYS = new Set([
+  "scoringThreshold",
+  "seasonHighMinPts",
+  "seasonHighMinGamesPct",
+  "seasonHighMinReb",
+  "seasonHighMinAst",
+  "seasonHighMin3pm",
+  "seasonHighMinStlBlk",
+  "careerHighMinPts",
+  "careerHighMinReb",
+  "careerHighMinAst",
+  "careerHighMin3pm",
+  "careerHighMinStlBlk",
+  "threePointThreshold",
+  "assistExplosionThreshold",
+  "reboundExplosionThreshold",
+  "orebExplosionThreshold",
+  "twentyTwentyPtsMin",
+  "twentyTwentySecMin",
+  "doubleDoubleMinPts",
+  "efficiencyMinPts",
+  "efficiencyMinFgPct",
+  "cleanPlaymakerMinAst",
+  "cleanPlaymakerMinPts",
+  "defenseMinBlk",
+  "defenseMinStl",
+  "defenseComboMinEach",
+  "gameScoreThreshold",
+  "plusMinusThreshold",
+  "teamMarginThreshold",
+  "teamPointsThreshold",
+  "seasonPointsStep",
+  "season3pmStep",
+  "seasonRebStep",
+  "seasonOrebStep",
+  "seasonAstStep",
+  "seasonStlStep",
+  "seasonBlkStep",
+  "teamSeasonWinsStep",
+]);
 
 export const DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG = {
   enabled: true,
-  lookbackDays: 2,
-  maxNotifications: 40,
+  lookbackDays: 1,
+  maxNotifications: 50,
   minSeverity: "all",
   dedupePlayerGame: true,
 
   scoringMilestoneEnabled: true,
-  scoringThreshold: 40,
+  scoringThreshold: 35,
   seasonHighPtsEnabled: true,
   seasonHighMinPts: 35,
-  seasonHighMinGames: 8,
+  seasonHighMinGamesPct: 35,
   seasonHighMinReb: 16,
   seasonHighMinAst: 13,
   seasonHighMin3pm: 7,
@@ -581,11 +808,11 @@ export const DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG = {
   careerHighMin3pm: 7,
   careerHighMinStlBlk: 5,
   threePointExplosionEnabled: true,
-  threePointThreshold: 8,
+  threePointThreshold: 7,
   assistExplosionEnabled: true,
-  assistExplosionThreshold: 14,
+  assistExplosionThreshold: 12,
   reboundExplosionEnabled: true,
-  reboundExplosionThreshold: 18,
+  reboundExplosionThreshold: 16,
   orebExplosionEnabled: true,
   orebExplosionThreshold: 7,
   tripleDoubleEnabled: true,
@@ -607,12 +834,12 @@ export const DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG = {
   defenseMinStl: 5,
   defenseComboMinEach: 3,
   gameScoreMilestoneEnabled: true,
-  gameScoreThreshold: 38,
+  gameScoreThreshold: 32,
   plusMinusMilestoneEnabled: false,
   plusMinusThreshold: 25,
   teamBlowoutEnabled: true,
-  teamMarginThreshold: 25,
-  teamPointsThreshold: 135,
+  teamMarginThreshold: 20,
+  teamPointsThreshold: 130,
 
   heroicBuzzerEnabled: true,
   heroicOtTieEnabled: true,
@@ -628,24 +855,55 @@ export const DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG = {
   cumRebEnabled: true,
   seasonRebStep: 200,
   cumOrebEnabled: true,
-  seasonOrebStep: 50,
+  seasonOrebStep: 75,
   cumAstEnabled: true,
   seasonAstStep: 150,
   cumStlEnabled: true,
-  seasonStlStep: 30,
+  seasonStlStep: 40,
   cumBlkEnabled: true,
-  seasonBlkStep: 30,
+  seasonBlkStep: 40,
   teamSeasonWinsMilestoneEnabled: true,
-  teamSeasonWinsStep: 10,
+  teamSeasonWinsStep: 15,
 
   imminentMilestonesEnabled: true,
   imminentPtsWithin: 15,
   imminentOtherWithin: 3,
   streakMilestoneEnabled: true,
   streakBrokenEnabled: true,
-  streakMinGames: 0,
+  streakMinGames: 8,
   teamWinStreakEnabled: true,
-  teamWinStreakMin: 0,
+  teamWinStreakMin: 5,
+  noGroupTriggerKeys: [
+    "heroicBuzzerEnabled",
+    "heroicOtTieEnabled",
+    "heroicGameWinnerEnabled",
+    "heroicLongRangeEnabled",
+  ],
+  priorityTriggerKeys: [
+    "scoringMilestoneEnabled",
+    "seasonHighPtsEnabled",
+    "careerHighEnabled",
+    "threePointExplosionEnabled",
+    "assistExplosionEnabled",
+    "reboundExplosionEnabled",
+    "orebExplosionEnabled",
+    "tripleDoubleEnabled",
+    "twentyTwentyEnabled",
+    "doubleDoubleEnabled",
+    "efficiencySniperEnabled",
+    "cleanPlaymakerEnabled",
+    "defenseMilestoneEnabled",
+    "gameScoreMilestoneEnabled",
+    "plusMinusMilestoneEnabled",
+    "teamBlowoutEnabled",
+    "heroicBuzzerEnabled",
+    "heroicOtTieEnabled",
+    "heroicGameWinnerEnabled",
+    "heroicLongRangeEnabled",
+  ],
+  nbaAvgAutoEnabled: true,
+  nbaAvgMinGamesPct: 60,
+  nbaAvgManualOverrideKeys: [],
 };
 
 let activeMilestoneNotificationsConfig = {
@@ -674,7 +932,15 @@ function sanitizeMilestoneNotificationsConfig(values) {
     scoringThreshold: numClamp(values?.scoringThreshold, d.scoringThreshold, 20, 80),
     seasonHighPtsEnabled: boolVal(values?.seasonHighPtsEnabled, d.seasonHighPtsEnabled),
     seasonHighMinPts: numClamp(values?.seasonHighMinPts, d.seasonHighMinPts, 15, 65),
-    seasonHighMinGames: numClamp(values?.seasonHighMinGames, d.seasonHighMinGames, 2, 30),
+    seasonHighMinGamesPct: numClamp(
+      values?.seasonHighMinGamesPct ??
+        (typeof values?.seasonHighMinGames === "number"
+          ? Math.round(((values.seasonHighMinGames / 23) * 100) / 5) * 5
+          : undefined),
+      d.seasonHighMinGamesPct,
+      5,
+      90
+    ),
     seasonHighMinReb: numClamp(values?.seasonHighMinReb, d.seasonHighMinReb, 8, 30),
     seasonHighMinAst: numClamp(values?.seasonHighMinAst, d.seasonHighMinAst, 6, 25),
     seasonHighMin3pm: numClamp(values?.seasonHighMin3pm, d.seasonHighMin3pm, 4, 16),
@@ -752,23 +1018,70 @@ function sanitizeMilestoneNotificationsConfig(values) {
     streakMinGames: numClamp(values?.streakMinGames, d.streakMinGames, 0, 25),
     teamWinStreakEnabled: boolVal(values?.teamWinStreakEnabled, d.teamWinStreakEnabled),
     teamWinStreakMin: numClamp(values?.teamWinStreakMin, d.teamWinStreakMin, 0, 25),
+    noGroupTriggerKeys: Array.isArray(values?.noGroupTriggerKeys)
+      ? [...new Set(values.noGroupTriggerKeys.map((k) => String(k || "").trim()).filter((k) => VALID_MILESTONE_TRIGGER_KEYS.has(k)))]
+      : [...d.noGroupTriggerKeys],
+    priorityTriggerKeys: Array.isArray(values?.priorityTriggerKeys)
+      ? [...new Set(values.priorityTriggerKeys.map((k) => String(k || "").trim()).filter((k) => VALID_MILESTONE_TRIGGER_KEYS.has(k)))]
+      : [...d.priorityTriggerKeys],
+    nbaAvgAutoEnabled: boolVal(values?.nbaAvgAutoEnabled, d.nbaAvgAutoEnabled),
+    nbaAvgMinGamesPct: numClamp(values?.nbaAvgMinGamesPct, d.nbaAvgMinGamesPct, 10, 90),
+    nbaAvgManualOverrideKeys: Array.isArray(values?.nbaAvgManualOverrideKeys)
+      ? [...new Set(values.nbaAvgManualOverrideKeys.map((k) => String(k || "").trim()).filter((k) => VALID_NBA_AVG_THRESHOLD_KEYS.has(k)))]
+      : [...d.nbaAvgManualOverrideKeys],
   };
 }
 
-function initMilestoneNotificationsConfigFromDisk() {
-  try {
-    if (fs.existsSync(MILESTONE_NOTIFICATIONS_FILE)) {
-      const raw = fs.readFileSync(MILESTONE_NOTIFICATIONS_FILE, "utf-8");
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") {
-        activeMilestoneNotificationsConfig = {
-          ...sanitizeMilestoneNotificationsConfig(parsed),
-          updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : 0,
-        };
+let lastMilestoneConfigSyncAt = 0;
+let inflightMilestoneConfigLoad = null;
+
+function readMilestoneConfigFromDisk() {
+  const candidates =
+    MILESTONE_NOTIFICATIONS_FILE === MILESTONE_NOTIFICATIONS_REPO_FILE
+      ? [MILESTONE_NOTIFICATIONS_FILE]
+      : [MILESTONE_NOTIFICATIONS_FILE, MILESTONE_NOTIFICATIONS_REPO_FILE];
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return {
+            ...sanitizeMilestoneNotificationsConfig(parsed),
+            updatedAt: typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0,
+          };
+        }
       }
+    } catch {
+      // Ignore disk read errors
     }
-  } catch {
-    // Ignore disk read errors
+  }
+  return null;
+}
+
+function writeMilestoneConfigToDisk(cfg) {
+  const targets =
+    MILESTONE_NOTIFICATIONS_FILE === MILESTONE_NOTIFICATIONS_REPO_FILE
+      ? [MILESTONE_NOTIFICATIONS_FILE, "/tmp/radarnba-milestone-notifications-config.json"]
+      : [MILESTONE_NOTIFICATIONS_FILE];
+  for (const filePath of targets) {
+    try {
+      const dir = path.dirname(filePath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const tmp = `${filePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), "utf-8");
+      fs.renameSync(tmp, filePath);
+      return;
+    } catch {
+      // Fallback to next path on read-only serverless runtimes
+    }
+  }
+}
+
+function initMilestoneNotificationsConfigFromDisk() {
+  const fromDisk = readMilestoneConfigFromDisk();
+  if (fromDisk) {
+    activeMilestoneNotificationsConfig = fromDisk;
   }
 }
 initMilestoneNotificationsConfigFromDisk();
@@ -777,19 +1090,83 @@ function getMilestoneNotificationsConfig() {
   return { ...activeMilestoneNotificationsConfig };
 }
 
+async function loadMilestoneNotificationsConfig(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && lastMilestoneConfigSyncAt > 0 && now - lastMilestoneConfigSyncAt < MILESTONE_CONFIG_MEMORY_TTL_MS) {
+    return { ...activeMilestoneNotificationsConfig };
+  }
+  if (!forceRefresh && inflightMilestoneConfigLoad) {
+    const res = await inflightMilestoneConfigLoad;
+    return { ...res };
+  }
+  const loader = (async () => {
+    const redisCfg = getRedisRestConfig();
+    if (redisCfg) {
+      try {
+        const raw = await executeUpstashCommand(redisCfg, ["GET", MILESTONE_NOTIFICATIONS_REDIS_KEY], 2500);
+        if (raw) {
+          const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+          if (parsed && typeof parsed === "object") {
+            const normalized = {
+              ...sanitizeMilestoneNotificationsConfig(parsed),
+              updatedAt: typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : Date.now(),
+            };
+            activeMilestoneNotificationsConfig = normalized;
+            lastMilestoneConfigSyncAt = Date.now();
+            writeMilestoneConfigToDisk(normalized);
+            return normalized;
+          }
+        }
+      } catch {
+        // Fall back to disk or in-memory value
+      }
+    }
+    const fromDisk = readMilestoneConfigFromDisk();
+    if (fromDisk) {
+      activeMilestoneNotificationsConfig = fromDisk;
+    }
+    lastMilestoneConfigSyncAt = Date.now();
+    return activeMilestoneNotificationsConfig;
+  })();
+  inflightMilestoneConfigLoad = loader;
+  try {
+    const resolved = await loader;
+    return { ...resolved };
+  } finally {
+    if (inflightMilestoneConfigLoad === loader) {
+      inflightMilestoneConfigLoad = null;
+    }
+  }
+}
+
 function updateMilestoneNotificationsConfig(values) {
   const updated = {
     ...sanitizeMilestoneNotificationsConfig(values),
     updatedAt: Date.now(),
   };
   activeMilestoneNotificationsConfig = updated;
+  lastMilestoneConfigSyncAt = Date.now();
   milestoneNotificationsCache.value = null;
-  try {
-    const dir = path.dirname(MILESTONE_NOTIFICATIONS_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(MILESTONE_NOTIFICATIONS_FILE, JSON.stringify(updated, null, 2), "utf-8");
-  } catch {
-    // Ignore disk write errors in read-only runtimes
+  writeMilestoneConfigToDisk(updated);
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    executeUpstashCommand(redisCfg, ["SET", MILESTONE_NOTIFICATIONS_REDIS_KEY, JSON.stringify(updated)], 3500).catch(() => {});
+  }
+  return { ...activeMilestoneNotificationsConfig };
+}
+
+async function updateMilestoneNotificationsConfigAsync(values) {
+  const updated = {
+    ...sanitizeMilestoneNotificationsConfig(values),
+    updatedAt: Date.now(),
+  };
+  activeMilestoneNotificationsConfig = updated;
+  lastMilestoneConfigSyncAt = Date.now();
+  milestoneNotificationsCache.value = null;
+  writeMilestoneConfigToDisk(updated);
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", MILESTONE_NOTIFICATIONS_REDIS_KEY, JSON.stringify(updated)], 3500);
   }
   return { ...activeMilestoneNotificationsConfig };
 }
@@ -800,15 +1177,272 @@ function resetMilestoneNotificationsConfigDefaults() {
     updatedAt: Date.now(),
   };
   activeMilestoneNotificationsConfig = reset;
+  lastMilestoneConfigSyncAt = Date.now();
   milestoneNotificationsCache.value = null;
-  try {
-    if (fs.existsSync(MILESTONE_NOTIFICATIONS_FILE)) {
-      fs.unlinkSync(MILESTONE_NOTIFICATIONS_FILE);
-    }
-  } catch {
-    // Ignore unlink errors
+  writeMilestoneConfigToDisk(reset);
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    executeUpstashCommand(redisCfg, ["SET", MILESTONE_NOTIFICATIONS_REDIS_KEY, JSON.stringify(reset)], 3500).catch(() => {});
   }
   return { ...activeMilestoneNotificationsConfig };
+}
+
+async function resetMilestoneNotificationsConfigDefaultsAsync() {
+  const reset = {
+    ...DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG,
+    updatedAt: Date.now(),
+  };
+  activeMilestoneNotificationsConfig = reset;
+  lastMilestoneConfigSyncAt = Date.now();
+  milestoneNotificationsCache.value = null;
+  writeMilestoneConfigToDisk(reset);
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", MILESTONE_NOTIFICATIONS_REDIS_KEY, JSON.stringify(reset)], 3500);
+  }
+  return { ...activeMilestoneNotificationsConfig };
+}
+
+let activeReadAlertsState = { readIds: [], updatedAt: 0 };
+let lastReadAlertsSyncAt = 0;
+
+function normalizeReadAlertIdsList(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set();
+  const ordered = [];
+  for (const rawItem of rawList) {
+    const clean = typeof rawItem === "string" ? rawItem.trim() : "";
+    if (!clean || clean.length > 120) continue;
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    ordered.push(clean);
+  }
+  return ordered.length > MAX_PERSISTED_READ_ALERT_IDS
+    ? ordered.slice(-MAX_PERSISTED_READ_ALERT_IDS)
+    : ordered;
+}
+
+function readReadAlertsStateFromDisk() {
+  const candidates = [READ_ALERTS_DISK_FILE, "/tmp/radarnba-gameday-read-alerts.json"];
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return {
+            readIds: normalizeReadAlertIdsList(parsed.readIds),
+            updatedAt: typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0,
+          };
+        }
+      }
+    } catch {
+      // Ignore disk read errors
+    }
+  }
+  return null;
+}
+
+function writeReadAlertsStateToDisk(state) {
+  const targets =
+    READ_ALERTS_DISK_FILE === "/tmp/radarnba-gameday-read-alerts.json"
+      ? [READ_ALERTS_DISK_FILE]
+      : [READ_ALERTS_DISK_FILE, "/tmp/radarnba-gameday-read-alerts.json"];
+  for (const filePath of targets) {
+    try {
+      const dir = path.dirname(filePath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const tmp = `${filePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(state, null, 2), "utf-8");
+      fs.renameSync(tmp, filePath);
+      return;
+    } catch {
+      // Ignore read-only disk errors
+    }
+  }
+}
+
+function initReadAlertsStateFromDisk() {
+  const fromDisk = readReadAlertsStateFromDisk();
+  if (fromDisk) {
+    activeReadAlertsState = fromDisk;
+  }
+}
+initReadAlertsStateFromDisk();
+
+async function loadReadAlertsState(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && lastReadAlertsSyncAt > 0 && now - lastReadAlertsSyncAt < READ_ALERTS_MEMORY_TTL_MS) {
+    return { readIds: [...activeReadAlertsState.readIds], updatedAt: activeReadAlertsState.updatedAt };
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    try {
+      const raw = await executeUpstashCommand(redisCfg, ["GET", READ_ALERTS_REDIS_KEY], 2500);
+      if (raw) {
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (parsed && typeof parsed === "object") {
+          const normalized = {
+            readIds: normalizeReadAlertIdsList(parsed.readIds),
+            updatedAt: typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : Date.now(),
+          };
+          activeReadAlertsState = normalized;
+          lastReadAlertsSyncAt = now;
+          writeReadAlertsStateToDisk(normalized);
+          return { readIds: [...normalized.readIds], updatedAt: normalized.updatedAt };
+        }
+      }
+    } catch {
+      // Fall back to disk/memory
+    }
+  }
+  const fromDisk = readReadAlertsStateFromDisk();
+  if (fromDisk) {
+    activeReadAlertsState = fromDisk;
+  }
+  lastReadAlertsSyncAt = now;
+  return { readIds: [...activeReadAlertsState.readIds], updatedAt: activeReadAlertsState.updatedAt };
+}
+
+async function updateReadAlertsState(input) {
+  const current = await loadReadAlertsState(true);
+  const removeSet = new Set(normalizeReadAlertIdsList(input?.remove || []));
+  const addList = normalizeReadAlertIdsList(input?.add || []);
+  const addSet = new Set(addList);
+  const retained = current.readIds.filter((id) => !removeSet.has(id) && !addSet.has(id));
+  const merged = normalizeReadAlertIdsList([...retained, ...addList.filter((id) => !removeSet.has(id))]);
+  const nextState = {
+    readIds: merged,
+    updatedAt: Date.now(),
+  };
+  activeReadAlertsState = nextState;
+  lastReadAlertsSyncAt = Date.now();
+  writeReadAlertsStateToDisk(nextState);
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", READ_ALERTS_REDIS_KEY, JSON.stringify(nextState)], 3500);
+  }
+  return { readIds: [...nextState.readIds], updatedAt: nextState.updatedAt };
+}
+
+const GAMEDAY_LAYOUT_CONFIG_FILE = path.resolve(process.cwd(), "data", "gameday-layout-config.json");
+const GAMEDAY_LAYOUT_CONFIG_TMP_FILE = path.resolve("/tmp", "radarnba-gameday-layout-config.json");
+const GAMEDAY_LAYOUT_REDIS_KEY = "radarnba:gameday:layout:v1";
+const GAMEDAY_LAYOUT_MEMORY_TTL_MS = 15000;
+
+let activeGamedayLayoutConfig = normalizeGamedayLayoutConfig(DEFAULT_GAMEDAY_LAYOUT_CONFIG);
+let lastGamedayLayoutSyncAt = 0;
+
+function readGamedayLayoutConfigFromDisk() {
+  const candidates = [GAMEDAY_LAYOUT_CONFIG_FILE, GAMEDAY_LAYOUT_CONFIG_TMP_FILE];
+  for (const candidatePath of candidates) {
+    try {
+      if (fs.existsSync(candidatePath)) {
+        const raw = fs.readFileSync(candidatePath, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return normalizeGamedayLayoutConfig(parsed);
+        }
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+}
+
+function writeGamedayLayoutConfigToDisk(config) {
+  for (const targetPath of [GAMEDAY_LAYOUT_CONFIG_FILE, GAMEDAY_LAYOUT_CONFIG_TMP_FILE]) {
+    try {
+      const dir = path.dirname(targetPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const tmp = `${targetPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(config, null, 2), "utf-8");
+      fs.renameSync(tmp, targetPath);
+      return;
+    } catch {
+      // Fallback to /tmp in read-only runtimes
+    }
+  }
+}
+
+function initGamedayLayoutConfigFromDisk() {
+  const fromDisk = readGamedayLayoutConfigFromDisk();
+  if (fromDisk) {
+    activeGamedayLayoutConfig = fromDisk;
+  }
+}
+initGamedayLayoutConfigFromDisk();
+
+function getGamedayLayoutConfig() {
+  return normalizeGamedayLayoutConfig(activeGamedayLayoutConfig);
+}
+
+async function loadGamedayLayoutConfig(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && lastGamedayLayoutSyncAt > 0 && now - lastGamedayLayoutSyncAt < GAMEDAY_LAYOUT_MEMORY_TTL_MS) {
+    return getGamedayLayoutConfig();
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    try {
+      const raw = await executeUpstashCommand(redisCfg, ["GET", GAMEDAY_LAYOUT_REDIS_KEY], 2500);
+      if (raw) {
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (parsed && typeof parsed === "object") {
+          const normalized = normalizeGamedayLayoutConfig(parsed);
+          activeGamedayLayoutConfig = normalized;
+          lastGamedayLayoutSyncAt = now;
+          writeGamedayLayoutConfigToDisk(normalized);
+          return getGamedayLayoutConfig();
+        }
+      }
+    } catch {
+      // Fallback to disk/memory
+    }
+  }
+  const fromDisk = readGamedayLayoutConfigFromDisk();
+  if (fromDisk) {
+    activeGamedayLayoutConfig = fromDisk;
+  }
+  lastGamedayLayoutSyncAt = now;
+  return getGamedayLayoutConfig();
+}
+
+async function updateGamedayLayoutConfigAsync(values) {
+  const normalized = normalizeGamedayLayoutConfig({
+    ...values,
+    updatedAt: Date.now(),
+  });
+  activeGamedayLayoutConfig = normalized;
+  lastGamedayLayoutSyncAt = Date.now();
+  writeGamedayLayoutConfigToDisk(normalized);
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", GAMEDAY_LAYOUT_REDIS_KEY, JSON.stringify(normalized)], 3500);
+  }
+  return getGamedayLayoutConfig();
+}
+
+async function resetGamedayLayoutConfigDefaultsAsync() {
+  const reset = normalizeGamedayLayoutConfig({
+    ...DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
+    updatedAt: Date.now(),
+  });
+  activeGamedayLayoutConfig = reset;
+  lastGamedayLayoutSyncAt = Date.now();
+  for (const targetPath of [GAMEDAY_LAYOUT_CONFIG_FILE, GAMEDAY_LAYOUT_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+    } catch {
+      // Ignore unlink errors
+    }
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", GAMEDAY_LAYOUT_REDIS_KEY, JSON.stringify(reset)], 3500);
+  }
+  return getGamedayLayoutConfig();
 }
 
 export function normalizeThresholdsConfig(raw) {
@@ -822,6 +1456,9 @@ export function normalizeThresholdsConfig(raw) {
 export {
   DEFAULT_AUTO_STREAKS_CONFIG_VALUES,
   DEFAULT_SIDEBAR_MENU_CONFIG_VALUES,
+  DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+  DEFAULT_FORM_INDEX_CONFIG_VALUES,
+  DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
   getAutoStreaksConfig,
   updateAutoStreaksConfig,
   resetAutoStreaksConfigDefaults,
@@ -837,11 +1474,26 @@ export {
   getSidebarMenuConfig,
   updateSidebarMenuConfig,
   resetSidebarMenuConfigDefaults,
+  getDailySummaryConfig,
+  updateDailySummaryConfig,
+  resetDailySummaryConfigDefaults,
+  getFormIndexConfig,
+  updateFormIndexConfig,
+  resetFormIndexConfigDefaults,
+  getGamedayLayoutConfig,
+  loadGamedayLayoutConfig,
+  updateGamedayLayoutConfigAsync,
+  resetGamedayLayoutConfigDefaultsAsync,
   getInspectorKpiDefaultsConfig,
   updateInspectorKpiDefaultsConfig,
   resetInspectorKpiDefaultsConfig,
   sanitizeMilestoneNotificationsConfig,
   getMilestoneNotificationsConfig,
+  loadMilestoneNotificationsConfig,
   updateMilestoneNotificationsConfig,
+  updateMilestoneNotificationsConfigAsync,
   resetMilestoneNotificationsConfigDefaults,
+  resetMilestoneNotificationsConfigDefaultsAsync,
+  loadReadAlertsState,
+  updateReadAlertsState,
 };

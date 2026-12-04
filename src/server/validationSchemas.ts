@@ -105,6 +105,65 @@ const sidebarMenuConfigBodySchema = z.strictObject({
     .max(8, "Máximo 8 bloques permitidos en el menú lateral."),
   hiddenIds: z.array(z.string().trim().min(1).max(32)).max(32).optional(),
 });
+const dailySummaryConfigBodySchema = z.strictObject({
+  defaultDeviationsMode: z.enum(["form", "vs_self", "vs_nba"]),
+  defaultEntityScope: z.enum(["all", "player", "team"]),
+  defaultWindowSize: z.coerce
+    .number()
+    .int()
+    .min(1, "La ventana por defecto debe ser de al menos 1 partido.")
+    .max(82, "La ventana por defecto no puede superar 82 partidos."),
+  defaultDirection: z.enum(["balanced", "positive", "negative"]),
+  deviationsLimit: z.coerce.number().int().min(4).max(30),
+  streaksLimit: z.coerce.number().int().min(4).max(30),
+  teamsPerColumn: z.coerce.number().int().min(2).max(15),
+  injuriesPerColumn: z.coerce.number().int().min(2).max(15),
+  kpiOrder: z
+    .array(
+      z.enum([
+        "top_form_player",
+        "top_positive_shift",
+        "top_negative_shift",
+        "top_streak",
+        "top_form_team",
+        "radar_balance",
+        "season_mvp",
+        "top_vs_nba",
+      ])
+    )
+    .max(8)
+    .refine((arr) => new Set(arr).size === arr.length, {
+      message: "El orden de los KPIs no puede contener elementos duplicados.",
+    })
+    .optional(),
+});
+const formIndexConfigBodySchema = z.strictObject({
+  levelWeightPct: z.coerce.number().int().min(10).max(80),
+  surgeWeightPct: z.coerce.number().int().min(10).max(80),
+  consistencyWeightPct: z.coerce.number().int().min(5).max(60),
+  hotMin: z.coerce.number().int().min(65).max(98),
+  strongMin: z.coerce.number().int().min(50).max(90),
+  risingMin: z.coerce.number().int().min(35).max(80),
+  steadyMin: z.coerce.number().int().min(15).max(65),
+  hotLabel: z.string().trim().min(1, "La etiqueta de nivel máximo es obligatoria.").max(32),
+  strongLabel: z.string().trim().min(1, "La etiqueta de nivel alto es obligatoria.").max(32),
+  risingLabel: z.string().trim().min(1, "La etiqueta al alza es obligatoria.").max(32),
+  steadyLabel: z.string().trim().min(1, "La etiqueta estable es obligatoria.").max(32),
+  slumpLabel: z.string().trim().min(1, "La etiqueta de bache es obligatoria.").max(32),
+  unavailableLabel: z.string().trim().min(1, "La etiqueta de baja/inactivo es obligatoria.").max(32),
+  maxMissedTeamGames: z.coerce.number().int().min(1).max(15),
+  maxDaysInactive: z.coerce.number().int().min(3).max(45),
+  minMinutesFloor: z.coerce.number().int().min(5).max(32),
+}).refine(
+  (data) => data.levelWeightPct + data.surgeWeightPct + data.consistencyWeightPct === 100,
+  { message: "Los 3 pesos del Índice de Estado de Forma deben sumar exactamente 100%." }
+).refine(
+  (data) => data.hotMin > data.strongMin && data.strongMin > data.risingMin && data.risingMin > data.steadyMin,
+  { message: "Los baremos deben estar en orden estrictamente descendente (En llamas > Muy en forma > Al alza > Estable)." }
+);
+const milestoneNotificationsNbaAvgBodySchema = z.strictObject({
+  minGamesPct: z.coerce.number().int().min(10).max(90).default(60),
+});
 const milestoneNotificationsBodySchema = z.strictObject({
   enabled: z.boolean(),
   lookbackDays: z.coerce.number().int().min(1).max(14),
@@ -115,7 +174,8 @@ const milestoneNotificationsBodySchema = z.strictObject({
   scoringMilestoneEnabled: z.boolean(),
   scoringThreshold: z.coerce.number().int().min(20).max(80),
   seasonHighPtsEnabled: z.boolean(),
-  seasonHighMinGames: z.coerce.number().int().min(2).max(30),
+  seasonHighMinGamesPct: z.coerce.number().int().min(5).max(90).optional(),
+  seasonHighMinGames: z.coerce.number().int().min(2).max(30).optional(),
   seasonHighMinPts: z.coerce.number().int().min(15).max(65),
   seasonHighMinReb: z.coerce.number().int().min(8).max(30).optional(),
   seasonHighMinAst: z.coerce.number().int().min(6).max(25).optional(),
@@ -195,6 +255,11 @@ const milestoneNotificationsBodySchema = z.strictObject({
   streakPtsThreshold: z.coerce.number().int().min(0).max(100).optional(),
   teamWinStreakEnabled: z.boolean(),
   teamWinStreakMin: z.coerce.number().int().min(0).max(25),
+  noGroupTriggerKeys: z.array(z.string().trim().min(1).max(60)).max(40).optional(),
+  priorityTriggerKeys: z.array(z.string().trim().min(1).max(60)).max(40).optional(),
+  nbaAvgAutoEnabled: z.boolean().optional(),
+  nbaAvgMinGamesPct: z.coerce.number().int().min(10).max(90).optional(),
+  nbaAvgManualOverrideKeys: z.array(z.string().trim().min(1).max(60)).max(50).optional(),
 });
 const kpiKeyStringSchema = z.string().trim().min(1, "La clave del KPI no puede estar vacía.").max(60, "Clave de KPI demasiado larga.").regex(/^[a-zA-Z0-9_]+$/, "Clave de KPI con formato no válido.");
 const inspectorKpiDefaultsBodySchema = z.strictObject({
@@ -348,6 +413,34 @@ const advancedHeroicShotsQuerySchema = z.strictObject({
 const historyLeadersQuerySchema = z.strictObject({
   scope: z.enum(["regular", "playoffs"], { error: "Ámbito histórico no válido (permitidos: regular, playoffs)." }).optional().default("regular"),
 });
+const alertIdItemSchema = z.string().trim().min(1).max(120).regex(/^[^\u0000-\u001F\u007F]+$/);
+const gamedayAlertsReadStateBodySchema = z.strictObject({
+  add: z.array(alertIdItemSchema).max(600).optional(),
+  remove: z.array(alertIdItemSchema).max(600).optional(),
+}).refine(
+  (data) =>
+    (Array.isArray(data.add) && data.add.length > 0) ||
+    (Array.isArray(data.remove) && data.remove.length > 0),
+  { message: "Debes indicar al menos un identificador de alerta para actualizar su estado." }
+);
+const gamedaySectionIdSchema = z.enum(
+  ["kpi_pulse", "chronicle", "ideal_five", "alerts_table", "matchups", "performance_table"],
+  { error: "Bloque del Analizador de Jornada no válido." }
+);
+const gamedayLayoutConfigBodySchema = z.strictObject({
+  sectionOrder: z
+    .array(gamedaySectionIdSchema)
+    .length(6, "Deben incluirse exactamente los 6 bloques del Analizador.")
+    .refine((arr) => new Set(arr).size === arr.length, {
+      message: "El orden de los bloques no puede contener duplicados.",
+    }),
+  hiddenSections: z
+    .array(gamedaySectionIdSchema)
+    .max(5, "Debe permanecer visible al menos un bloque del Analizador.")
+    .refine((arr) => new Set(arr).size === arr.length, {
+      message: "La lista de bloques ocultos no puede contener duplicados.",
+    }),
+});
 export {
   ADMIN_SECURITY_BOUNDS,
   adminLoginBodySchema,
@@ -357,6 +450,8 @@ export {
   bootstrapQuerySchema,
   emptyQuerySchema,
   gameEventParamsSchema,
+  gamedayAlertsReadStateBodySchema,
+  gamedayLayoutConfigBodySchema,
   gamedayQuerySchema,
   gamedayThresholdsBodySchema,
   getValidated,
@@ -379,9 +474,12 @@ export {
   webFeatureFlagsBodySchema,
   experienceMetricsConfigBodySchema,
   sidebarMenuConfigBodySchema,
+  dailySummaryConfigBodySchema,
+  formIndexConfigBodySchema,
   inspectorKpiDefaultsBodySchema,
   autoStreaksConfigBodySchema,
   milestoneNotificationsBodySchema,
+  milestoneNotificationsNbaAvgBodySchema,
   editorialConfigBodySchema,
   purgeChronicleCacheBodySchema
 };

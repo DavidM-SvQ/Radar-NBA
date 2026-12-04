@@ -7,7 +7,7 @@ import { quantizeDynamicThreshold } from "../../utils/autoStreaksConfig.ts";
 import {
   getAutoStreaksConfig,
   getGamedayThresholdsConfig,
-  getMilestoneNotificationsConfig,
+  loadMilestoneNotificationsConfig,
   normalizeExplosionCategoryOrder,
   normalizeThresholdsConfig,
 } from "./nbaConfigStore.ts";
@@ -245,7 +245,7 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
   const roleShifts = [];
   const streakShifts = [];
   const activeStreaksCfg = getAutoStreaksConfig();
-  const activeNotifCfg = getMilestoneNotificationsConfig();
+  const activeNotifCfg = await loadMilestoneNotificationsConfig(forceRefresh);
   const compiledGamedayStreakRules = compileUnifiedPlayerStreakRules(activeStreaksCfg, 0);
   for (const p of full.allPlayers) {
     const nightIdx = p.games.findIndex((g2) => eventIdsSet.has(g2.eventId) || g2.date.slice(0, 10) === selectedDate);

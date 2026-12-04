@@ -11,6 +11,7 @@ import {
   Layers,
   Loader2,
   Minus,
+  Pin,
   Plus,
   RotateCcw,
   Save,
@@ -19,12 +20,15 @@ import {
   Target,
   TrendingUp,
   Undo2,
+  Unlink,
   User,
   Users,
   Zap,
 } from 'lucide-react';
 import type {
   AutoStreaksConfig,
+  MilestoneNbaAvgCalibrationMeta,
+  MilestoneNbaBenchmarks,
   MilestoneNotificationCountsPreview,
   MilestoneNotificationMinSeverity,
   MilestoneNotificationsConfig,
@@ -33,6 +37,7 @@ import type {
 import {
   DEFAULT_MILESTONE_NOTIFICATIONS_VALUES,
   MILESTONE_NOTIFICATIONS_BOUNDS,
+  calibrateAdminMilestoneThresholdsNbaAvg,
   fetchAdminMilestoneNotificationsConfig,
   previewAdminMilestoneNotificationsCounts,
   resetAdminMilestoneNotificationsDefaults,
@@ -58,11 +63,157 @@ type NotificationGroupTab =
 
 type EntityScopeFilter = 'all' | 'player' | 'team';
 type TriggerStatusFilter = 'all' | 'firing' | 'active' | 'off' | 'noisy';
+type QuickProfileId = 'essential' | 'epic' | 'total';
+type BracketModifierId = 'nba_avg' | 'relaxed' | 'standard' | 'strict' | 'elite';
+
+const HORQUILLA_NUMERIC_KEYS: NumericTriggerKey[] = [
+  'scoringThreshold',
+  'seasonHighMinPts',
+  'seasonHighMinReb',
+  'seasonHighMinAst',
+  'seasonHighMin3pm',
+  'seasonHighMinStlBlk',
+  'careerHighMinPts',
+  'careerHighMinReb',
+  'careerHighMinAst',
+  'careerHighMin3pm',
+  'careerHighMinStlBlk',
+  'threePointThreshold',
+  'assistExplosionThreshold',
+  'reboundExplosionThreshold',
+  'orebExplosionThreshold',
+  'twentyTwentyPtsMin',
+  'twentyTwentySecMin',
+  'doubleDoubleMinPts',
+  'efficiencyMinPts',
+  'efficiencyMinFgPct',
+  'cleanPlaymakerMinAst',
+  'cleanPlaymakerMinPts',
+  'defenseMinBlk',
+  'defenseMinStl',
+  'defenseComboMinEach',
+  'gameScoreThreshold',
+  'plusMinusThreshold',
+  'teamMarginThreshold',
+  'teamPointsThreshold',
+  'seasonPointsStep',
+  'season3pmStep',
+  'seasonRebStep',
+  'seasonOrebStep',
+  'seasonAstStep',
+  'seasonStlStep',
+  'seasonBlkStep',
+  'teamSeasonWinsStep',
+  'streakMinGames',
+  'teamWinStreakMin',
+];
+
+const NBA_AVG_CALIBRATED_KEYS = new Set<string>([
+  'scoringThreshold',
+  'seasonHighMinPts',
+  'seasonHighMinGamesPct',
+  'seasonHighMinReb',
+  'seasonHighMinAst',
+  'seasonHighMin3pm',
+  'seasonHighMinStlBlk',
+  'careerHighMinPts',
+  'careerHighMinReb',
+  'careerHighMinAst',
+  'careerHighMin3pm',
+  'careerHighMinStlBlk',
+  'threePointThreshold',
+  'assistExplosionThreshold',
+  'reboundExplosionThreshold',
+  'orebExplosionThreshold',
+  'twentyTwentyPtsMin',
+  'twentyTwentySecMin',
+  'doubleDoubleMinPts',
+  'efficiencyMinPts',
+  'efficiencyMinFgPct',
+  'cleanPlaymakerMinAst',
+  'cleanPlaymakerMinPts',
+  'defenseMinBlk',
+  'defenseMinStl',
+  'defenseComboMinEach',
+  'gameScoreThreshold',
+  'plusMinusThreshold',
+  'teamMarginThreshold',
+  'teamPointsThreshold',
+  'seasonPointsStep',
+  'season3pmStep',
+  'seasonRebStep',
+  'seasonOrebStep',
+  'seasonAstStep',
+  'seasonStlStep',
+  'seasonBlkStep',
+  'teamSeasonWinsStep',
+]);
+
+function snapNumericToBound(key: NumericTriggerKey, rawVal: number): number {
+  const b = MILESTONE_NOTIFICATIONS_BOUNDS[key];
+  const step = b.step || 1;
+  const snapped = Math.round(rawVal / step) * step;
+  return Math.min(b.max, Math.max(b.min, snapped));
+}
+
+function buildScaledHorquillas(
+  mode: Exclude<BracketModifierId, 'nba_avg'>
+): Partial<MilestoneNotificationsConfigValues> {
+  const factorMap: Record<Exclude<BracketModifierId, 'nba_avg'>, number> = {
+    relaxed: 0.85,
+    standard: 1.0,
+    strict: 1.15,
+    elite: 1.3,
+  };
+  const fgDeltaMap: Record<Exclude<BracketModifierId, 'nba_avg'>, number> = {
+    relaxed: -5,
+    standard: 0,
+    strict: 5,
+    elite: 10,
+  };
+  const factor = factorMap[mode];
+  const next: Partial<MilestoneNotificationsConfigValues> = {};
+  for (const key of HORQUILLA_NUMERIC_KEYS) {
+    const baseVal = DEFAULT_MILESTONE_NOTIFICATIONS_VALUES[key];
+    if (mode === 'standard') {
+      next[key] = baseVal;
+    } else if (key === 'efficiencyMinFgPct') {
+      next[key] = snapNumericToBound(key, baseVal + fgDeltaMap[mode]);
+    } else if (key === 'teamPointsThreshold') {
+      next[key] = snapNumericToBound(key, 100 + (baseVal - 100) * factor);
+    } else {
+      next[key] = snapNumericToBound(key, baseVal * factor);
+    }
+  }
+  return next;
+}
 
 const TEAM_ONLY_TRIGGER_KEYS = new Set<string>([
   'teamBlowoutEnabled',
   'teamSeasonWinsMilestoneEnabled',
   'teamWinStreakEnabled',
+]);
+
+const GROUPABLE_PLAYER_GAME_TRIGGER_KEYS = new Set<string>([
+  'scoringMilestoneEnabled',
+  'seasonHighPtsEnabled',
+  'careerHighEnabled',
+  'threePointExplosionEnabled',
+  'assistExplosionEnabled',
+  'reboundExplosionEnabled',
+  'orebExplosionEnabled',
+  'tripleDoubleEnabled',
+  'twentyTwentyEnabled',
+  'doubleDoubleEnabled',
+  'efficiencySniperEnabled',
+  'cleanPlaymakerEnabled',
+  'defenseMilestoneEnabled',
+  'gameScoreMilestoneEnabled',
+  'plusMinusMilestoneEnabled',
+  'heroicBuzzerEnabled',
+  'heroicOtTieEnabled',
+  'heroicGameWinnerEnabled',
+  'heroicLongRangeEnabled',
 ]);
 
 const BOTH_ENTITY_TRIGGER_KEYS = new Set<string>([
@@ -85,7 +236,7 @@ type BooleanTriggerKey = {
 
 type TriggerToggleKey = Exclude<
   BooleanTriggerKey,
-  'enabled' | 'dedupePlayerGame' | 'streakBrokenEnabled'
+  'enabled' | 'dedupePlayerGame' | 'streakBrokenEnabled' | 'nbaAvgAutoEnabled'
 >;
 
 type NumericTriggerKey = keyof typeof MILESTONE_NOTIFICATIONS_BOUNDS;
@@ -134,7 +285,7 @@ const MENU_TAB_HELP: Record<NotificationGroupTab, ColumnHelpEntry> = {
     'Permite capturar muros defensivos y victorias contundentes que no siempre lideran en puntos.'
   ),
   heroic: makeHelp(
-    'Clutch & Buzzer Beaters (4)',
+    'GW/BB (4)',
     'Canastas ganadoras sobre la bocina (0.0s), empates que fuerzan prórroga, Game Winners y tiros lejanos heroicos.',
     'Alimentado directamente por el módulo Play-by-Play oficial NBA.'
   ),
@@ -186,9 +337,13 @@ const TRIGGER_ITEMS: TriggerCardMeta[] = [
     ),
     baremos: [
       {
-        key: 'seasonHighMinGames',
-        label: 'PJ mínimos previos en temporada',
-        help: makeHelp('Muestra mínima previa', 'Partidos ya disputados en 2026-27 antes de emitir alertas de máximo de temporada.', 'Por defecto: 8 PJ (rango 2–30).'),
+        key: 'seasonHighMinGamesPct',
+        label: '% mín. PJ previos en temporada',
+        help: makeHelp(
+          'Muestra mínima previa (% de la temporada)',
+          'Porcentaje mínimo de partidos que debe llevar el jugador respecto a los partidos disputados por los equipos en 2026-27 antes de emitir alertas de máximo de temporada.',
+          'Se escala automáticamente conforme avanza el curso (por defecto 35%, rango 5%–90%).'
+        ),
       },
       {
         key: 'seasonHighMinPts',
@@ -818,20 +973,20 @@ const TRIGGER_ITEMS: TriggerCardMeta[] = [
     toggleKey: 'streakMilestoneEnabled',
     group: 'streaks',
     title: 'Rachas Individuales (Jugadores)',
-    description: 'Hereda al 100% las reglas, métricas y umbrales activos de «Rachas Automáticas» para que la campana nunca contradiga a la web.',
+    description: 'Hereda al 100% las reglas, métricas y umbrales activos de «Rachas Automáticas» para que las alertas nunca contradigan a la web.',
     badgePreview: 'HEREDA RACHAS',
     help: makeHelp(
       'Disparador #29 · Rachas Individuales (Sincronizado)',
       'Usa exactamente las reglas activas de «Rachas Automáticas» (PTS, REB, AST, 3PM, Doble-Doble, Triple-Doble, Stocks, combinadas y personalizadas).',
-      'Deja el filtro opcional de campana en 0 para heredar el mínimo exacto de PJ, o fíjalo en un número superior (ej. 7 PJ) si solo quieres avisos en rachas largas.'
+      'Deja el filtro opcional de alertas en 0 para heredar el mínimo exacto de PJ, o fíjalo en un número superior (ej. 7 PJ) si solo quieres avisos en rachas largas.'
     ),
     baremos: [
       {
         key: 'streakMinGames',
-        label: 'Filtro campana: avisar solo si ≥ PJ (0 = heredar)',
+        label: 'Filtro alerta: avisar solo si ≥ PJ (0 = heredar)',
         help: makeHelp(
-          'Filtro opcional de campana (PJ mínimos)',
-          'En 0 hereda exactamente el mínimo configurado en Rachas Automáticas. Si pones un valor mayor (ej. 7), la campana solo avisa a partir de ese mínimo sin alterar lo mostrado en Rachas.',
+          'Filtro opcional de alertas (PJ mínimos)',
+          'En 0 hereda exactamente el mínimo configurado en Rachas Automáticas. Si pones un valor mayor (ej. 7), Analizador solo alerta a partir de ese mínimo sin alterar Rachas.',
           'Nunca puede ser más laxo que Rachas Automáticas: aplica siempre el mayor entre ambos valores.'
         ),
       },
@@ -847,15 +1002,15 @@ const TRIGGER_ITEMS: TriggerCardMeta[] = [
     help: makeHelp(
       'Disparador #30 · Rachas Consecutivas de Equipo (Sincronizado)',
       'Respeta las reglas de equipo (Victorias y Derrotas consecutivas) activadas en «Rachas Automáticas». Si apagas una regla allí, tampoco notificará aquí.',
-      'Deja el filtro en 0 para usar exactamente el mínimo de Rachas Automáticas, o súbelo si en la campana solo quieres rachas más largas.'
+      'Deja el filtro en 0 para usar exactamente el mínimo de Rachas Automáticas, o súbelo si en alertas solo quieres rachas más largas.'
     ),
     baremos: [
       {
         key: 'teamWinStreakMin',
-        label: 'Filtro campana: avisar solo si ≥ PJ (0 = heredar)',
+        label: 'Filtro alerta: avisar solo si ≥ PJ (0 = heredar)',
         help: makeHelp(
-          'Filtro opcional de campana para equipos',
-          'En 0 hereda el mínimo exacto de Rachas Automáticas. Si fijas un valor mayor (ej. 6), la campana solo avisa a partir de ese mínimo.',
+          'Filtro opcional de alertas para equipos',
+          'En 0 hereda el mínimo exacto de Rachas Automáticas. Si fijas un valor mayor (ej. 6), solo alerta a partir de ese mínimo.',
           'Rango: 0 (heredar) a 25 partidos seguidos.'
         ),
       },
@@ -927,7 +1082,7 @@ function getLiveBadgePreview(
     case 'streakMilestoneEnabled': {
       const baseMin = autoStreaksConfig?.minStreakGames ?? 5;
       return cfg.streakMinGames > 0
-        ? `Campana ≥${Math.max(baseMin, cfg.streakMinGames)} PJ`
+        ? `Alerta ≥${Math.max(baseMin, cfg.streakMinGames)} PJ`
         : `Hereda (${baseMin}+ PJ)`;
     }
     case 'teamWinStreakEnabled': {
@@ -936,7 +1091,7 @@ function getLiveBadgePreview(
       );
       const baseMin = winRule?.minGamesOverride ?? autoStreaksConfig?.minStreakGames ?? 5;
       return cfg.teamWinStreakMin > 0
-        ? `Campana ≥${Math.max(baseMin, cfg.teamWinStreakMin)} PJ`
+        ? `Alerta ≥${Math.max(baseMin, cfg.teamWinStreakMin)} PJ`
         : `Hereda (${baseMin}+ PJ)`;
     }
     default:
@@ -1051,6 +1206,12 @@ export function AdminMilestoneNotificationsPanel({
     useState<MilestoneNotificationCountsPreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [activePreset, setActivePreset] = useState<QuickProfileId | null>(null);
+  const [activeBracketModifier, setActiveBracketModifier] =
+    useState<BracketModifierId | null>(null);
+  const [calibratingNbaAvg, setCalibratingNbaAvg] = useState(false);
+  const [nbaAvgMeta, setNbaAvgMeta] =
+    useState<MilestoneNbaAvgCalibrationMeta | null>(null);
   const [feedback, setFeedback] = useState<{
     kind: 'success' | 'error';
     text: string;
@@ -1069,6 +1230,8 @@ export function AdminMilestoneNotificationsPanel({
       setSavedConfig(clean);
       setDraft(clean);
       setUpdatedAt(res.config.updatedAt || 0);
+      setNbaAvgMeta(res.nbaAvgMeta ?? null);
+      setActiveBracketModifier(clean.nbaAvgAutoEnabled ? 'nba_avg' : null);
     } else if (res.error) {
       setFeedback({ kind: 'error', text: res.error });
     }
@@ -1116,6 +1279,28 @@ export function AdminMilestoneNotificationsPanel({
       setBaselinePreview(previewCounts);
     }
   }, [previewCounts, isDirty, loadingPreview]);
+
+  // Keep baselinePreview aligned with current lookbackDays so quick-profile deltas
+  // always reflect pure profile/horquilla impact without mixing window changes.
+  useEffect(() => {
+    if (loading) return;
+    if (draft.lookbackDays === savedConfig.lookbackDays) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      const res = await previewAdminMilestoneNotificationsCounts(
+        { ...savedConfig, lookbackDays: draft.lookbackDays },
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+      if (res.ok && res.preview) {
+        setBaselinePreview(res.preview);
+      }
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [draft.lookbackDays, savedConfig, loading]);
 
   const activeTriggersCount = useMemo(() => {
     return TRIGGER_ITEMS.filter((item) => draft[item.toggleKey]).length;
@@ -1173,7 +1358,7 @@ export function AdminMilestoneNotificationsPanel({
       draft.maxNotifications > 0
         ? Math.min(100, Math.round((bellTotal / draft.maxNotifications) * 100))
         : 0;
-    const overflowCount = Math.max(0, netRecentTotal - draft.maxNotifications);
+    const overflowCount = Math.max(0, netRecentTotal - bellTotal);
 
     return {
       bellTotal,
@@ -1297,6 +1482,12 @@ export function AdminMilestoneNotificationsPanel({
       ) {
         return true;
       }
+      const draftNoGroup = (draft.noGroupTriggerKeys || []).includes(item.toggleKey);
+      const savedNoGroup = (savedConfig.noGroupTriggerKeys || []).includes(item.toggleKey);
+      if (draftNoGroup !== savedNoGroup) return true;
+      const draftPrio = (draft.priorityTriggerKeys || []).includes(item.toggleKey);
+      const savedPrio = (savedConfig.priorityTriggerKeys || []).includes(item.toggleKey);
+      if (draftPrio !== savedPrio) return true;
       return false;
     },
     [draft, savedConfig]
@@ -1306,12 +1497,27 @@ export function AdminMilestoneNotificationsPanel({
     (item: TriggerCardMeta) => {
       setDraft((prev) => {
         const next = { ...prev, [item.toggleKey]: savedConfig[item.toggleKey] };
+        const barKeySet = new Set<string>(item.baremos.map((b) => b.key));
         for (const bar of item.baremos) {
           next[bar.key] = savedConfig[bar.key];
         }
+        const savedManualSet = new Set(savedConfig.nbaAvgManualOverrideKeys || []);
+        const keptManual = (prev.nbaAvgManualOverrideKeys || []).filter((k) => !barKeySet.has(k));
+        for (const bar of item.baremos) {
+          if (savedManualSet.has(bar.key)) keptManual.push(bar.key);
+        }
+        next.nbaAvgManualOverrideKeys = keptManual;
         if (item.toggleKey === 'streakMilestoneEnabled') {
           next.streakBrokenEnabled = savedConfig.streakBrokenEnabled;
         }
+        const savedNoGroup = (savedConfig.noGroupTriggerKeys || []).includes(item.toggleKey);
+        const currNoGroup = (prev.noGroupTriggerKeys || []).filter((k) => k !== item.toggleKey);
+        next.noGroupTriggerKeys = savedNoGroup
+          ? [...currNoGroup, item.toggleKey]
+          : currNoGroup;
+        const savedPrio = (savedConfig.priorityTriggerKeys || []).includes(item.toggleKey);
+        const currPrio = (prev.priorityTriggerKeys || []).filter((k) => k !== item.toggleKey);
+        next.priorityTriggerKeys = savedPrio ? [...currPrio, item.toggleKey] : currPrio;
         return next;
       });
       setFeedback(null);
@@ -1321,35 +1527,147 @@ export function AdminMilestoneNotificationsPanel({
 
   const toggleBool = (key: BooleanTriggerKey) => {
     setDraft((prev) => ({ ...prev, [key]: !prev[key] }));
+    setActivePreset(null);
+    setFeedback(null);
+  };
+
+  const toggleNoGroupTrigger = (triggerKey: BooleanTriggerKey) => {
+    setDraft((prev) => {
+      const curr = prev.noGroupTriggerKeys || [];
+      const exists = curr.includes(triggerKey);
+      return {
+        ...prev,
+        noGroupTriggerKeys: exists
+          ? curr.filter((k) => k !== triggerKey)
+          : [...curr, triggerKey],
+      };
+    });
+    setFeedback(null);
+  };
+
+  const togglePriorityTrigger = (triggerKey: BooleanTriggerKey) => {
+    setDraft((prev) => {
+      const curr = prev.priorityTriggerKeys || [];
+      const exists = curr.includes(triggerKey);
+      return {
+        ...prev,
+        priorityTriggerKeys: exists
+          ? curr.filter((k) => k !== triggerKey)
+          : [...curr, triggerKey],
+      };
+    });
     setFeedback(null);
   };
 
   const setMinSeverity = (next: MilestoneNotificationMinSeverity) => {
     setDraft((prev) => ({ ...prev, minSeverity: next }));
+    setActivePreset(null);
     setFeedback(null);
   };
 
   const setNumeric = (key: NumericTriggerKey, rawValue: number) => {
     const b = MILESTONE_NOTIFICATIONS_BOUNDS[key];
     const clamped = Math.min(b.max, Math.max(b.min, Math.round(rawValue)));
-    setDraft((prev) => ({ ...prev, [key]: clamped }));
+    setDraft((prev) => {
+      const next: MilestoneNotificationsConfigValues = { ...prev, [key]: clamped };
+      if (prev.nbaAvgAutoEnabled && NBA_AVG_CALIBRATED_KEYS.has(key)) {
+        const currOverrides = prev.nbaAvgManualOverrideKeys || [];
+        if (!currOverrides.includes(key)) {
+          next.nbaAvgManualOverrideKeys = [...currOverrides, key];
+        }
+      }
+      return next;
+    });
+    if (key !== 'lookbackDays' && key !== 'maxNotifications' && !draft.nbaAvgAutoEnabled) {
+      setActiveBracketModifier(null);
+    }
     setFeedback(null);
   };
 
-  const applyPreset = (preset: 'essential' | 'epic' | 'total') => {
+  const applyNbaAvgHorquillas = useCallback(
+    async (pct: number, clearManualOverrides = false) => {
+      const clampedPct = Math.min(90, Math.max(10, Math.round(pct)));
+      setCalibratingNbaAvg(true);
+      setFeedback(null);
+      const res = await calibrateAdminMilestoneThresholdsNbaAvg(clampedPct);
+      setCalibratingNbaAvg(false);
+      if (res.unauthorized && onLockSession) {
+        onLockSession();
+        return;
+      }
+      if (res.ok && res.calibration) {
+        setActiveBracketModifier('nba_avg');
+        setNbaAvgMeta(res.calibration.meta);
+        setDraft((prev) => {
+          const manualKeys = clearManualOverrides
+            ? []
+            : prev.nbaAvgManualOverrideKeys || [];
+          const manualSet = new Set(manualKeys);
+          const next: MilestoneNotificationsConfigValues = {
+            ...prev,
+            nbaAvgAutoEnabled: true,
+            nbaAvgMinGamesPct: clampedPct,
+            nbaAvgManualOverrideKeys: manualKeys,
+            lookbackDays: prev.lookbackDays,
+          };
+          for (const [k, v] of Object.entries(res.calibration!.thresholds)) {
+            if (!manualSet.has(k) && v !== undefined) {
+              (next as unknown as Record<string, unknown>)[k] = v;
+            }
+          }
+          return next;
+        });
+      } else if (res.error) {
+        setFeedback({ kind: 'error', text: res.error });
+      }
+    },
+    [onLockSession]
+  );
+
+  const toggleNbaAvgAuto = () => {
     setFeedback(null);
+    if (draft.nbaAvgAutoEnabled) {
+      setActiveBracketModifier(null);
+      setNbaAvgMeta(null);
+      setDraft((prev) => ({
+        ...prev,
+        nbaAvgAutoEnabled: false,
+        nbaAvgManualOverrideKeys: [],
+      }));
+    } else {
+      void applyNbaAvgHorquillas(draft.nbaAvgMinGamesPct, true);
+    }
+  };
+
+  const applyPreset = (preset: QuickProfileId) => {
+    setFeedback(null);
+    setActivePreset(preset);
     if (preset === 'essential') {
-      setDraft({
+      setActiveBracketModifier('nba_avg');
+      setDraft((prev) => ({
         ...DEFAULT_MILESTONE_NOTIFICATIONS_VALUES,
+        lookbackDays: prev.lookbackDays,
+        noGroupTriggerKeys: prev.noGroupTriggerKeys,
+        priorityTriggerKeys: prev.priorityTriggerKeys,
+        nbaAvgAutoEnabled: true,
+        nbaAvgMinGamesPct: 60,
+        nbaAvgManualOverrideKeys: [],
         enabled: true,
         minSeverity: 'all',
         dedupePlayerGame: true,
-      });
+      }));
+      void applyNbaAvgHorquillas(60, true);
     } else if (preset === 'epic') {
-      setDraft({
+      setActiveBracketModifier('elite');
+      setNbaAvgMeta(null);
+      setDraft((prev) => ({
         ...DEFAULT_MILESTONE_NOTIFICATIONS_VALUES,
+        lookbackDays: prev.lookbackDays,
+        noGroupTriggerKeys: prev.noGroupTriggerKeys,
+        priorityTriggerKeys: prev.priorityTriggerKeys,
+        nbaAvgAutoEnabled: false,
+        nbaAvgManualOverrideKeys: [],
         enabled: true,
-        lookbackDays: 5,
         maxNotifications: 25,
         minSeverity: 'epic',
         dedupePlayerGame: true,
@@ -1390,28 +1708,64 @@ export function AdminMilestoneNotificationsPanel({
         streakBrokenEnabled: false,
         streakMinGames: 10,
         teamWinStreakMin: 7,
-      });
+      }));
     } else {
-      const next: MilestoneNotificationsConfigValues = {
-        ...DEFAULT_MILESTONE_NOTIFICATIONS_VALUES,
-        enabled: true,
-        lookbackDays: 4,
-        maxNotifications: 70,
-        minSeverity: 'all',
-        dedupePlayerGame: false,
-        doubleDoubleEnabled: true,
-        plusMinusMilestoneEnabled: true,
-        scoringThreshold: 35,
-        threePointThreshold: 7,
-        streakBrokenEnabled: true,
-        streakMinGames: 0,
-        teamWinStreakMin: 0,
-      };
-      for (const t of TRIGGER_ITEMS) {
-        next[t.toggleKey] = true;
-      }
-      setDraft(next);
+      setActiveBracketModifier(null);
+      setNbaAvgMeta(null);
+      setDraft((prev) => {
+        const next: MilestoneNotificationsConfigValues = {
+          ...DEFAULT_MILESTONE_NOTIFICATIONS_VALUES,
+          lookbackDays: prev.lookbackDays,
+          noGroupTriggerKeys: prev.noGroupTriggerKeys,
+          priorityTriggerKeys: prev.priorityTriggerKeys,
+          nbaAvgAutoEnabled: false,
+          nbaAvgManualOverrideKeys: [],
+          enabled: true,
+          maxNotifications: 70,
+          minSeverity: 'all',
+          dedupePlayerGame: false,
+          doubleDoubleEnabled: true,
+          plusMinusMilestoneEnabled: true,
+          scoringThreshold: 35,
+          threePointThreshold: 7,
+          streakBrokenEnabled: true,
+          streakMinGames: 0,
+          teamWinStreakMin: 0,
+        };
+        for (const t of TRIGGER_ITEMS) {
+          next[t.toggleKey] = true;
+        }
+        return next;
+      });
     }
+  };
+
+  const applyBracketModifier = (mode: BracketModifierId) => {
+    setFeedback(null);
+    if (mode === 'nba_avg') {
+      toggleNbaAvgAuto();
+      return;
+    }
+    setActiveBracketModifier(mode);
+    setNbaAvgMeta(null);
+    const scaled = buildScaledHorquillas(mode);
+    setDraft((prev) => ({
+      ...prev,
+      ...scaled,
+      nbaAvgAutoEnabled: false,
+      nbaAvgManualOverrideKeys: [],
+      lookbackDays: prev.lookbackDays,
+    }));
+  };
+
+  const updateNbaAvgMinGamesPct = (rawPct: number) => {
+    const clampedPct = Math.min(90, Math.max(10, Math.round(rawPct)));
+    setDraft((prev) => ({
+      ...prev,
+      nbaAvgAutoEnabled: true,
+      nbaAvgMinGamesPct: clampedPct,
+    }));
+    void applyNbaAvgHorquillas(clampedPct, false);
   };
 
   const handleSave = async () => {
@@ -1428,11 +1782,16 @@ export function AdminMilestoneNotificationsPanel({
       setSavedConfig(clean);
       setDraft(clean);
       setUpdatedAt(res.config.updatedAt || Date.now());
+      setActivePreset(null);
+      setActiveBracketModifier(clean.nbaAvgAutoEnabled ? 'nba_avg' : null);
+      setNbaAvgMeta(res.nbaAvgMeta ?? null);
       setFeedback({
         kind: 'success',
         text: clean.enabled
-          ? 'Los 31 disparadores y baremos se han guardado. La bandeja ya aplica las nuevas reglas.'
-          : 'Notificaciones desactivadas globalmente. La campana permanece oculta en la cabecera.',
+          ? clean.nbaAvgAutoEnabled
+            ? `Guardado con auto-calibración NBA activa (≥${clean.nbaAvgMinGamesPct}% PJ). Las horquillas se ajustarán automáticamente con la temporada.`
+            : 'Los 31 disparadores y baremos se han guardado. Analizador de Jornadas ya aplica las nuevas reglas sin tope.'
+          : 'Alertas de Jornada desactivadas globalmente en el Analizador de Jornadas.',
       });
       onConfigSaved?.();
     } else {
@@ -1457,9 +1816,12 @@ export function AdminMilestoneNotificationsPanel({
       setSavedConfig(clean);
       setDraft(clean);
       setUpdatedAt(res.config.updatedAt || Date.now());
+      setActivePreset(null);
+      setActiveBracketModifier(clean.nbaAvgAutoEnabled ? 'nba_avg' : null);
+      setNbaAvgMeta(res.nbaAvgMeta ?? null);
       setFeedback({
         kind: 'success',
-        text: 'Los 31 disparadores y baremos se han restablecido a sus valores recomendados.',
+        text: 'Los 31 disparadores se han restablecido con el modo automático de Media NBA activo.',
       });
       onConfigSaved?.();
     } else {
@@ -1470,6 +1832,116 @@ export function AdminMilestoneNotificationsPanel({
     }
   };
 
+  const getIndicatorNbaReference = (key: NumericTriggerKey): string | null => {
+    const b: MilestoneNbaBenchmarks | undefined = previewCounts?.nbaBenchmarks;
+    if (!b) return null;
+    switch (key) {
+      case 'scoringThreshold':
+        return `Media NBA: ${b.pts} PTS/PJ · Top 1%: ${b.p99Pts}`;
+      case 'seasonHighMinGamesPct': {
+        const equivGames = Math.max(
+          2,
+          Math.ceil((b.maxTeamGames * draft.seasonHighMinGamesPct) / 100)
+        );
+        return `Equiv. hoy: ${equivGames} de ${b.maxTeamGames} PJ · Media NBA: ${b.avgPlayerGamesPct}% PJ`;
+      }
+      case 'seasonHighMinPts':
+        return `Media NBA: ${b.pts} PTS/PJ · Máx. med.: ${b.avgSeasonHighPts}`;
+      case 'seasonHighMinReb':
+        return `Media NBA: ${b.reb} REB/PJ · Máx. med.: ${b.avgSeasonHighReb}`;
+      case 'seasonHighMinAst':
+        return `Media NBA: ${b.ast} AST/PJ · Máx. med.: ${b.avgSeasonHighAst}`;
+      case 'seasonHighMin3pm':
+        return `Media NBA: ${b.fg3m} 3PM/PJ · Máx. med.: ${b.avgSeasonHigh3pm}`;
+      case 'seasonHighMinStlBlk':
+        return `Media NBA: ${b.stl} ROB / ${b.blk} TAP · Máx. med.: ${b.avgSeasonHighStlBlk}`;
+      case 'careerHighMinGames':
+        return `Media NBA ${b.season}: ${b.avgPlayerGames} PJ · 1 temp. = 82 PJ`;
+      case 'careerHighMinPts':
+        return `Media NBA: ${b.pts} PTS/PJ · Top 1%: ${b.p99Pts}`;
+      case 'careerHighMinReb':
+        return `Media NBA: ${b.reb} REB/PJ · Top 1%: ${b.p99Reb}`;
+      case 'careerHighMinAst':
+        return `Media NBA: ${b.ast} AST/PJ · Top 1%: ${b.p99Ast}`;
+      case 'careerHighMin3pm':
+        return `Media NBA: ${b.fg3m} 3PM/PJ · Top 1%: ${b.p99Fg3m}`;
+      case 'careerHighMinStlBlk':
+        return `Media NBA: ${b.stl} ROB / ${b.blk} TAP · Top 1%: ${Math.max(b.p99Stl, b.p99Blk)}`;
+      case 'threePointThreshold':
+        return `Media NBA: ${b.fg3m} 3PM/PJ · Top 1%: ${b.p99Fg3m}`;
+      case 'assistExplosionThreshold':
+        return `Media NBA: ${b.ast} AST/PJ · Top 1%: ${b.p99Ast}`;
+      case 'reboundExplosionThreshold':
+        return `Media NBA: ${b.reb} REB/PJ · Top 1%: ${b.p99Reb}`;
+      case 'orebExplosionThreshold':
+        return `Media NBA: ${b.oreb} OREB/PJ · Top 1%: ${b.p99Oreb}`;
+      case 'tripleDoubleMinStat':
+        return `Media NBA: ${b.pts}P / ${b.reb}R / ${b.ast}A · Oficial: 10`;
+      case 'twentyTwentyPtsMin':
+        return `Media NBA: ${b.pts} PTS/PJ · Top 1%: ${b.p99Pts}`;
+      case 'twentyTwentySecMin':
+        return `Media NBA: ${b.reb} REB / ${b.ast} AST · Top 1%: ${b.p99Reb}R / ${b.p99Ast}A`;
+      case 'doubleDoubleMinPts':
+        return `Media NBA en DD: ${b.ddAvgPts} PTS · Liga: ${b.pts} PTS`;
+      case 'efficiencyMinPts':
+        return `Media NBA: ${b.pts} PTS/PJ · Con ≥8 TCI: ${b.effMin8FgaPts} PTS`;
+      case 'efficiencyMinFgPct':
+        return `Media NBA: ${b.fgPct}% TC · Top 1% (≥8 TCI): ${b.effMin8FgaFgPctP99}%`;
+      case 'cleanPlaymakerMinAst':
+        return `Media NBA: ${b.ast} AST/PJ · Con 0 PER: ${b.cleanAvgAst} AST`;
+      case 'cleanPlaymakerMinPts':
+        return `Media NBA: ${b.pts} PTS/PJ · Con 0 PER: ${b.cleanAvgPts} PTS`;
+      case 'defenseMinBlk':
+        return `Media NBA: ${b.blk} TAP/PJ · Top 1%: ${b.p99Blk}`;
+      case 'defenseMinStl':
+        return `Media NBA: ${b.stl} ROB/PJ · Top 1%: ${b.p99Stl}`;
+      case 'defenseComboMinEach':
+        return `Media NBA: ${b.stl} ROB + ${b.blk} TAP (${(b.stl + b.blk).toFixed(1)} stocks)`;
+      case 'gameScoreThreshold':
+        return `Media NBA: ${b.gmsc} GmSc · Top 1%: ${b.p99GmSc}`;
+      case 'plusMinusThreshold':
+        return `Media NBA (+/- pos.): +${b.plusMinusPosAvg} · Top 1%: +${b.plusMinusP99}`;
+      case 'teamMarginThreshold':
+        return `Media NBA margen victoria: +${b.teamAvgWinMargin} PTS`;
+      case 'teamPointsThreshold':
+        return `Media NBA equipo: ${b.teamAvgPts} PTS/PJ`;
+      case 'heroicGameWinnerMaxSec':
+        return b.heroicAvgGwSec !== null
+          ? `Media NBA GW ${b.season}: ${b.heroicAvgGwSec} seg.`
+          : `Sin GW registrados en ${b.season} · Ref.: ≤10 seg.`;
+      case 'heroicLongRangeMinFt':
+        return b.heroicAvgDistFt !== null
+          ? `Media NBA clutch: ${b.heroicAvgDistFt} ft · Triple: 23.8 ft`
+          : 'Línea triple: 23.8 ft · Medio campo: 47 ft';
+      case 'seasonPointsStep':
+        return `Media NBA acum.: ${b.cumAvgPts} PTS · Líder: ${b.cumMaxPts}`;
+      case 'season3pmStep':
+        return `Media NBA acum.: ${b.cumAvg3pm} 3PM · Líder: ${b.cumMax3pm}`;
+      case 'seasonRebStep':
+        return `Media NBA acum.: ${b.cumAvgReb} REB · Líder: ${b.cumMaxReb}`;
+      case 'seasonOrebStep':
+        return `Media NBA acum.: ${b.cumAvgOreb} OREB · Líder: ${b.cumMaxOreb}`;
+      case 'seasonAstStep':
+        return `Media NBA acum.: ${b.cumAvgAst} AST · Líder: ${b.cumMaxAst}`;
+      case 'seasonStlStep':
+        return `Media NBA acum.: ${b.cumAvgStl} STL · Líder: ${b.cumMaxStl}`;
+      case 'seasonBlkStep':
+        return `Media NBA acum.: ${b.cumAvgBlk} BLK · Líder: ${b.cumMaxBlk}`;
+      case 'teamSeasonWinsStep':
+        return `Media NBA actual: ${b.teamAvgWins} V · Máx.: ${b.teamMaxWins} V`;
+      case 'imminentPtsWithin':
+        return `Media NBA: ${b.pts} PTS/PJ (~1 partido de margen)`;
+      case 'imminentOtherWithin':
+        return `Media NBA: ${b.fg3m} 3PM · ${b.oreb} OREB · ${b.reb} REB`;
+      case 'streakMinGames':
+        return `Base Rachas: ${autoStreaksConfig?.minStreakGames ?? 5} PJ · Media NBA: ${b.avgPlayerGames} PJ`;
+      case 'teamWinStreakMin':
+        return `Media NBA racha V: ${b.teamAvgWinStreak} PJ · Máx.: ${b.teamMaxWinStreak} PJ`;
+      default:
+        return null;
+    }
+  };
+
   const renderNumericControl = (
     key: NumericTriggerKey,
     label: string,
@@ -1477,14 +1949,38 @@ export function AdminMilestoneNotificationsPanel({
   ) => {
     const b = MILESTONE_NOTIFICATIONS_BOUNDS[key];
     const val = draft[key];
+    const nbaRef = getIndicatorNbaReference(key);
+    const isManualOverride =
+      draft.nbaAvgAutoEnabled &&
+      NBA_AVG_CALIBRATED_KEYS.has(key) &&
+      (draft.nbaAvgManualOverrideKeys || []).includes(key);
     return (
       <div
         key={key}
         className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 bg-[#0B1120] border border-[#1E293B] rounded-md px-2.5 py-1.5"
       >
-        <div className="flex items-center gap-1 min-w-0">
-          <span className="text-[11px] text-slate-300 truncate">{label}</span>
-          <MetricInfoTooltip customHelp={help} align="left" iconClassName="w-3.5 h-3.5" />
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-1 min-w-0">
+            <span className="text-[11px] text-slate-300 truncate">{label}</span>
+            <MetricInfoTooltip customHelp={help} align="left" iconClassName="w-3.5 h-3.5" />
+          </div>
+          {(nbaRef || isManualOverride) && (
+            <p
+              className="text-[10px] font-mono tabular-nums text-slate-400/90 truncate"
+              title={
+                isManualOverride
+                  ? `${nbaRef ? `${nbaRef} · ` : ''}Valor fijado manualmente (no se sobrescribe con Auto Media NBA)`
+                  : nbaRef || undefined
+              }
+            >
+              {nbaRef}
+              {isManualOverride && (
+                <span className="text-amber-300 font-sans font-medium">
+                  {nbaRef ? ' · Manual' : 'Manual'}
+                </span>
+              )}
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-1 shrink-0 ml-auto">
           <button
@@ -1512,7 +2008,7 @@ export function AdminMilestoneNotificationsPanel({
           >
             <Plus className="w-3 h-3" />
           </button>
-          <span className="text-[10px] font-mono text-slate-500 w-10 text-right">
+          <span className="text-[10px] font-mono text-slate-500 w-11 text-right whitespace-nowrap">
             {b.unit}
           </span>
         </div>
@@ -1541,20 +2037,20 @@ export function AdminMilestoneNotificationsPanel({
                 <BellOff className="w-4 h-4 text-slate-500 shrink-0" />
               )}
               <h2 className="text-base font-display font-semibold text-slate-100">
-                Notificaciones (31 Disparadores)
+                Alertas de Jornada (31 Disparadores)
               </h2>
               <MetricInfoTooltip
                 customHelp={makeHelp(
-                  'Centro de Notificaciones',
-                  'Controla los avisos de la campana: hitos absolutos, barreras de temporada, Clutch y avisos sincronizados con Rachas Automáticas.',
-                  'Los umbrales de rachas viven exclusivamente en Rachas Automáticas; aquí solo decides qué entra en la campana y, si quieres, un mínimo de PJ adicional.'
+                  'Alertas de Jornada · Analizador de Jornadas',
+                  'Controla los avisos unificados dentro del Analizador de Jornadas: hitos absolutos, barreras de temporada, GW/BB, rachas e inminentes.',
+                  'Analizador de Jornadas muestra siempre el 100% de las alertas de la fecha elegida sin tope ni consolidación oculta.'
                 )}
                 align="left"
               />
             </div>
             <p className="text-xs text-slate-400 leading-relaxed max-w-2xl">
-              Activa o desactiva la campana, configura hitos absolutos, Career High (compartido con 03A)
-              y filtra qué rachas de «Rachas Automáticas» llegan como aviso.
+              Activa o desactiva el bloque unificado de «Hitos y Alertas» en Analizador de Jornadas,
+              configura baremos absolutos, Career High (compartido con 03A) y rachas sincronizadas.
             </p>
           </div>
 
@@ -1579,8 +2075,8 @@ export function AdminMilestoneNotificationsPanel({
               <MetricInfoTooltip
                 customHelp={makeHelp(
                   'Interruptor Maestro del Sistema',
-                  'Activa o apaga completamente el Centro de Notificaciones para todos los usuarios.',
-                  'Cuando está Desactivado, el icono de la campana desaparece de la cabecera sin borrar tu configuración.'
+                  'Activa o apaga completamente el bloque unificado de Hitos y Alertas en el Analizador de Jornadas.',
+                  'Cuando está Desactivado, el bloque no genera avisos en la vista de jornada sin borrar tu configuración.'
                 )}
                 align="right"
               />
@@ -1608,148 +2104,365 @@ export function AdminMilestoneNotificationsPanel({
           </div>
         </div>
 
-        {/* Global Window & Volume Controls + Quick Profiles */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-[#1E293B]">
-          {renderNumericControl(
-            'lookbackDays',
-            'Ventana reciente de jornadas',
-            makeHelp(
-              'Ventana de días / jornadas',
-              'Cuántas fechas de partidos recientes explora el motor al buscar actuaciones, cierres y barreras superadas.',
-              'Por defecto 2 días para ver las últimas jornadas con señal alta sin saturar el tope de la bandeja.'
-            )
-          )}
-          {renderNumericControl(
-            'maxNotifications',
-            'Máximo de alertas en bandeja',
-            makeHelp(
-              'Límite de alertas visibles',
-              'Cantidad máxima de notificaciones devueltas en la campana, priorizando las más recientes y relevantes.',
-              'Si tienes muchos disparadores activos, sube este límite (hasta 100) para que ninguno quede fuera.'
-            )
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0B1120] border border-[#1E293B] rounded-md px-2.5 py-1.5">
-            <div className="inline-flex items-center gap-1">
-              <span className="text-[11px] text-slate-400">Perfiles rápidos:</span>
-              <MetricInfoTooltip
-                customHelp={makeHelp(
-                  'Perfiles de configuración rápida',
-                  'Aplica una combinación preajustada de disparadores, baremos y filtro anti-ruido con un clic antes de guardar.',
-                  'Equilibrado = estándar selectivo con agrupación; Solo Épicas = únicamente hitos históricos; Radar Total = activa los 31 disparadores sin agrupar.'
-                )}
-                align="right"
-              />
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => applyPreset('essential')}
-                className="px-2 py-1 text-[11px] font-medium rounded bg-[#131C2E] hover:bg-[#1E293B] text-slate-200 border border-[#1E293B]"
-              >
-                Equilibrado
-              </button>
-              <button
-                type="button"
-                onClick={() => applyPreset('epic')}
-                className="px-2 py-1 text-[11px] font-medium rounded bg-[#131C2E] hover:bg-[#1E293B] text-orange-300 border border-[#1E293B]"
-              >
-                Solo Épicas
-              </button>
-              <button
-                type="button"
-                onClick={() => applyPreset('total')}
-                className="px-2 py-1 text-[11px] font-medium rounded bg-[#131C2E] hover:bg-[#1E293B] text-emerald-300 border border-[#1E293B]"
-              >
-                Radar Total (31)
-              </button>
-            </div>
+        {/* Bloque 1 · Alcance de simulación y orden */}
+        <div className="pt-4 border-t border-[#1E293B] space-y-2.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-xs font-semibold text-slate-200">
+              1. Ventana de diagnóstico y simulación
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              En Analizador de Jornadas se muestran todas las alertas de la fecha elegida sin tope ni agrupación oculta.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {renderNumericControl(
+              'lookbackDays',
+              'Ventana de simulación (días)',
+              makeHelp(
+                'Ventana de días para previsualización',
+                'Cuántas fechas recientes explora este panel de administración para simular el volumen de cada disparador.',
+                'En el Analizador de Jornadas se evalúa siempre la fecha seleccionada al completo (sin límite de días ni tope).'
+              )
+            )}
+            {renderNumericControl(
+              'maxNotifications',
+              'Referencia tope en simulación',
+              makeHelp(
+                'Referencia de volumen para simulación',
+                'Umbral orientativo usado únicamente en el contador de simulación inferior para detectar disparadores demasiado ruidosos.',
+                'El Analizador de Jornadas ignora este tope y publica el 100% de las alertas detectadas en cada fecha.'
+              )
+            )}
           </div>
         </div>
 
-        {/* Control Anti-Ruido y Filtrado Inteligente */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#1E293B]/80">
-          <div className="flex items-center justify-between gap-3 bg-[#0B1120] border border-[#1E293B] rounded-md px-3 py-2">
-            <div className="min-w-0 space-y-0.5">
+        {/* Bloque 2 · Plantillas completas vs. Calibrador de horquillas */}
+        <div className="pt-4 border-t border-[#1E293B] grid grid-cols-1 xl:grid-cols-12 gap-5 xl:gap-0 xl:divide-x xl:divide-[#1E293B]">
+          {/* Columna A: Plantillas rápidas (todo el formulario) */}
+          <div className="xl:col-span-5 xl:pr-5 space-y-2.5">
+            <div className="space-y-0.5">
               <div className="flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <span className="text-xs font-medium text-slate-200">
-                  Agrupar 1 alerta por jugador y partido
-                </span>
+                <h3 className="text-xs font-semibold text-slate-200">
+                  2. Plantillas rápidas
+                </h3>
+                <span className="text-[11px] text-slate-500">· Configuración completa</span>
                 <MetricInfoTooltip
                   customHelp={makeHelp(
-                    'Consolidación anti-duplicados por partido',
-                    'Cuando un jugador firma una exhibición que activa varios disparadores la misma noche (ej. 45 PTS + Career High + Triple-Doble + 8 Triples), conserva solo la alerta de mayor rango y añade el resto en el detalle.',
-                    'Evita que una misma actuación ocupe 4 o 5 huecos del límite máximo de la campana.'
+                    'Plantillas rápidas (configuración completa)',
+                    'Cargan de golpe interruptores de disparadores, horquillas, agrupación, tope y relevancia mínima, respetando siempre tu Ventana reciente.',
+                    'Equilibrado = estándar selectivo; Solo Épicas = únicamente hitos históricos (fija Relevancia en Solo Épicas); Radar Total = activa los 31 disparadores sin agrupar.'
                   )}
                   align="left"
-                  iconClassName="w-3.5 h-3.5"
                 />
               </div>
               <p className="text-[11px] text-slate-400">
-                Evita que una misma noche histórica genere 4–6 alertas repetidas del mismo jugador.
+                Ajusta disparadores, agrupación y relevancia mínima de una vez (mantiene tu Ventana reciente).
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={draft.dedupePlayerGame}
-              aria-label="Agrupar una alerta por jugador y partido"
-              onClick={() => toggleBool('dedupePlayerGame')}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none ${
-                draft.dedupePlayerGame ? 'bg-orange-500' : 'bg-[#131C2E] border-[#283548]'
-              }`}
-            >
-              <span
-                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                  draft.dedupePlayerGame ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
 
-          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 bg-[#0B1120] border border-[#1E293B] rounded-md px-3 py-2">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5">
-                <Filter className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                <span className="text-xs font-medium text-slate-200">
-                  Relevancia mínima publicada
-                </span>
-                <MetricInfoTooltip
-                  customHelp={makeHelp(
-                    'Filtro global de relevancia mínima',
-                    'Descarta automáticamente avisos informativos menores antes de llenar la campana pública.',
-                    'Todas = Épicas, Destacadas e Info (inminentes/dobles-dobles); Destacadas+ = oculta Info; Solo Épicas = únicamente actuaciones históricas y Career Highs.'
-                  )}
-                  align="right"
-                  iconClassName="w-3.5 h-3.5"
-                />
-              </div>
-              <p className="text-[11px] text-slate-400">
-                Filtra el nivel mínimo de impacto antes de aplicar el tope de la bandeja.
-              </p>
-            </div>
-            <div className="inline-flex items-center bg-[#131C2E] border border-[#1E293B] p-0.5 rounded-md shrink-0">
+            <div className="inline-flex flex-wrap items-center gap-1 bg-[#0B1120] border border-[#1E293B] p-1 rounded-lg">
               {(
                 [
-                  { id: 'all', label: 'Todas' },
-                  { id: 'high', label: 'Destacadas+' },
-                  { id: 'epic', label: 'Solo Épicas' },
+                  { id: 'essential', label: 'Equilibrado', tone: 'slate' },
+                  { id: 'epic', label: 'Solo Épicas', tone: 'orange' },
+                  { id: 'total', label: 'Radar Total (31)', tone: 'emerald' },
                 ] as const
-              ).map((opt) => (
+              ).map((p) => {
+                const isActive = activePreset === p.id;
+                const activeCls =
+                  p.tone === 'orange'
+                    ? 'bg-orange-500/20 text-orange-200 border-orange-400/50 font-semibold'
+                    : p.tone === 'emerald'
+                      ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50 font-semibold'
+                      : 'bg-sky-500/20 text-sky-200 border-sky-400/50 font-semibold';
+                const idleCls =
+                  p.tone === 'orange'
+                    ? 'text-orange-300/90 hover:text-orange-200 hover:bg-[#131C2E] border-transparent'
+                    : p.tone === 'emerald'
+                      ? 'text-emerald-300/90 hover:text-emerald-200 hover:bg-[#131C2E] border-transparent'
+                      : 'text-slate-300 hover:text-white hover:bg-[#131C2E] border-transparent';
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => applyPreset(p.id)}
+                    className={`h-8 px-3 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400/60 ${
+                      isActive ? activeCls : idleCls
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Columna B: Calibrador de horquillas (solo umbrales numéricos) */}
+          <div className="xl:col-span-7 xl:pl-5 space-y-2.5">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5">
+                <h3 className="text-xs font-semibold text-slate-200">
+                  Calibrador de horquillas
+                </h3>
+                <span className="text-[11px] text-slate-500">· Solo umbrales numéricos</span>
+                <MetricInfoTooltip
+                  customHelp={makeHelp(
+                    'Calibrador de horquillas (umbrales)',
+                    'Modifica únicamente los valores mínimos (PTS, REB, AST, 3PM, GmSc, barreras y rachas) sin encender/apagar disparadores ni tocar la Ventana reciente o la Relevancia mínima.',
+                    '«Media NBA temp act» recalcula cada umbral usando los datos reales 2026-27 de jugadores con al menos el % mínimo de PJ; el escalado fijo sube o baja las horquillas base un porcentaje constante.'
+                  )}
+                  align="right"
+                />
+              </div>
+              <p className="text-[11px] text-slate-400">
+                No enciende ni apaga disparadores ni toca los filtros de salida: solo recalibra umbrales.
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              {/* Modo 1: Auto-calibración persistente NBA temporada actual */}
+              <div
+                className={`inline-flex items-center rounded-lg border bg-[#0B1120] p-0.5 shrink-0 self-start transition-colors ${
+                  draft.nbaAvgAutoEnabled ? 'border-sky-500/50' : 'border-[#283548]'
+                }`}
+              >
                 <button
-                  key={opt.id}
                   type="button"
-                  onClick={() => setMinSeverity(opt.id)}
-                  className={`px-2 py-1 text-[11px] font-medium rounded transition-colors ${
-                    draft.minSeverity === opt.id
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
+                  role="switch"
+                  aria-checked={draft.nbaAvgAutoEnabled}
+                  disabled={calibratingNbaAvg}
+                  onClick={() => applyBracketModifier('nba_avg')}
+                  title={
+                    draft.nbaAvgAutoEnabled
+                      ? 'Modo automático activo: las horquillas se actualizan solas según la temporada NBA actual (pulsa para pasar a valores fijos)'
+                      : 'Activar modo automático persistente según la Media NBA de la temporada actual'
+                  }
+                  className={`h-7 px-2.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                    draft.nbaAvgAutoEnabled
+                      ? 'bg-sky-500/20 text-sky-100 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#131C2E]'
                   }`}
                 >
-                  {opt.label}
+                  {calibratingNbaAvg && (
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  )}
+                  <span>Auto Media NBA</span>
+                  <span
+                    className={`text-[10px] font-mono ${
+                      draft.nbaAvgAutoEnabled ? 'text-sky-300' : 'text-slate-500'
+                    }`}
+                  >
+                    {draft.nbaAvgAutoEnabled ? 'ON' : 'OFF'}
+                  </span>
                 </button>
-              ))}
+                <div
+                  className="inline-flex items-center gap-1 pl-2 pr-1.5 ml-0.5 border-l border-[#1E293B] text-[11px] text-slate-400"
+                  title="Porcentaje mínimo de partidos jugados sobre el máximo de la temporada actual (al ajustarlo recalcula automáticamente)"
+                >
+                  <span className="whitespace-nowrap">mín.</span>
+                  <button
+                    type="button"
+                    onClick={() => updateNbaAvgMinGamesPct(draft.nbaAvgMinGamesPct - 5)}
+                    disabled={calibratingNbaAvg || draft.nbaAvgMinGamesPct <= 10}
+                    className="w-5 h-5 rounded hover:bg-[#1E293B] text-slate-300 inline-flex items-center justify-center disabled:opacity-40"
+                    aria-label="Reducir porcentaje mínimo de partidos"
+                  >
+                    <Minus className="w-2.5 h-2.5" />
+                  </button>
+                  <input
+                    type="number"
+                    min={10}
+                    max={90}
+                    step={5}
+                    value={draft.nbaAvgMinGamesPct}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v)) updateNbaAvgMinGamesPct(v);
+                    }}
+                    aria-label="Porcentaje mínimo de partidos jugados"
+                    className="w-7 bg-transparent text-center font-mono tabular-nums text-xs font-semibold text-sky-200 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <span className="font-mono text-slate-400 whitespace-nowrap">% PJ</span>
+                  <button
+                    type="button"
+                    onClick={() => updateNbaAvgMinGamesPct(draft.nbaAvgMinGamesPct + 5)}
+                    disabled={calibratingNbaAvg || draft.nbaAvgMinGamesPct >= 90}
+                    className="w-5 h-5 rounded hover:bg-[#1E293B] text-slate-300 inline-flex items-center justify-center disabled:opacity-40"
+                    aria-label="Aumentar porcentaje mínimo de partidos"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Modo 2: Escalado fijo */}
+              <div className="inline-flex flex-wrap items-center gap-0.5 bg-[#0B1120] border border-[#1E293B] p-0.5 rounded-lg self-start">
+                {(
+                  [
+                    { id: 'relaxed', label: '-15%' },
+                    { id: 'standard', label: 'Estándar' },
+                    { id: 'strict', label: '+15%' },
+                    { id: 'elite', label: '+30%' },
+                  ] as const
+                ).map((mod) => {
+                  const isActive = !draft.nbaAvgAutoEnabled && activeBracketModifier === mod.id;
+                  return (
+                    <button
+                      key={mod.id}
+                      type="button"
+                      onClick={() => applyBracketModifier(mod.id)}
+                      title={
+                        mod.id === 'relaxed'
+                          ? 'Fijo relajado: desactiva Auto Media NBA y reduce las horquillas estándar un 15%'
+                          : mod.id === 'standard'
+                            ? 'Fijo estándar: desactiva Auto Media NBA y restaura las horquillas fijas base'
+                            : mod.id === 'strict'
+                              ? 'Fijo exigente: desactiva Auto Media NBA y sube las horquillas estándar un 15%'
+                              : 'Fijo élite: desactiva Auto Media NBA y sube las horquillas estándar un 30%'
+                      }
+                      className={`h-7 px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400/60 ${
+                        isActive
+                          ? 'bg-orange-500/20 text-orange-200 font-semibold'
+                          : 'text-slate-300 hover:text-white hover:bg-[#131C2E]'
+                      }`}
+                    >
+                      {mod.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {draft.nbaAvgAutoEnabled && (() => {
+              const liveMeta = previewCounts?.nbaAvgMeta || nbaAvgMeta;
+              const manualCount = (draft.nbaAvgManualOverrideKeys || []).length;
+              return (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums text-sky-300/90 leading-relaxed">
+                  {liveMeta ? (
+                    <span>
+                      Auto activo ({liveMeta.season}) · ≥{liveMeta.minGamesPct}% PJ (
+                      {liveMeta.minGamesRequired}/{liveMeta.maxTeamGames}) ·{' '}
+                      {liveMeta.qualifiedPlayersCount}/{liveMeta.totalPlayersCount} jug. · Media{' '}
+                      {liveMeta.leagueAverages.pts} PTS / {liveMeta.leagueAverages.reb} REB /{' '}
+                      {liveMeta.leagueAverages.ast} AST / {liveMeta.leagueAverages.fgPct}% TC · Eq.{' '}
+                      {liveMeta.leagueAverages.teamPts} PTS
+                    </span>
+                  ) : (
+                    <span>
+                      Auto activo · ≥{draft.nbaAvgMinGamesPct}% PJ · Las horquillas se ajustan automáticamente con la liga.
+                    </span>
+                  )}
+                  {manualCount > 0 && (
+                    <span className="inline-flex items-center gap-1.5 font-sans text-amber-300">
+                      <span>· {manualCount} {manualCount === 1 ? 'umbral manual fijado' : 'umbrales manuales fijados'}</span>
+                      <button
+                        type="button"
+                        onClick={() => void applyNbaAvgHorquillas(draft.nbaAvgMinGamesPct, true)}
+                        className="underline underline-offset-2 hover:text-amber-200 font-medium"
+                      >
+                        Re-sincronizar
+                      </button>
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+
+        {/* Bloque 3 · Filtros de salida (se aplican al final) */}
+        <div className="pt-4 border-t border-[#1E293B] space-y-2.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-xs font-semibold text-slate-200">
+              3. Filtros de salida
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              Se aplican al final sobre las alertas detectadas sin alterar tus disparadores ni tus horquillas.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="flex items-center justify-between gap-3 bg-[#0B1120] border border-[#1E293B] rounded-md px-3 py-2">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span className="text-xs font-medium text-slate-200">
+                    Agrupar 1 alerta por jugador y partido
+                  </span>
+                  <MetricInfoTooltip
+                    customHelp={makeHelp(
+                      'Consolidación anti-duplicados por partido',
+                      'Cuando un jugador firma una exhibición que activa varios disparadores la misma noche (ej. 45 PTS + Career High + Triple-Doble), conserva la alerta principal y añade el resto en el detalle. Las jugadas GW/BB siempre salen independientes.',
+                      'Evita que una misma actuación ocupe varios huecos en la bandeja.'
+                    )}
+                    align="left"
+                    iconClassName="w-3.5 h-3.5"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Consolida múltiples hitos del mismo partido (GW/BB siempre aparte).
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={draft.dedupePlayerGame}
+                aria-label="Agrupar una alerta por jugador y partido"
+                onClick={() => toggleBool('dedupePlayerGame')}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400/60 ${
+                  draft.dedupePlayerGame ? 'bg-orange-500' : 'bg-[#131C2E] border-[#283548]'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                    draft.dedupePlayerGame ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 bg-[#0B1120] border border-[#1E293B] rounded-md px-3 py-2">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-1.5">
+                  <Filter className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                  <span className="text-xs font-medium text-slate-200">
+                    Relevancia mínima publicada
+                  </span>
+                  <MetricInfoTooltip
+                    customHelp={makeHelp(
+                      'Filtro final de relevancia mínima',
+                      'Oculta alertas de menor rango (Info o Destacadas) antes de publicar en Analizador de Jornadas, sin modificar disparadores ni horquillas.',
+                      'Nota: si después eliges una Plantilla rápida arriba, esta ajustará este filtro según la plantilla.'
+                    )}
+                    align="right"
+                    iconClassName="w-3.5 h-3.5"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Recorta avisos menores al final sin cambiar tus umbrales.
+                </p>
+              </div>
+              <div className="inline-flex items-center bg-[#131C2E] border border-[#1E293B] p-0.5 rounded-md shrink-0">
+                {(
+                  [
+                    { id: 'all', label: 'Todas' },
+                    { id: 'high', label: 'Destacadas+' },
+                    { id: 'epic', label: 'Solo Épicas' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setMinSeverity(opt.id)}
+                    className={`h-7 px-2.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400/60 ${
+                      draft.minSeverity === opt.id
+                        ? 'bg-orange-500 text-slate-950 font-semibold'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>
@@ -1780,11 +2493,11 @@ export function AdminMilestoneNotificationsPanel({
                 <Activity className="w-4 h-4 text-orange-400 shrink-0" />
               )}
               <span className="text-xs font-semibold text-slate-100">
-                Contador en tiempo real
+                Simulador en tiempo real
               </span>
               {!draft.enabled && (
                 <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300">
-                  Campana apagada (simulación)
+                  Alertas apagadas (simulación)
                 </span>
               )}
             </div>
@@ -1793,7 +2506,7 @@ export function AdminMilestoneNotificationsPanel({
               <div className="inline-flex items-center gap-1.5 bg-[#131C2E] border border-[#1E293B] rounded-md px-2.5 py-1">
                 <Bell className="w-3.5 h-3.5 text-orange-400 shrink-0" />
                 <span className="font-sans text-[11px] text-slate-400">
-                  En campana ({draft.lookbackDays}d):
+                  Simulación ({draft.lookbackDays}d):
                 </span>
                 <strong
                   className={`text-sm font-bold ${
@@ -1807,17 +2520,25 @@ export function AdminMilestoneNotificationsPanel({
                   {liveSummary.bellTotal !== null ? liveSummary.bellTotal : '—'}
                 </strong>
                 <span className="text-slate-500">/ {draft.maxNotifications}</span>
-                {liveSummary.deltaBell !== 0 && (
+                {(liveSummary.deltaBell !== 0 ||
+                  isDirty ||
+                  activePreset !== null ||
+                  activeBracketModifier !== null) && (
                   <span
                     className={`text-[10px] font-semibold px-1 py-0.5 rounded ${
                       liveSummary.deltaBell > 0
                         ? 'bg-amber-500/15 text-amber-300'
-                        : 'bg-emerald-500/15 text-emerald-300'
+                        : liveSummary.deltaBell < 0
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-slate-700/60 text-slate-300'
                     }`}
+                    title="Diferencia respecto a la configuración guardada con la misma Ventana reciente"
                   >
                     {liveSummary.deltaBell > 0
                       ? `+${liveSummary.deltaBell}`
-                      : liveSummary.deltaBell}
+                      : liveSummary.deltaBell < 0
+                        ? liveSummary.deltaBell
+                        : '±0'}
                   </span>
                 )}
               </div>
@@ -1829,13 +2550,26 @@ export function AdminMilestoneNotificationsPanel({
                 <strong className="text-slate-100">
                   {liveSummary.netRecentTotal !== null ? liveSummary.netRecentTotal : '—'}
                 </strong>
-                {liveSummary.deltaNet !== 0 && (
+                {(liveSummary.deltaNet !== 0 ||
+                  isDirty ||
+                  activePreset !== null ||
+                  activeBracketModifier !== null) && (
                   <span
                     className={`text-[10px] font-semibold ${
-                      liveSummary.deltaNet > 0 ? 'text-amber-300' : 'text-emerald-300'
+                      liveSummary.deltaNet > 0
+                        ? 'text-amber-300'
+                        : liveSummary.deltaNet < 0
+                          ? 'text-emerald-300'
+                          : 'text-slate-400'
                     }`}
                   >
-                    ({liveSummary.deltaNet > 0 ? `+${liveSummary.deltaNet}` : liveSummary.deltaNet})
+                    (
+                    {liveSummary.deltaNet > 0
+                      ? `+${liveSummary.deltaNet}`
+                      : liveSummary.deltaNet < 0
+                        ? liveSummary.deltaNet
+                        : '±0'}
+                    )
                   </span>
                 )}
                 {liveSummary.rawRecentTotal !== null &&
@@ -1861,15 +2595,26 @@ export function AdminMilestoneNotificationsPanel({
                     ? liveSummary.seasonActiveTotal.toLocaleString('es-ES')
                     : '—'}
                 </strong>
-                {liveSummary.deltaSeason !== 0 && (
+                {(liveSummary.deltaSeason !== 0 ||
+                  isDirty ||
+                  activePreset !== null ||
+                  activeBracketModifier !== null) && (
                   <span
                     className={`text-[10px] font-semibold ${
-                      liveSummary.deltaSeason > 0 ? 'text-amber-300' : 'text-emerald-300'
+                      liveSummary.deltaSeason > 0
+                        ? 'text-amber-300'
+                        : liveSummary.deltaSeason < 0
+                          ? 'text-emerald-300'
+                          : 'text-slate-400'
                     }`}
                   >
-                    ({liveSummary.deltaSeason > 0
+                    (
+                    {liveSummary.deltaSeason > 0
                       ? `+${liveSummary.deltaSeason}`
-                      : liveSummary.deltaSeason})
+                      : liveSummary.deltaSeason < 0
+                        ? liveSummary.deltaSeason
+                        : '±0'}
+                    )
                   </span>
                 )}
               </div>
@@ -1887,6 +2632,9 @@ export function AdminMilestoneNotificationsPanel({
                   type="button"
                   onClick={() => {
                     setDraft(savedConfig);
+                    setActivePreset(null);
+                    setActiveBracketModifier(null);
+                    setNbaAvgMeta(null);
                     setFeedback(null);
                   }}
                   disabled={saving || resetting}
@@ -1925,7 +2673,7 @@ export function AdminMilestoneNotificationsPanel({
             />
           </div>
           <span className="text-[10px] font-mono tabular-nums text-slate-500 shrink-0">
-            {liveSummary.fillPct}% capacidad campana
+            {liveSummary.fillPct}% ref. simulación (Analizador sin tope)
             {updatedAt > 0
               ? ` · Guardado ${new Date(updatedAt).toLocaleDateString('es-ES')}`
               : ''}
@@ -2029,7 +2777,7 @@ export function AdminMilestoneNotificationsPanel({
                   <span className="text-slate-200 truncate max-w-[170px]">{item.title}</span>
                   <span
                     className="font-mono tabular-nums font-semibold text-amber-300"
-                    title={`${bell} en campana · ${recent} en ventana de ${draft.lookbackDays}d`}
+                    title={`${bell} priorizadas · ${recent} totales en ventana de ${draft.lookbackDays}d`}
                   >
                     {bell}
                     {recent > bell ? (
@@ -2056,7 +2804,7 @@ export function AdminMilestoneNotificationsPanel({
               { id: 'all', label: 'Todas categorías', icon: Sparkles },
               { id: 'gameday', label: 'Actuaciones (12)', icon: Flame },
               { id: 'defense_team', label: 'Defensa y Equipo (4)', icon: Shield },
-              { id: 'heroic', label: 'Clutch y BB (4)', icon: Zap },
+              { id: 'heroic', label: 'GW/BB (4)', icon: Zap },
               { id: 'cumulative', label: 'Barreras Acumuladas (8)', icon: Award },
               { id: 'streaks', label: 'Inminentes y Rachas (3)', icon: TrendingUp },
             ] as const
@@ -2079,7 +2827,7 @@ export function AdminMilestoneNotificationsPanel({
                   <span>{tab.label}</span>
                   {previewCounts && (
                     <span
-                      title={`${grpCount.bell} en campana · ${grpCount.recent} en ${draft.lookbackDays}d · ${grpCount.season} en temporada`}
+                      title={`${grpCount.bell} priorizadas · ${grpCount.recent} en ${draft.lookbackDays}d · ${grpCount.season} en temporada`}
                       className={`px-1.5 py-0.5 rounded font-mono tabular-nums text-[10px] leading-none font-semibold ${
                         active
                           ? 'bg-slate-950/20 text-slate-950'
@@ -2275,6 +3023,56 @@ export function AdminMilestoneNotificationsPanel({
                 </button>
               </div>
 
+              {/* Per-Metric Rules: Prioritaria & No agrupar */}
+              {(() => {
+                const isPriority = (draft.priorityTriggerKeys || []).includes(item.toggleKey);
+                const isGroupable = GROUPABLE_PLAYER_GAME_TRIGGER_KEYS.has(item.toggleKey);
+                const isNoGroup = (draft.noGroupTriggerKeys || []).includes(item.toggleKey);
+                return (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => togglePriorityTrigger(item.toggleKey)}
+                      aria-pressed={isPriority}
+                      title="Prioritaria: se muestra primero en la bandeja y nunca se omite por el límite máximo de alertas"
+                      className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60 ${
+                        isPriority
+                          ? 'bg-amber-500/15 border-amber-500/45 text-amber-200 font-semibold'
+                          : 'bg-[#0B1120] border-[#1E293B] text-slate-400 hover:text-slate-200 hover:border-[#283548]'
+                      }`}
+                    >
+                      <Pin className="w-3 h-3 shrink-0" />
+                      <span>Prioritaria</span>
+                    </button>
+
+                    {isGroupable ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleNoGroupTrigger(item.toggleKey)}
+                        aria-pressed={isNoGroup}
+                        title="No agrupar: esta métrica siempre aparece como alerta independiente aunque esté activo «Agrupar 1 alerta por jugador y partido»"
+                        className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                          isNoGroup
+                            ? 'bg-sky-500/15 border-sky-500/45 text-sky-200 font-semibold'
+                            : 'bg-[#0B1120] border-[#1E293B] text-slate-400 hover:text-slate-200 hover:border-[#283548]'
+                        }`}
+                      >
+                        <Unlink className="w-3 h-3 shrink-0" />
+                        <span>No agrupar</span>
+                      </button>
+                    ) : (
+                      <span
+                        className="text-[11px] text-slate-500 inline-flex items-center gap-1 px-1"
+                        title="Esta métrica es siempre independiente y nunca se fusiona con actuaciones de partido"
+                      >
+                        <Unlink className="w-3 h-3 shrink-0 text-slate-600" />
+                        <span>Siempre independiente</span>
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="space-y-2 pt-2 border-t border-[#1E293B]/80">
                 {/* Real-Time Per-Card Notification Counter Strip */}
                 <div className="bg-[#0B1120] border border-[#1E293B] rounded-md px-2.5 py-2 space-y-1.5">
@@ -2292,7 +3090,7 @@ export function AdminMilestoneNotificationsPanel({
                             }`}
                           />
                         )}
-                        <span className="font-sans text-slate-400">Campana:</span>
+                        <span className="font-sans text-slate-400">Sim ({draft.lookbackDays}d):</span>
                         <strong
                           className={`text-xs font-bold ${
                             !isOn
@@ -2326,7 +3124,7 @@ export function AdminMilestoneNotificationsPanel({
                       {isOn && absorbedHitCount > 0 && (
                         <span
                           className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/30 text-sky-300"
-                          title="Alertas de este disparador agrupadas dentro de otra alerta más épica del mismo jugador y partido"
+                          title="En la vista agrupada se fusionarían con otra alerta del mismo jugador; en Analizador de Jornadas salen todas independientes"
                         >
                           +{absorbedHitCount} agrup.
                         </span>
@@ -2335,9 +3133,9 @@ export function AdminMilestoneNotificationsPanel({
                       {isOn && trimmedByCapCount > 0 && (
                         <span
                           className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300"
-                          title="Alertas recientes de este disparador que quedan fuera por el límite máximo de la bandeja"
+                          title="Alertas que superarían la referencia de simulación (en Analizador de Jornadas salen todas sin tope)"
                         >
-                          +{trimmedByCapCount} fuera tope
+                          +{trimmedByCapCount} sobre ref.
                         </span>
                       )}
                     </div>
@@ -2351,8 +3149,8 @@ export function AdminMilestoneNotificationsPanel({
                       <MetricInfoTooltip
                         customHelp={makeHelp(
                           'Contador en tiempo real de esta tarjeta',
-                          '«Campana» indica cuántas alertas visibles aporta ahora mismo este disparador en la bandeja (tras agrupar por partido, aplicar relevancia mínima y respetar el tope).',
-                          '«Temp. 26-27» muestra cuántas veces habría saltado en toda la temporada con los criterios actuales de la tarjeta, incluso si está apagada, para que calibres cada umbral al detalle.'
+                          '«Sim» muestra cuántas alertas genera en la ventana de simulación. En Analizador de Jornadas se publican todas las alertas de la fecha elegida sin tope ni consolidación.',
+                          '«Temp. 26-27» muestra cuántas veces habría saltado en toda la temporada con los criterios actuales de la tarjeta, incluso si está apagada.'
                         )}
                         align="right"
                         iconClassName="w-3 h-3"
@@ -2408,13 +3206,13 @@ export function AdminMilestoneNotificationsPanel({
                   <div className="space-y-2 pt-1">
                     <div className="flex items-center justify-between gap-2 bg-[#0B1120] border border-[#1E293B] rounded-md px-2.5 py-1.5">
                       <span className="text-[11px] text-slate-300">
-                        Notificar también rachas rotas en la campana
+                        Notificar también rachas rotas en Alertas de Jornada
                       </span>
                       <button
                         type="button"
                         role="switch"
                         aria-checked={draft.streakBrokenEnabled}
-                        aria-label="Notificar también rachas rotas en la campana"
+                        aria-label="Notificar también rachas rotas en Alertas de Jornada"
                         onClick={() => toggleBool('streakBrokenEnabled')}
                         className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none ${
                           draft.streakBrokenEnabled ? 'bg-orange-500' : 'bg-[#131C2E] border-[#283548]'
@@ -2435,7 +3233,7 @@ export function AdminMilestoneNotificationsPanel({
                         </strong>
                         {draft.streakMinGames > 0 ? (
                           <span className="text-orange-300">
-                            {' '}· Campana exige ≥{Math.max(autoStreaksConfig?.minStreakGames ?? 5, draft.streakMinGames)} PJ
+                            {' '}· Alerta exige ≥{Math.max(autoStreaksConfig?.minStreakGames ?? 5, draft.streakMinGames)} PJ
                           </span>
                         ) : (
                           <span className="text-emerald-300"> · Exacto 1:1</span>
@@ -2476,7 +3274,7 @@ export function AdminMilestoneNotificationsPanel({
                         {' · '}
                         {draft.teamWinStreakMin > 0 ? (
                           <span className="text-orange-300 font-mono">
-                            Campana ≥{Math.max(baseMin, draft.teamWinStreakMin)} PJ
+                            Alerta ≥{Math.max(baseMin, draft.teamWinStreakMin)} PJ
                           </span>
                         ) : (
                           <span className="text-emerald-300 font-mono">

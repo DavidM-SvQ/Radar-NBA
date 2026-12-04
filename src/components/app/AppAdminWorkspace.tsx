@@ -4,6 +4,8 @@ import {
   Database,
   FileText,
   Flame,
+  Gauge,
+  LayoutDashboard,
   LayoutGrid,
   LayoutList,
   Lock,
@@ -26,12 +28,17 @@ import type {
   TrendBreakoutAxis,
 } from "../../types/nba";
 import type { SidebarMenuConfig } from "../../utils/sidebarMenuConfig";
+import type { DailySummaryConfig } from "../../utils/dailySummaryConfig";
+import type { FormIndexConfig } from "../../utils/formIndexConfig";
+import type { GamedayLayoutConfig } from "../../utils/gamedayLayoutConfig";
 import type { FantasyUrlTab } from "../../utils/urlRouting";
 import { loginAdminWithPasscode } from "../../utils/adminAuthClient";
 import {
+  AdminDailySummaryPanel,
   AdminDataSourcesPanel,
   AdminEditorialConfigPanel,
   AdminExperienceMetricsPanel,
+  AdminFormIndexPanel,
   AdminGamedayThresholdsPanel,
   AdminMilestoneNotificationsPanel,
   AdminSecurityConfigPanel,
@@ -63,6 +70,12 @@ export interface AppAdminWorkspaceProps {
   setExperienceMetricsConfig: Dispatch<SetStateAction<ExperienceMetricsConfig>>;
   sidebarMenuConfig: SidebarMenuConfig;
   setSidebarMenuConfig: Dispatch<SetStateAction<SidebarMenuConfig>>;
+  dailySummaryConfig: DailySummaryConfig;
+  onDailySummaryConfigSaved: (saved: DailySummaryConfig) => void;
+  formIndexConfig: FormIndexConfig;
+  onFormIndexConfigSaved: (saved: FormIndexConfig) => void;
+  gamedayLayoutConfig: GamedayLayoutConfig;
+  onGamedayLayoutConfigSaved: (saved: GamedayLayoutConfig) => void;
   fantasyTab: FantasyUrlTab | undefined;
   handleFantasyTabChange: (tab: FantasyUrlTab) => void;
   injuriesData: InjuriesRotationPayload | null;
@@ -75,7 +88,6 @@ export interface AppAdminWorkspaceProps {
   inspectorDefaultKpis: InspectorDefaultKpisConfig;
   setInspectorDefaultKpis: Dispatch<SetStateAction<InspectorDefaultKpisConfig>>;
   setGamedayRefreshCounter: Dispatch<SetStateAction<number>>;
-  refreshMilestoneNotifications: (forceRefresh?: boolean) => Promise<void>;
   handleOpenBreakoutAxis: (axis: TrendBreakoutAxis) => void;
   handleInspectEntity: (type: "player" | "team", id: string) => void;
   handleLockAdminSession: () => void;
@@ -98,6 +110,12 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
     setExperienceMetricsConfig,
     sidebarMenuConfig,
     setSidebarMenuConfig,
+    dailySummaryConfig,
+    onDailySummaryConfigSaved,
+    formIndexConfig,
+    onFormIndexConfigSaved,
+    gamedayLayoutConfig,
+    onGamedayLayoutConfigSaved,
     fantasyTab,
     handleFantasyTabChange,
     injuriesData,
@@ -110,7 +128,6 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
     inspectorDefaultKpis,
     setInspectorDefaultKpis,
     setGamedayRefreshCounter,
-    refreshMilestoneNotifications,
     handleOpenBreakoutAxis,
     handleInspectEntity,
     handleLockAdminSession,
@@ -227,6 +244,30 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                         </button>
                         <button
                           type="button"
+                          onClick={() => setAdminZoneSection('daily_summary')}
+                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
+                            adminZoneSection === 'daily_summary'
+                              ? 'bg-orange-500 text-slate-950 shadow-sm'
+                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
+                          }`}
+                        >
+                          <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
+                          <span>Resumen del Día</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAdminZoneSection('form_index')}
+                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
+                            adminZoneSection === 'form_index'
+                              ? 'bg-orange-500 text-slate-950 shadow-sm'
+                              : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                          }`}
+                        >
+                          <Gauge className="w-3.5 h-3.5 shrink-0" />
+                          <span>Estados de Forma</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setAdminZoneSection('thresholds')}
                           className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
                             adminZoneSection === 'thresholds'
@@ -235,7 +276,7 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                           }`}
                         >
                           <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                          <span>Criterios de Jornada (03A/03B)</span>
+                          <span>Analizador de Jornada</span>
                         </button>
                         <button
                           type="button"
@@ -285,7 +326,7 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                           }`}
                         >
                           <Bell className="w-3.5 h-3.5 shrink-0" />
-                          <span>Notificaciones</span>
+                          <span>Alertas de Jornada</span>
                         </button>
                         <button
                           type="button"
@@ -351,10 +392,24 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                         onTabChange={handleFantasyTabChange}
                         injuriesData={injuriesData}
                       />
+                    ) : adminZoneSection === 'daily_summary' ? (
+                      <AdminDailySummaryPanel
+                        currentConfig={dailySummaryConfig}
+                        onConfigSaved={onDailySummaryConfigSaved}
+                        onLockSession={handleLockAdminSession}
+                      />
+                    ) : adminZoneSection === 'form_index' ? (
+                      <AdminFormIndexPanel
+                        currentConfig={formIndexConfig}
+                        onConfigSaved={onFormIndexConfigSaved}
+                        onLockSession={handleLockAdminSession}
+                      />
                     ) : adminZoneSection === 'thresholds' ? (
                       <AdminGamedayThresholdsPanel
                         onLockSession={handleLockAdminSession}
                         onOpenNotificationsConfig={() => setAdminZoneSection('notifications')}
+                        layoutConfig={gamedayLayoutConfig}
+                        onLayoutConfigSaved={onGamedayLayoutConfigSaved}
                       />
                     ) : adminZoneSection === 'streaks' ? (
                       <AdminStreaksConfigPanel
@@ -365,7 +420,6 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                         onConfigSaved={(saved) => {
                           setAutoStreaksConfig(saved);
                           setGamedayRefreshCounter((c) => c + 1);
-                          void refreshMilestoneNotifications(true);
                         }}
                         onLockSession={handleLockAdminSession}
                       />
@@ -387,7 +441,6 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                         onOpenStreaksConfig={() => setAdminZoneSection('streaks')}
                         onLockSession={handleLockAdminSession}
                         onConfigSaved={() => {
-                          void refreshMilestoneNotifications(true);
                           setGamedayRefreshCounter((c) => c + 1);
                         }}
                       />

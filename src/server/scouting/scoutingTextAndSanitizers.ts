@@ -151,6 +151,241 @@ export function reconcileVerifiedFoulOutTimings(text, verifiedFoulOuts = []) {
   );
   return out;
 }
+export function stripUnverifiedMetaDisclaimers(text) {
+  if (!text) return text;
+  const trimmed = String(text).trim();
+  if (!trimmed || /^(?:ningun[ao]|no aplica|n\/a|none)\.?$/i.test(trimmed)) {
+    return text;
+  }
+  return String(text)
+    .replace(
+      /(?:^|\s+)(?:NINGUNA|Ninguna)\s+otra\s+informaci[oó]n(?:\s+(?:sobre|acerca\s+de|respecto\s+a))?[^.!?\n]*(?:[.!?]|$)/gu,
+      " "
+    )
+    .replace(
+      /(?:^|\s+)(?:No\s+se\s+(?:ha(?:n)?|dispone\s+de|cuenta\s+con)\s+(?:verificado|confirmado|encontrado|documentado)\s+(?:ninguna\s+otra\s+informaci[oó]n|otros?\s+(?:ajustes?|detalles?|datos?|emparejamientos?)|informaci[oó]n\s+adicional)|No\s+consta(?:n)?\s+(?:otra\s+)?informaci[oó]n\s+(?:adicional\s+)?verificada|Sin\s+(?:otra|m[aá]s)\s+informaci[oó]n\s+(?:adicional\s+)?verificada|Ning[úu]n\s+otro\s+ajuste\s+(?:t[áa]ctico|defensivo|de\s+zona|de\s+blitz)[^.!?\n]*(?:ha\s+sido\s+verificad[oa]|consta\s+verificad[oa]))[^.!?\n]*(?:[.!?]|$)/giu,
+      " "
+    )
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function normalizeEditorialParagraphBreaks(text) {
+  if (!text) return text;
+  const normalized = String(text).replace(/\r\n?/g, "\n").trim();
+  if (!normalized) return "";
+  if (normalized.includes("\n\n")) {
+    return normalized.replace(/\n{3,}/g, "\n\n").trim();
+  }
+  const lines = normalized
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length >= 2) {
+    return lines.join("\n\n");
+  }
+  return normalized;
+}
+
+export function buildGameRosterJerseyEntries(report: any) {
+  const entries: Array<{ jersey: string; name: string; teamAbbr: string }> = [];
+  const seen = new Set<string>();
+  const addSide = (side: any) => {
+    if (!side) return;
+    const teamAbbr = String(side.abbr || "").toUpperCase();
+    const list = [
+      ...(Array.isArray(side.starters) ? side.starters : []),
+      ...(Array.isArray(side.bench) ? side.bench : []),
+      ...(Array.isArray(side.absencesAndDnp) ? side.absencesAndDnp : []),
+    ];
+    for (const p of list) {
+      const jersey = String(p?.jersey ?? "").replace(/^#/, "").trim();
+      const name = String(p?.name ?? "").trim();
+      if (!jersey || !/^\d{1,2}$/.test(jersey) || !name) continue;
+      const key = `${teamAbbr}:${jersey}:${name.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({ jersey, name, teamAbbr });
+    }
+  };
+  addSide(report?.away);
+  addSide(report?.home);
+
+  const buildTeamTerms = (side: any) => {
+    const abbr = String(side?.abbr || "").toLowerCase();
+    const shortName = normalizePlain(side?.shortName || "");
+    const fullName = normalizePlain(side?.name || "");
+    const cityName = fullName && shortName && fullName.endsWith(shortName)
+      ? fullName.slice(0, fullName.length - shortName.length).trim()
+      : "";
+    return Array.from(new Set([abbr, shortName, fullName, cityName].filter((t) => t && t.length >= 2)));
+  };
+
+  return {
+    entries,
+    teamAliases: {
+      awayAbbr: String(report?.away?.abbr || "").toUpperCase(),
+      awayTerms: buildTeamTerms(report?.away),
+      homeAbbr: String(report?.home?.abbr || "").toUpperCase(),
+      homeTerms: buildTeamTerms(report?.home),
+    },
+  };
+}
+
+export function resolveBareJerseysInNarrative(
+  text: string,
+  rosterEntries: Array<{ jersey: string; name: string; teamAbbr: string }>,
+  teamAliases: { awayAbbr: string; awayTerms: string[]; homeAbbr: string; homeTerms: string[] }
+): string {
+  if (!text || !Array.isArray(rosterEntries) || rosterEntries.length === 0) {
+    return text;
+  }
+
+  const byJersey = new Map<string, Array<{ jersey: string; name: string; teamAbbr: string }>>();
+  const allPlayerNameTokens = new Set<string>();
+  for (const entry of rosterEntries) {
+    const j = String(entry.jersey || "").trim();
+    if (!j) continue;
+    const list = byJersey.get(j) || [];
+    list.push(entry);
+    byJersey.set(j, list);
+    for (const part of normalizePlain(entry.name).split(/\s+/)) {
+      if (part.length >= 2) allPlayerNameTokens.add(part);
+    }
+  }
+
+  const findTeamInSnippet = (snippet: string, preferClosestToEnd = false): string | null => {
+    const norm = normalizePlain(snippet);
+    if (!norm) return null;
+    const scoreTerms = (terms: string[]) => {
+      let bestPos = -1;
+      let hits = 0;
+      for (const term of terms) {
+        const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const rx = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "gu");
+        let m: RegExpExecArray | null;
+        while ((m = rx.exec(norm)) !== null) {
+          hits += 1;
+          if (m.index > bestPos) bestPos = m.index;
+        }
+      }
+      return { hits, bestPos };
+    };
+    const awayRes = scoreTerms(teamAliases.awayTerms);
+    const homeRes = scoreTerms(teamAliases.homeTerms);
+    if (awayRes.hits > 0 && homeRes.hits === 0) return teamAliases.awayAbbr;
+    if (homeRes.hits > 0 && awayRes.hits === 0) return teamAliases.homeAbbr;
+    if (awayRes.hits > 0 && homeRes.hits > 0) {
+      if (preferClosestToEnd) {
+        return awayRes.bestPos >= homeRes.bestPos ? teamAliases.awayAbbr : teamAliases.homeAbbr;
+      }
+      return null;
+    }
+    return null;
+  };
+
+  const source = String(text);
+  const rx = /(^|[^\p{L}\p{N}/&#])(?:(el|al|del)\s+)?#(\d{1,2})(?![\d%])/giu;
+  let result = "";
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = rx.exec(source)) !== null) {
+    const leadChar = match[1] || "";
+    const article = match[2] || "";
+    const jerseyNum = match[3];
+    const hashPos = match.index + leadChar.length + (article ? article.length + 1 : 0);
+    const afterStart = match.index + match[0].length;
+    const beforeSlice = source.slice(Math.max(0, hashPos - 28), hashPos).toLowerCase();
+    const afterSlice = source.slice(afterStart, Math.min(source.length, afterStart + 45));
+
+    // Skip non-player hash tokens like "Top #1", "pick #3", "nº #2", "puesto #1"
+    if (/(?:top|pick|puesto|rango|rank|n[º°]|n[úu]mero|ronda|semana|jornada|seed|momento)\s*$/iu.test(beforeSlice)) {
+      continue;
+    }
+
+    // Check if already followed by a player's name (e.g., "#3 Keyonte George")
+    const nextWordMatch = /^\s+(?:\*{1,2})?([\p{L}'-]{2,})/u.exec(afterSlice);
+    if (nextWordMatch) {
+      const nextWordNorm = normalizePlain(nextWordMatch[1]);
+      if (allPlayerNameTokens.has(nextWordNorm)) {
+        continue;
+      }
+    }
+
+    const candidates = byJersey.get(jerseyNum) || [];
+    if (candidates.length === 0) {
+      continue;
+    }
+
+    let picked = candidates.length === 1 ? candidates[0] : null;
+    if (!picked) {
+      // 1. Check immediate clause around the bare jersey (up to comma/period)
+      const prevClauseBreak = Math.max(
+        source.lastIndexOf(".", hashPos),
+        source.lastIndexOf(",", hashPos),
+        source.lastIndexOf(";", hashPos),
+        source.lastIndexOf("\n", hashPos)
+      );
+      const nextClauseBreakRaw = [
+        source.indexOf(".", afterStart),
+        source.indexOf(",", afterStart),
+        source.indexOf(";", afterStart),
+        source.indexOf("\n", afterStart),
+      ].filter((idx) => idx !== -1);
+      const nextClauseBreak = nextClauseBreakRaw.length > 0 ? Math.min(...nextClauseBreakRaw) : source.length;
+
+      let resolvedTeam = findTeamInSnippet(source.slice(prevClauseBreak + 1, nextClauseBreak), true);
+      if (!resolvedTeam) {
+        // 2. Check full sentence
+        const prevSentBreak = Math.max(
+          source.lastIndexOf(".", hashPos),
+          source.lastIndexOf("!", hashPos),
+          source.lastIndexOf("?", hashPos),
+          source.lastIndexOf("\n", hashPos)
+        );
+        const nextSentRaw = [
+          source.indexOf(".", afterStart),
+          source.indexOf("!", afterStart),
+          source.indexOf("?", afterStart),
+          source.indexOf("\n", afterStart),
+        ].filter((idx) => idx !== -1);
+        const nextSentBreak = nextSentRaw.length > 0 ? Math.min(...nextSentRaw) : source.length;
+        resolvedTeam = findTeamInSnippet(source.slice(prevSentBreak + 1, nextSentBreak), false);
+      }
+      if (!resolvedTeam) {
+        // 3. Fallback to most recent team mention in previous 240 chars
+        resolvedTeam = findTeamInSnippet(source.slice(Math.max(0, hashPos - 240), hashPos), true);
+      }
+      if (resolvedTeam) {
+        picked = candidates.find((c) => c.teamAbbr === resolvedTeam) || null;
+      }
+    }
+
+    if (!picked) {
+      continue;
+    }
+
+    let replacementArticle = "";
+    if (article) {
+      const lowerArt = article.toLowerCase();
+      if (lowerArt === "del") replacementArticle = article.charAt(0) === "D" ? "De " : "de ";
+      else if (lowerArt === "al") replacementArticle = article.charAt(0) === "A" ? "A " : "a ";
+      // "el #3" -> omit "el " so it reads "#3 Keyonte George" naturally
+    }
+
+    result += source.slice(lastIndex, match.index);
+    result += `${leadChar}${replacementArticle}#${picked.jersey} ${picked.name}`;
+    lastIndex = afterStart;
+  }
+
+  result += source.slice(lastIndex);
+  return result;
+}
+
 export function sanitizeEditorialSpanishGrammar(text) {
   if (!text) return text;
   const preserveLeadCase = (match, phrase) => {
@@ -160,7 +395,8 @@ export function sanitizeEditorialSpanishGrammar(text) {
     }
     return phrase;
   };
-  return text
+  const cleaned = stripUnverifiedMetaDisclaimers(text);
+  return cleaned
     .replace(/\b(de|a|ante|contra|para|por|con|sobre|entre)\s+los\s+(\*\*)?Los\s+Angeles\b/giu, (_m, prep, stars) => `${prep} ${stars || ""}Los Angeles`)
     .replace(/\b[Ll]os\s+(\*\*)?Los\s+Angeles\b/gu, (_m, stars) => `${stars || ""}Los Angeles`)
     .replace(/\btasa\s+de\s+tiros\s+libres\b/giu, "frecuencia de visitas al tiro libre")
@@ -213,6 +449,26 @@ export function parseDelimitedSections(text, keys) {
 export function stripInlineWrapper(s) {
   return (s || "").replace(/^[-•*\d.)\s]+/, "").replace(/^\*\*|\*\*$/g, "").replace(/\*\*/g, "").trim();
 }
+function stripDanglingLeadingBold(text: string): string {
+  return String(text || "").replace(/^\*{1,2}\s+(?=\S)/, "").trim();
+}
+function normalizePanoramaParagraphs(rawBody: string): string {
+  const paras = String(rawBody || "")
+    .replace(/([^\n])\n([^\n])/g, "$1\n\n$2")
+    .split(/\n{2,}/)
+    .map((p) => stripDanglingLeadingBold(p.trim()))
+    .filter(Boolean);
+  return paras
+    .map((para) => {
+      const m = /^([^\n:]{4,120}?)\s*::\s*(.+)$/s.exec(para);
+      if (!m) return para;
+      const prefix = stripInlineWrapper(m[1]).replace(/[.:—–-]+$/, "").trim();
+      const rest = stripDanglingLeadingBold(m[2]);
+      if (!prefix || !rest) return para;
+      return `**${prefix}.** ${rest}`;
+    })
+    .join("\n\n");
+}
 export function parseDynamicChapters(raw, fallback) {
   if (!raw || raw.trim().length < 50) return fallback;
   const hrNormalized = raw.replace(/^\s*---+\s*$/gm, "\n---\n").trim();
@@ -228,28 +484,47 @@ export function parseDynamicChapters(raw, fallback) {
   const chapters = [];
   const chapterKickers = ["Foco Principal", "Segundo Foco", "Panorama de la Cartelera"];
   const defaultTitles = ["Foco principal de la jornada", "Segundo foco táctico", "Resumen del resto de la cartelera"];
+  const matchupScoreTitleRx = /\b\d{2,3}\s*[-–—]\s*\d{2,3}\b/;
   for (const chunk of rawChunks.slice(0, 3)) {
+    const chapterIdx = chapters.length;
+    const isPanorama = chapterIdx === 2;
     let title = "";
     let body = "";
     const firstDoubleNl = chunk.indexOf("\n\n");
     const firstBlock = firstDoubleNl > 0 ? chunk.slice(0, firstDoubleNl) : chunk;
     const doubleColonIdx = firstBlock.indexOf("::");
     if (doubleColonIdx > 2 && doubleColonIdx < 140) {
-      title = stripInlineWrapper(chunk.slice(0, doubleColonIdx));
-      body = cleanSectionText(chunk.slice(doubleColonIdx + 2));
+      const candidateTitle = stripInlineWrapper(chunk.slice(0, doubleColonIdx));
+      const candidateBody = stripDanglingLeadingBold(cleanSectionText(chunk.slice(doubleColonIdx + 2)));
+      const laterParasHaveDoubleColon = /\n\s*[^\n:]{4,120}\s*::\s*\S/.test(candidateBody);
+      if (isPanorama && (matchupScoreTitleRx.test(candidateTitle) || laterParasHaveDoubleColon)) {
+        title = defaultTitles[2];
+        body = normalizePanoramaParagraphs(cleanSectionText(chunk));
+      } else {
+        title = candidateTitle;
+        body = isPanorama ? normalizePanoramaParagraphs(candidateBody) : candidateBody;
+      }
     } else {
       const lines = chunk.split("\n").map((l) => l.trim()).filter(Boolean);
       if (lines.length >= 2 && lines[0].length <= 130) {
-        title = stripInlineWrapper(lines[0]);
-        body = cleanSectionText(chunk.slice(chunk.indexOf(lines[0]) + lines[0].length));
+        const candidateTitle = stripInlineWrapper(lines[0]);
+        const candidateBody = stripDanglingLeadingBold(cleanSectionText(chunk.slice(chunk.indexOf(lines[0]) + lines[0].length)));
+        if (isPanorama && matchupScoreTitleRx.test(candidateTitle)) {
+          title = defaultTitles[2];
+          body = normalizePanoramaParagraphs(`**${candidateTitle.replace(/[.:—–-]+$/, "").trim()}.** ${candidateBody}`);
+        } else {
+          title = candidateTitle;
+          body = isPanorama ? normalizePanoramaParagraphs(candidateBody) : candidateBody;
+        }
       } else if (chunk.length >= 80) {
-        title = defaultTitles[chapters.length] || "Panorama de la Cartelera";
-        body = cleanSectionText(chunk);
+        title = defaultTitles[chapterIdx] || "Panorama de la Cartelera";
+        const cleaned = stripDanglingLeadingBold(cleanSectionText(chunk));
+        body = isPanorama ? normalizePanoramaParagraphs(cleaned) : cleaned;
       }
     }
     if (title && body.length >= 45) {
       chapters.push({
-        kicker: chapterKickers[chapters.length] || "Panorama de la Cartelera",
+        kicker: chapterKickers[chapterIdx] || "Panorama de la Cartelera",
         title: sanitizeEditorialSpanishGrammar(title),
         body: sanitizeEditorialSpanishGrammar(body),
       });

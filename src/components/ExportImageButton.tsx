@@ -145,18 +145,17 @@ export function ExportImageButton({
               : 'Pie editorial DESACTIVADO: exporta el gráfico limpio sin bloque de veredicto (clic para activar)'
           }
           aria-label="Alternar pie editorial con veredicto en la imagen exportada"
-          className={`min-h-[34px] px-2 py-1.5 border-l border-[#1E293B] text-[11px] font-medium transition-colors disabled:opacity-45 inline-flex items-center gap-1 shrink-0 ${
+          className={`min-h-[34px] px-2 py-1.5 border-l border-[#1E293B] text-[11px] font-medium transition-colors disabled:opacity-45 inline-flex items-center justify-center shrink-0 ${
             includeVerdict
               ? 'bg-orange-500/12 text-orange-300 hover:bg-orange-500/20'
               : 'text-slate-500 hover:bg-[#182338] hover:text-slate-300'
           }`}
         >
           <Sparkles
-            className={`w-3 h-3 shrink-0 ${
+            className={`w-3.5 h-3.5 shrink-0 ${
               includeVerdict ? 'text-orange-400' : 'text-slate-500'
             }`}
           />
-          <span className="hidden md:inline">Veredicto</span>
         </button>
       )}
 
