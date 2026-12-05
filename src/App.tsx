@@ -9,6 +9,7 @@ import {
 } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowLeftRight,
   Award,
   BookOpen,
@@ -26,6 +27,7 @@ import {
   Swords,
   Trophy,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
@@ -34,6 +36,7 @@ import type {
   AwardCategoryId,
   AwardSeasonScope,
   BootstrapPayload,
+  DataIntegrityStatus,
   DraftHistoryPayload,
   ExperienceMetricsConfig,
   ExperienceMode,
@@ -285,6 +288,8 @@ export default function App() {
   const [allPlayersLoaded, setAllPlayersLoaded] = useState(false);
   const [loadingAllPlayers, setLoadingAllPlayers] = useState(false);
   const [scoreboard, setScoreboard] = useState<ScoreboardGame[]>([]);
+  const [dataIntegrity, setDataIntegrity] = useState<DataIntegrityStatus | null>(null);
+  const [gapBannerDismissed, setGapBannerDismissed] = useState(false);
   const recentCompletedScoreboard = useMemo(() => {
     const liveCompleted = scoreboard.filter((g) => Boolean(g.isCompleted));
     if (liveCompleted.length > 0) {
@@ -718,6 +723,9 @@ export default function App() {
     );
     setAllPlayersLoaded(Boolean(payload.allPlayersLoaded));
     setScoreboard(payload.scoreboard || []);
+    if (payload.dataIntegrity) {
+      setDataIntegrity(payload.dataIntegrity);
+    }
   }, []);
 
   const fetchBootstrap = useCallback(
@@ -1934,6 +1942,56 @@ export default function App() {
               onOpenGameday={() => handleNavigateSection('gameday')}
             />
           )}
+
+          {/* Discreet Data Gap Notice (strictly hidden unless actual finished games are missing) */}
+          {dataIntegrity &&
+            (dataIntegrity.hasGap || dataIntegrity.missingGamesCount > 0) &&
+            !gapBannerDismissed && (
+              <div
+                role="status"
+                className="bg-[#131C2E] border border-amber-500/35 rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+              >
+                <div className="flex items-center gap-2.5 min-w-0 text-slate-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <p className="leading-snug">
+                    <span className="font-semibold text-amber-300">Datos en consolidación:</span>{' '}
+                    faltan{' '}
+                    <span className="font-mono tabular-nums font-semibold text-white">
+                      {dataIntegrity.missingGamesCount}
+                    </span>{' '}
+                    {dataIntegrity.missingGamesCount === 1
+                      ? 'partido finalizado'
+                      : 'partidos finalizados'}
+                    {dataIntegrity.missingDateRange
+                      ? dataIntegrity.missingDateRange.from === dataIntegrity.missingDateRange.to
+                        ? ` (${dataIntegrity.missingDateRange.from})`
+                        : ` (${dataIntegrity.missingDateRange.from} – ${dataIntegrity.missingDateRange.to})`
+                      : ''}
+                    . Algunas rachas o estados de forma se actualizarán al completarse la sincronización.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGapBannerDismissed(false);
+                      void fetchBootstrap(seasonMode, true);
+                    }}
+                    className="px-2.5 py-1 rounded-md border border-[#334155] bg-[#0B1120] text-[11px] font-semibold text-slate-200 hover:border-amber-400/60 hover:text-white transition-colors"
+                  >
+                    Reintentar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGapBannerDismissed(true)}
+                    aria-label="Ocultar aviso"
+                    className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-[#1E293B] transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
 
           <AppTemporalControlsBar
             activeSection={activeSection}

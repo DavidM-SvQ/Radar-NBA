@@ -5,7 +5,7 @@ import helmet from "helmet";
 import zlib from "zlib";
 import { DEFAULT_AUTO_STREAKS_CONFIG_VALUES, DEFAULT_DAILY_SUMMARY_CONFIG_VALUES, DEFAULT_EXPERIENCE_METRICS_CONFIG_VALUES, DEFAULT_FORM_INDEX_CONFIG_VALUES, DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES, DEFAULT_GAMEDAY_THRESHOLDS, DEFAULT_INSPECTOR_KPI_CONFIG, DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG, DEFAULT_SIDEBAR_MENU_CONFIG_VALUES, DEFAULT_WEB_FEATURE_FLAGS, getAutoStreaksConfig, getBootstrapPayload, getBootstrapWireBuffers, getCareerLeadersPayload, getContractsPayload, getDailySummaryConfig, getDraftHistoryPayload, getExperienceMetricsConfig, getFantasyEspnSyncPayload, getFormIndexConfig, getFutureDraftPicksPayload, getGameDayAlertsPayload, getGameDayPayload, getGamedayLayoutConfig, getGamedayThresholdsConfig, getGamedayThresholdsSeasonCounts, getInjuriesReportPayload, getInspectorKpiDefaultsConfig, getMilestoneNotificationsConfig, getMilestoneNotificationsNbaAvgThresholds, getMilestoneNotificationsPayload, getMilestoneNotificationsSeasonCounts, getMilestonesPayload, getPlayerCareerHistoryPayload, getPlayerInspectorDossier, getSeasonAwardsPayload, getScoreboardDeltaPayload, getSidebarMenuConfig, getSinglePlayerSummary, getTeamCareerHistoryPayload, getTeamRoster, getWebFeatureFlags, loadGamedayLayoutConfig, loadMilestoneNotificationsConfig, loadReadAlertsState, resetAutoStreaksConfigDefaults, resetDailySummaryConfigDefaults, resetExperienceMetricsConfigDefaults, resetFormIndexConfigDefaults, resetGamedayLayoutConfigDefaultsAsync, resetGamedayThresholdsConfigDefaults, resetInspectorKpiDefaultsConfig, resetMilestoneNotificationsConfigDefaultsAsync, resetSidebarMenuConfigDefaults, resolveMilestoneNotificationsConfigWithNbaAvg, scoutingEngine, searchLeaguePlayers, updateAutoStreaksConfig, updateDailySummaryConfig, updateExperienceMetricsConfig, updateFormIndexConfig, updateGamedayLayoutConfigAsync, updateGamedayThresholdsConfig, updateInspectorKpiDefaultsConfig, updateMilestoneNotificationsConfigAsync, updateReadAlertsState, updateSidebarMenuConfig, updateWebFeatureFlags } from "./nbaDataService.ts";
 import { getLeagueShotZonesAdvanced, getLeagueClutchAdvanced, getLeagueDefenseHustleAdvanced, getLeagueTrackingAdvanced, getLeaguePlaytypesAdvanced, getLeagueScoringSplitsAdvanced, getLeagueFourFactorsAdvanced, getLeagueViolationsAdvanced, getLeagueLineups, getLeagueHeroicShots, getTeamAdvancedDossier, getPlayerAdvancedDossier } from "./nbaAdvancedStatsService.ts";
-import { readNbaSnapshotMetadataFromDisk } from "./nbaSnapshotStore.ts";
+import { getDataIntegrityStatus, readNbaSnapshotMetadataFromDisk } from "./nbaSnapshotStore.ts";
 import { getFantasyStorageBackendInfo, readManualFantasyState, writeManualFantasyState } from "./fantasyEspnService.ts";
 import { DEFAULT_ADMIN_SECURITY_VALUES, adminBruteForceLimiter, adminEndpointFloodLimiter, buildAdminSessionCookieHeader, buildClearAdminSessionCookieHeader, extractAdminTokenFromRequest, getAdminAuthReadiness, getAdminSecurityConfig, getRateLimitBackendInfo, issueAdminSessionToken, nbaApiRateLimiter, nbaHeavyRefreshLimiter, recordAdminLoginFailure, requireAdminAuth, requireAdminCsrfProtection, resetAdminBruteForceForRequest, resetAdminSecurityConfigToDefaults, resetAllRateLimitCounters, saveAdminSecurityConfig, verifyAdminPasscodeConstantTime, verifyAdminSessionToken } from "./securityMiddleware.ts";
 import { DEFAULT_EDITORIAL_CONFIG_VALUES, buildEditorialDirectivesPromptBlock, getEditorialStorageInfo, loadEditorialConfig, resetEditorialConfigToDefaults, saveEditorialConfig } from "./editorialConfigService.ts";
@@ -105,8 +105,20 @@ app.get("/admin", adminEndpointFloodLimiter, (_req, _res, next) => {
   next();
 });
 app.get("/api/health", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const snapMeta = readNbaSnapshotMetadataFromDisk();
-  res.json({ status: "ok", name: "RadarNBA", runtime: process.env.VERCEL ? "vercel-serverless" : "node-server", snapshotLoaded: snapMeta.snapshotLoaded, modularSnapshots: snapMeta.modularSnapshots, heroicMicroSnapshot: snapMeta.heroicMicroSnapshot, snapshotGeneratedAt: snapMeta.snapshotGeneratedAt, timestamp: (/* @__PURE__ */ new Date()).toISOString() });
+  const dataIntegrity = getDataIntegrityStatus();
+  res.json({
+    status: dataIntegrity.status,
+    name: "RadarNBA",
+    runtime: dataIntegrity.runtime,
+    snapshotLoaded: snapMeta.snapshotLoaded,
+    modularSnapshots: snapMeta.modularSnapshots,
+    heroicMicroSnapshot: snapMeta.heroicMicroSnapshot,
+    snapshotGeneratedAt: dataIntegrity.snapshotGeneratedAt,
+    dataIntegrity,
+    timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+  });
 });
 app.post("/api/admin/login", requireAdminCsrfProtection, adminBruteForceLimiter, validateRequest({ query: emptyQuerySchema, body: adminLoginBodySchema }), async (req, res) => {
   try {

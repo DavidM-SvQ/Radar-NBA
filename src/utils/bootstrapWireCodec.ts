@@ -1,5 +1,6 @@
 import type {
   BootstrapPayload,
+  DataIntegrityStatus,
   DataSourceKind,
   PlayerGameLog,
   PlayerSummary,
@@ -264,6 +265,7 @@ export interface CompactBootstrapWirePayload {
   allPlayersLoaded: boolean;
   generatedAt: string;
   scoreboard: ScoreboardGame[];
+  dataIntegrity?: DataIntegrityStatus;
   dicts: {
     seasons: string[];
     strings: string[];
@@ -452,6 +454,7 @@ export function packBootstrapWirePayload(
     allPlayersLoaded: payload.allPlayersLoaded,
     generatedAt: payload.generatedAt,
     scoreboard: payload.scoreboard,
+    ...(payload.dataIntegrity ? { dataIntegrity: payload.dataIntegrity } : {}),
     dicts: {
       seasons,
       strings,
@@ -620,6 +623,7 @@ export function unpackBootstrapWirePayload(
     teams,
     players,
     scoreboard: raw.scoreboard || [],
+    ...(raw.dataIntegrity ? { dataIntegrity: raw.dataIntegrity } : {}),
   };
 }
 
@@ -720,6 +724,7 @@ export function mergeBootstrapSeasonsClient(
       b2027.scoreboard && b2027.scoreboard.length > 0
         ? b2027.scoreboard
         : b2026.scoreboard || [],
+    ...(b2027.dataIntegrity ? { dataIntegrity: b2027.dataIntegrity } : {}),
   };
 }
 
@@ -979,6 +984,8 @@ export function mergeMultipleBootstrapSeasonsClient(
   const newest = payloads[0];
   const combinedSeasonMode = payloads.map((p) => p.seasonMode).join(',');
 
+  const integrityCandidate = payloads.find((p) => Boolean(p.dataIntegrity))?.dataIntegrity;
+
   return {
     seasonMode: combinedSeasonMode as SeasonMode,
     dataSource: newest.dataSource,
@@ -991,6 +998,7 @@ export function mergeMultipleBootstrapSeasonsClient(
     teams: mergedTeams,
     players: mergedPlayers,
     scoreboard: payloads.find((p) => p.scoreboard && p.scoreboard.length > 0)?.scoreboard || [],
+    ...(integrityCandidate ? { dataIntegrity: integrityCandidate } : {}),
   };
 }
 

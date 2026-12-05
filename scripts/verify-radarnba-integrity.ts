@@ -65,5 +65,70 @@ for (const kw of requiredAppKeywords) {
   }
 }
 
-console.log('[RadarNBA Guard] ✅ INTEGRIDAD VERIFICADA DE FORMA EXITOSA: RadarNBA está protegido e intacto.');
+// 5. Anti-drift guard: modular snapshots must stay aligned between GitHub Actions CI & Vercel bundle
+const workflowPath = path.join(ROOT_DIR, '.github/workflows/sync-nba-snapshot.yml');
+const vercelEntryPath = path.join(ROOT_DIR, 'src/server/vercelEntry.ts');
+const freshnessScriptPath = path.join(ROOT_DIR, 'scripts/verify-nba-snapshot-freshness.ts');
+
+if (!fs.existsSync(workflowPath)) {
+  console.error('[CRÍTICO - RadarNBA Guard] Falta el workflow .github/workflows/sync-nba-snapshot.yml.');
+  process.exit(1);
+}
+if (!fs.existsSync(vercelEntryPath)) {
+  console.error('[CRÍTICO - RadarNBA Guard] Falta el punto de entrada src/server/vercelEntry.ts.');
+  process.exit(1);
+}
+if (!fs.existsSync(freshnessScriptPath)) {
+  console.error('[CRÍTICO - RadarNBA Guard] Falta el verificador scripts/verify-nba-snapshot-freshness.ts.');
+  process.exit(1);
+}
+
+const workflowContent = fs.readFileSync(workflowPath, 'utf-8');
+const vercelEntryContent = fs.readFileSync(vercelEntryPath, 'utf-8');
+
+const dailyModularSnapshots = [
+  'nba-snapshot-2027.json.gz',
+  'nba-bios.json.gz',
+  'nba-advanced-core.json.gz',
+  'nba-heroic-shots.json.gz',
+  'nba-advanced-snapshot.json.gz',
+];
+
+for (const snapFile of dailyModularSnapshots) {
+  if (!workflowContent.includes(snapFile)) {
+    console.error(
+      `[CRÍTICO - RadarNBA Guard] Desfase detectado: "${snapFile}" no está incluido en .github/workflows/sync-nba-snapshot.yml.`
+    );
+    process.exit(1);
+  }
+  if (!vercelEntryContent.includes(snapFile)) {
+    console.error(
+      `[CRÍTICO - RadarNBA Guard] Desfase detectado: "${snapFile}" no está trazado en src/server/vercelEntry.ts.`
+    );
+    process.exit(1);
+  }
+}
+
+const archivedSeasonSnapshots = [
+  'nba-snapshot-2026.json.gz',
+  'nba-snapshot-2025.json.gz',
+  'nba-snapshot-2024.json.gz',
+];
+for (const snapFile of archivedSeasonSnapshots) {
+  if (!vercelEntryContent.includes(snapFile)) {
+    console.error(
+      `[CRÍTICO - RadarNBA Guard] Desfase detectado: el archivo histórico "${snapFile}" no está trazado en src/server/vercelEntry.ts.`
+    );
+    process.exit(1);
+  }
+}
+
+if (!workflowContent.includes('verify-nba-snapshot-freshness.ts')) {
+  console.error(
+    '[CRÍTICO - RadarNBA Guard] .github/workflows/sync-nba-snapshot.yml debe ejecutar scripts/verify-nba-snapshot-freshness.ts tras la sincronización.'
+  );
+  process.exit(1);
+}
+
+console.log('[RadarNBA Guard] ✅ INTEGRIDAD VERIFICADA DE FORMA EXITOSA: RadarNBA está protegido e intacto (incluyendo paridad CI/Vercel de snapshots).');
 process.exit(0);

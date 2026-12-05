@@ -875,38 +875,257 @@ async function fetchEspnFallbackForMissingRefs(stillMissing, biosMap, remainingB
   }
   return recovered;
 }
+const SNAPSHOT_STALE_THRESHOLD_HOURS = 36;
 const cdnBoxscorePermanentCache = /* @__PURE__ */ new Map();
 const cdnNotYetFinalCooldown = /* @__PURE__ */ new Map();
+let lastDeltaIntegrityReport: {
+  checkedAt: string;
+  checkedAtMs: number;
+  snapshotGamesCount: number;
+  snapshotLastGameDate: string | null;
+  latestCompletedGameDate: string | null;
+  recoveredDeltaGames: number;
+  missingGamesCount: number;
+  missingDateRange: { from: string; to: string } | null;
+  hasGap: boolean;
+} | null = null;
+
+function collectDatasetGameStats(dataset: { teamsByAbbr?: Map<string, any> } | { teams?: any[] } | null): {
+  eventIds: Set<string>;
+  gamesCount: number;
+  lastGameDate: string | null;
+} {
+  const eventIds = new Set<string>();
+  let lastGameDate: string | null = null;
+  if (!dataset) return { eventIds, gamesCount: 0, lastGameDate: null };
+  const teamsIter =
+    "teamsByAbbr" in dataset && dataset.teamsByAbbr
+      ? dataset.teamsByAbbr.values()
+      : Array.isArray((dataset as any).teams)
+      ? (dataset as any).teams
+      : [];
+  for (const tm of teamsIter) {
+    const games = Array.isArray(tm?.games) ? tm.games : [];
+    for (const g of games) {
+      if (g?.eventId) eventIds.add(String(g.eventId));
+      const d = typeof g?.date === "string" ? g.date.slice(0, 10) : "";
+      if (d && (!lastGameDate || d > lastGameDate)) {
+        lastGameDate = d;
+      }
+    }
+  }
+  return { eventIds, gamesCount: eventIds.size, lastGameDate };
+}
+
+function getConservativeCompletedScheduleRefs2027(): Array<{
+  gameId: string;
+  dateIso: string;
+  dateTimeUtc: string;
+  awayAbbr: string;
+  homeAbbr: string;
+}> {
+  const todayIso = getEasternTodayIso();
+  const nowMs = Date.now();
+  const out: Array<{
+    gameId: string;
+    dateIso: string;
+    dateTimeUtc: string;
+    awayAbbr: string;
+    homeAbbr: string;
+  }> = [];
+  for (const sg of STATIC_SCHEDULE_2027) {
+    if (!/^00226\d{5}$/.test(sg.gameId)) continue;
+    if (sg.dateIso > todayIso) continue;
+    if (sg.dateIso === todayIso) {
+      if (!sg.dateTimeUtc) continue;
+      const tipMs = Date.parse(sg.dateTimeUtc);
+      // 210 minutes (3.5h) after tipoff to avoid false alarms during in-progress games
+      if (Number.isNaN(tipMs) || nowMs - tipMs < 210 * 60 * 1e3) continue;
+    } else if (sg.dateTimeUtc) {
+      const tipMs = Date.parse(sg.dateTimeUtc);
+      // Late West Coast games from yesterday ET may still be playing in early AM UTC
+      if (!Number.isNaN(tipMs) && nowMs - tipMs < 210 * 60 * 1e3) continue;
+    }
+    out.push({
+      gameId: sg.gameId,
+      dateIso: sg.dateIso,
+      dateTimeUtc: sg.dateTimeUtc || "",
+      awayAbbr: sg.awayAbbr,
+      homeAbbr: sg.homeAbbr,
+    });
+  }
+  out.sort((a, b) => (a.dateIso + "T" + a.dateTimeUtc).localeCompare(b.dateIso + "T" + b.dateTimeUtc));
+  return out;
+}
+
+function getDataIntegrityStatus(liveDataset2027?: { teamsByAbbr?: Map<string, any> } | null) {
+  const nowMs = Date.now();
+  const checkedAt = new Date(nowMs).toISOString();
+  const runtime = process.env.VERCEL ? "vercel-serverless" : "node-server";
+
+  // Ensure 2026-27 disk snapshot metadata is hydrated in memory so /api/health always sees real generatedAt & games
+  let diskSnap27 = readNbaSeasonSnapshotFromDisk("2026-27");
+  const snapMeta = readNbaSnapshotMetadataFromDisk();
+  const snapshotGeneratedAt = snapMeta.snapshotGeneratedAt || null;
+  const generatedMs = snapshotGeneratedAt ? Date.parse(snapshotGeneratedAt) : Number.NaN;
+  const snapshotAgeHours = Number.isFinite(generatedMs)
+    ? Math.max(0, round1((nowMs - generatedMs) / 3600000))
+    : null;
+
+  const diskStats = collectDatasetGameStats(diskSnap27);
+  const completedSchedule = getConservativeCompletedScheduleRefs2027();
+  const latestScheduleCompletedDate =
+    completedSchedule.length > 0 ? completedSchedule[completedSchedule.length - 1].dateIso : null;
+
+  const pendingOnDisk = completedSchedule.filter((r) => !diskStats.eventIds.has(r.gameId));
+  // Only flag stale (>36h) when active-season completed games exist that haven't been consolidated to disk
+  const isStale =
+    snapshotAgeHours !== null &&
+    snapshotAgeHours > SNAPSHOT_STALE_THRESHOLD_HOURS &&
+    pendingOnDisk.length > 0;
+
+  let recoveredDeltaGames = 0;
+  let missingGamesCount = 0;
+  let missingDateRange: { from: string; to: string } | null = null;
+  let hasGap = false;
+  let latestCompletedGameDate = latestScheduleCompletedDate || diskStats.lastGameDate;
+
+  if (liveDataset2027) {
+    const liveStats = collectDatasetGameStats(liveDataset2027);
+    recoveredDeltaGames = Math.max(0, liveStats.gamesCount - diskStats.gamesCount);
+    if (liveStats.lastGameDate && (!latestCompletedGameDate || liveStats.lastGameDate > latestCompletedGameDate)) {
+      latestCompletedGameDate = liveStats.lastGameDate;
+    }
+    const stillMissing = completedSchedule.filter((r) => {
+      if (liveStats.eventIds.has(r.gameId)) return false;
+      const coolUntil = cdnNotYetFinalCooldown.get(r.gameId) || 0;
+      if (coolUntil > nowMs) return false;
+      return true;
+    });
+    missingGamesCount = stillMissing.length;
+    if (stillMissing.length > 0) {
+      missingDateRange = {
+        from: stillMissing[0].dateIso,
+        to: stillMissing[stillMissing.length - 1].dateIso,
+      };
+      hasGap = true;
+    }
+    if (lastDeltaIntegrityReport && nowMs - lastDeltaIntegrityReport.checkedAtMs < 15 * 60 * 1e3) {
+      recoveredDeltaGames = Math.max(recoveredDeltaGames, lastDeltaIntegrityReport.recoveredDeltaGames);
+    }
+  } else if (lastDeltaIntegrityReport && nowMs - lastDeltaIntegrityReport.checkedAtMs < 15 * 60 * 1e3) {
+    recoveredDeltaGames = lastDeltaIntegrityReport.recoveredDeltaGames;
+    missingGamesCount = lastDeltaIntegrityReport.missingGamesCount;
+    missingDateRange = lastDeltaIntegrityReport.missingDateRange;
+    hasGap = lastDeltaIntegrityReport.hasGap;
+    if (
+      lastDeltaIntegrityReport.latestCompletedGameDate &&
+      (!latestCompletedGameDate || lastDeltaIntegrityReport.latestCompletedGameDate > latestCompletedGameDate)
+    ) {
+      latestCompletedGameDate = lastDeltaIntegrityReport.latestCompletedGameDate;
+    }
+  } else if (pendingOnDisk.length > 0) {
+    // Cold /api/health before any bootstrap run:
+    // Only mark as a real gap if snapshot is stale (>36h) or pending backlog exceeds normal 1-day cron margin
+    const todayIso = getEasternTodayIso();
+    const twoDaysAgoIso = addDaysIso(todayIso, -2);
+    const hasMultiDayPending = pendingOnDisk[0].dateIso <= twoDaysAgoIso || pendingOnDisk.length > 16;
+    if (isStale || hasMultiDayPending) {
+      missingGamesCount = pendingOnDisk.length;
+      missingDateRange = {
+        from: pendingOnDisk[0].dateIso,
+        to: pendingOnDisk[pendingOnDisk.length - 1].dateIso,
+      };
+      hasGap = true;
+    }
+  }
+
+  const status: "ok" | "degraded" = isStale || hasGap ? "degraded" : "ok";
+  return {
+    status,
+    staleThresholdHours: SNAPSHOT_STALE_THRESHOLD_HOURS,
+    snapshotGeneratedAt,
+    snapshotAgeHours,
+    isStale,
+    snapshotGamesCount: diskStats.gamesCount,
+    snapshotLastGameDate: diskStats.lastGameDate,
+    latestCompletedGameDate,
+    recoveredDeltaGames,
+    missingGamesCount,
+    missingDateRange,
+    hasGap,
+    runtime,
+    checkedAt,
+  };
+}
+
 async function applyCdnDeltaGamesTo2027(dataset, biosMap, options) {
-  const maxGamesToFetch = options?.maxGamesToFetch ?? 32;
+  const maxGamesToFetch = options?.maxGamesToFetch ?? 64;
   const timeoutBudgetMs = options?.timeoutBudgetMs ?? 5500;
   const forceRefresh = options?.forceRefresh ?? false;
   const startedAt = Date.now();
+  const baseStats = collectDatasetGameStats(dataset);
   const candidateRefs = await discoverCandidateCompletedGames2027(Math.min(1600, timeoutBudgetMs));
-  if (candidateRefs.length === 0) return 0;
-  const existingEventIds = /* @__PURE__ */ new Set();
-  for (const tm of dataset.teamsByAbbr.values()) {
-    for (const g of tm.games) {
-      existingEventIds.add(g.eventId);
-    }
+  if (candidateRefs.length === 0) {
+    lastDeltaIntegrityReport = {
+      checkedAt: new Date().toISOString(),
+      checkedAtMs: Date.now(),
+      snapshotGamesCount: baseStats.gamesCount,
+      snapshotLastGameDate: baseStats.lastGameDate,
+      latestCompletedGameDate: baseStats.lastGameDate,
+      recoveredDeltaGames: 0,
+      missingGamesCount: 0,
+      missingDateRange: null,
+      hasGap: false,
+    };
+    return 0;
   }
+  const existingEventIds = new Set(baseStats.eventIds);
   const nowMs = Date.now();
-  const missingRefs = candidateRefs.filter((ref) => {
-    if (existingEventIds.has(ref.gameId)) return false;
-    if (!forceRefresh && !ref.confirmedFinal) {
-      const coolUntil = cdnNotYetFinalCooldown.get(ref.gameId) || 0;
-      if (coolUntil > nowMs) return false;
-    }
-    return true;
-  }).slice(0, maxGamesToFetch);
-  if (missingRefs.length === 0) return 0;
+  const allMissingRefs = candidateRefs
+    .filter((ref) => {
+      if (existingEventIds.has(ref.gameId)) return false;
+      if (!forceRefresh && !ref.confirmedFinal) {
+        const coolUntil = cdnNotYetFinalCooldown.get(ref.gameId) || 0;
+        if (coolUntil > nowMs) return false;
+      }
+      return true;
+    })
+    // CRITICAL: Chronological ascending order (oldest missing date first) so multi-day recovery never leaves mid-season holes
+    .sort((a, b) =>
+      (a.dateIso + "T" + (a.dateTimeUtc || "")).localeCompare(b.dateIso + "T" + (b.dateTimeUtc || ""))
+    );
+
+  const latestCandidateDate = candidateRefs.reduce(
+    (maxD, r) => (r.dateIso > maxD ? r.dateIso : maxD),
+    baseStats.lastGameDate || ""
+  ) || null;
+
+  if (allMissingRefs.length === 0) {
+    lastDeltaIntegrityReport = {
+      checkedAt: new Date().toISOString(),
+      checkedAtMs: Date.now(),
+      snapshotGamesCount: baseStats.gamesCount,
+      snapshotLastGameDate: baseStats.lastGameDate,
+      latestCompletedGameDate: latestCandidateDate,
+      recoveredDeltaGames: 0,
+      missingGamesCount: 0,
+      missingDateRange: null,
+      hasGap: false,
+    };
+    return 0;
+  }
+
+  const missingRefs = allMissingRefs.slice(0, maxGamesToFetch);
+  const deferredRefs = allMissingRefs.slice(maxGamesToFetch);
   const fetchedGames = [];
   const failedRefs = [];
-  const batchSize = 8;
+  const notYetFinalIds = new Set<string>();
+  const batchSize = 10;
   for (let i = 0; i < missingRefs.length; i += batchSize) {
     const elapsed = Date.now() - startedAt;
     const remainingMs = timeoutBudgetMs - elapsed;
-    if (remainingMs < 600) {
+    if (remainingMs < 550) {
       failedRefs.push(...missingRefs.slice(i));
       break;
     }
@@ -935,7 +1154,9 @@ async function applyCdnDeltaGamesTo2027(dataset, biosMap, options) {
         fetchedGames.push(s.value);
       } else {
         const reason = String(s.reason || "");
-        if (!reason.includes("not yet Final")) {
+        if (reason.includes("not yet Final")) {
+          notYetFinalIds.add(slice[idx].gameId);
+        } else {
           failedRefs.push(slice[idx]);
         }
       }
@@ -944,11 +1165,42 @@ async function applyCdnDeltaGamesTo2027(dataset, biosMap, options) {
   if (failedRefs.length > 0) {
     const remainingForEspn = timeoutBudgetMs - (Date.now() - startedAt);
     if (remainingForEspn >= 900) {
-      const lookbackDays = options?.lookbackDays ?? (timeoutBudgetMs >= 15e3 ? 14 : 3);
+      const oldestFailedDate = failedRefs[0]?.dateIso;
+      const daysBackNeeded = oldestFailedDate
+        ? Math.max(3, Math.min(14, diffDaysIso(oldestFailedDate, getEasternTodayIso()) + 1))
+        : 3;
+      const lookbackDays = options?.lookbackDays ?? (timeoutBudgetMs >= 15e3 ? 14 : daysBackNeeded);
       const espnRecovered = await fetchEspnFallbackForMissingRefs(failedRefs, biosMap, remainingForEspn, lookbackDays);
       fetchedGames.push(...espnRecovered);
     }
   }
+  const recoveredIds = new Set(fetchedGames.map((fg) => fg.ref.gameId));
+  const conservativeCompletedIds = new Set(getConservativeCompletedScheduleRefs2027().map((r) => r.gameId));
+  const unrecoveredRefs = [...failedRefs, ...deferredRefs]
+    .filter((r) => {
+      if (recoveredIds.has(r.gameId) || notYetFinalIds.has(r.gameId)) return false;
+      // Only count confirmed-final or conservatively-completed games as actual missing gaps
+      return Boolean(r.confirmedFinal) || conservativeCompletedIds.has(r.gameId);
+    })
+    .sort((a, b) => (a.dateIso + "T" + (a.dateTimeUtc || "")).localeCompare(b.dateIso + "T" + (b.dateTimeUtc || "")));
+
+  lastDeltaIntegrityReport = {
+    checkedAt: new Date().toISOString(),
+    checkedAtMs: Date.now(),
+    snapshotGamesCount: baseStats.gamesCount,
+    snapshotLastGameDate: baseStats.lastGameDate,
+    latestCompletedGameDate: latestCandidateDate,
+    recoveredDeltaGames: fetchedGames.length,
+    missingGamesCount: unrecoveredRefs.length,
+    missingDateRange:
+      unrecoveredRefs.length > 0
+        ? {
+            from: unrecoveredRefs[0].dateIso,
+            to: unrecoveredRefs[unrecoveredRefs.length - 1].dateIso,
+          }
+        : null,
+    hasGap: unrecoveredRefs.length > 0,
+  };
   if (fetchedGames.length === 0) return 0;
   const touchedPlayers = /* @__PURE__ */ new Set();
   for (const { ref, cdnGame } of fetchedGames) {
@@ -1160,8 +1412,10 @@ async function applyCdnDeltaGamesTo2027(dataset, biosMap, options) {
   return fetchedGames.length;
 }
 export {
+  SNAPSHOT_STALE_THRESHOLD_HOURS,
   applyCdnDeltaGamesTo2027,
   getAdvancedSnapshotCandidatePaths,
+  getDataIntegrityStatus,
   getPrimaryAdvancedSnapshotWritePath,
   getPrimarySnapshotWritePath,
   getSnapshotCandidatePaths,

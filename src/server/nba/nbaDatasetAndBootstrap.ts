@@ -6,6 +6,7 @@ import { NBA_TEAMS_MAP } from "../../utils/teamLogos.ts";
 import { packBootstrapWirePayload, populateTeamComputedFields } from "../../utils/bootstrapWireCodec.ts";
 import {
   applyCdnDeltaGamesTo2027,
+  getDataIntegrityStatus,
   hasNbaSeasonSnapshotOnDisk,
   hydrateSeasonDatasetFromSnapshot,
   readNbaSeasonSnapshotFromDisk,
@@ -74,7 +75,7 @@ async function buildSingleSeasonDataset(seasonCode, forceRefresh = false, option
         return fallbackClosed;
       }
       const hydrated27 = seasonSnap ? hydrateSeasonDatasetFromSnapshot(seasonSnap) : { seasonCode: "2026-27", dataSource: "nba_official_hybrid", teamsByAbbr: createEmptyTeamsMap(), playersById: /* @__PURE__ */ new Map() };
-      await applyCdnDeltaGamesTo2027(hydrated27, biosMap, { maxGamesToFetch: options?.cdnMaxGames ?? 32, timeoutBudgetMs: options?.cdnTimeoutMs ?? 3800, forceRefresh });
+      await applyCdnDeltaGamesTo2027(hydrated27, biosMap, { maxGamesToFetch: options?.cdnMaxGames ?? 64, timeoutBudgetMs: options?.cdnTimeoutMs ?? 5500, forceRefresh });
       seasonDatasetCache.set(seasonCode, { expiresAt: Date.now() + ttlMs, data: hydrated27 });
       return hydrated27;
     }
@@ -84,7 +85,7 @@ async function buildSingleSeasonDataset(seasonCode, forceRefresh = false, option
     if (!forceLive && seasonSnap && seasonCode === "2026-27") {
       if (isCircuitOpen("nba_stats")) {
         const base27 = hydrateSeasonDatasetFromSnapshot(seasonSnap);
-        await applyCdnDeltaGamesTo2027(base27, biosMap, { maxGamesToFetch: options?.cdnMaxGames ?? 32, timeoutBudgetMs: options?.cdnTimeoutMs ?? 3800, forceRefresh });
+        await applyCdnDeltaGamesTo2027(base27, biosMap, { maxGamesToFetch: options?.cdnMaxGames ?? 64, timeoutBudgetMs: options?.cdnTimeoutMs ?? 5500, forceRefresh });
         seasonDatasetCache.set(seasonCode, { expiresAt: Date.now() + ttlMs, data: base27 });
         return base27;
       }
@@ -94,7 +95,7 @@ async function buildSingleSeasonDataset(seasonCode, forceRefresh = false, option
       const probeRows = probeRes.status === "fulfilled" ? parseNbaResultSet(probeRes.value) : [];
       if (probeRows.length === 0) {
         const base27 = hydrateSeasonDatasetFromSnapshot(seasonSnap);
-        await applyCdnDeltaGamesTo2027(base27, biosMap, { maxGamesToFetch: options?.cdnMaxGames ?? 32, timeoutBudgetMs: options?.cdnTimeoutMs ?? 3800, forceRefresh });
+        await applyCdnDeltaGamesTo2027(base27, biosMap, { maxGamesToFetch: options?.cdnMaxGames ?? 64, timeoutBudgetMs: options?.cdnTimeoutMs ?? 5500, forceRefresh });
         seasonDatasetCache.set(seasonCode, { expiresAt: Date.now() + ttlMs, data: base27 });
         return base27;
       }
@@ -589,7 +590,8 @@ async function getBootstrapPayload(seasonMode = "continuous", forceRefresh = fal
     const [s2027, biosMap2, scoreboard2] = await Promise.all([buildSingleSeasonDataset("2026-27", forceRefresh), getPlayerBiosMap(false), fetchLiveScoreboardGames(void 0, forceRefresh)]);
     const teams = [...s2027.teamsByAbbr.values()].map((t) => populateTeamComputedFields(t)).sort((a, b) => b.winPct - a.winPct || b.wins - a.wins || b.differential - a.differential);
     const players = enrichPlayersWithBiosMeta([...s2027.playersById.values()].sort((a, b) => meanNums(b.games.map((g) => g.points)) - meanNums(a.games.map((g) => g.points))), biosMap2);
-    return { seasonMode, dataSource: s2027.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap2.size, players.length), allPlayersLoaded: true, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), teams, players, scoreboard: scoreboard2 };
+    const dataIntegrity = getDataIntegrityStatus(s2027);
+    return { seasonMode, dataSource: s2027.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap2.size, players.length), allPlayersLoaded: true, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), teams, players, scoreboard: scoreboard2, dataIntegrity };
   }
   if (seasonMode === "2026") {
     const [s2026, biosMap2, scoreboard2] = await Promise.all([buildSingleSeasonDataset("2025-26", false), getPlayerBiosMap(false), fetchLiveScoreboardGames(void 0, false)]);
@@ -611,7 +613,8 @@ async function getBootstrapPayload(seasonMode = "continuous", forceRefresh = fal
   }
   const [full, biosMap, scoreboard] = await Promise.all([getFullLeagueMemory(forceRefresh), getPlayerBiosMap(false), fetchLiveScoreboardGames(void 0, forceRefresh)]);
   enrichPlayersWithBiosMeta(full.allPlayers, biosMap);
-  return { seasonMode, dataSource: full.s2027.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap.size, full.allPlayers.length), allPlayersLoaded: true, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), teams: full.teams, players: full.allPlayers, scoreboard };
+  const dataIntegrity = getDataIntegrityStatus(full.s2027);
+  return { seasonMode, dataSource: full.s2027.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap.size, full.allPlayers.length), allPlayersLoaded: true, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), teams: full.teams, players: full.allPlayers, scoreboard, dataIntegrity };
 }
 const bootstrapWireBuffersCache = /* @__PURE__ */ new Map();
 const bootstrapWireInflight = /* @__PURE__ */ new Map();

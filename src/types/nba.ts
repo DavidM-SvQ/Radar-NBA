@@ -442,6 +442,23 @@ export interface ScoreboardGame {
   startTimeEs?: string;
 }
 
+export interface DataIntegrityStatus {
+  status: 'ok' | 'degraded';
+  staleThresholdHours: number;
+  snapshotGeneratedAt: string | null;
+  snapshotAgeHours: number | null;
+  isStale: boolean;
+  snapshotGamesCount: number;
+  snapshotLastGameDate: string | null;
+  latestCompletedGameDate: string | null;
+  recoveredDeltaGames: number;
+  missingGamesCount: number;
+  missingDateRange: { from: string; to: string } | null;
+  hasGap: boolean;
+  runtime: 'vercel-serverless' | 'node-server';
+  checkedAt: string;
+}
+
 export interface BootstrapPayload {
   seasonMode: SeasonMode;
   dataSource: DataSourceKind;
@@ -451,6 +468,7 @@ export interface BootstrapPayload {
   scoreboard: ScoreboardGame[];
   teams: TeamSummary[];
   players: PlayerSummary[];
+  dataIntegrity?: DataIntegrityStatus;
 }
 
 export type TrendBreakoutAxis = 'exterior' | 'minutes_usage' | 'efficiency';

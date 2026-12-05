@@ -1,12 +1,45 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
   Database,
   Globe,
   HardDrive,
   Layers,
+  RefreshCw,
   Search,
   ShieldCheck,
 } from 'lucide-react';
+import type { DataIntegrityStatus } from '../types/nba';
+
+interface HealthEndpointResponse {
+  status: 'ok' | 'degraded';
+  runtime?: string;
+  snapshotLoaded?: boolean;
+  modularSnapshots?: boolean;
+  heroicMicroSnapshot?: boolean;
+  snapshotGeneratedAt?: string | null;
+  dataIntegrity?: DataIntegrityStatus;
+  timestamp?: string;
+}
+
+function formatIsoToEsShort(iso: string | null | undefined): string {
+  if (!iso) return 'Sin registro';
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  try {
+    return new Intl.DateTimeFormat('es-ES', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Europe/Madrid',
+    }).format(new Date(ms));
+  } catch {
+    return iso.slice(0, 16).replace('T', ' ');
+  }
+}
 
 type DataSourceCategory =
   | 'all'
@@ -236,6 +269,36 @@ const CATEGORY_TABS: Array<{ id: DataSourceCategory; label: string }> = [
 export const AdminDataSourcesPanel: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<DataSourceCategory>('all');
   const [query, setQuery] = useState('');
+  const [healthLoading, setHealthLoading] = useState(true);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [healthPayload, setHealthPayload] = useState<HealthEndpointResponse | null>(null);
+
+  const checkSnapshotHealth = useCallback(async () => {
+    setHealthLoading(true);
+    setHealthError(null);
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const json = (await res.json()) as HealthEndpointResponse;
+      setHealthPayload(json);
+    } catch (err) {
+      setHealthError(
+        err instanceof Error ? err.message : 'No se pudo consultar /api/health.'
+      );
+    } finally {
+      setHealthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkSnapshotHealth();
+  }, [checkSnapshotHealth]);
+
+  const integrity = healthPayload?.dataIntegrity || null;
+  const hasGap = Boolean(integrity && (integrity.hasGap || integrity.missingGamesCount > 0));
+  const isStale = Boolean(integrity?.isStale);
 
   const filteredSources = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -259,6 +322,148 @@ export const AdminDataSourcesPanel: React.FC = () => {
 
   return (
     <div className="space-y-5 min-w-0 max-w-full">
+      {/* Salud e Integridad del Snapshot (Diagnóstico en vivo) */}
+      <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {healthLoading && !integrity ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-300">
+                  <Clock className="w-4 h-4 text-slate-400" />
+                  Comprobando estado del snapshot…
+                </span>
+              ) : healthError ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-rose-300">
+                  <AlertTriangle className="w-4 h-4 text-rose-400" />
+                  Error de diagnóstico ({healthError})
+                </span>
+              ) : hasGap ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-rose-300">
+                  <AlertTriangle className="w-4 h-4 text-rose-400" />
+                  Hueco detectado en temporada 2026–27
+                </span>
+              ) : isStale ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
+                  <Clock className="w-4 h-4 text-amber-400" />
+                  Snapshot atrasado (&gt;{integrity?.staleThresholdHours ?? 36}h sin consolidar)
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  Íntegro · Sin huecos cronológicos
+                </span>
+              )}
+              {integrity && (
+                <span className="text-slate-500">
+                  · Entorno:{' '}
+                  <span className="font-mono text-slate-300">
+                    {integrity.runtime === 'vercel-serverless' ? 'Vercel Serverless' : 'Servidor Node'}
+                  </span>
+                </span>
+              )}
+            </div>
+            <h2 className="text-lg font-bold text-white tracking-tight">
+              Salud e Integridad del Snapshot Diario NBA
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void checkSnapshotHealth()}
+            disabled={healthLoading}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#334155] bg-[#0B1120] text-xs font-semibold text-slate-200 hover:border-orange-500/60 hover:text-white transition-colors disabled:opacity-50 shrink-0 self-start sm:self-center"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${healthLoading ? 'animate-spin' : ''}`} />
+            <span>Comprobar ahora</span>
+          </button>
+        </div>
+
+        {integrity && (
+          <>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono tabular-nums">
+              <div className="px-3.5 py-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B]">
+                <div className="text-[11px] font-sans text-slate-400">
+                  Antigüedad del snapshot
+                </div>
+                <div
+                  className={`text-lg font-bold mt-0.5 ${
+                    isStale ? 'text-amber-300' : 'text-white'
+                  }`}
+                >
+                  {integrity.snapshotAgeHours !== null ? `${integrity.snapshotAgeHours}h` : '—'}
+                  <span className="text-xs font-normal text-slate-500">
+                    {' '}
+                    / {integrity.staleThresholdHours}h
+                  </span>
+                </div>
+                <div className="text-[11px] font-sans text-slate-500 mt-0.5">
+                  Generado: {formatIsoToEsShort(integrity.snapshotGeneratedAt)}
+                </div>
+              </div>
+
+              <div className="px-3.5 py-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B]">
+                <div className="text-[11px] font-sans text-slate-400">
+                  Última jornada consolidada
+                </div>
+                <div className="text-lg font-bold text-white mt-0.5">
+                  {integrity.snapshotLastGameDate || '—'}
+                </div>
+                <div className="text-[11px] font-sans text-slate-500 mt-0.5">
+                  {integrity.snapshotGamesCount} PJ en disco · Última NBA:{' '}
+                  {integrity.latestCompletedGameDate || '—'}
+                </div>
+              </div>
+
+              <div className="px-3.5 py-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B]">
+                <div className="text-[11px] font-sans text-slate-400">
+                  Delta recuperado al vuelo
+                </div>
+                <div
+                  className={`text-lg font-bold mt-0.5 ${
+                    integrity.recoveredDeltaGames > 0 ? 'text-sky-300' : 'text-slate-200'
+                  }`}
+                >
+                  +{integrity.recoveredDeltaGames} PJ
+                </div>
+                <div className="text-[11px] font-sans text-slate-500 mt-0.5">
+                  Relleno cronológico CDN / ESPN
+                </div>
+              </div>
+
+              <div className="px-3.5 py-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B]">
+                <div className="text-[11px] font-sans text-slate-400">
+                  Partidos pendientes / huecos
+                </div>
+                <div
+                  className={`text-lg font-bold mt-0.5 ${
+                    hasGap ? 'text-rose-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {integrity.missingGamesCount}
+                </div>
+                <div className="text-[11px] font-sans text-slate-500 mt-0.5">
+                  {integrity.missingDateRange
+                    ? integrity.missingDateRange.from === integrity.missingDateRange.to
+                      ? `Fecha: ${integrity.missingDateRange.from}`
+                      : `Rango: ${integrity.missingDateRange.from} → ${integrity.missingDateRange.to}`
+                    : 'Cobertura continua al día'}
+                </div>
+              </div>
+            </div>
+
+            {(hasGap || isStale) && (
+              <div className="pt-3 border-t border-[#1E293B] text-xs text-amber-200/90 leading-relaxed">
+                <span className="font-semibold text-amber-300">Acción recomendada:</span>{' '}
+                revisa la última ejecución del workflow{' '}
+                <span className="font-mono text-white">Sync Daily NBA Snapshot</span> en GitHub
+                Actions o ejecuta una sincronización manual para consolidar las jornadas pendientes
+                y redesplegar Vercel.
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
       {/* Cabecera */}
       <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-5 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
