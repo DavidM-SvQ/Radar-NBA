@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpDown,
@@ -43,6 +43,11 @@ import {
 } from './DraftEvaluatorTabs';
 import { DraftFuturePicksTab } from './DraftFuturePicksTab';
 
+export interface PreselectDraftTarget {
+  year: number;
+  tab?: 'class' | 'redraft';
+}
+
 interface DraftHubViewProps {
   draftData: DraftHistoryPayload | null;
   loading: boolean;
@@ -50,6 +55,8 @@ interface DraftHubViewProps {
   futurePicksData?: FutureDraftPicksPayload | null;
   futurePicksLoading?: boolean;
   futurePicksError?: string | null;
+  preselectDraftTarget?: PreselectDraftTarget | null;
+  onClearPreselectDraftTarget?: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
   onRefresh: () => void;
   onRefreshFuturePicks?: () => void;
@@ -81,6 +88,8 @@ export function DraftHubView({
   futurePicksData = null,
   futurePicksLoading = false,
   futurePicksError = null,
+  preselectDraftTarget = null,
+  onClearPreselectDraftTarget,
   onInspectEntity,
   onRefresh,
   onRefreshFuturePicks,
@@ -127,6 +136,18 @@ export function DraftHubView({
     setRedraftYear(year);
     setActiveTab('redraft');
   };
+
+  useEffect(() => {
+    if (!preselectDraftTarget) return;
+    setSelectedYear(preselectDraftTarget.year);
+    setRedraftYear(preselectDraftTarget.year);
+    setClassTierFilter('all');
+    setClassTeamFilter('all');
+    setClassOnlyActive(false);
+    setClassSearch('');
+    setActiveTab(preselectDraftTarget.tab || 'class');
+    onClearPreselectDraftTarget?.();
+  }, [preselectDraftTarget, onClearPreselectDraftTarget]);
 
   const classTeamOptions = useMemo(() => {
     if (!activeClass) return [];

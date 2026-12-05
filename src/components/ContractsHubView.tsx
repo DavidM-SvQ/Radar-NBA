@@ -55,6 +55,16 @@ import {
 } from '../utils/exportImageCard';
 import { TeamLogo, PlayerAvatar } from './NbaVisuals';
 
+import { normalizeSearchText } from '../utils/analytics';
+
+export interface PreselectContractTarget {
+  mode: 'sheets' | 'trademachine';
+  teamAbbr: string;
+  contractRecordId?: string | null;
+  playerId?: string | null;
+  playerName?: string | null;
+}
+
 interface ContractsHubViewProps {
   contractsData: LeagueContractsPayload | null;
   futurePicksData?: FutureDraftPicksPayload | null;
@@ -62,6 +72,8 @@ interface ContractsHubViewProps {
   errorMsg: string | null;
   preselectTradeTeamAbbr?: string | null;
   onClearPreselectTradeTeam?: () => void;
+  preselectContractTarget?: PreselectContractTarget | null;
+  onClearPreselectContractTarget?: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
   onNavigateSection: (section: ActiveSection) => void;
   onRefresh: () => void;
@@ -228,6 +240,8 @@ export function ContractsHubView({
   errorMsg,
   preselectTradeTeamAbbr = null,
   onClearPreselectTradeTeam,
+  preselectContractTarget = null,
+  onClearPreselectContractTarget,
   onInspectEntity,
   onRefresh,
 }: ContractsHubViewProps) {
@@ -444,6 +458,63 @@ export function ContractsHubView({
     onClearPreselectTradeTeam?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preselectTradeTeamAbbr]);
+
+  useEffect(() => {
+    if (!preselectContractTarget) return;
+    const upperAbbr = preselectContractTarget.teamAbbr.toUpperCase();
+
+    if (preselectContractTarget.mode === 'sheets') {
+      setSelectedTeamAbbr(upperAbbr);
+      setActiveTab('sheets');
+      onClearPreselectContractTarget?.();
+      return;
+    }
+
+    // Trade Machine mode: wait until contractsData is available so we can pre-check the player
+    if (!contractsData) return;
+
+    const nextTeams = [...tradeTeams] as [string, string, string, string];
+    const existingIdx = nextTeams.indexOf(upperAbbr);
+    if (existingIdx > 0) {
+      nextTeams[existingIdx] = nextTeams[0];
+      nextTeams[0] = upperAbbr;
+    } else if (existingIdx === -1) {
+      nextTeams[0] = upperAbbr;
+    }
+    const destAbbr = nextTeams[1] === upperAbbr ? nextTeams[2] || 'BOS' : nextTeams[1];
+
+    const teamSheet = contractsData.teams.find(
+      (t) => t.teamAbbr.toUpperCase() === upperAbbr
+    );
+    const targetNameNorm = preselectContractTarget.playerName
+      ? normalizeSearchText(preselectContractTarget.playerName)
+      : '';
+    const matchedPlayer = teamSheet?.players.find(
+      (p) =>
+        (preselectContractTarget.contractRecordId &&
+          p.id === preselectContractTarget.contractRecordId) ||
+        (preselectContractTarget.playerId &&
+          (p.playerId === preselectContractTarget.playerId ||
+            p.espnId === preselectContractTarget.playerId)) ||
+        (targetNameNorm &&
+          (p.nameNorm || normalizeSearchText(p.name)) === targetNameNorm)
+    );
+
+    setTradeTeams(nextTeams);
+    setOutgoingPlayerIds({
+      0: matchedPlayer ? new Set([matchedPlayer.id]) : new Set(),
+      1: new Set(),
+      2: new Set(),
+      3: new Set(),
+    });
+    setPlayerDestinations(matchedPlayer ? { [matchedPlayer.id]: 1 } : {});
+    setOutgoingPickIds({ 0: new Set(), 1: new Set(), 2: new Set(), 3: new Set() });
+    setPickDestinations({});
+    setTradeRosterSearch({ 0: '', 1: '', 2: '', 3: '' });
+    setActiveTab('trademachine');
+    onClearPreselectContractTarget?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preselectContractTarget, contractsData]);
 
   const handleApplyPreset = (preset: DidacticTradePreset) => {
     setTradeTeamCount(preset.teamCount);

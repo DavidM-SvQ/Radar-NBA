@@ -116,11 +116,6 @@ const NBA_AVG_CALIBRATED_KEYS = new Set<string>([
   'seasonHighMinAst',
   'seasonHighMin3pm',
   'seasonHighMinStlBlk',
-  'careerHighMinPts',
-  'careerHighMinReb',
-  'careerHighMinAst',
-  'careerHighMin3pm',
-  'careerHighMinStlBlk',
   'threePointThreshold',
   'assistExplosionThreshold',
   'reboundExplosionThreshold',
@@ -377,11 +372,11 @@ const TRIGGER_ITEMS: TriggerCardMeta[] = [
     toggleKey: 'careerHighEnabled',
     group: 'gameday',
     title: 'Máximo de Carrera (Career High)',
-    description: 'Alerta épica verificada contra toda la carrera NBA del jugador. Sus baremos son únicos y también rigen en 03A Explosiones (Análisis de Jornada).',
+    description: 'Alerta épica verificada contra toda la carrera NBA del jugador. Usa siempre tus umbrales manuales sin sobrescritura automática de Media NBA.',
     badgePreview: 'CAREER HIGH',
     help: makeHelp(
-      'Disparador #31 · Máximo de Carrera Histórico (Unificado)',
-      'Contrasta cada actuación frente al histórico completo de carrera NBA del jugador. Los baremos que fijes aquí se comparten 1:1 con 03A Explosiones.',
+      'Disparador #31 · Máximo de Carrera Histórico (Umbral Manual)',
+      'Contrasta cada actuación frente al histórico completo de carrera NBA del jugador usando exclusivamente los baremos manuales configurados aquí.',
       'Exige un mínimo de partidos acumulados en carrera para evitar récords triviales de debutantes y umbrales destacados por estadística.'
     ),
     baremos: [

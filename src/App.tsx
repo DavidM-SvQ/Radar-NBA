@@ -376,6 +376,17 @@ export default function App() {
   const [futurePicksLoading, setFuturePicksLoading] = useState<boolean>(false);
   const [futurePicksError, setFuturePicksError] = useState<string | null>(null);
   const [preselectTradeTeamAbbr, setPreselectTradeTeamAbbr] = useState<string | null>(null);
+  const [preselectContractTarget, setPreselectContractTarget] = useState<{
+    mode: 'sheets' | 'trademachine';
+    teamAbbr: string;
+    contractRecordId?: string | null;
+    playerId?: string | null;
+    playerName?: string | null;
+  } | null>(null);
+  const [preselectDraftTarget, setPreselectDraftTarget] = useState<{
+    year: number;
+    tab?: 'class' | 'redraft';
+  } | null>(null);
   const [awardsByScope, setAwardsByScope] = useState<
     Record<AwardSeasonScope, SeasonAwardsPayload | null>
   >({
@@ -2054,6 +2065,8 @@ export default function App() {
                 errorMsg={contractsError}
                 preselectTradeTeamAbbr={preselectTradeTeamAbbr}
                 onClearPreselectTradeTeam={() => setPreselectTradeTeamAbbr(null)}
+                preselectContractTarget={preselectContractTarget}
+                onClearPreselectContractTarget={() => setPreselectContractTarget(null)}
                 onInspectEntity={handleInspectEntity}
                 onNavigateSection={handleNavigateSection}
                 onRefresh={() => void fetchContractsReport(true)}
@@ -2066,6 +2079,8 @@ export default function App() {
                 futurePicksData={futurePicksData}
                 futurePicksLoading={futurePicksLoading && !futurePicksData}
                 futurePicksError={futurePicksError}
+                preselectDraftTarget={preselectDraftTarget}
+                onClearPreselectDraftTarget={() => setPreselectDraftTarget(null)}
                 onInspectEntity={handleInspectEntity}
                 onRefresh={() => void fetchDraftHistory(true)}
                 onRefreshFuturePicks={() => void fetchFutureDraftPicks(true)}
@@ -2263,6 +2278,7 @@ export default function App() {
                 {activeSection === 'teams' && (
                   <TeamsExplorerView
                     teams={teams}
+                    players={players}
                     experienceMode={experienceMode}
                     benchmarks={benchmarks}
                     seasonToken={selectedSeasonTokens[0] || '2027'}
@@ -2368,6 +2384,38 @@ export default function App() {
             defaultPlayerKpiKeys={inspectorDefaultKpis.playerDefaultKpiKeys}
             defaultTeamKpiKeys={inspectorDefaultKpis.teamDefaultKpiKeys}
             injuriesData={injuriesData}
+            contractsData={contractsData}
+            draftData={draftData}
+            contractsLoading={contractsLoading}
+            draftLoading={draftLoading}
+            contractsError={contractsError}
+            draftError={draftError}
+            onEnsureContractsLoaded={() => void fetchContractsReport(false)}
+            onEnsureDraftLoaded={() => void fetchDraftHistory(false)}
+            onOpenTradeMachine={(payload) => {
+              setPreselectContractTarget({
+                mode: 'trademachine',
+                teamAbbr: payload.teamAbbr,
+                contractRecordId: payload.contractRecordId,
+                playerId: payload.playerId,
+                playerName: payload.playerName,
+              });
+              handleCloseInspector();
+              handleNavigateSection('contracts');
+            }}
+            onOpenTeamCapSheet={(teamAbbr) => {
+              setPreselectContractTarget({
+                mode: 'sheets',
+                teamAbbr,
+              });
+              handleCloseInspector();
+              handleNavigateSection('contracts');
+            }}
+            onOpenDraftClass={(year) => {
+              setPreselectDraftTarget({ year, tab: 'class' });
+              handleCloseInspector();
+              handleNavigateSection('draft');
+            }}
           />
         </Suspense>
       )}

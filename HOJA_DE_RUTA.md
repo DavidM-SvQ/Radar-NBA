@@ -6,47 +6,76 @@ Plan maestro permanente de arquitectura, analítica avanzada, rendimiento, dise�
 
 ## Índice Rápido por Estado
 
-- **A) En desarrollo**: Ninguna fase abierta (esperando selección de siguiente objetivo)
-- **B) Pendiente prioritario**: **Fase 19 — Modo Sin Spoilers (Prioritario)**
-- **C) Pendiente**: Fases **20** (Mejores jugadores de la temporada en Equipos), **21** (Contrato y Draft en Fichas de Jugadores), **22** (Previas de Partidos), **23** (Tablas Top 10 de Estadísticas), **18** (Mejora Visual Continua — *Broadcast 3.0* ya desplegado como skin independiente), **7** (Modo Claro / Tema Dual), **10** (Virtualización y Web Workers) y **11** (Mi NBA Personalizada y Playoffs)
-- **D) Ya finalizado**: Fases 1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 14, 15, 16, **17 (17A + 17B + 17C)** y **Crónicas Tácticas Híbridas v2 (Partidos + Jornada + NBA Blueprint & Matchups 2026+)**
+- **A) En desarrollo**: *(Sin tareas en curso — listo para iniciar la siguiente fase prioritaria)*
+- **B) Pendiente prioritario**: **Fase 22 — Previas Tácticas de Partidos Programados + "Termómetro de Favorito"**
+- **C) Pendiente**:
+  - **Nuevas funcionalidades y módulos**: Fases **23** (Central de Top 10 de Estadísticas y Quintetos por Tramo), **28** (Visibilidad y Radar de *Career High* en Progreso), **11** (Mi NBA Personalizada, Clasificación en Vivo, Cuadro Play-In/Playoffs y Exportación Avanzada), **24** (Laboratorio de Quintetos y Sinergias On/Off) y **25** (Minijuego Diario / Reto de Scouting NBA).
+  - **Rendimiento, Arquitectura Técnica, Diseño Visual/UX y Flujos de Interacción**: Fases **10** (Virtualización 60 FPS, Web Workers, Compresión HTTP y Limpieza de Monolitos), **26** (Modularización de Mega-Componentes, Cliente SWR Unificado y Limpieza de Dependencias), **18** (Selector de Densidad, *Hover Preview Cards*, Columnas Fijas *Sticky* y Transiciones Suaves), **7** (Modo Claro / Tema Dual Completo), **27** (Atajos Globales de Teclado, Acciones Rápidas hacia Duelo 1v1 / Trade Machine e Historial Reciente en `Cmd+K`) y **19** (Modo Sin Spoilers Integral + Índice de Emoción del Partido — *al final de la lista*).
+- **D) Ya finalizado**: Fases 1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 14, 15, 16, **17 (17A + 17B + 17C)**, **Crónicas Tácticas Híbridas v2 (Partidos + Jornada + NBA Blueprint & Matchups 2026+)**, **Fase 20 (Mejores Jugadores de la Temporada en Equipos)** y **Fase 21 (Integración de Contrato y Draft en Fichas de Jugadores)**
 
 ---
 
 ## A) En desarrollo 🎨
 
-- *Sin fases activas en curso.*
+*(Sin elementos activos en este momento — siguiente fase lista en el bloque prioritario.)*
 
 ---
 
 ## B) Pendiente prioritario 🚀
 
-- **Fase 19: Modo Sin Spoilers (🔥 Prioritario)**:
-  - Conmutador global rápido en cabecera (persistente por usuario/sesión) para ocultar marcadores, ganadores, rachas, alertas de hitos y titulares reveladores de jornadas recientes, permitiendo desvelar partido a partido bajo demanda sin arruinar partidos pendientes de ver en diferido.
+- **Fase 22: Previas Tácticas de Partidos Programados + "Termómetro de Favorito" (⏳)**:
+  - Módulo dedicado para encuentros programados antes del salto inicial: cara a cara de *Four Factors*, estado de forma reciente (`L10`), rachas activas que se ponen en juego esa noche, enfrentamientos previos de la temporada (`H2H`), parte de bajas confirmadas con los jugadores que absorberán el *Usage %* vacante, duelos individuales clave y proyección estadística del cruce basada en ritmo (`Pace`) y `NetRtg` reciente.
 
 ---
 
 ## C) Pendiente ⏳
 
-### Nuevas Fases Funcionales y de Producto en Cartera
-- **Fase 20: Mejores Jugadores de la Temporada en Equipos (⏳)**:
-  - Destacar dentro de la sección y ficha de cada franquicia a sus mejores jugadores y líderes del curso actual (anotación, rebote, asistencias, impacto global/valoración y eficiencia), ofreciendo una radiografía instantánea de quién sostiene al equipo esta temporada.
-- **Fase 21: Integración de Contrato y Draft en Fichas de Jugadores (⏳)**:
-  - Incorporar directamente en la **Ficha Inspectora de Jugador** la información salarial oficial (salario del curso, horizonte plurianual, opciones `PO`/`TO`/`Two-Way` y eficiencia contractual) junto a su origen en el Draft (año, ronda, `#pick`, franquicia seleccionadora y balance respecto a su camada), reutilizando los datos ya existentes de las Fases 16 y 17.
-- **Fase 22: Previas de Partidos (⏳)**:
-  - Módulo dedicado de previas para encuentros programados antes del salto inicial: estado de forma reciente y rachas, enfrentamientos previos de la temporada (`H2H`), parte de bajas e impacto esperado en rotaciones, duelos individuales clave y métricas colectivas cara a cara.
-- **Fase 23: Tablas con Top 10 en Estadísticas (⏳)**:
-  - Tablas rápidas, escaneables y exportables a PNG con el **Top 10 de la NBA** (con filtros por conferencia, posición o mínimo de partidos) en las principales categorías estadísticas tradicionales y avanzadas (`PTS`, `REB`, `AST`, `STL`, `BLK`, `3PM`, `FG%`, `3P%`, `TS%`, `eFG%`, `GmSc`, `NetRtg`, etc.).
+### 1. Nuevas Funcionalidades, Módulos Analíticos y Gamificación
+- **Fase 23: Central de Top 10 en Estadísticas & Quintetos Ideales por Tramo (⏳)**:
+  - Tablas rápidas, escaneables y exportables a PNG con el **Top 10 de la NBA** en +25 categorías estadísticas tradicionales, avanzadas, *Clutch*, *Hustle* y *Playtypes* (`PTS`, `REB`, `AST`, `STL`, `BLK`, `3PM`, `FG%`, `3P%`, `TS%`, `eFG%`, `GmSc`, `NetRtg`, `Deflections`, etc.), con filtros por conferencia, posición, mínimo de partidos y tramo temporal (*Temporada completa*, *Últimos 15 días*, *Últimos 7 días*), más generador automático de **Quintetos de la Semana / del Mes**.
+- **Fase 28: Visibilidad y Radar de *Career High* en Progreso ("En Ritmo de Récord Personal") (⏳)**:
+  - Panel dedicado en *Hitos & Récords* y señales integradas en *Jugadores* y la *Ficha Inspectora* para identificar de un vistazo qué jugadores están firmando su mejor temporada histórica en promedios (`PTS`, `REB`, `AST`, `3PM`, `STL`, `BLK`, `TS%`, `MIN`) o rondando sus topes individuales de un partido (*Career High* a 1–3 unidades o superado recientemente en `2026-27`), mostrando margen respecto a su récord previo y evolución vs temporada *Peak*.
+- **Fase 11: Mi NBA Personalizada, Clasificación en Vivo, Cuadro Play-In/Playoffs y Exportación Avanzada (💡)**:
+  - Portada personalizada de favoritos (`Watchlist Hub`), tabla de **Clasificación Este/Oeste en vivo** (con rachas `L10`, balance casa/fuera, contra rivales `>.500`, distancia en partidos `GB`), emparejamientos actuales de **Play-In (7º vs 8º, 9º vs 10º)**, cuadro interactivo y simulador de **Playoffs** al mejor de 7 con comparativa estadística de cada serie, y generador de tarjetas exportables en formato vertical móvil (9:16) y panorámico (16:9).
+- **Fase 24: Laboratorio de Quintetos y Sinergias On/Off (*Lineup Builder & Synergy*) (💡)**:
+  - Herramienta interactiva para seleccionar una franquicia y combinar 5 jugadores cualesquiera de su plantilla (o parejas/tríos de estrellas) para analizar cómo rinden juntos en pista (*Net Rating*, ritmo, eficacia exterior, rebote) frente a los minutos en que descansan o juegan por separado.
+- **Fase 25: Minijuego Diario / Reto de Scouting NBA ("¿Quién es el Jugador?" & Quiniela de la Jornada) (💡)**:
+  - Aprovechando toda la base de datos *offline* (contratos, trayectoria, draft, *career highs* y mapa de tiro), un reto diario de 6 intentos para adivinar un jugador NBA oculto a partir de su silueta de zonas de tiro, pista salarial, año/ronda de draft, conferencia y evolución estadística, además de un modo de predicción de ganadores de la cartelera con racha de aciertos en el perfil local.
 
-### Fases de Plataforma y Evolución Continua en Cartera
-- **Fase 18: Mejora Visual Continua y Ordenación de la Información (⏳)**:
-  - Evolución constante del diseño editorial y la arquitectura de información en todas las secciones (*Skin Broadcast 3.0* con sidebar agrupado colapsable y cinta superior de partidos ya desplegado sin reemplazar v1/v2); quedan pendientes selector de densidad (*Compacta* vs *Editorial*) y miniaturas de forma reciente en *hover/tap*.
-- **Fase 7: Modo Claro / Tema Dual Completo (⏳)**:
-  - Migración completa a Tokens Semánticos CSS (`--bg-surface`, `--text-primary`, etc.) y conmutador **Modo Oscuro ↔ Modo Claro** con paletas adaptadas en gráficos SVG y exportaciones PNG.
-- **Fase 10: Refactorización Modular, Virtualización y Carga Progresiva (💡)**:
-  - Virtualización de tablas y listas largas (+550 jugadores a 60 fps fluidos), Web Workers para analítica pesada en cliente (matrices 16×16 y rankings de consistencia) y carga progresiva por sub-chunks.
-- **Fase 11: Mi NBA Personalizada, Cuadro Play-In/Playoffs y Exportación Editorial Avanzada (💡)**:
-  - Portada personalizada de favoritos (`Watchlist Hub`), cuadro interactivo de Play-In y Playoffs al mejor de 7 y generador de tarjetas/hilos exportables en formato vertical móvil y 16:9.
+### 2. Mejoras de Rendimiento (Velocidad, Memoria y Fluidez 60 FPS)
+- **Fase 10: Virtualización de Tablas, Web Workers, Compresión HTTP y Optimización de Snapshots (⏳)**:
+  - **Virtualización de tablas masivas (`PlayersExplorerView`, `AnomalyRadarView`, `StreaksConsistencyView`, `DraftHubView`)**: Implementar *windowing* ligero para renderizar en el DOM únicamente las ~25 filas visibles en pantalla + *buffer* superior/inferior (reduciendo >15.000 nodos DOM a <800), manteniendo búsqueda instantánea, ordenación y exportación PNG sobre el listado completo (+550 jugadores a 60 fps).
+  - **Web Worker dedicado para analítica pesada en cliente (`analytics.ts` + `scatterMetricsCatalog.ts`)**: Trasladar `detectActiveStreaks`, `computeConsistencyTable`, `detectAnomalies` y la matriz de correlación multicapa 16×16 a un hilo en segundo plano (*Web Worker*) para que el hilo principal de interfaz nunca sufra bloqueos al cambiar de temporada o combinar cursos (`2024+2025+2026+2027`).
+  - **Compresión HTTP (`gzip`/`brotli`) y caché pre-serializada en `server.ts`**: Añadir compresión en las respuestas de `/api/*` y cachear en memoria el buffer comprimido por `etag`/versión para reducir entre un 75 % y un 85 % el peso de transferencia de red.
+  - **Carga estricta bajo demanda de monolitos (`nba-advanced-snapshot.json.gz` y `nba-snapshot.json.gz`)**: Garantizar que solo el endpoint de combinaciones de quintetos (`Lineups`) abra la matriz pesada de alineaciones (39 MB crudos), utilizando exclusivamente `nba-advanced-core.json.gz` y los snapshots particionados por temporada en el resto de flujos para liberar RAM en el servidor.
+
+### 3. Mejoras Técnicas y de Arquitectura de Código
+- **Fase 26: Modularización de Mega-Componentes, Cliente SWR Unificado y Limpieza de Dependencias (⏳)**:
+  - **División modular de los 5 archivos de >4.000 líneas**:
+    - `EntityInspectorDrawer.tsx` (~5.327 líneas) → separar por pestañas con carga diferida (`Resumen`, `Todos los KPIs 80+`, `Mapa de Tiro & Playtypes`, `On/Off & Quintetos`, `Trayectoria & Career Highs`, `Contrato & Draft`).
+    - `GameScoutingReportModal.tsx` (~4.887 líneas) → separar `Crónica & Pizarra`, `Box Score & Cuartos`, `NBA Blueprint & Matchups 1v1` y `Play-by-Play / Clutch`.
+    - `ScatterAnalyticsView.tsx` (~4.542 líneas) → separar `Dispersión 2D`, `Matriz de Correlación 16×16` y `Campana de Gauss`.
+    - `nbaInspectorAllKpis.ts` (~4.512 líneas) y `GameDayAnalyzerView.tsx` (~4.159 líneas) → modularizar catálogos y sub-secciones (`Crónica Global`, `Tabla Unificada de Alertas`, `Tarjetas de Partidos`, `Impacto y Rotación`).
+  - **Cliente HTTP unificado con caché SWR (*Stale-While-Revalidate*)**: Unificar los clientes dispersos (`injuriesClient.ts`, `contractsClient.ts`, `draftClient.ts`, `adminAuthClient.ts`) en un gestor ligero que deduplique peticiones simultáneas en vuelo, reintente ante microcortes y revalide en segundo plano sin mostrar esqueletos al volver a pestañas ya visitadas.
+  - **Limpieza de dependencias huérfanas en `package.json`**: Eliminar paquetes instalados que no se importan en ningún módulo del proyecto (`motion` / `framer-motion`, `canvas-confetti`, `@types/canvas-confetti`, `react-is`, `@types/react-is`) para aligerar `node_modules` y el pre-bundling de Vite.
+
+### 4. Mejoras Visuales, Diseño Editorial y UX
+- **Fase 18: Evolución Visual Continua, Densidad, Previsualizaciones y Tablas *Sticky* (⏳)**:
+  - **Selector de Densidad Visual (*Compacta Pro* vs *Editorial/Broadcast*)**: Conmutador rápido para alternar entre una vista de alta densidad (más filas por pantalla y menor padding para *scouting* intensivo en escritorio) y la vista *Broadcast 3.0 / Editorial* actual.
+  - **Tarjetas Flotantes de Previsualización (*Hover Preview Cards*)**: Al pasar el ratón sobre cualquier jugador o equipo resaltado en crónicas o tablas de alertas (sin abrir el cajón inspector completo), mostrar una micro-tarjeta instantánea con avatar/escudo, promedios `PTS · REB · AST · TS%`, estado médico actual y racha de los últimos 5 partidos (`L5`).
+  - **Cabeceras Persistentes y Primera Columna Fija (*Sticky Column*) en Móvil/Tablet**: Fijar la columna izquierda (avatar + nombre del jugador/equipo) con sombra lateral suave al hacer scroll horizontal en tablas anchas (*Explorador de Jugadores*, *Cap Sheet Plurianual 26–30*, *Todos los KPIs*).
+  - **Transiciones Suaves entre Jornadas y Filtros**: Sustituir saltos bruscos de contenido al cambiar de fecha o filtro por transiciones de opacidad sutiles manteniendo visibles los datos previos con una barra de progreso fina superior.
+- **Fase 7: Modo Claro / Tema Dual de Alto Contraste (`Editorial Paper / Hardwood Light`) (⏳)**:
+  - Migración completa a Tokens Semánticos CSS (`--bg-surface`, `--text-primary`, etc.) y conmutador **Modo Oscuro ↔ Modo Claro** inspirado en prensa deportiva impresa / parqué claro, optimizado para lectura diurna de crónicas largas y exportación de gráficos PNG sobre fondo blanco para informes.
+
+### 5. Mejoras de Funcionamiento y Flujos de Interacción
+- **Fase 27: Atajos Globales de Teclado, Acciones Rápidas Cruzadas e Historial en `Cmd+K` (⏳)**:
+  - **Navegación Rápida con Teclado**: En el *Analizador de Jornadas* (`←` y `→` para cambiar al día anterior/siguiente, `C` para desplegar/plegar la crónica global, `Esc` para cerrar modales/actas) y teclas rápidas para alternar pestañas dentro de la Ficha Inspectora.
+  - **Acciones Rápidas Cruzadas ("Añadir al Duelo 1v1" / "Enviar a Trade Machine")**: Botón de acción directa en las filas de las tablas de jugadores y en la cabecera de la Ficha Inspectora para enviar un jugador directamente al comparador **Duelo 1v1** o abrir la **Trade Machine** con ese jugador y su franquicia ya preseleccionados.
+  - **Historial Reciente en el Buscador Global (`Cmd/Ctrl + K`)**: Persistir en `localStorage` los últimos 8 jugadores, equipos o partidos inspeccionados para mostrarlos inmediatamente al abrir la paleta de comandos con acceso en 1 clic.
+- **Fase 19: Modo Sin Spoilers Integral + Índice de Emoción del Partido (💡 Al final de la hoja de ruta)**:
+  - Conmutador global rápido en cabecera (persistente por usuario/sesión) para ocultar marcadores, ganadores, rachas, alertas de hitos y titulares reveladores de jornadas recientes, permitiendo desvelar partido a partido bajo demanda sin arruinar encuentros pendientes de ver en diferido.
+  - **Sello "Índice de Interés / Emoción del Partido (0–100)"**: Cálculo automático sin spoilers basado en cambios de liderato, empates, minutos de *clutch*, prórrogas y picos de valoración individual para recomendar qué partido de la noche merece la pena ver en diferido sin revelar quién ganó.
 
 ---
 
@@ -123,3 +152,13 @@ Plan maestro permanente de arquitectura, analítica avanzada, rendimiento, dise�
 ### 15. Crónicas Tácticas Híbridas v2 (Partidos + Jornada + NBA Blueprint & Matchups Oficiales 2026+) — ✅ COMPLETADA
 - **Crónica de Partidos v2 (`v2_tactical`, por defecto y conmutable frente a `v1_classic` en Admin)**: Incorpora Four Factors, perfil de tiro, quintetos de cierre, crónicas completas de AP/ESPN, búsqueda web en vivo para ajustes de entrenadores y declaraciones post-partido verificadas (*Voces del Vestuario*), e integración exclusiva para la **temporada 2026-27 en adelante** de **NBA Blueprint** (foco defensivo, gravedad ofensiva, impacto neto *Leverage* y momentos definitorios) y **NBA Stats Matchups v3** (emparejamientos 1v1 filtrables por equipo defensor), sin inferir nunca duelos desde el Play-by-Play.
 - **Crónica de Jornada v2 (`v2_tactical`, por defecto y conmutable independientemente en Admin)**: Combina Radar Táctico de la Noche (Four Factors y anomalías de la jornada), cobertura paralela de crónicas AP/ESPN de toda la cartelera, *Voces de la Noche* verificadas y *Panorama de la Cartelera* con párrafos independientes de 4–5 líneas por partido.
+
+### 16. Fase 20: Mejores Jugadores de la Temporada en Equipos — ✅ COMPLETADA
+- **Motor Determinista de Líderes de Franquicia (`teamSeasonLeaders.ts` + preservación de `isStarter` en el codec wire de arranque)**: Calcula automáticamente para las 30 franquicias los 7 líderes del curso actual con mínimos adaptativos de rotación y reconstrucción exacta de titularidades/suplencias: **Máximo anotador (`PTS`)**, **Máximo reboteador (`REB`)**, **Máximo asistente (`AST`)**, **Líder en valoración (`GmSc`)**, **Mayor eficiencia (`TS%`)**, **NetRtg On-Court** (enriquecido con *On/Off Splits* oficiales en el Inspector) y **Mejor sexto hombre** (regla NBA: estrictamente más partidos desde el banquillo que como titular).
+- **Sección de Equipos (`Líderes de Plantilla`)**: Nuevo conmutador superior `Clasificación y Métricas | Líderes de Plantilla` disponible tanto en Modo Sencillo como en Modo Avanzado, con matriz ordenable por cualquiera de las 7 categorías, tarjetas adaptadas a móvil, integración completa con búsqueda, favoritos, bajas clave y filtros unificados, apertura directa de la ficha inspectora de cada jugador o franquicia y exportación de imagen PNG dedicada.
+- **Ficha Inspectora de Franquicia (`TeamSeasonLeadersPanel`)**: Bloque destacado en la pestaña *Resumen* de cada equipo con las 7 categorías, avatar, métrica clave, contexto de muestra (`TS%`, `AST/PER`, `On/Off`, partidos de suplente) y salto en 1 clic a la ficha del jugador líder.
+
+### 17. Fase 21: Integración de Contrato y Draft en Fichas de Jugadores — ✅ COMPLETADA
+- **Motor de Resolución y Cruce (`playerContractDraftResolver.ts`)**: Cruza en tiempo real los snapshots locales de Contratos (`2026–2030`) y Draft (`2001–2026`) con resolución robusta por ID/ESPN ID/nombre normalizado, desglose de cláusulas CBA (`PO`, `TO`, `ETO`, `QO`, `NGTD`, `Two-Way`, `Trade Kicker`, restricciones de traspaso, `Poison Pill`, `BYC`, mínimo NBA), evaluación completa de camada Re-Draft (`valor real vs esperado`, percentil en promoción y Top 5) y benchmark dedicado para jugadores *Undrafted*.
+- **Banda Resumen + Pestaña Dedicada `Contrato y Draft` en Ficha Inspectora (`PlayerContractDraftPanel.tsx`)**: Muestra en *Resumen & KPIs* una banda de 4 métricas clave (Salario `2026–27` y `% Cap`, horizonte plurianual, eficiencia salarial y origen Draft/Re-Draft) con salto a la pestaña completa `Contrato y Draft`, donde se incluye el calendario salarial `2026–2030`, cláusulas CBA, evaluación Re-Draft, tabla interactiva **Top 5 de su Camada** (clic para inspeccionar a cualquier compañero) y carga perezosa con caché compartida.
+- **Accesos Directos Cruzados con Contexto Preseleccionado**: Botones integrados para **Abrir en Trade Machine** (preseleccionando la franquicia y marcando al jugador en el traspaso), **Ver Cap Sheet del equipo** y **Ver camada Draft YYYY** sin perder contexto.

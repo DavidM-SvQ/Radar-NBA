@@ -1039,6 +1039,91 @@ export interface GameDayChroniclePayload {
   [key: string]: any;
 }
 
+export interface GameDayExplosion {
+  playerId: string;
+  playerName: string;
+  teamAbbr: string;
+  position?: string;
+  opponentAbbr: string;
+  isHome: boolean;
+  result?: string;
+  scoreDisplay?: string;
+  kind?: string;
+  minutes: number;
+  minutesAvg: number;
+  minutesDelta?: number;
+  points: number;
+  ptsAvg: number;
+  ptsDelta: number;
+  rebounds: number;
+  assists: number;
+  fgm?: number;
+  fga?: number;
+  fgaAvg?: number;
+  usgEst?: number;
+  usgAvg?: number;
+  usgDelta?: number;
+  plusMinus?: number;
+  gameScore: number;
+  [key: string]: any;
+}
+
+export interface GameDaySlump {
+  playerId: string;
+  playerName: string;
+  teamAbbr: string;
+  position?: string;
+  opponentAbbr: string;
+  isHome: boolean;
+  result?: string;
+  scoreDisplay?: string;
+  kind?: string;
+  minutes: number;
+  minutesAvg: number;
+  minutesDelta?: number;
+  points: number;
+  ptsAvg: number;
+  ptsDelta: number;
+  rebounds: number;
+  assists: number;
+  fgm?: number;
+  fga?: number;
+  fgaAvg?: number;
+  usgEst?: number;
+  usgAvg?: number;
+  usgDelta?: number;
+  plusMinus?: number;
+  gameScore: number;
+  [key: string]: any;
+}
+
+export interface GameDayRoleShift {
+  playerId: string;
+  playerName: string;
+  teamAbbr: string;
+  position?: string;
+  opponentAbbr: string;
+  isHome: boolean;
+  result?: string;
+  minutes: number;
+  minutesAvg: number;
+  minutesDelta: number;
+  usgEst: number;
+  usgAvg: number;
+  usgDelta: number;
+  points: number;
+  rebounds: number;
+  assists: number;
+  fga?: number;
+  fgaAvg?: number;
+  plusMinus?: number;
+  gameScore: number;
+  shiftType: string;
+  headlineSimple?: string;
+  headlineAdvanced?: string;
+  [key: string]: any;
+}
+
 export interface GameDayPayload {
   selectedDate: string;
   seasonLabel: string;
@@ -1061,9 +1146,9 @@ export interface GameDayPayload {
   statementTeamWin: any | null;
   idealFive: GameDayPlayerLine[];
   matchups: GameDayMatchupCard[];
-  explosions: any[];
-  slumps: any[];
-  roleShifts: any[];
+  explosions: GameDayExplosion[];
+  slumps: GameDaySlump[];
+  roleShifts: GameDayRoleShift[];
   streakShifts: any[];
   liveOrScheduledToday: ScoreboardGame[];
   [key: string]: any;

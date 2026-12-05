@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   BarChart3,
+  Briefcase,
   Calendar,
   Check,
   ChevronDown,
@@ -23,8 +24,10 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  DraftHistoryPayload,
   ExperienceMode,
   InjuriesRotationPayload,
+  LeagueContractsPayload,
   NbaPlayerDossierAdvancedResponse,
   NbaTeamDossierAdvancedResponse,
   PlayerCareerProfile,
@@ -57,6 +60,11 @@ import {
   getImpactTierMeta,
 } from '../utils/injuriesClient';
 import { InjuryStatusBadge } from './InjuryStatusBadge';
+import { TeamSeasonLeadersPanel } from './TeamSeasonLeadersPanel';
+import {
+  PlayerContractDraftPanel,
+  PlayerContractDraftSummaryStrip,
+} from './PlayerContractDraftPanel';
 import {
   buildExtendedPlayerBenchmarks,
   DEFAULT_PLAYER_LOG_COLUMNS,
@@ -282,6 +290,22 @@ interface EntityInspectorDrawerProps {
   defaultPlayerKpiKeys?: string[];
   defaultTeamKpiKeys?: string[];
   injuriesData?: InjuriesRotationPayload | null;
+  contractsData?: LeagueContractsPayload | null;
+  draftData?: DraftHistoryPayload | null;
+  contractsLoading?: boolean;
+  draftLoading?: boolean;
+  contractsError?: string | null;
+  draftError?: string | null;
+  onEnsureContractsLoaded?: () => void;
+  onEnsureDraftLoaded?: () => void;
+  onOpenTradeMachine?: (payload: {
+    teamAbbr: string;
+    contractRecordId?: string | null;
+    playerId: string;
+    playerName: string;
+  }) => void;
+  onOpenTeamCapSheet?: (teamAbbr: string) => void;
+  onOpenDraftClass?: (year: number) => void;
 }
 
 interface ReferenceSelectorBarProps {
@@ -616,6 +640,17 @@ export function EntityInspectorDrawer({
   defaultPlayerKpiKeys = DEFAULT_PLAYER_NBA_KPI_KEYS,
   defaultTeamKpiKeys = DEFAULT_TEAM_NBA_KPI_KEYS,
   injuriesData = null,
+  contractsData = null,
+  draftData = null,
+  contractsLoading = false,
+  draftLoading = false,
+  contractsError = null,
+  draftError = null,
+  onEnsureContractsLoaded,
+  onEnsureDraftLoaded,
+  onOpenTradeMachine,
+  onOpenTeamCapSheet,
+  onOpenDraftClass,
 }: EntityInspectorDrawerProps) {
   const { isV2, isV3 } = useThemeStyle();
   const { isMetricAllowed } = useExperienceMetrics();
@@ -625,12 +660,25 @@ export function EntityInspectorDrawer({
 
   // Top Tab Navigation state
   const [activeInspectorTab, setActiveInspectorTab] = useState<
-    'overview' | 'charts' | 'gamelog' | 'career' | 'roster' | 'nba_lab'
+    'overview' | 'charts' | 'gamelog' | 'career' | 'contract_draft' | 'roster' | 'nba_lab'
   >('overview');
 
   useEffect(() => {
     setActiveInspectorTab('overview');
   }, [entityType, entityId]);
+
+  useEffect(() => {
+    if (entityType !== 'player' || !entityId) return;
+    if (!contractsData) onEnsureContractsLoaded?.();
+    if (!draftData) onEnsureDraftLoaded?.();
+  }, [
+    entityType,
+    entityId,
+    contractsData,
+    draftData,
+    onEnsureContractsLoaded,
+    onEnsureDraftLoaded,
+  ]);
 
   useEffect(() => {
     if (experienceMode === 'simple' && activeInspectorTab === 'nba_lab') {
@@ -2323,6 +2371,21 @@ export function EntityInspectorDrawer({
               <span>{player ? 'Trayectoria & Highs' : 'Historia Franquicia'}</span>
             </button>
 
+            {player && (
+              <button
+                type="button"
+                onClick={() => setActiveInspectorTab('contract_draft')}
+                className={`px-3.5 py-2 text-xs font-medium border-b-2 transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                  activeInspectorTab === 'contract_draft'
+                    ? 'border-orange-500 text-orange-400 font-bold'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Briefcase className="w-3.5 h-3.5" />
+                <span>Contrato y Draft</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setActiveInspectorTab('roster')}
@@ -3386,6 +3449,18 @@ export function EntityInspectorDrawer({
                     </section>
                   )}
 
+                  {/* BANDA RESUMEN CONTRATO Y DRAFT (Fase 21) */}
+                  {player && (
+                    <PlayerContractDraftSummaryStrip
+                      player={player}
+                      contractsData={contractsData}
+                      draftData={draftData}
+                      loadingContracts={contractsLoading}
+                      loadingDraft={draftLoading}
+                      onOpenFullTab={() => setActiveInspectorTab('contract_draft')}
+                    />
+                  )}
+
                   {/* MASTER FILTER BAR: Configurable Sample Slider + Predefined Ranges */}
               <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-3.5 sm:p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3625,6 +3700,25 @@ export function EntityInspectorDrawer({
                   entityId={player.id}
                   entityName={player.name}
                   teamAbbr={player.teamAbbr}
+                />
+              )}
+
+              {/* TAB 3C: CONTRATO Y DRAFT (Jugador · Fase 21) */}
+              {activeInspectorTab === 'contract_draft' && player && (
+                <PlayerContractDraftPanel
+                  player={player}
+                  contractsData={contractsData}
+                  draftData={draftData}
+                  loadingContracts={contractsLoading}
+                  loadingDraft={draftLoading}
+                  contractsError={contractsError}
+                  draftError={draftError}
+                  onRetryContracts={onEnsureContractsLoaded}
+                  onRetryDraft={onEnsureDraftLoaded}
+                  onSelectPeerPlayer={onSelectRosterPlayer}
+                  onOpenTradeMachine={onOpenTradeMachine}
+                  onOpenTeamCapSheet={onOpenTeamCapSheet}
+                  onOpenDraftClass={onOpenDraftClass}
                 />
               )}
 
@@ -4347,6 +4441,23 @@ export function EntityInspectorDrawer({
                       </div>
                     </section>
                   )}
+
+                  {/* 0.5. TEAM SEASON LEADERS BLOCK */}
+                  <TeamSeasonLeadersPanel
+                    team={team}
+                    players={players}
+                    onOffSplits={teamAdvancedDossier?.onOffSplits}
+                    onSelectPlayer={(leaderPlayer) =>
+                      void onSelectRosterPlayer({
+                        id: leaderPlayer.id,
+                        name: leaderPlayer.name,
+                        teamAbbr: leaderPlayer.teamAbbr || team.abbreviation,
+                        teamName: team.name,
+                        position: leaderPlayer.position,
+                        headshotUrl: leaderPlayer.headshotUrl,
+                      })
+                    }
+                  />
 
                   {/* 1. DEAN OLIVER 4 FACTORS BLOCK (FIRST) */}
                   <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-4 sm:p-5 space-y-4 shadow-sm">

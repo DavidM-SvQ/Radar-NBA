@@ -13,6 +13,7 @@ import type {
   NbaShotZonesEntry,
   NbaTrackingEntry,
   NbaViolationsEntry,
+  PlayerSummary,
   TeamSummary,
   WindowSize,
 } from '../types/nba';
@@ -54,9 +55,15 @@ import {
 import { useThemeStyle } from '../context/ThemeStyleContext';
 import { buildInjuriesLookupIndex } from '../utils/injuriesClient';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
+import { computeAllTeamsSeasonLeadersMap } from '../utils/teamSeasonLeaders';
+import {
+  buildTeamsLeadersSnapshotBlob,
+  TeamsSeasonLeadersTable,
+} from './TeamsSeasonLeadersTable';
 
 interface TeamsExplorerViewProps {
   teams: TeamSummary[];
+  players: PlayerSummary[];
   experienceMode: ExperienceMode;
   benchmarks: LeagueBenchmarks;
   seasonToken?: string;
@@ -573,6 +580,7 @@ function loadSavedTeamCols(): Record<TeamTableView, string[]> {
 
 export function TeamsExplorerView({
   teams,
+  players,
   experienceMode,
   benchmarks,
   seasonToken = '2027',
@@ -590,6 +598,7 @@ export function TeamsExplorerView({
     () => buildInjuriesLookupIndex(injuriesData),
     [injuriesData]
   );
+  const [explorerSection, setExplorerSection] = useState<'stats' | 'leaders'>('stats');
   const [onlyKeyInjuries, setOnlyKeyInjuries] = useState(false);
   const [viewMode, setViewMode] = useState<TeamTableView>('basic');
   const [statMode, setStatMode] = useState<StatScaleMode>(loadTeamStatMode);
@@ -598,6 +607,11 @@ export function TeamsExplorerView({
   const [query, setQuery] = useState('');
   const [sortKey, setSortKey] = useState<string>('winPct');
   const [sortAsc, setSortAsc] = useState(false);
+
+  const leadersByTeamId = useMemo(
+    () => computeAllTeamsSeasonLeadersMap(teams, players),
+    [teams, players]
+  );
 
   const [advCache, setAdvCache] = useState<Record<string, Record<string, any>>>({});
   const [heroicCache, setHeroicCache] = useState<Record<string, Record<string, NbaHeroicShotCountSummary>>>({});
@@ -1350,6 +1364,10 @@ export function TeamsExplorerView({
 
   const handleBuildTeamsSnapshot = async () => {
     const dateSlug = new Date().toISOString().slice(0, 10);
+    if (explorerSection === 'leaders') {
+      const filename = `radarnba-lideres-equipos-${dateSlug}.png`;
+      return buildTeamsLeadersSnapshotBlob(filtered, leadersByTeamId, filename);
+    }
     const topRows = filtered.slice(0, 30);
     const modeSlug = experienceMode === 'simple' ? 'esencial' : viewMode;
     const filename = `radarnba-equipos-${modeSlug}-${statMode === 'totals' ? 'totales' : 'pj'}-${dateSlug}.png`;
@@ -1571,10 +1589,47 @@ export function TeamsExplorerView({
         </div>
       </div>
 
-      {/* Row 2: Homogeneous Layer Selector (10 Capas) + Customizer + Search */}
+      {/* Row 2: Section Switcher + Layer Selector (10 Capas) + Customizer + Search */}
       <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {experienceMode === 'simple' ? (
+          <div
+            className="inline-flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg"
+            role="tablist"
+            aria-label="Vista de la sección de equipos"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={explorerSection === 'stats'}
+              onClick={() => setExplorerSection('stats')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                explorerSection === 'stats'
+                  ? 'bg-orange-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+              }`}
+            >
+              Clasificación y Métricas
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={explorerSection === 'leaders'}
+              onClick={() => setExplorerSection('leaders')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                explorerSection === 'leaders'
+                  ? 'bg-orange-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+              }`}
+            >
+              Líderes de Plantilla
+            </button>
+          </div>
+
+          {explorerSection === 'leaders' ? (
+            <span className="text-xs text-slate-400">
+              7 líderes por franquicia · Anotador, Reboteador, Asistente, GmSc, TS%, NetRtg On y 6º Hombre
+            </span>
+          ) : experienceMode === 'simple' ? (
             <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
               <span className="text-xs text-slate-300">
                 Vista esencial de las 30 franquicias con comparativa frente a la Media de la NBA.
@@ -1588,33 +1643,35 @@ export function TeamsExplorerView({
                 <span>Ver las 10 Capas Estadísticas NBA.com</span>
               </button>
             </div>
-          ) : (
-            <div className="space-y-1.5 w-full">
-              <span className="text-xs text-slate-400 block">
-                Capas estadísticas NBA.com (10 módulos · personaliza columnas en cada capa):
-              </span>
-              <div className="flex flex-wrap items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
-                {TEAM_LAYERS.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleModeSwitch(m.id)}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                      viewMode === m.id
-                        ? 'bg-orange-500 text-slate-950 font-semibold'
-                        : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          ) : null}
         </div>
 
+        {explorerSection === 'stats' && experienceMode === 'advanced' && (
+          <div className="pt-2 border-t border-[#1E293B] space-y-1.5 w-full">
+            <span className="text-xs text-slate-400 block">
+              Capas estadísticas NBA.com (10 módulos · personaliza columnas en cada capa):
+            </span>
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
+              {TEAM_LAYERS.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleModeSwitch(m.id)}
+                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    viewMode === m.id
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Per-Layer Metric Customizer (Poner/Quitar estadísticas) */}
-        {experienceMode === 'advanced' && (
+        {explorerSection === 'stats' && experienceMode === 'advanced' && (
           <div className="pt-2 border-t border-[#1E293B]">
             <LayerColumnCustomizer
               columns={TEAM_COLUMNS_BY_LAYER[viewMode]
@@ -1664,34 +1721,36 @@ export function TeamsExplorerView({
                 Solo bajas clave
               </button>
             )}
-            <div
-              className="inline-flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg text-xs"
-              role="group"
-              aria-label="Modo de volumen estadístico"
-            >
-              <button
-                type="button"
-                onClick={() => setStatMode('per_game')}
-                className={`min-h-[28px] px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
-                  statMode === 'per_game'
-                    ? 'bg-orange-500 text-slate-950 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
+            {explorerSection === 'stats' && (
+              <div
+                className="inline-flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg text-xs"
+                role="group"
+                aria-label="Modo de volumen estadístico"
               >
-                Por Partido
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatMode('totals')}
-                className={`min-h-[28px] px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
-                  statMode === 'totals'
-                    ? 'bg-orange-500 text-slate-950 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Totales
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setStatMode('per_game')}
+                  className={`min-h-[28px] px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                    statMode === 'per_game'
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Por Partido
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatMode('totals')}
+                  className={`min-h-[28px] px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                    statMode === 'totals'
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Totales
+                </button>
+              </div>
+            )}
             <ExportImageButton
               onBuildImage={handleBuildTeamsSnapshot}
               disabled={filtered.length === 0}
@@ -1710,7 +1769,16 @@ export function TeamsExplorerView({
         unitLabel="franquicias"
       />
 
-      {/* Row 3: Homogeneous Data Table / Mobile Franchise Cards */}
+      {/* Row 3: Team Season Leaders Matrix OR Homogeneous Data Table / Mobile Franchise Cards */}
+      {explorerSection === 'leaders' ? (
+        <TeamsSeasonLeadersTable
+          teams={filtered}
+          leadersByTeamId={leadersByTeamId}
+          watchlistIds={watchlistIds}
+          onToggleWatchlist={onToggleWatchlist}
+          onInspectEntity={onInspectEntity}
+        />
+      ) : (
       <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden">
         {/* Mobile Sort Strip + Franchise Cards (< md) */}
         <div className="md:hidden">
@@ -2270,6 +2338,7 @@ export function TeamsExplorerView({
           </table>
         </div>
       </div>
+      )}
     </div>
   );
 }

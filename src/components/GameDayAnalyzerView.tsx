@@ -12,6 +12,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  Eye,
   FileText,
   MessageSquareQuote,
   RefreshCw,
@@ -144,15 +145,44 @@ interface UnifiedPerformanceRow {
   rebounds: number;
   assists: number;
   minutes: number;
+  minutesAvg: number;
+  minutesDelta: number;
   fgm?: number;
   fga?: number;
   gameScore: number;
   usgEst?: number;
+  usgAvg?: number;
   usgDelta?: number;
   fgaAvg?: number;
+  plusMinus?: number;
+  overlapsSection03?: boolean;
   roleHeadline?: string;
   visibleSecondary: any[];
   visibleTriggered: any[];
+}
+
+function extractAlertCoveredMetrics(item: MilestoneNotificationItem): Set<string> {
+  const covered = new Set<string>();
+  if (!item || item.isImminent || item.entityType !== 'player') return covered;
+  const id = String(item.id || '');
+  const prefix = id.split(':')[0];
+
+  if (prefix === 'pts') covered.add('points');
+  else if (prefix === '3pm') covered.add('fg3m');
+  else if (prefix === 'ast' || prefix === 'clean') covered.add('assists');
+  else if (prefix === 'reb') covered.add('rebounds');
+  else if (prefix === 'eff') covered.add('tsPct');
+  else if (prefix === 'def') covered.add('stocks');
+  else if (prefix === 'shpts') {
+    const text = `${item.badgeText || ''} ${item.detail || ''}`;
+    if (/\bPTS\b/.test(text)) covered.add('points');
+    if (/\bREB\b/.test(text)) covered.add('rebounds');
+    if (/\bAST\b/.test(text)) covered.add('assists');
+    if (/\b3PM\b/.test(text)) covered.add('fg3m');
+    if (/\b(ROB|TAP)\b/.test(text)) covered.add('stocks');
+  }
+
+  return covered;
 }
 
 function mapAlertCategoryToGroup(cat: MilestoneNotificationCategory): Exclude<AlertsCategoryFilter, 'all'> {
@@ -284,11 +314,12 @@ export function GameDayAnalyzerView({
   // Unified Performance & Rotation table state (04A + 04B + 05A)
   const [performanceTypeFilter, setPerformanceTypeFilter] =
     useState<PerformanceTypeFilter>('all');
+  const [showRepeatedFrom03, setShowRepeatedFrom03] = useState<boolean>(false);
   const {
     sortKey: perfSortKey,
     sortAsc: perfSortAsc,
     toggleSort: togglePerfSort,
-  } = useTableSort<'playerName' | 'signalRank' | 'deltaValue' | 'gameScore'>(
+  } = useTableSort<'playerName' | 'signalRank' | 'deltaValue' | 'minutesDelta'>(
     'signalRank',
     false,
     ['playerName']
@@ -876,8 +907,25 @@ export function GameDayAnalyzerView({
     );
   }, [enrichedAlertsRows, alertsSortKey, alertsSortAsc]);
 
-  const unifiedPerformanceRows = useMemo<UnifiedPerformanceRow[]>(() => {
+  const section03CoveredMetricsByPlayer = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const item of dateAlerts) {
+      const covered = extractAlertCoveredMetrics(item);
+      if (covered.size === 0 || !item.entityId) continue;
+      const pid = String(item.entityId);
+      let existing = map.get(pid);
+      if (!existing) {
+        existing = new Set<string>();
+        map.set(pid, existing);
+      }
+      for (const mk of covered) existing.add(mk);
+    }
+    return map;
+  }, [dateAlerts]);
+
+  const { rows: unifiedPerformanceRows, omittedExplosionsCount } = useMemo(() => {
     const rows: UnifiedPerformanceRow[] = [];
+    let omittedCount = 0;
 
     for (const item of allowedExplosions) {
       const rawTriggered = Array.isArray(item.triggeredMetrics)
@@ -887,7 +935,7 @@ export function GameDayAnalyzerView({
         (m: any) =>
           m.id === 'career_high' || !m.metricKey || isMetricAllowed(m.metricKey)
       );
-      // Avoid redundancy with Tabla 1 (Récords): skip pure Career-High-only records that had no relative 25-game spike
+      // Skip pure Career-High-only records that had no relative 25-game spike (already in 03 Récords)
       const hasOnlyCareerHigh =
         (visibleTriggered.length > 0 &&
           visibleTriggered.every((m: any) => m.id === 'career_high')) ||
@@ -905,26 +953,64 @@ export function GameDayAnalyzerView({
           m.id !== 'career_high' && (!m.metricKey || isMetricAllowed(m.metricKey))
       );
 
+      const coveredBy03 = section03CoveredMetricsByPlayer.get(String(item.playerId));
+      let hasOverlapWith03 = false;
+      let activeTriggered = relativeTriggered;
+
+      if (relativeTriggered.length > 0) {
+        const uncovered = coveredBy03
+          ? relativeTriggered.filter((m: any) => !coveredBy03.has(String(m.metricKey || '')))
+          : relativeTriggered;
+        hasOverlapWith03 = uncovered.length < relativeTriggered.length;
+        if (uncovered.length === 0) {
+          omittedCount += 1;
+          if (!showRepeatedFrom03) continue;
+        }
+        activeTriggered = showRepeatedFrom03 ? relativeTriggered : uncovered;
+      } else {
+        const fallbackKey = String(item.triggerMetricKey || 'points');
+        hasOverlapWith03 = Boolean(coveredBy03?.has(fallbackKey));
+        if (hasOverlapWith03) {
+          omittedCount += 1;
+          if (!showRepeatedFrom03) continue;
+        }
+      }
+
       let driverTag = String(item.driverTag || 'Explosión');
       let nightDisplay = String(item.triggerNightDisplay || `${item.points} PTS`);
-      let deltaDisplay = item.triggerDeltaDisplay?.startsWith('+')
-        ? item.triggerDeltaDisplay
-        : `+${item.triggerDeltaDisplay || formatSigned(item.ptsDelta, 1)}`;
+      const rawItemDelta = String(item.triggerDeltaDisplay || formatSigned(item.ptsDelta, 1));
+      let deltaDisplay = rawItemDelta.startsWith('+') ? rawItemDelta : `+${rawItemDelta}`;
       let baselineDisplay = String(
         item.triggerBaselineDisplay || Number(item.ptsAvg ?? 0).toFixed(1)
       );
       let deltaNumeric = Number(item.triggerDeltaNumeric ?? item.ptsDelta ?? 0);
       let secondaryList = visibleSecondaryAll;
 
-      if (item.triggerCategoryId === 'career_high' && relativeTriggered.length > 0) {
-        const rel = relativeTriggered[0];
-        driverTag = rel.tag || driverTag;
-        nightDisplay = rel.nightDisplay || nightDisplay;
-        deltaDisplay = rel.deltaDisplay || deltaDisplay;
-        baselineDisplay = rel.baselineDisplay || baselineDisplay;
-        deltaNumeric = Number(rel.deltaNumeric ?? deltaNumeric);
-        secondaryList = relativeTriggered.slice(1);
+      if (activeTriggered.length > 0) {
+        const primary = activeTriggered[0];
+        const relDelta = String(primary.deltaDisplay || deltaDisplay);
+        driverTag = primary.tag || driverTag;
+        nightDisplay = primary.nightDisplay || nightDisplay;
+        deltaDisplay = relDelta.startsWith('+') ? relDelta : `+${relDelta}`;
+        baselineDisplay = primary.baselineDisplay || baselineDisplay;
+        deltaNumeric = Number(primary.deltaNumeric ?? deltaNumeric);
+        secondaryList = activeTriggered.slice(1);
       }
+
+      const minVal = Number(item.minutes ?? 0);
+      const minAvgVal = Number(item.minutesAvg ?? 0);
+      const minDeltaVal =
+        typeof item.minutesDelta === 'number'
+          ? item.minutesDelta
+          : minVal - minAvgVal;
+      const usgVal = typeof item.usgEst === 'number' ? item.usgEst : undefined;
+      const usgAvgVal = typeof item.usgAvg === 'number' ? item.usgAvg : undefined;
+      const usgDeltaVal =
+        typeof item.usgDelta === 'number'
+          ? item.usgDelta
+          : usgVal !== undefined && usgAvgVal !== undefined
+          ? usgVal - usgAvgVal
+          : undefined;
 
       rows.push({
         rowKey: `exp:${item.playerId}`,
@@ -946,12 +1032,20 @@ export function GameDayAnalyzerView({
         points: Number(item.points ?? 0),
         rebounds: Number(item.rebounds ?? 0),
         assists: Number(item.assists ?? 0),
-        minutes: Number(item.minutes ?? 0),
+        minutes: minVal,
+        minutesAvg: minAvgVal,
+        minutesDelta: minDeltaVal,
         fgm: item.fgm,
         fga: item.fga,
+        fgaAvg: typeof item.fgaAvg === 'number' ? item.fgaAvg : undefined,
+        usgEst: usgVal,
+        usgAvg: usgAvgVal,
+        usgDelta: usgDeltaVal,
+        plusMinus: typeof item.plusMinus === 'number' ? item.plusMinus : undefined,
+        overlapsSection03: hasOverlapWith03,
         gameScore: Number(item.gameScore ?? 0),
         visibleSecondary: secondaryList,
-        visibleTriggered: relativeTriggered,
+        visibleTriggered: activeTriggered,
       });
     }
 
@@ -960,6 +1054,20 @@ export function GameDayAnalyzerView({
       const cleanDelta = rawDelta.startsWith('-') || rawDelta.startsWith('+')
         ? rawDelta
         : `-${rawDelta}`;
+      const minVal = Number(item.minutes ?? 0);
+      const minAvgVal = Number(item.minutesAvg ?? 0);
+      const minDeltaVal =
+        typeof item.minutesDelta === 'number'
+          ? item.minutesDelta
+          : minVal - minAvgVal;
+      const usgVal = typeof item.usgEst === 'number' ? item.usgEst : undefined;
+      const usgAvgVal = typeof item.usgAvg === 'number' ? item.usgAvg : undefined;
+      const usgDeltaVal =
+        typeof item.usgDelta === 'number'
+          ? item.usgDelta
+          : usgVal !== undefined && usgAvgVal !== undefined
+          ? usgVal - usgAvgVal
+          : undefined;
       rows.push({
         rowKey: `slump:${item.playerId}`,
         kind: 'slump',
@@ -982,9 +1090,16 @@ export function GameDayAnalyzerView({
         points: Number(item.points ?? 0),
         rebounds: Number(item.rebounds ?? 0),
         assists: Number(item.assists ?? 0),
-        minutes: Number(item.minutes ?? 0),
+        minutes: minVal,
+        minutesAvg: minAvgVal,
+        minutesDelta: minDeltaVal,
         fgm: item.fgm,
         fga: item.fga,
+        fgaAvg: typeof item.fgaAvg === 'number' ? item.fgaAvg : undefined,
+        usgEst: usgVal,
+        usgAvg: usgAvgVal,
+        usgDelta: usgDeltaVal,
+        plusMinus: typeof item.plusMinus === 'number' ? item.plusMinus : undefined,
         gameScore: Number(item.gameScore ?? 0),
         visibleSecondary: [],
         visibleTriggered: [],
@@ -998,6 +1113,8 @@ export function GameDayAnalyzerView({
           : r.shiftType === 'minutes_spike'
           ? 'Pico de Minutos'
           : 'Pico de Uso (USG%)';
+      const minVal = Number(r.minutes ?? 0);
+      const minAvgVal = Number(r.minutesAvg ?? 0);
       rows.push({
         rowKey: `role:${r.playerId}`,
         kind: 'role',
@@ -1011,19 +1128,23 @@ export function GameDayAnalyzerView({
         isHome: Boolean(r.isHome),
         result: r.result || '',
         driverTag,
-        nightDisplay: `${Number(r.minutes ?? 0).toFixed(0)} MIN`,
+        nightDisplay: `${minVal.toFixed(0)} MIN`,
         deltaDisplay: `▲ ${formatSigned(Number(r.minutesDelta ?? 0), 1)}m`,
-        baselineDisplay: `${Number(r.minutesAvg ?? 0).toFixed(1)}m base`,
+        baselineDisplay: `${minAvgVal.toFixed(1)}m base`,
         deltaSortValue: Number(r.minutesDelta ?? 0),
         points: Number(r.points ?? 0),
         rebounds: Number(r.rebounds ?? 0),
         assists: Number(r.assists ?? 0),
-        minutes: Number(r.minutes ?? 0),
+        minutes: minVal,
+        minutesAvg: minAvgVal,
+        minutesDelta: Number(r.minutesDelta ?? 0),
         fga: r.fga,
         gameScore: Number(r.gameScore ?? 0),
         usgEst: Number(r.usgEst ?? 0),
+        usgAvg: typeof r.usgAvg === 'number' ? r.usgAvg : undefined,
         usgDelta: Number(r.usgDelta ?? 0),
-        fgaAvg: Number(r.fgaAvg ?? 0),
+        fgaAvg: typeof r.fgaAvg === 'number' ? r.fgaAvg : undefined,
+        plusMinus: typeof r.plusMinus === 'number' ? r.plusMinus : undefined,
         roleHeadline:
           experienceMode === 'simple' ? r.headlineSimple : r.headlineAdvanced,
         visibleSecondary: [],
@@ -1031,8 +1152,8 @@ export function GameDayAnalyzerView({
       });
     }
 
-    return rows;
-  }, [allowedExplosions, allowedSlumps, allowedRoleShifts, isMetricAllowed, experienceMode]);
+    return { rows, omittedExplosionsCount: omittedCount };
+  }, [allowedExplosions, allowedSlumps, allowedRoleShifts, section03CoveredMetricsByPlayer, showRepeatedFrom03, isMetricAllowed, experienceMode]);
 
   const performanceCounts = useMemo(() => {
     const counts = { all: unifiedPerformanceRows.length, explosion: 0, slump: 0, role: 0 };
@@ -1056,8 +1177,8 @@ export function GameDayAnalyzerView({
             return row.playerName;
           case 'deltaValue':
             return row.deltaSortValue;
-          case 'gameScore':
-            return row.gameScore;
+          case 'minutesDelta':
+            return row.minutesDelta;
           case 'signalRank':
           default:
             return row.signalRank;
@@ -3809,37 +3930,74 @@ export function GameDayAnalyzerView({
               className={`space-y-3 ${isSectionHiddenOnMobile(sectionId) ? 'hidden lg:block' : ''}`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <h2 className="text-sm font-semibold text-slate-100 truncate">
-                    {secNum}. Rendimiento y Rotación vs Media 25 PJ
-                  </h2>
-                  <MetricInfoTooltip helpKey="gamedayExplosions" align="left" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <h2 className="text-sm font-semibold text-slate-100 truncate">
+                      {secNum}. Rendimiento y Rotación vs Media 25 PJ
+                    </h2>
+                    <MetricInfoTooltip helpKey="gamedayExplosions" align="left" />
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 tabular-nums">
+                    <span>Media últimas 25 jornadas</span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {showRepeatedFrom03
+                        ? `Mostrando también métricas repetidas de ${visibleSectionNumberMap.get('alerts_table') || '03'}`
+                        : `Deduplicado por métrica vs ${visibleSectionNumberMap.get('alerts_table') || '03'}`}
+                    </span>
+                    {!showRepeatedFrom03 && omittedExplosionsCount > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono">{omittedExplosionsCount} omitidos</span>
+                      </>
+                    )}
+                  </div>
                 </div>
 
-                {/* Segmented Signal Type Filter */}
-                <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar">
-                  {(
-                    [
-                      { id: 'all', label: `Todo (${performanceCounts.all})` },
-                      { id: 'explosion', label: `Explosiones ▲ (${performanceCounts.explosion})` },
-                      { id: 'slump', label: `Batacazos ▼ (${performanceCounts.slump})` },
-                      { id: 'role', label: `Minutos y Rol (${performanceCounts.role})` },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setPerformanceTypeFilter(tab.id)}
-                      className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                        performanceTypeFilter === tab.id
-                          ? 'bg-orange-500 text-slate-950 font-semibold'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
+                {/* Segmented Signal Type Filter + Dedupe Toggle */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar">
+                    {(
+                      [
+                        { id: 'all', label: `Todo (${performanceCounts.all})` },
+                        { id: 'explosion', label: `Explosiones ▲ (${performanceCounts.explosion})` },
+                        { id: 'slump', label: `Batacazos ▼ (${performanceCounts.slump})` },
+                        { id: 'role', label: `Minutos y Rol (${performanceCounts.role})` },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setPerformanceTypeFilter(tab.id)}
+                        className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                          performanceTypeFilter === tab.id
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowRepeatedFrom03((v) => !v)}
+                    aria-pressed={showRepeatedFrom03}
+                    title="Alternar entre ocultar o mostrar métricas que ya aparecen como alerta individual en la sección 03"
+                    className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                      showRepeatedFrom03
+                        ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
+                        : 'bg-[#131C2E] border-[#1E293B] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Mostrar repetidos de {visibleSectionNumberMap.get('alerts_table') || '03'}
+                      {omittedExplosionsCount > 0 ? ` (${omittedExplosionsCount})` : ''}
+                    </span>
+                  </button>
                 </div>
               </div>
 
@@ -3881,6 +4039,14 @@ export function GameDayAnalyzerView({
                                   </p>
                                   <p className="text-xs text-slate-400 truncate">
                                     <span className={`font-semibold ${toneText}`}>{row.signalLabel}</span>
+                                    {showRepeatedFrom03 && row.overlapsSection03 && (
+                                      <>
+                                        <span className="text-slate-600 mx-1">·</span>
+                                        <span className="text-amber-300/90 font-medium">
+                                          En {visibleSectionNumberMap.get('alerts_table') || '03'}
+                                        </span>
+                                      </>
+                                    )}
                                     <span className="text-slate-600 mx-1">·</span>
                                     <span>{row.driverTag}</span>
                                   </p>
@@ -3905,13 +4071,18 @@ export function GameDayAnalyzerView({
 
                             <div className="flex items-center justify-between gap-2 text-xs text-slate-300 font-mono tabular-nums pt-0.5">
                               <span>
-                                {row.points}P · {row.rebounds}R · {row.assists}A · {row.minutes.toFixed(0)}m
+                                {row.minutes.toFixed(0)} MIN ({formatSigned(row.minutesDelta, 1)} vs {row.minutesAvg.toFixed(0)}m)
                               </span>
-                              {allowGmSc && (
-                                <span className="text-[11px] text-slate-400">
-                                  GmSc {row.gameScore.toFixed(1)}
-                                </span>
-                              )}
+                              <span className="text-[11px] text-slate-400">
+                                {allowUsg && row.usgEst !== undefined
+                                  ? `USG ${row.usgEst.toFixed(1)}%`
+                                  : row.fga !== undefined
+                                  ? `${row.fga} TCI`
+                                  : ''}
+                                {typeof row.plusMinus === 'number'
+                                  ? `${allowUsg && row.usgEst !== undefined || row.fga !== undefined ? ' · ' : ''}${formatSigned(row.plusMinus, 0)} +/-`
+                                  : ''}
+                              </span>
                             </div>
 
                             {row.visibleSecondary.length > 0 && (
@@ -3987,10 +4158,10 @@ export function GameDayAnalyzerView({
                               className="py-2.5 px-2 text-xs text-right"
                             />
                             <SortableTh
-                              label="Línea / Impacto"
-                              active={perfSortKey === 'gameScore'}
+                              label="Rotación / Carga"
+                              active={perfSortKey === 'minutesDelta'}
                               asc={perfSortAsc}
-                              onSort={() => togglePerfSort('gameScore')}
+                              onSort={() => togglePerfSort('minutesDelta')}
                               align="right"
                               className="py-2.5 pl-2 pr-4 text-xs text-right"
                             />
@@ -4039,8 +4210,15 @@ export function GameDayAnalyzerView({
                                   </td>
 
                                   <td className="py-2.5 px-2 min-w-0 align-middle">
-                                    <div className={`text-xs font-semibold truncate ${toneText}`}>
-                                      {row.signalLabel}
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span className={`text-xs font-semibold truncate ${toneText}`}>
+                                        {row.signalLabel}
+                                      </span>
+                                      {showRepeatedFrom03 && row.overlapsSection03 && (
+                                        <span className="text-[11px] text-amber-300/90 font-medium whitespace-nowrap shrink-0">
+                                          · En {visibleSectionNumberMap.get('alerts_table') || '03'}
+                                        </span>
+                                      )}
                                     </div>
                                     <div className="flex items-center gap-1.5 min-w-0">
                                       <span className="text-[11px] text-slate-300 truncate" title={row.driverTag}>
@@ -4079,18 +4257,27 @@ export function GameDayAnalyzerView({
 
                                   <td className="py-2.5 pl-2 pr-4 text-right font-mono tabular-nums align-middle">
                                     <div className="font-semibold text-xs sm:text-sm text-slate-100 whitespace-nowrap">
-                                      {row.points}P · {row.rebounds}R · {row.assists}A
+                                      {row.minutes.toFixed(0)} MIN{' '}
+                                      <span
+                                        className={`text-[11px] font-medium ${
+                                          row.minutesDelta >= 4
+                                            ? 'text-emerald-400'
+                                            : row.minutesDelta <= -4
+                                            ? 'text-rose-400'
+                                            : 'text-slate-400'
+                                        }`}
+                                      >
+                                        ({formatSigned(row.minutesDelta, 1)} vs {row.minutesAvg.toFixed(0)}m)
+                                      </span>
                                     </div>
                                     <div className="text-[11px] text-slate-400 whitespace-nowrap">
-                                      {row.minutes.toFixed(0)}m
-                                      {row.kind === 'role' && allowUsg && row.usgEst !== undefined
-                                        ? ` · ${row.usgEst.toFixed(1)}% USG (${formatSigned(row.usgDelta ?? 0, 1)})`
-                                        : row.kind === 'role' && row.fga !== undefined
-                                        ? ` · ${row.fga} TCI`
-                                        : allowGmSc
-                                        ? ` · GmSc ${row.gameScore.toFixed(1)}`
-                                        : row.fgm !== undefined && row.fga !== undefined
-                                        ? ` · ${row.fgm}/${row.fga} TC`
+                                      {allowUsg && row.usgEst !== undefined
+                                        ? `USG ${row.usgEst.toFixed(1)}% (${formatSigned(row.usgDelta ?? 0, 1)})`
+                                        : row.fga !== undefined
+                                        ? `${row.fga} TCI${row.fgaAvg !== undefined ? ` (vs ${row.fgaAvg.toFixed(1)})` : ''}`
+                                        : ''}
+                                      {typeof row.plusMinus === 'number'
+                                        ? `${(allowUsg && row.usgEst !== undefined) || row.fga !== undefined ? ' · ' : ''}${formatSigned(row.plusMinus, 0)} +/-`
                                         : ''}
                                     </div>
                                   </td>

@@ -405,7 +405,8 @@ export function packBootstrapWirePayload(
       const flags =
         (log.isHome ? 1 : 0) |
         (log.result === 'W' ? 2 : 0) |
-        (log.isBackToBack ? 4 : 0);
+        (log.isBackToBack ? 4 : 0) |
+        (log.isStarter === true ? 8 : log.isStarter === false ? 16 : 0);
 
       return [
         gameIdx,
@@ -572,6 +573,7 @@ export function unpackBootstrapWirePayload(
         scoreDisplay: gh[3] || '',
         restDays: row[6],
         isBackToBack: (flags & 4) !== 0,
+        isStarter: (flags & 8) !== 0 ? true : (flags & 16) !== 0 ? false : undefined,
         minutes: row[7],
         points: pts,
         rebounds: reb,

@@ -534,6 +534,7 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
           kind: "explosion",
           minutes: g.minutes,
           minutesAvg: minAvg,
+          minutesDelta: round1(g.minutes - minAvg),
           points: g.points,
           ptsAvg,
           ptsDelta,
@@ -545,6 +546,7 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
           turnovers: g.turnovers,
           fgm: g.fgm,
           fga: g.fga,
+          fgaAvg,
           fg3m: g.fg3m,
           fg3a: g.fg3a,
           fg3mAvg,
@@ -552,6 +554,8 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
           tsAvg,
           usgEst: g.usgEst,
           usgAvg,
+          usgDelta: round1(g.usgEst - usgAvg),
+          plusMinus: g.plusMinus,
           gameScore: g.gameScore,
           gmScAvg,
           singleNightZ: maxZ,
@@ -675,6 +679,7 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
             kind: "slump",
             minutes: g.minutes,
             minutesAvg: minAvg,
+            minutesDelta: minDiff,
             points: g.points,
             ptsAvg,
             ptsDelta,
@@ -684,12 +689,15 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
             turnovers: g.turnovers,
             fgm: g.fgm,
             fga: g.fga,
+            fgaAvg,
             fg3m: g.fg3m,
             fg3a: g.fg3a,
             tsPct: g.tsPct,
             tsAvg,
             usgEst: g.usgEst,
             usgAvg,
+            usgDelta: round1(g.usgEst - usgAvg),
+            plusMinus: g.plusMinus,
             gameScore: g.gameScore,
             gmScAvg,
             singleNightZ: zPts,
@@ -711,7 +719,7 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
       const usgDelta = round1(g.usgEst - usgAvg);
       if (minDelta >= 7.5 && g.minutes >= 24 || usgDelta >= 7.5 && g.minutes >= 20) {
         const shiftType = minDelta >= 6.5 && usgDelta >= 6 ? "dual_breakout" : minDelta >= 7.5 ? "minutes_spike" : "usage_spike";
-        roleShifts.push({ playerId: p.id, playerName: p.name, teamAbbr: nightTeamAbbr, position: p.position, opponentAbbr: g.opponentAbbr, isHome: g.isHome, result: g.result, minutes: g.minutes, minutesAvg: minAvg, minutesDelta: minDelta, usgEst: g.usgEst, usgAvg, usgDelta, points: g.points, rebounds: g.rebounds, assists: g.assists, fga: g.fga, fgaAvg, gameScore: g.gameScore, shiftType, headlineSimple: `Salto a ${g.minutes.toFixed(0)} minutos (+${minDelta.toFixed(1)} vs media) con ${g.points} PTS y ${g.fga} tiros.`, headlineAdvanced: `${g.minutes.toFixed(0)} MIN (+${minDelta.toFixed(1)}) \xB7 ${g.usgEst.toFixed(1)}% USG (${usgDelta >= 0 ? "+" : ""}${usgDelta.toFixed(1)} pp) \xB7 ${g.fga} FGA (base ${fgaAvg.toFixed(1)}).` });
+        roleShifts.push({ playerId: p.id, playerName: p.name, teamAbbr: nightTeamAbbr, position: p.position, opponentAbbr: g.opponentAbbr, isHome: g.isHome, result: g.result, minutes: g.minutes, minutesAvg: minAvg, minutesDelta: minDelta, usgEst: g.usgEst, usgAvg, usgDelta, points: g.points, rebounds: g.rebounds, assists: g.assists, fga: g.fga, fgaAvg, plusMinus: g.plusMinus, gameScore: g.gameScore, shiftType, headlineSimple: `Salto a ${g.minutes.toFixed(0)} minutos (+${minDelta.toFixed(1)} vs media) con ${g.points} PTS y ${g.fga} tiros.`, headlineAdvanced: `${g.minutes.toFixed(0)} MIN (+${minDelta.toFixed(1)}) \xB7 ${g.usgEst.toFixed(1)}% USG (${usgDelta >= 0 ? "+" : ""}${usgDelta.toFixed(1)} pp) \xB7 ${g.fga} FGA (base ${fgaAvg.toFixed(1)}).` });
       }
     }
     const olderChrono = p.games.slice(nightIdx + 1);
