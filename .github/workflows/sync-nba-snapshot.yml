@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   sync-snapshot:
-    name: Consolidar jornada NBA en nba-snapshot.json.gz
+    name: Consolidar jornada NBA en snapshots modulares
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -41,38 +41,47 @@ jobs:
       - name: Instalar dependencias
         run: npm ci || npm install
 
-      - name: Capturar huella previa del snapshot
+      - name: Capturar huella previa de los snapshots modulares
         run: |
           node -e '
             const fs = require("fs");
             const zlib = require("zlib");
             const crypto = require("crypto");
-            const p = "data/nba-snapshot.json.gz";
-            let meta = { exists: false };
-            if (fs.existsSync(p)) {
-              const raw = JSON.parse(zlib.gunzipSync(fs.readFileSync(p)).toString("utf8"));
-              const clone = {
-                bios: raw.bios || [],
-                s2026: raw.s2026 || null,
-                s2027: raw.s2027 || null,
-              };
-              const contentHash = crypto.createHash("sha256").update(JSON.stringify(clone)).digest("hex");
-              const games27 = Math.round(((raw.s2027 && raw.s2027.teams) || []).reduce((a, t) => a + (t.games ? t.games.length : 0), 0) / 2);
-              const games26 = Math.round(((raw.s2026 && raw.s2026.teams) || []).reduce((a, t) => a + (t.games ? t.games.length : 0), 0) / 2);
-              meta = {
-                exists: true,
-                contentHash,
-                games27,
-                games26,
-                players27: ((raw.s2027 && raw.s2027.players) || []).length,
-                biosCount: (raw.bios || []).length,
-              };
+
+            function hashJsonFile(filePath, stripGeneratedAt = true) {
+              if (!fs.existsSync(filePath)) return null;
+              const raw = JSON.parse(zlib.gunzipSync(fs.readFileSync(filePath)).toString("utf8"));
+              if (stripGeneratedAt && raw && typeof raw === "object") {
+                delete raw.generatedAt;
+                delete raw.lastSyncedSource;
+              }
+              return crypto.createHash("sha256").update(JSON.stringify(raw)).digest("hex");
             }
+
+            const s27Path = "data/nba-snapshot-2027.json.gz";
+            let games27 = 0;
+            let players27 = 0;
+            if (fs.existsSync(s27Path)) {
+              const raw27 = JSON.parse(zlib.gunzipSync(fs.readFileSync(s27Path)).toString("utf8"));
+              const seasonObj = raw27.data || raw27.season || raw27;
+              games27 = Math.round(((seasonObj && seasonObj.teams) || []).reduce((a, t) => a + (t.games ? t.games.length : 0), 0) / 2);
+              players27 = ((seasonObj && seasonObj.players) || []).length;
+            }
+
+            const meta = {
+              s27Hash: hashJsonFile("data/nba-snapshot-2027.json.gz"),
+              biosHash: hashJsonFile("data/nba-bios.json.gz"),
+              advCoreHash: hashJsonFile("data/nba-advanced-core.json.gz"),
+              heroicHash: hashJsonFile("data/nba-heroic-shots.json.gz"),
+              advFullHash: hashJsonFile("data/nba-advanced-snapshot.json.gz"),
+              games27,
+              players27,
+            };
             fs.writeFileSync("/tmp/prev-nba-snap-meta.json", JSON.stringify(meta));
             console.log("[RadarNBA CI] Estado previo:", meta);
           '
 
-      - name: Sincronizar estadísticas NBA en data/nba-snapshot.json.gz
+      - name: Sincronizar estadísticas NBA en snapshots modulares
         env:
           CI: 'true'
         run: |
@@ -88,42 +97,74 @@ jobs:
             const fs = require("fs");
             const zlib = require("zlib");
             const crypto = require("crypto");
-            const prev = JSON.parse(fs.readFileSync("/tmp/prev-nba-snap-meta.json", "utf8"));
-            const raw = JSON.parse(zlib.gunzipSync(fs.readFileSync("data/nba-snapshot.json.gz")).toString("utf8"));
-            const clone = {
-              bios: raw.bios || [],
-              s2026: raw.s2026 || null,
-              s2027: raw.s2027 || null,
-            };
-            const nextHash = crypto.createHash("sha256").update(JSON.stringify(clone)).digest("hex");
-            const games27 = Math.round(((raw.s2027 && raw.s2027.teams) || []).reduce((a, t) => a + (t.games ? t.games.length : 0), 0) / 2);
-            if (!prev.exists || prev.contentHash !== nextHash) {
-              process.stdout.write(`yes:${games27}`);
-            } else {
-              process.stdout.write("no:0");
+
+            function hashJsonFile(filePath, stripGeneratedAt = true) {
+              if (!fs.existsSync(filePath)) return null;
+              const raw = JSON.parse(zlib.gunzipSync(fs.readFileSync(filePath)).toString("utf8"));
+              if (stripGeneratedAt && raw && typeof raw === "object") {
+                delete raw.generatedAt;
+                delete raw.lastSyncedSource;
+              }
+              return crypto.createHash("sha256").update(JSON.stringify(raw)).digest("hex");
             }
+
+            const prev = JSON.parse(fs.readFileSync("/tmp/prev-nba-snap-meta.json", "utf8"));
+            const s27Path = "data/nba-snapshot-2027.json.gz";
+            let games27 = 0;
+            if (fs.existsSync(s27Path)) {
+              const raw27 = JSON.parse(zlib.gunzipSync(fs.readFileSync(s27Path)).toString("utf8"));
+              const seasonObj = raw27.data || raw27.season || raw27;
+              games27 = Math.round(((seasonObj && seasonObj.teams) || []).reduce((a, t) => a + (t.games ? t.games.length : 0), 0) / 2);
+            }
+
+            const next = {
+              s27Hash: hashJsonFile("data/nba-snapshot-2027.json.gz"),
+              biosHash: hashJsonFile("data/nba-bios.json.gz"),
+              advCoreHash: hashJsonFile("data/nba-advanced-core.json.gz"),
+              heroicHash: hashJsonFile("data/nba-heroic-shots.json.gz"),
+              advFullHash: hashJsonFile("data/nba-advanced-snapshot.json.gz"),
+            };
+
+            const changed =
+              prev.s27Hash !== next.s27Hash ||
+              prev.biosHash !== next.biosHash ||
+              prev.advCoreHash !== next.advCoreHash ||
+              prev.heroicHash !== next.heroicHash ||
+              prev.advFullHash !== next.advFullHash;
+
+            process.stdout.write(changed ? `yes:${games27}` : `no:${games27}`);
           ')
 
           STATUS="${DATA_CHANGED%%:*}"
           GAMES27="${DATA_CHANGED#*:}"
 
-          # Comprobar también si ha cambiado el snapshot avanzado
-          if [ -f "data/nba-advanced-snapshot.json.gz" ]; then
-            git add data/nba-advanced-snapshot.json.gz
-          fi
+          SNAPSHOT_FILES=(
+            "data/nba-snapshot-2027.json.gz"
+            "data/nba-snapshot-2026.json.gz"
+            "data/nba-snapshot-2025.json.gz"
+            "data/nba-snapshot-2024.json.gz"
+            "data/nba-bios.json.gz"
+            "data/nba-advanced-core.json.gz"
+            "data/nba-heroic-shots.json.gz"
+            "data/nba-advanced-snapshot.json.gz"
+          )
 
-          if [ "$STATUS" != "yes" ] && ! git status --porcelain | grep -q "nba-advanced-snapshot.json.gz"; then
+          if [ "$STATUS" != "yes" ]; then
             echo "[RadarNBA CI] Sin partidos ni cambios nuevos en la NBA hoy. Se omite commit para no lanzar despliegue innecesario en Vercel."
-            git checkout -- data/nba-snapshot.json.gz data/nba-advanced-snapshot.json.gz 2>/dev/null || true
+            for f in "${SNAPSHOT_FILES[@]}"; do
+              git checkout -- "$f" 2>/dev/null || true
+            done
             exit 0
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/nba-snapshot.json.gz
-          if [ -f "data/nba-advanced-snapshot.json.gz" ]; then
-            git add data/nba-advanced-snapshot.json.gz
-          fi
+
+          for f in "${SNAPSHOT_FILES[@]}"; do
+            if [ -f "$f" ]; then
+              git add "$f"
+            fi
+          done
 
           if git diff --cached --quiet; then
             echo "[RadarNBA CI] No hay cambios binarios para confirmar."
@@ -134,4 +175,4 @@ jobs:
           git commit -m "chore(data): actualizar snapshot diario NBA (${TODAY_UTC} · ${GAMES27} PJ 26-27)"
           git pull origin "${GITHUB_REF_NAME}" --rebase -X ours || true
           git push origin "HEAD:${GITHUB_REF_NAME}"
-          echo "[RadarNBA CI] Snapshot NBA actualizado y enviado a ${GITHUB_REF_NAME}. Vercel desplegará automáticamente."
+          echo "[RadarNBA CI] Snapshots modulares NBA actualizados y enviados a ${GITHUB_REF_NAME}. Vercel desplegará automáticamente."
