@@ -7,6 +7,7 @@ import {
   Database,
   FileText,
   Flame,
+  Gamepad2,
   Gauge,
   LayoutDashboard,
   LayoutGrid,
@@ -36,6 +37,7 @@ import type { DailySummaryConfig } from "../../utils/dailySummaryConfig";
 import type { FormIndexConfig } from "../../utils/formIndexConfig";
 import type { CareerHighPaceConfig } from "../../utils/careerHighPaceConfig";
 import type { GamedayLayoutConfig } from "../../utils/gamedayLayoutConfig";
+import type { GamesConfig } from "../../utils/gamesConfig";
 import type { FantasyUrlTab } from "../../utils/urlRouting";
 import {
   fetchAdminArchiveHealth,
@@ -52,6 +54,7 @@ import {
   AdminExperienceMetricsPanel,
   AdminFormIndexPanel,
   AdminGamedayThresholdsPanel,
+  AdminGamesConfigPanel,
   AdminMilestoneNotificationsPanel,
   AdminSecurityConfigPanel,
   AdminSidebarMenuPanel,
@@ -90,6 +93,8 @@ export interface AppAdminWorkspaceProps {
   onCareerPaceConfigSaved: (saved: CareerHighPaceConfig) => void;
   gamedayLayoutConfig: GamedayLayoutConfig;
   onGamedayLayoutConfigSaved: (saved: GamedayLayoutConfig) => void;
+  gamesConfig: GamesConfig;
+  onGamesConfigSaved: (saved: GamesConfig) => void;
   fantasyTab: FantasyUrlTab | undefined;
   handleFantasyTabChange: (tab: FantasyUrlTab) => void;
   injuriesData: InjuriesRotationPayload | null;
@@ -132,6 +137,8 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
     onCareerPaceConfigSaved,
     gamedayLayoutConfig,
     onGamedayLayoutConfigSaved,
+    gamesConfig,
+    onGamesConfigSaved,
     fantasyTab,
     handleFantasyTabChange,
     injuriesData,
@@ -530,6 +537,18 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                         </button>
                         <button
                           type="button"
+                          onClick={() => setAdminZoneSection('games')}
+                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
+                            adminZoneSection === 'games'
+                              ? 'bg-orange-500 text-slate-950 shadow-sm'
+                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
+                          }`}
+                        >
+                          <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Juegos y Retos</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setAdminZoneSection('web_config')}
                           className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
                             adminZoneSection === 'web_config'
@@ -692,6 +711,13 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                       />
                     ) : adminZoneSection === 'data_sources' ? (
                       <AdminDataSourcesPanel />
+                    ) : adminZoneSection === 'games' ? (
+                      <AdminGamesConfigPanel
+                        players={players}
+                        currentConfig={gamesConfig}
+                        onConfigSaved={onGamesConfigSaved}
+                        onLockSession={handleLockAdminSession}
+                      />
                     ) : (
                       <AdminSecurityConfigPanel
                         onLockSession={handleLockAdminSession}

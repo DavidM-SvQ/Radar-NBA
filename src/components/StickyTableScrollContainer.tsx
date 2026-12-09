@@ -103,7 +103,7 @@ export function SmoothUpdateRegion({
   return (
     <div
       aria-busy={isUpdating || undefined}
-      className={`relative ${className}`}
+      className="relative"
     >
       {isUpdating && (
         <div
@@ -117,7 +117,7 @@ export function SmoothUpdateRegion({
       <div
         className={`transition-opacity duration-200 motion-reduce:transition-none ${
           isUpdating ? 'opacity-70' : 'opacity-100'
-        }`}
+        } ${className}`}
       >
         {children}
       </div>

@@ -32,6 +32,7 @@ export type AdminZoneSection =
   | "editorial"
   | "archive"
   | "data_sources"
+  | "games"
   | "web_config";
 
 export type PreloadableLazyComponent<T extends ComponentType<any>> =
@@ -147,6 +148,11 @@ export const FantasyEspnAssistantView = lazyWithPreload(() =>
     default: m.FantasyEspnAssistantView,
   }))
 );
+export const GamesHubView = lazyWithPreload(() =>
+  import('../games/GamesHubView').then((m) => ({
+    default: m.GamesHubView,
+  }))
+);
 export const AdminSecurityConfigPanel = lazyWithPreload(() =>
   import('../AdminSecurityConfigPanel').then((m) => ({
     default: m.AdminSecurityConfigPanel,
@@ -205,6 +211,11 @@ export const AdminFormIndexPanel = lazyWithPreload(() =>
 export const AdminCareerPacePanel = lazyWithPreload(() =>
   import('../AdminCareerPacePanel').then((m) => ({
     default: m.AdminCareerPacePanel,
+  }))
+);
+export const AdminGamesConfigPanel = lazyWithPreload(() =>
+  import('../AdminGamesConfigPanel').then((m) => ({
+    default: m.AdminGamesConfigPanel,
   }))
 );
 export const EntityInspectorDrawer = lazyWithPreload(() =>
@@ -267,6 +278,9 @@ export function preloadSectionChunk(section: ActiveSection): void {
     case 'glossary':
       void GlossaryView.preload();
       break;
+    case 'games':
+      void GamesHubView.preload();
+      break;
     case 'fantasy_espn':
       void FantasyEspnAssistantView.preload();
       void AdminSecurityConfigPanel.preload();
@@ -279,6 +293,7 @@ export function preloadSectionChunk(section: ActiveSection): void {
       void AdminDailySummaryPanel.preload();
       void AdminFormIndexPanel.preload();
       void AdminCareerPacePanel.preload();
+      void AdminGamesConfigPanel.preload();
       break;
   }
 }

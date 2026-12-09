@@ -3,7 +3,7 @@ import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
 import zlib from "zlib";
-import { DEFAULT_AUTO_STREAKS_CONFIG_VALUES, DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES, DEFAULT_DAILY_SUMMARY_CONFIG_VALUES, DEFAULT_EXPERIENCE_METRICS_CONFIG_VALUES, DEFAULT_FORM_INDEX_CONFIG_VALUES, DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES, DEFAULT_GAMEDAY_THRESHOLDS, DEFAULT_INSPECTOR_KPI_CONFIG, DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG, DEFAULT_SIDEBAR_MENU_CONFIG_VALUES, DEFAULT_WEB_FEATURE_FLAGS, getAutoStreaksConfig, getAvailableGameDayDates, getBootstrapPayload, getBootstrapWireBuffers, getCareerHighPaceConfig, getCareerHighPacePayload, getCareerLeadersPayload, getContractsPayload, getDailySummaryConfig, getDraftHistoryPayload, getExperienceMetricsConfig, getFantasyEspnSyncPayload, getFormIndexConfig, getFutureDraftPicksPayload, getGameDayAlertsPayload, getGameDayPayload, getGamedayLayoutConfig, getGamedayThresholdsConfig, getGamedayThresholdsSeasonCounts, getInjuriesReportPayload, getInspectorKpiDefaultsConfig, getMilestoneNotificationsConfig, getMilestoneNotificationsNbaAvgThresholds, getMilestoneNotificationsPayload, getMilestoneNotificationsSeasonCounts, getMilestonesPayload, getPlayerCareerHistoryPayload, getPlayerInspectorDossier, getSeasonAwardsPayload, getScoreboardDeltaPayload, getSidebarMenuConfig, getSinglePlayerSummary, getTeamCareerHistoryPayload, getTeamRoster, getWebFeatureFlags, loadCareerHighPaceConfig, loadGamedayLayoutConfig, loadMilestoneNotificationsConfig, loadReadAlertsState, resetAutoStreaksConfigDefaults, resetCareerHighPaceConfigDefaults, resetCareerHighPaceConfigDefaultsAsync, resetDailySummaryConfigDefaults, resetExperienceMetricsConfigDefaults, resetFormIndexConfigDefaults, resetGamedayLayoutConfigDefaultsAsync, resetGamedayThresholdsConfigDefaults, resetInspectorKpiDefaultsConfig, resetMilestoneNotificationsConfigDefaultsAsync, resetSidebarMenuConfigDefaults, resolveMilestoneNotificationsConfigWithNbaAvg, scoutingEngine, searchLeaguePlayers, updateAutoStreaksConfig, updateCareerHighPaceConfig, updateCareerHighPaceConfigAsync, updateDailySummaryConfig, updateExperienceMetricsConfig, updateFormIndexConfig, updateGamedayLayoutConfigAsync, updateGamedayThresholdsConfig, updateInspectorKpiDefaultsConfig, updateMilestoneNotificationsConfigAsync, updateReadAlertsState, updateSidebarMenuConfig, updateWebFeatureFlags } from "./nbaDataService.ts";
+import { DEFAULT_AUTO_STREAKS_CONFIG_VALUES, DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES, DEFAULT_DAILY_SUMMARY_CONFIG_VALUES, DEFAULT_EXPERIENCE_METRICS_CONFIG_VALUES, DEFAULT_FORM_INDEX_CONFIG_VALUES, DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES, DEFAULT_GAMEDAY_THRESHOLDS, DEFAULT_GAMES_CONFIG_VALUES, DEFAULT_INSPECTOR_KPI_CONFIG, DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG, DEFAULT_SIDEBAR_MENU_CONFIG_VALUES, DEFAULT_WEB_FEATURE_FLAGS, getAutoStreaksConfig, getAvailableGameDayDates, getBootstrapPayload, getBootstrapWireBuffers, getCareerHighPaceConfig, getCareerHighPacePayload, getCareerLeadersPayload, getContractsPayload, getDailySummaryConfig, getDraftHistoryPayload, getExperienceMetricsConfig, getFantasyEspnSyncPayload, getFormIndexConfig, getFutureDraftPicksPayload, getGameDayAlertsPayload, getGameDayPayload, getGamedayLayoutConfig, getGamedayThresholdsConfig, getGamedayThresholdsSeasonCounts, getGamesConfig, getInjuriesReportPayload, getInspectorKpiDefaultsConfig, getMilestoneNotificationsConfig, getMilestoneNotificationsNbaAvgThresholds, getMilestoneNotificationsPayload, getMilestoneNotificationsSeasonCounts, getMilestonesPayload, getPlayerCareerHistoryPayload, getPlayerInspectorDossier, getSeasonAwardsPayload, getScoreboardDeltaPayload, getSidebarMenuConfig, getSinglePlayerSummary, getTeamCareerHistoryPayload, getTeamRoster, getWebFeatureFlags, loadCareerHighPaceConfig, loadGamedayLayoutConfig, loadGamesConfig, loadMilestoneNotificationsConfig, loadReadAlertsState, resetAutoStreaksConfigDefaults, resetCareerHighPaceConfigDefaults, resetCareerHighPaceConfigDefaultsAsync, resetDailySummaryConfigDefaults, resetExperienceMetricsConfigDefaults, resetFormIndexConfigDefaults, resetGamedayLayoutConfigDefaultsAsync, resetGamedayThresholdsConfigDefaults, resetGamesConfigDefaultsAsync, resetInspectorKpiDefaultsConfig, resetMilestoneNotificationsConfigDefaultsAsync, resetSidebarMenuConfigDefaults, resolveMilestoneNotificationsConfigWithNbaAvg, scoutingEngine, searchLeaguePlayers, updateAutoStreaksConfig, updateCareerHighPaceConfig, updateCareerHighPaceConfigAsync, updateDailySummaryConfig, updateExperienceMetricsConfig, updateFormIndexConfig, updateGamedayLayoutConfigAsync, updateGamedayThresholdsConfig, updateGamesConfigAsync, updateInspectorKpiDefaultsConfig, updateMilestoneNotificationsConfigAsync, updateReadAlertsState, updateSidebarMenuConfig, updateWebFeatureFlags } from "./nbaDataService.ts";
 import { getLeagueShotZonesAdvanced, getLeagueClutchAdvanced, getLeagueDefenseHustleAdvanced, getLeagueTrackingAdvanced, getLeaguePlaytypesAdvanced, getLeagueScoringSplitsAdvanced, getLeagueFourFactorsAdvanced, getLeagueViolationsAdvanced, getLeagueLineups, getLeagueHeroicShots, getTeamAdvancedDossier, getPlayerAdvancedDossier } from "./nbaAdvancedStatsService.ts";
 import { getDataIntegrityStatus, getSnapshotMemoryStats, readNbaSnapshotMetadataFromDisk } from "./nbaSnapshotStore.ts";
 import { clearHttpCompressionCache, getHttpCompressionCacheStats, nbaHttpCompressionAndCacheMiddleware, sendPreserializedJsonBuffers } from "./httpCompressionCache.ts";
@@ -11,7 +11,7 @@ import { getFantasyStorageBackendInfo, readManualFantasyState, writeManualFantas
 import { DEFAULT_ADMIN_SECURITY_VALUES, adminBruteForceLimiter, adminEndpointFloodLimiter, buildAdminSessionCookieHeader, buildClearAdminSessionCookieHeader, changeAdminPasscode, claimInitialAdminPasscode, extractAdminTokenFromRequest, getAdminAuthReadiness, getAdminAuthReadinessAsync, getAdminPasscodeSourceInfo, getAdminSecurityConfig, getRateLimitBackendInfo, issueAdminSessionToken, nbaApiRateLimiter, nbaHeavyRefreshLimiter, recordAdminLoginFailure, requireAdminAuth, requireAdminCsrfProtection, resetAdminBruteForceForRequest, resetAdminSecurityConfigToDefaults, resetAllRateLimitCounters, saveAdminSecurityConfig, verifyAdminPasscodeConstantTime, verifyAdminSessionToken } from "./securityMiddleware.ts";
 import { DEFAULT_EDITORIAL_CONFIG_VALUES, buildEditorialDirectivesPromptBlock, getEditorialStorageInfo, loadEditorialConfig, resetEditorialConfigToDefaults, saveEditorialConfig } from "./editorialConfigService.ts";
 import { buildArchiveOverviewPayload, consolidateOrSealGameDayDate, DEFAULT_ARCHIVE_CONFIG_VALUES, getArchiveStorageInfo, loadArchiveConfig, readArchivedDailyChronicle, readArchivedGameBoxscore, readArchivedGameDay, readArchivedGameDayAlerts, readArchivedGameNarrative, recordArchiveRunLog, resetArchiveConfigToDefaults, saveArchiveConfig, saveOpportunisticDailyChronicle, saveOpportunisticGameNarrative, verifyArchiveHealth } from "./gamedayArchiveService.ts";
-import { ADMIN_SECURITY_BOUNDS, adminChangePasscodeBodySchema, adminLoginBodySchema, adminSecurityConfigBodySchema, adminSetupBodySchema, archiveConfigBodySchema, archiveConsolidateBodySchema, autoStreaksConfigBodySchema, awardsQuerySchema, bootstrapQuerySchema, careerHighPaceConfigBodySchema, dailySummaryConfigBodySchema, editorialConfigBodySchema, emptyQuerySchema, experienceMetricsConfigBodySchema, formIndexConfigBodySchema, gameEventParamsSchema, gamedayAlertsReadStateBodySchema, gamedayLayoutConfigBodySchema, gamedayQuerySchema, gamedayThresholdsBodySchema, getValidated, historyLeadersQuerySchema, inspectorKpiDefaultsBodySchema, manualFantasyStateBodySchema, milestoneNotificationsBodySchema, milestoneNotificationsNbaAvgBodySchema, playerParamsSchema, playerSummaryQuerySchema, purgeChronicleCacheBodySchema, refreshOnlyQuerySchema, searchQuerySchema, sidebarMenuConfigBodySchema, teamParamsSchema, validateRequest, advancedLeagueQuerySchema, advancedLineupsQuerySchema, advancedEntityQuerySchema, advancedHeroicShotsQuerySchema, webFeatureFlagsBodySchema } from "./validationSchemas.ts";
+import { ADMIN_SECURITY_BOUNDS, adminChangePasscodeBodySchema, adminLoginBodySchema, adminSecurityConfigBodySchema, adminSetupBodySchema, archiveConfigBodySchema, archiveConsolidateBodySchema, autoStreaksConfigBodySchema, awardsQuerySchema, bootstrapQuerySchema, careerHighPaceConfigBodySchema, dailySummaryConfigBodySchema, editorialConfigBodySchema, emptyQuerySchema, experienceMetricsConfigBodySchema, formIndexConfigBodySchema, gameEventParamsSchema, gamesConfigBodySchema, gamedayAlertsReadStateBodySchema, gamedayLayoutConfigBodySchema, gamedayQuerySchema, gamedayThresholdsBodySchema, getValidated, historyLeadersQuerySchema, inspectorKpiDefaultsBodySchema, manualFantasyStateBodySchema, milestoneNotificationsBodySchema, milestoneNotificationsNbaAvgBodySchema, playerParamsSchema, playerSummaryQuerySchema, purgeChronicleCacheBodySchema, refreshOnlyQuerySchema, searchQuerySchema, sidebarMenuConfigBodySchema, teamParamsSchema, validateRequest, advancedLeagueQuerySchema, advancedLineupsQuerySchema, advancedEntityQuerySchema, advancedHeroicShotsQuerySchema, webFeatureFlagsBodySchema } from "./validationSchemas.ts";
 import { getAllCircuitMetrics, resetCircuit } from "./circuitBreaker.ts";
 import { expressTelemetryMiddleware, getTelemetrySummary } from "./telemetryLogger.ts";
 import { getEasternTodayIso } from "../utils/staticSchedule.ts";
@@ -629,6 +629,51 @@ app.post("/api/admin/career-pace-config/preview", requireAdminCsrfProtection, re
   } catch (err) {
     console.error("Error in POST /api/admin/career-pace-config/preview:", err);
     res.status(500).json({ ok: false, error: "No se pudo calcular la vista previa del Radar Career High." });
+  }
+});
+app.get("/api/nba/games-config", validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const config = await loadGamesConfig(false);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config });
+  } catch (err) {
+    console.error("Error in GET /api/nba/games-config:", err);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config: getGamesConfig() });
+  }
+});
+app.get("/api/admin/games-config", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const config = await loadGamesConfig(true);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config, defaults: DEFAULT_GAMES_CONFIG_VALUES });
+  } catch (err) {
+    console.error("Error in GET /api/admin/games-config:", err);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config: getGamesConfig(), defaults: DEFAULT_GAMES_CONFIG_VALUES });
+  }
+});
+app.put("/api/admin/games-config", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema, body: gamesConfigBodySchema }), async (req, res) => {
+  try {
+    const { body } = getValidated(req);
+    const updated = await updateGamesConfigAsync(body);
+    clearHttpCompressionCache();
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config: updated, defaults: DEFAULT_GAMES_CONFIG_VALUES });
+  } catch (err) {
+    console.error("Error in PUT /api/admin/games-config:", err);
+    res.status(500).json({ ok: false, error: "No se pudo guardar la configuración de Juegos y Retos." });
+  }
+});
+app.post("/api/admin/games-config/reset-defaults", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const restored = await resetGamesConfigDefaultsAsync();
+    clearHttpCompressionCache();
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config: restored, defaults: DEFAULT_GAMES_CONFIG_VALUES });
+  } catch (err) {
+    console.error("Error in POST /api/admin/games-config/reset-defaults:", err);
+    res.status(500).json({ ok: false, error: "No se pudo restablecer la configuración de Juegos y Retos." });
   }
 });
 app.get("/api/admin/milestone-notifications", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {

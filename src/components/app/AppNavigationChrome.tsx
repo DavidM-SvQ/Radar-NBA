@@ -4,6 +4,7 @@ import {
   CalendarDays,
   Check,
   Compass,
+  Gamepad2,
   LayoutGrid,
   Link2,
   Lock,
@@ -59,6 +60,7 @@ export interface AppSidebarAndMobileDrawerProps {
   orderedVisibleNavItems: NavItemMeta[];
   recentCompletedScoreboard: RecentCompletedScoreboard;
   mobileMenuOpen: boolean;
+  gamesEnabled: boolean;
   setMobileMenuOpen: Dispatch<SetStateAction<boolean>>;
   handleToggleV3Sidebar: () => void;
   handleChangeExperienceMode: (mode: ExperienceMode) => void;
@@ -78,6 +80,7 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
     orderedVisibleNavItems,
     recentCompletedScoreboard,
     mobileMenuOpen,
+    gamesEnabled,
     setMobileMenuOpen,
     handleToggleV3Sidebar,
     handleChangeExperienceMode,
@@ -566,6 +569,33 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
               </div>
             </div>
             <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+              {gamesEnabled && (
+                <div className="mb-2.5 pb-2.5 border-b border-[#1E293B]">
+                  <button
+                    type="button"
+                    onMouseEnter={() => preloadSectionChunk('games')}
+                    onFocus={() => preloadSectionChunk('games')}
+                    onClick={() => handleNavigateSection('games')}
+                    className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                      activeSection === 'games'
+                        ? 'bg-orange-500 text-slate-950 font-semibold'
+                        : 'bg-[#131C2E] border border-orange-500/25 text-orange-300 hover:bg-[#182338]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <Gamepad2 className="w-4 h-4 shrink-0" />
+                      <span className="truncate">Juegos NBA</span>
+                    </span>
+                    <span
+                      className={`font-mono text-[10px] uppercase tracking-wider ${
+                        activeSection === 'games' ? 'text-slate-950/80' : 'text-orange-400/90'
+                      }`}
+                    >
+                      3 retos
+                    </span>
+                  </button>
+                </div>
+              )}
               {isV3 ? (
                 <div className="space-y-3.5">
                   {v3NavGroups.map((group) => (
@@ -732,9 +762,11 @@ export interface AppTopHeaderProps {
   activeNavMeta: NavItemMeta;
   activeGroupLabel: string | null;
   experienceMode: ExperienceMode;
+  gamesEnabled: boolean;
   setMobileMenuOpen: Dispatch<SetStateAction<boolean>>;
   setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>;
   handleChangeExperienceMode: (mode: ExperienceMode) => void;
+  handleNavigateSection: (section: ActiveSection, opts?: { replace?: boolean }) => void;
   handleCopyShareUrl: () => Promise<void>;
   handleManualRefresh: () => void;
 }
@@ -754,9 +786,11 @@ export function AppTopHeader(props: AppTopHeaderProps) {
     activeNavMeta,
     activeGroupLabel,
     experienceMode,
+    gamesEnabled,
     setMobileMenuOpen,
     setCommandPaletteOpen,
     handleChangeExperienceMode,
+    handleNavigateSection,
     handleCopyShareUrl,
     handleManualRefresh,
   } = props;
@@ -813,6 +847,30 @@ export function AppTopHeader(props: AppTopHeaderProps) {
               </kbd>
             </button>
 
+            {/* Games Platform Header Icon Button */}
+            {gamesEnabled && (
+              <button
+                type="button"
+                onMouseEnter={() => preloadSectionChunk('games')}
+                onFocus={() => preloadSectionChunk('games')}
+                onClick={() => handleNavigateSection('games')}
+                aria-label="Abrir Juegos NBA"
+                aria-current={activeSection === 'games' ? 'page' : undefined}
+                title="Plataforma de Juegos NBA: ¿Quién es el Jugador?, Rejilla 3×3 y Quiniela"
+                className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors shrink-0 ${
+                  activeSection === 'games'
+                    ? 'bg-orange-500 border-orange-500 text-slate-950 shadow-sm'
+                    : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] hover:border-orange-500/40 text-slate-200 hover:text-white'
+                }`}
+              >
+                <Gamepad2
+                  className={`w-4 h-4 shrink-0 ${
+                    activeSection === 'games' ? 'text-slate-950' : 'text-orange-400'
+                  }`}
+                />
+              </button>
+            )}
+
             {/* Quick Mobile Detail Level Switcher */}
             <div
               aria-label="Nivel de detalle"
@@ -858,41 +916,39 @@ export function AppTopHeader(props: AppTopHeaderProps) {
                   ? 'Densidad: Compacta Pro (más filas visibles por pantalla). Pulsa para volver a Editorial.'
                   : 'Densidad: Editorial (lectura aireada). Pulsa para activar Compacta Pro.'
               }
-              className={`inline-flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors shrink-0 ${
                 isCompact
                   ? 'bg-amber-500/15 border-amber-400/45 text-amber-300 hover:bg-amber-500/20'
                   : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] text-slate-300 hover:text-white'
               }`}
             >
               {isCompact ? (
-                <Rows4 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <Rows4 className="w-4 h-4 text-amber-400 shrink-0" />
               ) : (
-                <Rows3 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <Rows3 className="w-4 h-4 text-sky-400 shrink-0" />
               )}
-              <span className="hidden sm:inline">
-                {isCompact ? 'Compacta' : 'Editorial'}
-              </span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleCopyShareUrl()}
-              aria-label="Copiar enlace directo de esta vista"
-              title="Copiar enlace directo de esta vista"
-              className={`inline-flex items-center justify-center gap-1.5 min-w-[38px] min-h-[36px] sm:min-w-0 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+              aria-label={
+                copiedLink ? 'Enlace copiado' : 'Copiar enlace directo de esta vista'
+              }
+              title={
+                copiedLink ? 'Enlace copiado' : 'Copiar enlace directo de esta vista'
+              }
+              className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors shrink-0 ${
                 copiedLink
                   ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
                   : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] text-slate-300 hover:text-white'
               }`}
             >
               {copiedLink ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                <Check className="w-4 h-4 text-emerald-400" />
               ) : (
-                <Link2 className="w-3.5 h-3.5 text-orange-400" />
+                <Link2 className="w-4 h-4 text-orange-400" />
               )}
-              <span className="hidden md:inline">
-                {copiedLink ? 'Enlace copiado' : 'Enlace'}
-              </span>
             </button>
 
             {(() => {
@@ -1002,6 +1058,7 @@ export function AppMobileBottomBar(props: AppMobileBottomBarProps) {
               activeSection === 'lineups' ||
               activeSection === 'scatter' ||
               activeSection === 'fantasy_espn' ||
+              activeSection === 'games' ||
               activeSection === 'glossary';
             return (
               <button

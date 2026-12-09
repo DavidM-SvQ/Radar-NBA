@@ -817,7 +817,7 @@ export function GameDayAnalyzerView({
       <SmoothUpdateRegion
         isUpdating={switchingDate || loadingAlerts}
         label="Actualizando jornada NBA…"
-        className="space-y-5 sm:space-y-6"
+        className="space-y-7 sm:space-y-9"
       >
       {viewingNextDayPreview && nextDaySlate ? (
         <NextDayPreviewsSection

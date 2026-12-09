@@ -16,6 +16,7 @@ export type ActiveSection =
   | 'draft'
   | 'scatter'
   | 'fantasy_espn'
+  | 'games'
   | 'glossary';
 
 export type ExperienceMode = 'simple' | 'advanced';

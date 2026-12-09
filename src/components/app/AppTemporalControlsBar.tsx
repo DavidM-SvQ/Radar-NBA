@@ -91,6 +91,7 @@ export function AppTemporalControlsBar(props: AppTemporalControlsBarProps) {
             activeSection !== 'awards' &&
             activeSection !== 'glossary' &&
             activeSection !== 'fantasy_espn' &&
+            activeSection !== 'games' &&
             activeSection !== 'duel' &&
             activeSection !== 'gameday' && (
             <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg px-3 py-1.5">

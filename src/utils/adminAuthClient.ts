@@ -90,6 +90,15 @@ import {
   type CareerHighPaceConfigValues,
   type CareerHighPaceResponse,
 } from './careerHighPaceConfig';
+import {
+  DEFAULT_GAMES_CONFIG,
+  DEFAULT_GAMES_CONFIG_VALUES,
+  normalizeGamesConfig,
+  readLocalGamesConfig,
+  writeLocalGamesConfig,
+  type GamesConfig,
+  type GamesConfigValues,
+} from './gamesConfig';
 import { invalidateCareerHighPaceClientCache } from './careerHighPaceClient';
 import {
   invalidateSwrCache,
@@ -114,6 +123,7 @@ const SWR_PUBLIC_KEYS = {
   formIndexConfig: 'nba:public:form-index-config',
   gamedayLayoutConfig: 'nba:public:gameday-layout',
   careerHighPaceConfig: 'nba:public:career-pace-config',
+  gamesConfig: 'nba:public:games-config',
 } as const;
 
 const LEGACY_TOKEN_V2_STORAGE_KEY = 'radarnba_admin_token_v2';
@@ -4132,6 +4142,151 @@ export async function fetchAdminArchiveHealth(): Promise<AdminArchiveHealthRespo
     };
   }
 }
+
+export interface AdminGamesConfigResponse {
+  ok: boolean;
+  unauthorized?: boolean;
+  config?: GamesConfig;
+  defaults?: GamesConfigValues;
+  error?: string;
+}
+
+export async function fetchPublicGamesConfig(): Promise<GamesConfig> {
+  try {
+    return await swrFetchJson<GamesConfig>({
+      key: SWR_PUBLIC_KEYS.gamesConfig,
+      url: '/api/nba/games-config',
+      freshTtlMs: PUBLIC_CONFIG_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_CONFIG_STALE_TTL_MS,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as { config?: unknown };
+        if (!data?.config) throw new Error('Invalid games config');
+        return normalizeGamesConfig(data.config as Partial<GamesConfig>);
+      },
+      onUpdate: (normalized) => {
+        writeLocalGamesConfig(normalized);
+      },
+    });
+  } catch {
+    // Network fallback
+  }
+  return readLocalGamesConfig() ?? normalizeGamesConfig(DEFAULT_GAMES_CONFIG);
+}
+
+export async function fetchAdminGamesConfig(): Promise<AdminGamesConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/games-config', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeGamesConfig(data.config);
+      writeLocalGamesConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_GAMES_CONFIG_VALUES,
+      };
+    }
+  } catch {
+    // Network fallback
+  }
+  return {
+    ok: true,
+    config: readLocalGamesConfig() ?? normalizeGamesConfig(DEFAULT_GAMES_CONFIG),
+    defaults: DEFAULT_GAMES_CONFIG_VALUES,
+  };
+}
+
+export async function updateAdminGamesConfig(
+  values: GamesConfigValues
+): Promise<AdminGamesConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/games-config', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(values),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeGamesConfig(data.config);
+      writeLocalGamesConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.gamesConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_GAMES_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudo guardar la configuración de Juegos y Retos.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al guardar la configuración de juegos.',
+    };
+  }
+}
+
+export async function resetAdminGamesConfigDefaults(): Promise<AdminGamesConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/games-config/reset-defaults', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeGamesConfig(data.config);
+      writeLocalGamesConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.gamesConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_GAMES_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudo restablecer la configuración de juegos.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al restablecer la configuración de juegos.',
+    };
+  }
+}
+
 
 
 

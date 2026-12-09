@@ -38,6 +38,11 @@ import {
   DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
   normalizeCareerHighPaceConfig,
 } from "../../utils/careerHighPaceConfig.ts";
+import {
+  DEFAULT_GAMES_CONFIG,
+  DEFAULT_GAMES_CONFIG_VALUES,
+  normalizeGamesConfig,
+} from "../../utils/gamesConfig.ts";
 
 export const milestoneNotificationsCache = { value: null as any };
 
@@ -1625,6 +1630,125 @@ export function normalizeThresholdsConfig(raw) {
   };
 }
 
+const GAMES_CONFIG_FILE = path.resolve(process.cwd(), "data", "games-config.json");
+const GAMES_CONFIG_TMP_FILE = path.resolve("/tmp", "radarnba-games-config.json");
+const GAMES_CONFIG_REDIS_KEY = "radarnba:games-config:v1";
+const GAMES_CONFIG_MEMORY_TTL_MS = 1000 * 30;
+
+let activeGamesConfig = normalizeGamesConfig(DEFAULT_GAMES_CONFIG);
+let lastGamesConfigSyncAt = 0;
+
+function readGamesConfigFromDisk() {
+  for (const candidatePath of [GAMES_CONFIG_FILE, GAMES_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(candidatePath)) {
+        const raw = fs.readFileSync(candidatePath, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return normalizeGamesConfig(parsed);
+        }
+      }
+    } catch {
+      // Try next path
+    }
+  }
+  return null;
+}
+
+function writeGamesConfigToDisk(config) {
+  for (const targetPath of [GAMES_CONFIG_FILE, GAMES_CONFIG_TMP_FILE]) {
+    try {
+      const dir = path.dirname(targetPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const tmp = `${targetPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(config, null, 2), "utf-8");
+      fs.renameSync(tmp, targetPath);
+      return;
+    } catch {
+      // Fallback to /tmp in read-only runtimes
+    }
+  }
+}
+
+function initGamesConfigFromDisk() {
+  const fromDisk = readGamesConfigFromDisk();
+  if (fromDisk) {
+    activeGamesConfig = fromDisk;
+  }
+}
+initGamesConfigFromDisk();
+
+function getGamesConfig() {
+  return { ...activeGamesConfig };
+}
+
+async function loadGamesConfig(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && lastGamesConfigSyncAt > 0 && now - lastGamesConfigSyncAt < GAMES_CONFIG_MEMORY_TTL_MS) {
+    return getGamesConfig();
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    try {
+      const raw = await executeUpstashCommand(redisCfg, ["GET", GAMES_CONFIG_REDIS_KEY], 2500);
+      if (raw) {
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (parsed && typeof parsed === "object") {
+          const normalized = normalizeGamesConfig(parsed);
+          activeGamesConfig = normalized;
+          lastGamesConfigSyncAt = now;
+          writeGamesConfigToDisk(normalized);
+          return getGamesConfig();
+        }
+      }
+    } catch {
+      // Fallback to disk/memory
+    }
+  }
+  const fromDisk = readGamesConfigFromDisk();
+  if (fromDisk) {
+    activeGamesConfig = fromDisk;
+  }
+  lastGamesConfigSyncAt = now;
+  return getGamesConfig();
+}
+
+async function updateGamesConfigAsync(values) {
+  const normalized = normalizeGamesConfig({
+    ...values,
+    updatedAt: Date.now(),
+  });
+  activeGamesConfig = normalized;
+  lastGamesConfigSyncAt = Date.now();
+  writeGamesConfigToDisk(normalized);
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", GAMES_CONFIG_REDIS_KEY, JSON.stringify(normalized)], 3500);
+  }
+  return getGamesConfig();
+}
+
+async function resetGamesConfigDefaultsAsync() {
+  const reset = normalizeGamesConfig({
+    ...DEFAULT_GAMES_CONFIG_VALUES,
+    updatedAt: Date.now(),
+  });
+  activeGamesConfig = reset;
+  lastGamesConfigSyncAt = Date.now();
+  for (const targetPath of [GAMES_CONFIG_FILE, GAMES_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+    } catch {
+      // Ignore unlink errors
+    }
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", GAMES_CONFIG_REDIS_KEY, JSON.stringify(reset)], 3500);
+  }
+  return getGamesConfig();
+}
+
 export {
   DEFAULT_AUTO_STREAKS_CONFIG_VALUES,
   DEFAULT_SIDEBAR_MENU_CONFIG_VALUES,
@@ -1632,6 +1756,7 @@ export {
   DEFAULT_FORM_INDEX_CONFIG_VALUES,
   DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
   DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
+  DEFAULT_GAMES_CONFIG_VALUES,
   getAutoStreaksConfig,
   updateAutoStreaksConfig,
   resetAutoStreaksConfigDefaults,
@@ -1663,6 +1788,10 @@ export {
   loadGamedayLayoutConfig,
   updateGamedayLayoutConfigAsync,
   resetGamedayLayoutConfigDefaultsAsync,
+  getGamesConfig,
+  loadGamesConfig,
+  updateGamesConfigAsync,
+  resetGamesConfigDefaultsAsync,
   getInspectorKpiDefaultsConfig,
   updateInspectorKpiDefaultsConfig,
   resetInspectorKpiDefaultsConfig,

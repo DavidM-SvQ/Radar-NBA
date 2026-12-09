@@ -10,6 +10,7 @@ import {
   Crown,
   Flame,
   FlaskConical,
+  Gamepad2,
   HeartPulse,
   ListOrdered,
   Loader2,
@@ -138,6 +139,13 @@ const SECTION_COMMANDS: Array<{
     subtitle: 'Portada con explosiones positivas, bajones y rupturas de hoy',
     keywords: 'inicio home portada protagonistas resumen hoy',
     icon: Compass,
+  },
+  {
+    sectionId: 'games',
+    label: 'Juegos NBA',
+    subtitle: '¿Quién es el Jugador?, Rejilla NBA 3×3 y Quiniela de la Jornada',
+    keywords: 'juegos minijuego reto diario jugador misterioso rejilla 3x3 quiniela scouting wordle grid',
+    icon: Gamepad2,
   },
   {
     sectionId: 'lineups',

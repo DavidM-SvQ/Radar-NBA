@@ -508,6 +508,36 @@ const archiveConsolidateBodySchema = z.strictObject({
   skipExternalRefresh: z.boolean().optional(),
 });
 
+const gamesConfigBodySchema = z.strictObject({
+  enabled: z.boolean(),
+  mysteryEnabled: z.boolean(),
+  gridEnabled: z.boolean(),
+  quinielaEnabled: z.boolean(),
+  difficultyPreset: z.enum(
+    ["stars", "rotation", "deep_rotation", "all_league", "custom"],
+    { error: "Nivel de dificultad no válido." }
+  ),
+  minMinutesPerGame: z.coerce
+    .number({ error: "Los minutos mínimos deben ser un número entero." })
+    .int("Los minutos mínimos deben ser un número entero.")
+    .min(0, "El mínimo de minutos es 0.")
+    .max(36, "El máximo de minutos es 36."),
+  minGamesPlayed: z.coerce
+    .number({ error: "Los partidos mínimos deben ser un número entero." })
+    .int("Los partidos mínimos deben ser un número entero.")
+    .min(1, "El mínimo de partidos jugados es 1.")
+    .max(50, "El máximo de partidos jugados es 50."),
+  mysteryOpeningClueMode: z.enum(["alternate", "stats", "shot_chart"], {
+    error: "Modo de pista inicial no válido.",
+  }),
+  practiceModeEnabled: z.boolean(),
+  quinielaKeyGameBonus: z.coerce
+    .number({ error: "El bono del Partido Clave debe ser un número entero." })
+    .int("El bono del Partido Clave debe ser un número entero.")
+    .min(1, "El bono mínimo es +1.")
+    .max(5, "El bono máximo es +5."),
+});
+
 export {
   ADMIN_SECURITY_BOUNDS,
   adminChangePasscodeBodySchema,
@@ -520,6 +550,7 @@ export {
   careerHighPaceConfigBodySchema,
   emptyQuerySchema,
   gameEventParamsSchema,
+  gamesConfigBodySchema,
   gamedayAlertsReadStateBodySchema,
   gamedayLayoutConfigBodySchema,
   gamedayQuerySchema,

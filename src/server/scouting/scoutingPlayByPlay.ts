@@ -241,7 +241,12 @@ export function createScoutingPlayByPlay(
 
     if (scoringEvents.length === 0) return emptyRes;
 
-    let bestRun = { scoringTeamAbbr: "", defendingTeamAbbr: "", runPoints: 0, opponentPoints: 0, periodLabel: "", startClock: "", endClock: "", summary: "", timeoutCalled: null };
+    const formatRunSpan = (startP: string, startClk: string, endP: string, endClk: string) =>
+      startP === endP
+        ? `en el ${startP} (reloj ${startClk} a ${endClk})`
+        : `entre el ${startP} (${startClk}) y el ${endP} (${endClk})`;
+
+    let bestRun = { scoringTeamAbbr: "", defendingTeamAbbr: "", runPoints: 0, opponentPoints: 0, periodLabel: "", endPeriodLabel: "", startClock: "", endClock: "", summary: "", timeoutCalled: null as any };
     for (const team of [awayAbbr, homeAbbr]) {
       const oppTeam = team === awayAbbr ? homeAbbr : awayAbbr;
       let runPts = 0;
@@ -261,9 +266,10 @@ export function createScoutingPlayByPlay(
               runPoints: runPts,
               opponentPoints: oppPts,
               periodLabel: startEv.periodLabel,
+              endPeriodLabel: endEv.periodLabel,
               startClock: startEv.clock,
               endClock: endEv.clock,
-              summary: `Parcial de ${runPts}-${oppPts} para ${team} en el ${startEv.periodLabel} (reloj ${startEv.clock} a ${endEv.clock})`,
+              summary: `Parcial de ${runPts}-${oppPts} para ${team} ${formatRunSpan(startEv.periodLabel, startEv.clock, endEv.periodLabel, endEv.clock)}`,
               timeoutCalled: null,
             };
           }
@@ -281,9 +287,10 @@ export function createScoutingPlayByPlay(
           runPoints: runPts,
           opponentPoints: oppPts,
           periodLabel: startEv.periodLabel,
+          endPeriodLabel: endEv.periodLabel,
           startClock: startEv.clock,
           endClock: endEv.clock,
-          summary: `Parcial de ${runPts}-${oppPts} para ${team} en el ${startEv.periodLabel} (reloj ${startEv.clock} a ${endEv.clock})`,
+          summary: `Parcial de ${runPts}-${oppPts} para ${team} ${formatRunSpan(startEv.periodLabel, startEv.clock, endEv.periodLabel, endEv.clock)}`,
           timeoutCalled: null,
         };
       }
@@ -293,19 +300,32 @@ export function createScoutingPlayByPlay(
     if (bestRun.runPoints >= 7) {
       const runStartSec = clockToSec(bestRun.startClock);
       const runEndSec = clockToSec(bestRun.endClock);
-      const provokedTimeout = timeoutEvents.find((t) =>
-        t.periodLabel === bestRun.periodLabel &&
-        (t.teamAbbr === bestRun.defendingTeamAbbr || (!t.teamAbbr && t.clockSec <= runStartSec && t.clockSec >= runEndSec - 35)) &&
-        t.clockSec <= runStartSec &&
-        t.clockSec >= (runEndSec - 40)
-      );
+      const isCrossPeriodRun = bestRun.periodLabel !== bestRun.endPeriodLabel;
+      const provokedTimeout = timeoutEvents.find((t) => {
+        const teamMatches = t.teamAbbr === bestRun.defendingTeamAbbr || !t.teamAbbr;
+        if (!teamMatches) return false;
+        if (!isCrossPeriodRun) {
+          return (
+            t.periodLabel === bestRun.periodLabel &&
+            t.clockSec <= runStartSec &&
+            t.clockSec >= runEndSec - 40
+          );
+        }
+        return (
+          (t.periodLabel === bestRun.periodLabel && t.clockSec <= runStartSec) ||
+          (t.periodLabel === bestRun.endPeriodLabel && t.clockSec >= runEndSec - 40)
+        );
+      });
       if (provokedTimeout) {
         bestRun.timeoutCalled = {
           teamAbbr: bestRun.defendingTeamAbbr,
           periodLabel: provokedTimeout.periodLabel,
           clock: provokedTimeout.clock,
         };
-        bestRun.summary = `Parcial de ${bestRun.runPoints}-${bestRun.opponentPoints} para ${bestRun.scoringTeamAbbr} en el ${bestRun.periodLabel} (reloj ${bestRun.startClock} a ${bestRun.endClock}) que obligó a parar el partido con tiempo muerto de ${bestRun.defendingTeamAbbr} (reloj ${provokedTimeout.clock})`;
+        const toMoment = isCrossPeriodRun
+          ? `${provokedTimeout.periodLabel} ${provokedTimeout.clock}`
+          : `reloj ${provokedTimeout.clock}`;
+        bestRun.summary = `Parcial de ${bestRun.runPoints}-${bestRun.opponentPoints} para ${bestRun.scoringTeamAbbr} ${formatRunSpan(bestRun.periodLabel, bestRun.startClock, bestRun.endPeriodLabel, bestRun.endClock)} que obligó a parar el partido con tiempo muerto de ${bestRun.defendingTeamAbbr} (${toMoment})`;
       }
     }
 
@@ -328,14 +348,34 @@ export function createScoutingPlayByPlay(
           }
         }
         if (stayedAhead) {
+          const evClockSec = clockToSec(ev.clock);
+          const isEarlyControl = ev.period === 1 && evClockSec >= 420;
+          const scorerLabel = ev.playerName || ev.description;
+          let summary = "";
+          if (ev.period === 1 && evClockSec >= 600) {
+            summary = `Control de principio a fin: ${winnerAbbr} se puso por delante en los compases iniciales del 1Q (${ev.awayScore}-${ev.homeScore}) y ya no volvió a ceder la iniciativa en todo el partido`;
+          } else if (isEarlyControl) {
+            summary = `Dominio desde el arranque: ${winnerAbbr} tomó la delantera en los primeros minutos del 1Q (${ev.awayScore}-${ev.homeScore}) y mandó en el marcador hasta el final`;
+          } else if (ev.period >= 4 && evClockSec <= 300) {
+            summary = `Canasta clave de ${scorerLabel} (${winnerAbbr}) a falta de ${ev.clock} del ${ev.periodLabel} (${ev.awayScore}-${ev.homeScore}) para tomar la delantera definitiva`;
+          } else {
+            const momentLabel =
+              evClockSec >= 540
+                ? `en el inicio del ${ev.periodLabel}`
+                : evClockSec >= 300
+                ? `en el ecuador del ${ev.periodLabel} (reloj ${ev.clock})`
+                : `en el tramo final del ${ev.periodLabel} (a ${ev.clock} del cierre del cuarto)`;
+            summary = `${winnerAbbr} tomó la delantera definitiva ${momentLabel} con canasta de ${scorerLabel} (${ev.awayScore}-${ev.homeScore}) y ya no volvió a ir por detrás`;
+          }
           lastLeadChange = {
             winningTeamAbbr: winnerAbbr,
             periodLabel: ev.periodLabel,
             clock: ev.clock,
-            playerScoreName: ev.playerName || ev.description,
+            playerScoreName: scorerLabel,
             awayScore: ev.awayScore,
             homeScore: ev.homeScore,
-            summary: `Canasta decisiva (${ev.playerName || ev.description}) a falta de ${ev.clock} del ${ev.periodLabel} (${ev.awayScore}-${ev.homeScore}) que dio a ${winnerAbbr} el liderazgo definitivo`,
+            isEarlyControl,
+            summary,
           };
           break;
         }
@@ -602,7 +642,13 @@ export function createScoutingPlayByPlay(
     const keyRun = bestRun.runPoints >= 7 ? bestRun : null;
     const lines = [];
     if (keyRun) lines.push(`- PARCIAL MÁXIMO INDEXADO E INTERVENCIÓN TÁCTICA: ${keyRun.summary}`);
-    if (lastLeadChange) lines.push(`- PUNTO DE QUIEBRE Y VENTAJA DEFINITIVA: ${lastLeadChange.summary}`);
+    if (lastLeadChange) {
+      lines.push(
+        lastLeadChange.isEarlyControl
+          ? `- CONTROL DEL MARCADOR: ${lastLeadChange.summary}`
+          : `- PUNTO DE QUIEBRE Y VENTAJA DEFINITIVA: ${lastLeadChange.summary}`
+      );
+    }
     for (const hc of liveHeroicClinchers) {
       const tag = hc.shotType === "buzzer_beater" ? "BUZZER BEATER (BB · 0.0s)" : `GAME WINNER (GW · ${hc.clock} en ${hc.periodLabel})`;
       const actionEs = translateHeroicShotActionCompactEs(hc.description);

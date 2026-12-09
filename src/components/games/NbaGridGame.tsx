@@ -1,0 +1,772 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  ExternalLink,
+  Grid3X3,
+  HelpCircle,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Trophy,
+  X,
+} from 'lucide-react';
+import type {
+  DraftHistoryPayload,
+  LeagueContractsPayload,
+  PlayerSummary,
+} from '../../types/nba';
+import { normalizeSearchText } from '../../utils/analytics';
+import { playGameSound } from '../../utils/gamesAudioFx';
+import type { GamesConfig } from '../../utils/gamesConfig';
+import {
+  areConsecutiveIsoDates,
+  type GamesStorageState,
+  type GridCellAnswer,
+  type GridDailyRecord,
+} from '../../utils/gamesStorage';
+import {
+  buildGridShareText,
+  computeGridRarityScore,
+  generateNbaGrid,
+  validateGridCellGuess,
+  type GridCriterion,
+} from '../../utils/nbaGridEngine';
+import { PlayerAvatar, TeamLogo } from '../NbaVisuals';
+
+interface NbaGridGameProps {
+  players: PlayerSummary[];
+  contractsData: LeagueContractsPayload | null;
+  draftData: DraftHistoryPayload | null;
+  gamesConfig: GamesConfig;
+  todayIso: string;
+  storageState: GamesStorageState;
+  onUpdateStorage: (updater: (prev: GamesStorageState) => GamesStorageState) => void;
+  onInspectPlayer: (playerId: string) => void;
+}
+
+const MAX_GRID_LIVES = 9;
+
+function CriterionHeaderCell({ criterion }: { criterion: GridCriterion }) {
+  return (
+    <div
+      title={criterion.hint}
+      className="flex flex-col items-center justify-center text-center p-2 sm:p-3 rounded-xl bg-[#0D1526] border border-[#1E293B] min-h-[76px] sm:min-h-[88px] gap-1"
+    >
+      {criterion.teamAbbr ? (
+        <>
+          <TeamLogo abbr={criterion.teamAbbr} size="sm" />
+          <span className="text-[11px] sm:text-xs font-bold text-slate-100 leading-tight">
+            {criterion.shortLabel}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-400/90">
+            {criterion.group === 'geo'
+              ? 'Zona'
+              : criterion.group === 'stat'
+              ? '26-27'
+              : criterion.group === 'salary'
+              ? 'Salario'
+              : criterion.group === 'draft'
+              ? 'Draft'
+              : 'Perfil'}
+          </span>
+          <span className="text-xs sm:text-[13px] font-bold text-slate-100 leading-tight">
+            {criterion.shortLabel}
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function NbaGridGame({
+  players,
+  contractsData,
+  draftData,
+  gamesConfig,
+  todayIso,
+  storageState,
+  onUpdateStorage,
+  onInspectPlayer,
+}: NbaGridGameProps) {
+  const [mode, setMode] = useState<'daily' | 'practice'>('daily');
+  const [practiceNonce, setPracticeNonce] = useState(1);
+  const [practiceCells, setPracticeCells] = useState<Record<string, GridCellAnswer>>({});
+  const [practiceGuessesUsed, setPracticeGuessesUsed] = useState(0);
+  const [practiceFinished, setPracticeFinished] = useState(false);
+
+  const [activeCell, setActiveCell] = useState<{ r: number; c: number } | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [highlightedIdx, setHighlightedIdx] = useState(0);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [copiedShare, setCopiedShare] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [solutionsCellKey, setSolutionsCellKey] = useState<string | null>(null);
+
+  const modalInputRef = useRef<HTMLInputElement | null>(null);
+
+  const seedKey =
+    mode === 'daily'
+      ? `daily:${todayIso}:${contractsData ? 'c1' : 'c0'}:${draftData ? 'd1' : 'd0'}`
+      : `practice:${todayIso}:${practiceNonce}`;
+
+  const { grid, profilesById } = useMemo(
+    () =>
+      generateNbaGrid({
+        allPlayers: players,
+        contractsData,
+        draftData,
+        seedKey,
+        dateIso: mode === 'daily' ? todayIso : null,
+        isPractice: mode === 'practice',
+      }),
+    [players, contractsData, draftData, seedKey, mode, todayIso]
+  );
+
+  // Sync focus when cell picker opens
+  useEffect(() => {
+    if (activeCell) {
+      setSearchQuery('');
+      setHighlightedIdx(0);
+      setTimeout(() => modalInputRef.current?.focus(), 40);
+    }
+  }, [activeCell]);
+
+  const dailyRecord = storageState.gridDailyByDate[todayIso];
+  const isDailySameSeed = dailyRecord && dailyRecord.seedKey === seedKey;
+
+  const cells = mode === 'daily' ? (isDailySameSeed ? dailyRecord.cells : {}) : practiceCells;
+  const guessesUsed =
+    mode === 'daily' ? (isDailySameSeed ? dailyRecord.guessesUsed : 0) : practiceGuessesUsed;
+  const solvedCount = Object.keys(cells).length;
+  const livesLeft = Math.max(0, MAX_GRID_LIVES - guessesUsed);
+  const isFinished =
+    mode === 'daily'
+      ? Boolean(isDailySameSeed && dailyRecord.status === 'finished') ||
+        solvedCount >= 9 ||
+        livesLeft <= 0
+      : practiceFinished || solvedCount >= 9 || livesLeft <= 0;
+
+  const rarityScore = useMemo(() => computeGridRarityScore(cells), [cells]);
+
+  const usedPlayerIds = useMemo(
+    () => new Set(Object.values(cells).map((c) => c.playerId)),
+    [cells]
+  );
+
+  const searchResults = useMemo(() => {
+    const q = normalizeSearchText(searchQuery.trim());
+    if (q.length < 1) return [];
+    return players
+      .filter((p) => !usedPlayerIds.has(p.id) && normalizeSearchText(p.name).includes(q))
+      .sort((a, b) => (b.ptsAvg || 0) - (a.ptsAvg || 0))
+      .slice(0, 8);
+  }, [players, searchQuery, usedPlayerIds]);
+
+  const commitCellResult = (
+    nextCells: Record<string, GridCellAnswer>,
+    nextGuessesUsed: number,
+    forceFinish = false
+  ) => {
+    const nextSolved = Object.keys(nextCells).length;
+    const nowFinished = forceFinish || nextSolved >= 9 || nextGuessesUsed >= MAX_GRID_LIVES;
+
+    if (mode === 'practice') {
+      setPracticeCells(nextCells);
+      setPracticeGuessesUsed(nextGuessesUsed);
+      if (nowFinished) setPracticeFinished(true);
+      return;
+    }
+
+    onUpdateStorage((prev) => {
+      const prevRec = prev.gridDailyByDate[todayIso];
+      const wasAlreadyFinished =
+        prevRec && prevRec.seedKey === seedKey && prevRec.status === 'finished';
+
+      const nextRec: GridDailyRecord = {
+        dateIso: todayIso,
+        seedKey,
+        cells: nextCells,
+        guessesUsed: nextGuessesUsed,
+        status: nowFinished ? 'finished' : 'in_progress',
+        updatedAt: Date.now(),
+      };
+
+      let nextStats = { ...prev.gridStats };
+      if (nowFinished && !wasAlreadyFinished) {
+        const finalRarity = computeGridRarityScore(nextCells);
+        const passed = nextSolved >= 5;
+        const consecutive = areConsecutiveIsoDates(nextStats.lastCompletedDate, todayIso);
+        const nextStreak = passed
+          ? consecutive
+            ? nextStats.currentStreak + 1
+            : 1
+          : 0;
+
+        nextStats = {
+          played: nextStats.played + 1,
+          perfectGrids: nextStats.perfectGrids + (nextSolved === 9 ? 1 : 0),
+          totalCellsSolved: nextStats.totalCellsSolved + nextSolved,
+          currentStreak: nextStreak,
+          maxStreak: Math.max(nextStats.maxStreak, nextStreak),
+          bestRarityScore:
+            nextSolved === 9
+              ? nextStats.bestRarityScore === null
+                ? finalRarity
+                : Math.min(nextStats.bestRarityScore, finalRarity)
+              : nextStats.bestRarityScore,
+          lastCompletedDate: todayIso,
+        };
+      }
+
+      return {
+        ...prev,
+        gridDailyByDate: {
+          ...prev.gridDailyByDate,
+          [todayIso]: nextRec,
+        },
+        gridStats: nextStats,
+      };
+    });
+  };
+
+  const handleSelectCandidate = (player: PlayerSummary) => {
+    if (!grid || !activeCell || isFinished) return;
+    const profile = profilesById.get(player.id);
+    if (!profile) return;
+
+    const cellKey = `${activeCell.r}-${activeCell.c}`;
+    if (cells[cellKey]) return;
+
+    const validation = validateGridCellGuess({
+      grid,
+      rowIdx: activeCell.r,
+      colIdx: activeCell.c,
+      playerProfile: profile,
+      alreadyUsedPlayerIds: usedPlayerIds,
+    });
+
+    const nextGuessesUsed = guessesUsed + 1;
+
+    if (validation.valid) {
+      const nextCells: Record<string, GridCellAnswer> = {
+        ...cells,
+        [cellKey]: {
+          playerId: player.id,
+          playerName: player.name,
+          teamAbbr: player.teamAbbr,
+          rarityPct: validation.rarityPct ?? 25,
+        },
+      };
+      setFeedbackError(null);
+      setActiveCell(null);
+      playGameSound(
+        Object.keys(nextCells).length === 9 ? 'victory' : 'hit',
+        storageState.soundEnabled
+      );
+      commitCellResult(nextCells, nextGuessesUsed);
+    } else {
+      setFeedbackError(validation.reason || 'Este jugador no cumple ambos criterios.');
+      setActiveCell(null);
+      playGameSound('miss', storageState.soundEnabled);
+      commitCellResult(cells, nextGuessesUsed);
+    }
+  };
+
+  const handleNewPracticeGrid = () => {
+    setPracticeNonce((n) => n + 1);
+    setPracticeCells({});
+    setPracticeGuessesUsed(0);
+    setPracticeFinished(false);
+    setFeedbackError(null);
+    setSolutionsCellKey(null);
+    playGameSound('tap', storageState.soundEnabled);
+  };
+
+  const handleGiveUp = () => {
+    if (isFinished) return;
+    playGameSound('miss', storageState.soundEnabled);
+    commitCellResult(cells, MAX_GRID_LIVES, true);
+  };
+
+  const handleCopyShare = async () => {
+    const text = buildGridShareText({
+      dateIso: mode === 'daily' ? todayIso : null,
+      isPractice: mode === 'practice',
+      cells,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  if (!grid) {
+    return (
+      <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-6 text-sm text-slate-400">
+        Preparando criterios cruzados de la Rejilla NBA 3×3...
+      </div>
+    );
+  }
+
+  const activeSolutionsList = solutionsCellKey
+    ? (grid.candidatesByCell[solutionsCellKey] || [])
+        .map((pid) => profilesById.get(pid))
+        .filter((p): p is NonNullable<typeof p> => Boolean(p))
+    : [];
+
+  return (
+    <div className="space-y-5">
+      {/* Header Control Bar */}
+      <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-slate-100 tracking-tight">
+              Rejilla NBA 3×3
+            </h2>
+            <span className="text-xs font-mono text-amber-300">
+              · {mode === 'daily' ? `Tablero Diario (${todayIso})` : 'Tablero de Práctica'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-400">
+            Coloca 9 jugadores distintos 2026-27 que cumplan a la vez el criterio de su fila y columna.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex p-0.5 rounded-lg bg-[#080E1B] border border-[#1E293B]">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('daily');
+                setFeedbackError(null);
+                setSolutionsCellKey(null);
+              }}
+              className={`min-h-[36px] px-3 text-xs font-semibold rounded-md transition-colors ${
+                mode === 'daily'
+                  ? 'bg-orange-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Rejilla Diaria
+            </button>
+            {gamesConfig.practiceModeEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('practice');
+                  setFeedbackError(null);
+                  setSolutionsCellKey(null);
+                }}
+                className={`min-h-[36px] px-3 text-xs font-semibold rounded-md transition-colors ${
+                  mode === 'practice'
+                    ? 'bg-orange-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Práctica ilimitada
+              </button>
+            )}
+          </div>
+
+          {mode === 'practice' && (
+            <button
+              type="button"
+              onClick={handleNewPracticeGrid}
+              className="min-h-[36px] px-3 text-xs font-semibold rounded-lg bg-[#182338] hover:bg-[#1E293B] border border-[#283548] text-slate-100 inline-flex items-center gap-1.5 transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-orange-400" />
+              <span>Nuevo tablero</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowHelp((v) => !v)}
+            className="min-h-[36px] px-2.5 text-xs font-medium rounded-lg bg-[#080E1B] border border-[#1E293B] text-slate-300 hover:text-white inline-flex items-center gap-1 transition-colors"
+          >
+            <HelpCircle className="w-3.5 h-3.5 text-slate-400" />
+            <span>Reglas</span>
+          </button>
+        </div>
+      </div>
+
+      {showHelp && (
+        <div className="bg-[#0E1627] border border-[#1E293B] rounded-xl p-4 text-xs text-slate-300 space-y-1.5 leading-relaxed">
+          <p className="font-semibold text-slate-100">Reglas de la Rejilla NBA 3×3</p>
+          <p>
+            • Dispones de <span className="font-mono font-semibold text-amber-300">9 intentos</span>{' '}
+            para rellenar las 9 casillas. No puedes repetir el mismo jugador en dos casillas.
+          </p>
+          <p>
+            • Todos los criterios (franquicia, conferencia, estadísticas, salario y draft) se validan
+            con los datos oficiales de la temporada 2026-27 y garantizamos matemáticamente que existen
+            9 jugadores distintos válidos.
+          </p>
+          <p>
+            • Al terminar (o rendirte) puedes pulsar cualquier casilla para explorar todas las
+            respuestas posibles y abrir la ficha de cada jugador.
+          </p>
+        </div>
+      )}
+
+      {/* Scoreboard Strip */}
+      <div className="grid grid-cols-3 bg-[#131C2E] border border-[#1E293B] rounded-xl divide-x divide-[#1E293B]">
+        <div className="p-3 sm:p-4 text-center">
+          <div className="text-[11px] text-slate-400">Casillas resueltas</div>
+          <div className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-emerald-400 mt-0.5">
+            {solvedCount}/9
+          </div>
+        </div>
+        <div className="p-3 sm:p-4 text-center">
+          <div className="text-[11px] text-slate-400">Intentos restantes</div>
+          <div
+            className={`font-mono tabular-nums text-xl sm:text-2xl font-bold mt-0.5 ${
+              livesLeft <= 2 ? 'text-rose-400' : 'text-amber-300'
+            }`}
+          >
+            {livesLeft}
+          </div>
+        </div>
+        <div className="p-3 sm:p-4 text-center">
+          <div className="text-[11px] text-slate-400">Rareza (menor = mejor)</div>
+          <div className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-sky-300 mt-0.5">
+            {rarityScore}
+          </div>
+        </div>
+      </div>
+
+      {/* Feedback Banner on Miss */}
+      {feedbackError && (
+        <div className="px-4 py-3 rounded-xl bg-rose-500/12 border border-rose-500/35 text-xs text-rose-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{feedbackError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedbackError(null)}
+            className="text-rose-300 hover:text-white shrink-0"
+            aria-label="Cerrar aviso"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* 3x3 Board */}
+      <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-3 sm:p-5">
+        <div className="max-w-2xl mx-auto">
+          <div className="grid grid-cols-4 gap-2 sm:gap-3">
+            {/* Top-left corner badge */}
+            <div className="flex flex-col items-center justify-center rounded-xl bg-[#080E1B] border border-[#1E293B] p-2 text-center">
+              <Grid3X3 className="w-5 h-5 text-orange-400 mb-1" />
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                2026-27
+              </span>
+            </div>
+
+            {/* 3 Column Criteria Headers */}
+            {grid.cols.map((col) => (
+              <CriterionHeaderCell key={col.id} criterion={col} />
+            ))}
+
+            {/* 3 Rows x (1 Row Header + 3 Interactive Cells) */}
+            {grid.rows.map((row, rIdx) => (
+              <div key={row.id} className="contents">
+                <CriterionHeaderCell criterion={row} />
+                {grid.cols.map((col, cIdx) => {
+                  const key = `${rIdx}-${cIdx}`;
+                  const answer = cells[key];
+                  const candCount = grid.candidatesByCell[key]?.length || 0;
+                  const isInspectingSolutions = solutionsCellKey === key;
+
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        if (isFinished) {
+                          setSolutionsCellKey((prev) => (prev === key ? null : key));
+                          return;
+                        }
+                        if (!answer) {
+                          setActiveCell({ r: rIdx, c: cIdx });
+                          playGameSound('tap', storageState.soundEnabled);
+                        }
+                      }}
+                      className={`relative min-h-[92px] sm:min-h-[112px] p-2 rounded-xl border flex flex-col items-center justify-center text-center transition-all duration-150 ${
+                        answer
+                          ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-100'
+                          : isFinished
+                          ? 'bg-[#080E1B] border-[#283548] hover:border-sky-400/50 text-slate-400'
+                          : 'bg-[#080E1B] border-[#1E293B] hover:border-orange-500/60 hover:bg-[#0D1628] text-slate-300 cursor-pointer active:scale-[0.98]'
+                      } ${isInspectingSolutions ? 'ring-2 ring-sky-400' : ''}`}
+                      aria-label={`Casilla ${row.shortLabel} y ${col.shortLabel}`}
+                    >
+                      {answer ? (
+                        <>
+                          <PlayerAvatar
+                            playerId={answer.playerId}
+                            name={answer.playerName}
+                            headshotUrl={profilesById.get(answer.playerId)?.player.headshotUrl}
+                            size="sm"
+                          />
+                          <span className="mt-1 text-[11px] sm:text-xs font-bold text-slate-100 leading-tight line-clamp-2">
+                            {answer.playerName}
+                          </span>
+                          <span className="mt-0.5 font-mono tabular-nums text-[10px] text-emerald-300">
+                            ✓ {answer.teamAbbr} · {answer.rarityPct}%
+                          </span>
+                        </>
+                      ) : isFinished ? (
+                        <div className="space-y-1">
+                          <span className="text-[11px] font-semibold text-sky-300 block">
+                            Ver respuestas
+                          </span>
+                          <span className="font-mono tabular-nums text-[10px] text-slate-400 block">
+                            {candCount} válidos
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-xs font-medium text-slate-500 group-hover:text-slate-300">
+                          + Elegir
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+
+          {/* Bottom Actions */}
+          <div className="mt-4 pt-3.5 border-t border-[#1E293B] flex flex-wrap items-center justify-between gap-2">
+            {!isFinished ? (
+              <>
+                <span className="text-xs text-slate-400">
+                  Pulsa una casilla vacía para buscar un jugador que cumpla ambos criterios.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleGiveUp}
+                  className="min-h-[36px] px-3 text-xs font-medium rounded-lg bg-[#080E1B] hover:bg-rose-500/15 border border-[#1E293B] hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition-colors"
+                >
+                  Finalizar y ver soluciones
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                  {solvedCount === 9 ? (
+                    <>
+                      <Trophy className="w-4 h-4 text-amber-400" />
+                      <span>¡Rejilla perfecta 9/9! Pulsa cualquier casilla para ver alternativas.</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4 text-sky-400" />
+                      <span>
+                        Completaste {solvedCount}/9. Pulsa cualquier casilla del tablero para ver todas las soluciones válidas.
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyShare()}
+                    className="min-h-[38px] px-3.5 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    {copiedShare ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedShare ? 'Copiado' : 'Compartir 3×3'}</span>
+                  </button>
+                  {gamesConfig.practiceModeEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('practice');
+                        handleNewPracticeGrid();
+                      }}
+                      className="min-h-[38px] px-3 rounded-lg bg-[#182338] hover:bg-[#1E293B] border border-[#283548] text-xs font-semibold text-slate-100 inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Otra Rejilla</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Post-Game Solutions Drawer */}
+      {isFinished && solutionsCellKey && (
+        <div className="bg-[#131C2E] border border-sky-500/35 rounded-xl p-4 sm:p-5 space-y-3">
+          {(() => {
+            const [rStr, cStr] = solutionsCellKey.split('-');
+            const rowC = grid.rows[Number(rStr)];
+            const colC = grid.cols[Number(cStr)];
+            return (
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#1E293B]">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-100">
+                    Soluciones válidas: {rowC.label} × {colC.label}
+                  </h3>
+                  <p className="text-xs text-slate-400 font-mono tabular-nums">
+                    {activeSolutionsList.length} jugadores cumplen ambos criterios en 2026-27
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSolutionsCellKey(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#182338]"
+                  aria-label="Cerrar soluciones"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            );
+          })()}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
+            {activeSolutionsList.slice(0, 24).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onInspectPlayer(p.id)}
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#080E1B] border border-[#1E293B] hover:border-sky-400/40 text-left transition-colors"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <PlayerAvatar
+                    playerId={p.id}
+                    name={p.name}
+                    headshotUrl={p.player.headshotUrl}
+                    size="xs"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-100 truncate">{p.name}</div>
+                    <div className="text-[10px] font-mono tabular-nums text-slate-400">
+                      {p.teamAbbr} · {p.ppg.toFixed(1)}P · {p.rpg.toFixed(1)}R · {p.apg.toFixed(1)}A
+                    </div>
+                  </div>
+                </div>
+                <ExternalLink className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Contextual Cell Search Modal */}
+      {activeCell && (
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-4 bg-black/70 backdrop-blur-[2px]">
+          <div
+            className="w-full max-w-md bg-[#0F172A] border border-[#283548] rounded-2xl shadow-2xl overflow-hidden mt-12 sm:mt-0"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Seleccionar jugador para la casilla"
+          >
+            <div className="px-4 py-3.5 border-b border-[#1E293B] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-orange-400">
+                  Cruce seleccionado
+                </div>
+                <div className="text-sm font-bold text-slate-100 truncate">
+                  {grid.rows[activeCell.r].label} × {grid.cols[activeCell.c].label}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveCell(null)}
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-[#182338]"
+                aria-label="Cerrar selector"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div className="relative flex items-center">
+                <Search className="w-4 h-4 text-orange-400 absolute left-3 pointer-events-none" />
+                <input
+                  ref={modalInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setHighlightedIdx(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setHighlightedIdx((i) => Math.min(Math.max(0, searchResults.length - 1), i + 1));
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setHighlightedIdx((i) => Math.max(0, i - 1));
+                    } else if (e.key === 'Enter' && searchResults[highlightedIdx]) {
+                      e.preventDefault();
+                      handleSelectCandidate(searchResults[highlightedIdx]);
+                    } else if (e.key === 'Escape') {
+                      setActiveCell(null);
+                    }
+                  }}
+                  placeholder="Busca cualquier jugador NBA 2026-27..."
+                  autoComplete="off"
+                  className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-[#080E1B] border border-[#283548] focus:border-orange-500 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="max-h-64 overflow-y-auto divide-y divide-[#1E293B] rounded-lg border border-[#1E293B] bg-[#080E1B]">
+                {searchQuery.trim().length === 0 ? (
+                  <div className="p-4 text-center text-xs text-slate-500">
+                    Empieza a escribir un nombre para filtrar la liga 2026-27.
+                  </div>
+                ) : searchResults.length === 0 ? (
+                  <div className="p-4 text-center text-xs text-slate-500">
+                    No se encontraron jugadores disponibles con «{searchQuery}».
+                  </div>
+                ) : (
+                  searchResults.map((p, idx) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handleSelectCandidate(p)}
+                      onMouseEnter={() => setHighlightedIdx(idx)}
+                      className={`w-full min-h-[46px] px-3 py-2 flex items-center justify-between gap-2.5 text-left transition-colors ${
+                        idx === highlightedIdx ? 'bg-[#182338]' : 'hover:bg-[#131C2E]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <PlayerAvatar
+                          playerId={p.id}
+                          name={p.name}
+                          headshotUrl={p.headshotUrl}
+                          size="xs"
+                        />
+                        <span className="text-sm font-semibold text-slate-100 truncate">
+                          {p.name}
+                        </span>
+                      </div>
+                      <span className="text-xs font-mono text-slate-400 shrink-0">
+                        {p.position || 'NBA'}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

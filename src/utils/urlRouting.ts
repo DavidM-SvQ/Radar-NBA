@@ -47,6 +47,7 @@ const VALID_SECTIONS = new Set<ActiveSection>([
   'draft',
   'scatter',
   'fantasy_espn',
+  'games',
   'glossary',
 ]);
 

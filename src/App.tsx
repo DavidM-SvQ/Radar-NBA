@@ -17,6 +17,7 @@ import {
   Compass,
   DollarSign,
   Flame,
+  Gamepad2,
   GraduationCap,
   HeartPulse,
   LayoutGrid,
@@ -101,6 +102,7 @@ import {
   fetchPublicExperienceMetricsConfig,
   fetchPublicFormIndexConfig,
   fetchPublicGamedayLayoutConfig,
+  fetchPublicGamesConfig,
   fetchPublicInspectorKpiDefaults,
   fetchPublicSidebarMenuConfig,
   fetchPublicWebFeatureFlags,
@@ -130,6 +132,11 @@ import {
   type GamedayLayoutConfig,
 } from './utils/gamedayLayoutConfig';
 import {
+  DEFAULT_GAMES_CONFIG,
+  readLocalGamesConfig,
+  type GamesConfig,
+} from './utils/gamesConfig';
+import {
   fetchInjuriesReportClient,
   peekCachedInjuriesReportClient,
 } from './utils/injuriesClient';
@@ -157,6 +164,7 @@ import {
   EMPTY_STREAKS,
   EntityInspectorDrawer,
   GameDayAnalyzerView,
+  GamesHubView,
   GlobalCommandPalette,
   GlossaryView,
   HeadToHeadBattleView,
@@ -444,6 +452,9 @@ export default function App() {
   );
   const [gamedayLayoutConfig, setGamedayLayoutConfig] = useState<GamedayLayoutConfig>(
     () => readLocalGamedayLayoutConfig() || DEFAULT_GAMEDAY_LAYOUT_CONFIG
+  );
+  const [gamesConfig, setGamesConfig] = useState<GamesConfig>(
+    () => readLocalGamesConfig() || DEFAULT_GAMES_CONFIG
   );
   const [adminZoneSection, setAdminZoneSection] = useState<AdminZoneSection>('fantasy');
   const [lastManualSyncAt, setLastManualSyncAt] = useState<number | null>(null);
@@ -1079,6 +1090,11 @@ export default function App() {
         setGamedayLayoutConfig(cfg);
       }
     });
+    void fetchPublicGamesConfig().then((cfg) => {
+      if (!cancelled) {
+        setGamesConfig(cfg);
+      }
+    });
     void fetchPublicInspectorKpiDefaults().then((cfg) => {
       if (!cancelled) {
         setInspectorDefaultKpis(cfg);
@@ -1090,6 +1106,12 @@ export default function App() {
       cancelled = true;
     };
   }, [setThemeStyle, fetchInjuriesReport, fetchContractsReport]);
+
+  useEffect(() => {
+    if (!gamesConfig.enabled && activeSection === 'games') {
+      handleNavigateSection('home');
+    }
+  }, [gamesConfig.enabled, activeSection, handleNavigateSection]);
 
   useEffect(() => {
     if (activeSection !== 'milestones') return;
@@ -2059,6 +2081,8 @@ export default function App() {
   const activeNavMeta =
     activeSection === 'fantasy_espn'
       ? { id: 'fantasy_espn' as const, label: 'Zona Privada · Admin', icon: Shield }
+      : activeSection === 'games'
+      ? { id: 'games' as const, label: 'Juegos NBA', icon: Gamepad2 }
       : navItems.find((n) => n.id === activeSection) || navItems[0];
 
   const v3NavGroups = useMemo(() => {
@@ -2083,6 +2107,7 @@ export default function App() {
 
   const activeGroupLabel = useMemo(() => {
     if (activeSection === 'fantasy_espn') return 'Sistema';
+    if (activeSection === 'games') return 'Entretenimiento';
     const found = v3NavGroups.find((g) =>
       g.items.some((item) => item.id === activeSection)
     );
@@ -2117,6 +2142,7 @@ export default function App() {
         orderedVisibleNavItems={orderedVisibleNavItems}
         recentCompletedScoreboard={recentCompletedScoreboard}
         mobileMenuOpen={mobileMenuOpen}
+        gamesEnabled={gamesConfig.enabled}
         setMobileMenuOpen={setMobileMenuOpen}
         handleToggleV3Sidebar={handleToggleV3Sidebar}
         handleChangeExperienceMode={handleChangeExperienceMode}
@@ -2148,9 +2174,11 @@ export default function App() {
           activeNavMeta={activeNavMeta}
           experienceMode={experienceMode}
           activeGroupLabel={activeGroupLabel}
+          gamesEnabled={gamesConfig.enabled}
           setMobileMenuOpen={setMobileMenuOpen}
           setCommandPaletteOpen={setCommandPaletteOpen}
           handleChangeExperienceMode={handleChangeExperienceMode}
+          handleNavigateSection={handleNavigateSection}
           handleCopyShareUrl={handleCopyShareUrl}
           handleManualRefresh={handleManualRefresh}
         />
@@ -2323,6 +2351,8 @@ export default function App() {
                 onCareerPaceConfigSaved={setCareerPaceConfig}
                 gamedayLayoutConfig={gamedayLayoutConfig}
                 onGamedayLayoutConfigSaved={setGamedayLayoutConfig}
+                gamesConfig={gamesConfig}
+                onGamesConfigSaved={setGamesConfig}
                 fantasyTab={fantasyTab}
                 handleFantasyTabChange={handleFantasyTabChange}
                 injuriesData={injuriesData}
@@ -2338,6 +2368,15 @@ export default function App() {
                 handleOpenBreakoutAxis={handleOpenBreakoutAxis}
                 handleInspectEntity={handleInspectEntity}
                 handleLockAdminSession={handleLockAdminSession}
+              />
+            ) : activeSection === 'games' ? (
+              <GamesHubView
+                players={players}
+                teams={teams}
+                scoreboard={scoreboard}
+                injuriesData={injuriesData}
+                gamesConfig={gamesConfig}
+                onInspectPlayer={(id) => handleInspectEntity('player', id)}
               />
             ) : activeSection === 'gameday' ? (
               <GameDayAnalyzerView
