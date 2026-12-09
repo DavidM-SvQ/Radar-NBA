@@ -4,89 +4,70 @@ import type {
   FutureDraftPickCategory,
   FutureDraftPicksPayload,
 } from '../types/nba';
+import {
+  invalidateSwrCache,
+  peekSwrCache,
+  swrFetchJson,
+} from './swrHttpClient';
 
-let cachedPayload: { data: DraftHistoryPayload; fetchedAt: number } | null = null;
-let inFlightPromise: Promise<DraftHistoryPayload> | null = null;
-let cachedFuturePayload: { data: FutureDraftPicksPayload; fetchedAt: number } | null = null;
-let inFlightFuturePromise: Promise<FutureDraftPicksPayload> | null = null;
-const CLIENT_TTL_MS = 15 * 60 * 1000;
+const DRAFT_HISTORY_SWR_KEY = 'nba:draft:history';
+const FUTURE_PICKS_SWR_KEY = 'nba:draft:future-picks';
+const CLIENT_FRESH_TTL_MS = 15 * 60 * 1000;
+const CLIENT_STALE_TTL_MS = 45 * 60 * 1000;
+
+function isValidFuturePicksPayload(data: FutureDraftPicksPayload): boolean {
+  const samplePick = data.teams?.[0]?.picks?.[0];
+  return !samplePick || Boolean(samplePick.explanationEs);
+}
 
 export function peekCachedDraftHistoryClient(): DraftHistoryPayload | null {
-  if (!cachedPayload) return null;
-  if (Date.now() - cachedPayload.fetchedAt > CLIENT_TTL_MS) return null;
-  return cachedPayload.data;
+  return peekSwrCache<DraftHistoryPayload>(DRAFT_HISTORY_SWR_KEY, {
+    allowStale: true,
+  });
+}
+
+export function invalidateDraftClientsCache(): void {
+  invalidateSwrCache('nba:draft:*');
 }
 
 export async function fetchDraftHistoryClient(
   forceRefresh = false
 ): Promise<DraftHistoryPayload> {
-  if (!forceRefresh) {
-    const peek = peekCachedDraftHistoryClient();
-    if (peek) return peek;
-    if (inFlightPromise) return inFlightPromise;
-  }
-
-  const url = forceRefresh
-    ? '/api/nba/draft/history?refresh=1'
-    : '/api/nba/draft/history';
-  const req = fetch(url)
-    .then(async (res) => {
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(
-          body?.error || 'No se pudo cargar el archivo histórico del Draft NBA.'
-        );
-      }
-      const data = (await res.json()) as DraftHistoryPayload;
-      cachedPayload = { data, fetchedAt: Date.now() };
-      return data;
-    })
-    .finally(() => {
-      inFlightPromise = null;
-    });
-
-  inFlightPromise = req;
-  return req;
+  return swrFetchJson<DraftHistoryPayload>({
+    key: DRAFT_HISTORY_SWR_KEY,
+    url: forceRefresh
+      ? '/api/nba/draft/history?refresh=1'
+      : '/api/nba/draft/history',
+    freshTtlMs: CLIENT_FRESH_TTL_MS,
+    staleTtlMs: CLIENT_STALE_TTL_MS,
+    forceRefresh,
+    fallbackErrorMessage:
+      'No se pudo cargar el archivo histórico del Draft NBA.',
+  });
 }
 
 export function peekCachedFutureDraftPicksClient(): FutureDraftPicksPayload | null {
-  if (!cachedFuturePayload) return null;
-  if (Date.now() - cachedFuturePayload.fetchedAt > CLIENT_TTL_MS) return null;
-  const samplePick = cachedFuturePayload.data.teams?.[0]?.picks?.[0];
-  if (samplePick && !samplePick.explanationEs) return null;
-  return cachedFuturePayload.data;
+  return peekSwrCache<FutureDraftPicksPayload>(FUTURE_PICKS_SWR_KEY, {
+    allowStale: true,
+    validate: isValidFuturePicksPayload,
+  });
 }
 
 export async function fetchFutureDraftPicksClient(
   forceRefresh = false
 ): Promise<FutureDraftPicksPayload> {
-  if (!forceRefresh) {
-    const peek = peekCachedFutureDraftPicksClient();
-    if (peek) return peek;
-    if (inFlightFuturePromise) return inFlightFuturePromise;
-  }
-
-  const url = forceRefresh
-    ? '/api/nba/draft/future-picks?refresh=1'
-    : '/api/nba/draft/future-picks';
-  const req = fetch(url)
-    .then(async (res) => {
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(
-          body?.error || 'No se pudo cargar el inventario de rondas futuras.'
-        );
-      }
-      const data = (await res.json()) as FutureDraftPicksPayload;
-      cachedFuturePayload = { data, fetchedAt: Date.now() };
-      return data;
-    })
-    .finally(() => {
-      inFlightFuturePromise = null;
-    });
-
-  inFlightFuturePromise = req;
-  return req;
+  return swrFetchJson<FutureDraftPicksPayload>({
+    key: FUTURE_PICKS_SWR_KEY,
+    url: forceRefresh
+      ? '/api/nba/draft/future-picks?refresh=1'
+      : '/api/nba/draft/future-picks',
+    freshTtlMs: CLIENT_FRESH_TTL_MS,
+    staleTtlMs: CLIENT_STALE_TTL_MS,
+    forceRefresh,
+    validate: isValidFuturePicksPayload,
+    fallbackErrorMessage:
+      'No se pudo cargar el inventario de rondas futuras.',
+  });
 }
 
 export function getFuturePickCategoryMeta(category: FutureDraftPickCategory): {

@@ -14,6 +14,8 @@ import {
 } from '../utils/exportImageCard';
 import { SortableTh } from './MetricUiHelpers';
 import { PlayerAvatar, TeamLogo } from './NbaVisuals';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 
 export type TeamLeadersSortKey =
   | 'watched'
@@ -199,6 +201,7 @@ export function TeamsSeasonLeadersTable({
   onToggleWatchlist,
   onInspectEntity,
 }: TeamsSeasonLeadersTableProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const [sortKey, setSortKey] = useState<TeamLeadersSortKey>('winPct');
   const [sortAsc, setSortAsc] = useState(false);
 
@@ -397,7 +400,7 @@ export function TeamsSeasonLeadersTable({
       </div>
 
       {/* Desktop Sortable Table (md+) */}
-      <div className="hidden md:block overflow-x-auto">
+      <StickyTableScrollContainer className="hidden md:block">
         <table className="w-full text-left border-collapse">
           <thead className={STICKY_THEAD_CLASS}>
             <tr className="border-b border-[#1E293B] text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -415,7 +418,7 @@ export function TeamsSeasonLeadersTable({
                 asc={sortAsc}
                 onSort={() => handleSort(sortKey === 'winPct' ? 'name' : 'winPct')}
                 align="left"
-                className="py-2.5 px-2.5 min-w-[185px]"
+                className="py-2.5 px-2.5 min-w-[185px] sticky-col-first"
                 title="Pulsa para alternar orden por balance o nombre"
               />
               {LEADER_COLUMNS.map((col, idx) => (
@@ -470,7 +473,21 @@ export function TeamsSeasonLeadersTable({
                     </button>
                   </td>
 
-                  <td className="py-2.5 px-2.5">
+                  <td
+                    className="py-2.5 px-2.5 sticky-col-first"
+                    onMouseEnter={(e) =>
+                      showPreview(
+                        {
+                          type: 'team',
+                          id: team.id,
+                          name: team.name,
+                          abbr: team.abbreviation,
+                        },
+                        e.currentTarget
+                      )
+                    }
+                    onMouseLeave={hidePreview}
+                  >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <TeamLogo
                         abbr={team.abbreviation}
@@ -519,6 +536,28 @@ export function TeamsSeasonLeadersTable({
                         <button
                           type="button"
                           title={`${entry.player.name} (${entry.label}) · ${entry.contextLine} · Clic para abrir ficha`}
+                          onMouseEnter={(e) =>
+                            showPreview(
+                              {
+                                type: 'player',
+                                id: entry.player.id,
+                                name: entry.player.name,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={hidePreview}
+                          onFocus={(e) =>
+                            showPreview(
+                              {
+                                type: 'player',
+                                id: entry.player.id,
+                                name: entry.player.name,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onBlur={hidePreview}
                           className="group/leader w-full text-left rounded-md px-1.5 py-1 -mx-1.5 -my-1 hover:bg-[#0B1120]/90 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-orange-400"
                         >
                           <div className="flex items-baseline justify-between gap-2">
@@ -545,7 +584,7 @@ export function TeamsSeasonLeadersTable({
             })}
           </tbody>
         </table>
-      </div>
+      </StickyTableScrollContainer>
     </div>
   );
 }

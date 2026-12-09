@@ -12,6 +12,11 @@ on:
         required: false
         default: false
         type: boolean
+      archive_date:
+        description: 'Opcional: consolidar o sellar una fecha concreta (YYYY-MM-DD)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -22,9 +27,9 @@ concurrency:
 
 jobs:
   sync-snapshot:
-    name: Consolidar jornada NBA en snapshots modulares
+    name: Consolidar jornada NBA en snapshots y archivo permanente
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repositorio
@@ -96,6 +101,21 @@ jobs:
           PREV_GAMES=$(node -e 'const m = JSON.parse(require("fs").readFileSync("/tmp/prev-nba-snap-meta.json", "utf8")); process.stdout.write(String(m.games27 || 0));')
           npx tsx scripts/verify-nba-snapshot-freshness.ts --max-age-hours=36 --prev-games="${PREV_GAMES}"
 
+      - name: Consolidar resultados, crónicas y sellado definitivo tras X días (Fase 29)
+        id: archive_step
+        continue-on-error: true
+        env:
+          CI: 'true'
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+        run: |
+          if [ -n "${{ inputs.archive_date }}" ]; then
+            npm run archive:gameday -- --date="${{ inputs.archive_date }}"
+          else
+            npm run archive:gameday
+          fi
+
       - name: Verificar cambios reales y publicar en main
         run: |
           DATA_CHANGED=$(node -e '
@@ -154,8 +174,10 @@ jobs:
             "data/nba-advanced-snapshot.json.gz"
           )
 
-          if [ "$STATUS" != "yes" ]; then
-            echo "[RadarNBA CI] Sin partidos ni cambios nuevos en la NBA hoy. Se omite commit para no lanzar despliegue innecesario en Vercel."
+          ARCHIVE_CHANGED=$(git status --porcelain data/archive 2>/dev/null | wc -l | tr -d ' ')
+
+          if [ "$STATUS" != "yes" ] && [ "$ARCHIVE_CHANGED" = "0" ]; then
+            echo "[RadarNBA CI] Sin partidos, cambios ni jornadas nuevas para archivar hoy. Se omite commit."
             for f in "${SNAPSHOT_FILES[@]}"; do
               git checkout -- "$f" 2>/dev/null || true
             done
@@ -170,6 +192,9 @@ jobs:
               git add "$f"
             fi
           done
+          if [ -d "data/archive" ]; then
+            git add "data/archive"
+          fi
 
           if git diff --cached --quiet; then
             echo "[RadarNBA CI] No hay cambios binarios para confirmar."
@@ -177,7 +202,19 @@ jobs:
           fi
 
           TODAY_UTC=$(date -u +"%Y-%m-%d")
-          git commit -m "chore(data): actualizar snapshot diario NBA (${TODAY_UTC} · ${GAMES27} PJ 26-27)"
+          git commit -m "chore(data): actualizar snapshot diario y archivo histórico NBA (${TODAY_UTC} · ${GAMES27} PJ 26-27)"
           git pull origin "${GITHUB_REF_NAME}" --rebase -X ours || true
           git push origin "HEAD:${GITHUB_REF_NAME}"
-          echo "[RadarNBA CI] Snapshots modulares NBA actualizados y enviados a ${GITHUB_REF_NAME}. Vercel desplegará automáticamente."
+          echo "[RadarNBA CI] Snapshots y archivo histórico permanente actualizados y enviados a ${GITHUB_REF_NAME}."
+
+      - name: Verificar salud e integridad del archivo histórico (notifica por correo en caso de fallo)
+        env:
+          CI: 'true'
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+        run: |
+          npm run archive:verify -- --require-latest --fail-if-step-failed="${{ steps.archive_step.outcome }}"
+

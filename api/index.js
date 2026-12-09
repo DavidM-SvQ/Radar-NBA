@@ -32,6 +32,14 @@ for (const file of [
 ]) {
   void fs.existsSync(path.join(__dirname, '..', 'data', file));
 }
+for (const archiveFile of [
+  'archive-index.json',
+  'archive-config.json',
+  'archive-health.json',
+  'months/2026-12.json.gz',
+]) {
+  void fs.existsSync(path.join(__dirname, '..', 'data', 'archive', archiveFile));
+}
 
 function normalizeVercelApiRequest(req) {
   const rawUrl = String(req.url || '/');

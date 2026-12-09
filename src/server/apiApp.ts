@@ -3,31 +3,22 @@ import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
 import zlib from "zlib";
-import { DEFAULT_AUTO_STREAKS_CONFIG_VALUES, DEFAULT_DAILY_SUMMARY_CONFIG_VALUES, DEFAULT_EXPERIENCE_METRICS_CONFIG_VALUES, DEFAULT_FORM_INDEX_CONFIG_VALUES, DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES, DEFAULT_GAMEDAY_THRESHOLDS, DEFAULT_INSPECTOR_KPI_CONFIG, DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG, DEFAULT_SIDEBAR_MENU_CONFIG_VALUES, DEFAULT_WEB_FEATURE_FLAGS, getAutoStreaksConfig, getBootstrapPayload, getBootstrapWireBuffers, getCareerLeadersPayload, getContractsPayload, getDailySummaryConfig, getDraftHistoryPayload, getExperienceMetricsConfig, getFantasyEspnSyncPayload, getFormIndexConfig, getFutureDraftPicksPayload, getGameDayAlertsPayload, getGameDayPayload, getGamedayLayoutConfig, getGamedayThresholdsConfig, getGamedayThresholdsSeasonCounts, getInjuriesReportPayload, getInspectorKpiDefaultsConfig, getMilestoneNotificationsConfig, getMilestoneNotificationsNbaAvgThresholds, getMilestoneNotificationsPayload, getMilestoneNotificationsSeasonCounts, getMilestonesPayload, getPlayerCareerHistoryPayload, getPlayerInspectorDossier, getSeasonAwardsPayload, getScoreboardDeltaPayload, getSidebarMenuConfig, getSinglePlayerSummary, getTeamCareerHistoryPayload, getTeamRoster, getWebFeatureFlags, loadGamedayLayoutConfig, loadMilestoneNotificationsConfig, loadReadAlertsState, resetAutoStreaksConfigDefaults, resetDailySummaryConfigDefaults, resetExperienceMetricsConfigDefaults, resetFormIndexConfigDefaults, resetGamedayLayoutConfigDefaultsAsync, resetGamedayThresholdsConfigDefaults, resetInspectorKpiDefaultsConfig, resetMilestoneNotificationsConfigDefaultsAsync, resetSidebarMenuConfigDefaults, resolveMilestoneNotificationsConfigWithNbaAvg, scoutingEngine, searchLeaguePlayers, updateAutoStreaksConfig, updateDailySummaryConfig, updateExperienceMetricsConfig, updateFormIndexConfig, updateGamedayLayoutConfigAsync, updateGamedayThresholdsConfig, updateInspectorKpiDefaultsConfig, updateMilestoneNotificationsConfigAsync, updateReadAlertsState, updateSidebarMenuConfig, updateWebFeatureFlags } from "./nbaDataService.ts";
+import { DEFAULT_AUTO_STREAKS_CONFIG_VALUES, DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES, DEFAULT_DAILY_SUMMARY_CONFIG_VALUES, DEFAULT_EXPERIENCE_METRICS_CONFIG_VALUES, DEFAULT_FORM_INDEX_CONFIG_VALUES, DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES, DEFAULT_GAMEDAY_THRESHOLDS, DEFAULT_INSPECTOR_KPI_CONFIG, DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG, DEFAULT_SIDEBAR_MENU_CONFIG_VALUES, DEFAULT_WEB_FEATURE_FLAGS, getAutoStreaksConfig, getAvailableGameDayDates, getBootstrapPayload, getBootstrapWireBuffers, getCareerHighPaceConfig, getCareerHighPacePayload, getCareerLeadersPayload, getContractsPayload, getDailySummaryConfig, getDraftHistoryPayload, getExperienceMetricsConfig, getFantasyEspnSyncPayload, getFormIndexConfig, getFutureDraftPicksPayload, getGameDayAlertsPayload, getGameDayPayload, getGamedayLayoutConfig, getGamedayThresholdsConfig, getGamedayThresholdsSeasonCounts, getInjuriesReportPayload, getInspectorKpiDefaultsConfig, getMilestoneNotificationsConfig, getMilestoneNotificationsNbaAvgThresholds, getMilestoneNotificationsPayload, getMilestoneNotificationsSeasonCounts, getMilestonesPayload, getPlayerCareerHistoryPayload, getPlayerInspectorDossier, getSeasonAwardsPayload, getScoreboardDeltaPayload, getSidebarMenuConfig, getSinglePlayerSummary, getTeamCareerHistoryPayload, getTeamRoster, getWebFeatureFlags, loadCareerHighPaceConfig, loadGamedayLayoutConfig, loadMilestoneNotificationsConfig, loadReadAlertsState, resetAutoStreaksConfigDefaults, resetCareerHighPaceConfigDefaults, resetCareerHighPaceConfigDefaultsAsync, resetDailySummaryConfigDefaults, resetExperienceMetricsConfigDefaults, resetFormIndexConfigDefaults, resetGamedayLayoutConfigDefaultsAsync, resetGamedayThresholdsConfigDefaults, resetInspectorKpiDefaultsConfig, resetMilestoneNotificationsConfigDefaultsAsync, resetSidebarMenuConfigDefaults, resolveMilestoneNotificationsConfigWithNbaAvg, scoutingEngine, searchLeaguePlayers, updateAutoStreaksConfig, updateCareerHighPaceConfig, updateCareerHighPaceConfigAsync, updateDailySummaryConfig, updateExperienceMetricsConfig, updateFormIndexConfig, updateGamedayLayoutConfigAsync, updateGamedayThresholdsConfig, updateInspectorKpiDefaultsConfig, updateMilestoneNotificationsConfigAsync, updateReadAlertsState, updateSidebarMenuConfig, updateWebFeatureFlags } from "./nbaDataService.ts";
 import { getLeagueShotZonesAdvanced, getLeagueClutchAdvanced, getLeagueDefenseHustleAdvanced, getLeagueTrackingAdvanced, getLeaguePlaytypesAdvanced, getLeagueScoringSplitsAdvanced, getLeagueFourFactorsAdvanced, getLeagueViolationsAdvanced, getLeagueLineups, getLeagueHeroicShots, getTeamAdvancedDossier, getPlayerAdvancedDossier } from "./nbaAdvancedStatsService.ts";
-import { getDataIntegrityStatus, readNbaSnapshotMetadataFromDisk } from "./nbaSnapshotStore.ts";
+import { getDataIntegrityStatus, getSnapshotMemoryStats, readNbaSnapshotMetadataFromDisk } from "./nbaSnapshotStore.ts";
+import { clearHttpCompressionCache, getHttpCompressionCacheStats, nbaHttpCompressionAndCacheMiddleware, sendPreserializedJsonBuffers } from "./httpCompressionCache.ts";
 import { getFantasyStorageBackendInfo, readManualFantasyState, writeManualFantasyState } from "./fantasyEspnService.ts";
-import { DEFAULT_ADMIN_SECURITY_VALUES, adminBruteForceLimiter, adminEndpointFloodLimiter, buildAdminSessionCookieHeader, buildClearAdminSessionCookieHeader, extractAdminTokenFromRequest, getAdminAuthReadiness, getAdminSecurityConfig, getRateLimitBackendInfo, issueAdminSessionToken, nbaApiRateLimiter, nbaHeavyRefreshLimiter, recordAdminLoginFailure, requireAdminAuth, requireAdminCsrfProtection, resetAdminBruteForceForRequest, resetAdminSecurityConfigToDefaults, resetAllRateLimitCounters, saveAdminSecurityConfig, verifyAdminPasscodeConstantTime, verifyAdminSessionToken } from "./securityMiddleware.ts";
+import { DEFAULT_ADMIN_SECURITY_VALUES, adminBruteForceLimiter, adminEndpointFloodLimiter, buildAdminSessionCookieHeader, buildClearAdminSessionCookieHeader, changeAdminPasscode, claimInitialAdminPasscode, extractAdminTokenFromRequest, getAdminAuthReadiness, getAdminAuthReadinessAsync, getAdminPasscodeSourceInfo, getAdminSecurityConfig, getRateLimitBackendInfo, issueAdminSessionToken, nbaApiRateLimiter, nbaHeavyRefreshLimiter, recordAdminLoginFailure, requireAdminAuth, requireAdminCsrfProtection, resetAdminBruteForceForRequest, resetAdminSecurityConfigToDefaults, resetAllRateLimitCounters, saveAdminSecurityConfig, verifyAdminPasscodeConstantTime, verifyAdminSessionToken } from "./securityMiddleware.ts";
 import { DEFAULT_EDITORIAL_CONFIG_VALUES, buildEditorialDirectivesPromptBlock, getEditorialStorageInfo, loadEditorialConfig, resetEditorialConfigToDefaults, saveEditorialConfig } from "./editorialConfigService.ts";
-import { ADMIN_SECURITY_BOUNDS, adminLoginBodySchema, adminSecurityConfigBodySchema, autoStreaksConfigBodySchema, awardsQuerySchema, bootstrapQuerySchema, dailySummaryConfigBodySchema, editorialConfigBodySchema, emptyQuerySchema, experienceMetricsConfigBodySchema, formIndexConfigBodySchema, gameEventParamsSchema, gamedayAlertsReadStateBodySchema, gamedayLayoutConfigBodySchema, gamedayQuerySchema, gamedayThresholdsBodySchema, getValidated, historyLeadersQuerySchema, inspectorKpiDefaultsBodySchema, manualFantasyStateBodySchema, milestoneNotificationsBodySchema, milestoneNotificationsNbaAvgBodySchema, playerParamsSchema, playerSummaryQuerySchema, purgeChronicleCacheBodySchema, refreshOnlyQuerySchema, searchQuerySchema, sidebarMenuConfigBodySchema, teamParamsSchema, validateRequest, advancedLeagueQuerySchema, advancedLineupsQuerySchema, advancedEntityQuerySchema, advancedHeroicShotsQuerySchema, webFeatureFlagsBodySchema } from "./validationSchemas.ts";
+import { buildArchiveOverviewPayload, consolidateOrSealGameDayDate, DEFAULT_ARCHIVE_CONFIG_VALUES, getArchiveStorageInfo, loadArchiveConfig, readArchivedDailyChronicle, readArchivedGameBoxscore, readArchivedGameDay, readArchivedGameDayAlerts, readArchivedGameNarrative, recordArchiveRunLog, resetArchiveConfigToDefaults, saveArchiveConfig, saveOpportunisticDailyChronicle, saveOpportunisticGameNarrative, verifyArchiveHealth } from "./gamedayArchiveService.ts";
+import { ADMIN_SECURITY_BOUNDS, adminChangePasscodeBodySchema, adminLoginBodySchema, adminSecurityConfigBodySchema, adminSetupBodySchema, archiveConfigBodySchema, archiveConsolidateBodySchema, autoStreaksConfigBodySchema, awardsQuerySchema, bootstrapQuerySchema, careerHighPaceConfigBodySchema, dailySummaryConfigBodySchema, editorialConfigBodySchema, emptyQuerySchema, experienceMetricsConfigBodySchema, formIndexConfigBodySchema, gameEventParamsSchema, gamedayAlertsReadStateBodySchema, gamedayLayoutConfigBodySchema, gamedayQuerySchema, gamedayThresholdsBodySchema, getValidated, historyLeadersQuerySchema, inspectorKpiDefaultsBodySchema, manualFantasyStateBodySchema, milestoneNotificationsBodySchema, milestoneNotificationsNbaAvgBodySchema, playerParamsSchema, playerSummaryQuerySchema, purgeChronicleCacheBodySchema, refreshOnlyQuerySchema, searchQuerySchema, sidebarMenuConfigBodySchema, teamParamsSchema, validateRequest, advancedLeagueQuerySchema, advancedLineupsQuerySchema, advancedEntityQuerySchema, advancedHeroicShotsQuerySchema, webFeatureFlagsBodySchema } from "./validationSchemas.ts";
 import { getAllCircuitMetrics, resetCircuit } from "./circuitBreaker.ts";
 import { expressTelemetryMiddleware, getTelemetrySummary } from "./telemetryLogger.ts";
 import { getEasternTodayIso } from "../utils/staticSchedule.ts";
+import { sanitizeGroupingPriorityOrder } from "../utils/alertGrouping.ts";
 import { NBA_TEAMS_MAP } from "../utils/teamLogos.ts";
 const isProduction = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
 const isVercelDeployment = Boolean(process.env.VERCEL);
-function sendPreserializedJsonBuffers(req, res, buffers, cacheControl) {
-  res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.setHeader("Vary", "Accept-Encoding");
-  res.setHeader("Cache-Control", cacheControl);
-  const acceptEnc = String(req.headers["accept-encoding"] || "");
-  if (acceptEnc.includes("gzip") && buffers.jsonBuffer.byteLength > 2048) {
-    res.setHeader("Content-Encoding", "gzip");
-    res.send(buffers.gzipBuffer);
-    return;
-  }
-  res.send(buffers.jsonBuffer);
-}
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
@@ -89,11 +80,31 @@ app.get("/api/nba/team-logo/:abbr", async (req, res) => {
   }
 });
 
-app.use("/api/nba", nbaApiRateLimiter, nbaHeavyRefreshLimiter);
+app.use("/api/nba", nbaApiRateLimiter, nbaHeavyRefreshLimiter, nbaHttpCompressionAndCacheMiddleware);
 app.use("/api/admin", (req, res, next) => {
+  const method = String(req.method || "GET").toUpperCase();
+  const isConfigMutation =
+    method !== "GET" &&
+    method !== "HEAD" &&
+    method !== "OPTIONS" &&
+    req.path !== "/login" &&
+    req.path !== "/logout" &&
+    req.path !== "/setup" &&
+    !req.path.includes("preview");
+  if (isConfigMutation) {
+    res.on("finish", () => {
+      if (res.statusCode >= 200 && res.statusCode < 400) {
+        clearHttpCompressionCache("/api/nba/");
+      }
+    });
+  }
   if (
     req.path === "/milestone-notifications/preview-counts" ||
     req.path === "/milestone-notifications/calibrate-nba-avg" ||
+    req.path === "/career-pace-config/preview" ||
+    req.path === "/archive/consolidate" ||
+    req.path === "/archive/overview" ||
+    req.path === "/archive/health" ||
     req.path === "/session"
   ) {
     next();
@@ -117,14 +128,48 @@ app.get("/api/health", (_req, res) => {
     heroicMicroSnapshot: snapMeta.heroicMicroSnapshot,
     snapshotGeneratedAt: dataIntegrity.snapshotGeneratedAt,
     dataIntegrity,
+    httpCache: getHttpCompressionCacheStats(),
+    snapshotMemory: getSnapshotMemoryStats(),
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),
   });
+});
+app.post("/api/admin/setup", requireAdminCsrfProtection, adminBruteForceLimiter, validateRequest({ query: emptyQuerySchema, body: adminSetupBodySchema }), async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    const { body } = getValidated(req);
+    const result = await claimInitialAdminPasscode(body.passcode);
+    if (!result.ok) {
+      res.status(result.status || 400).json({
+        ok: false,
+        code: result.code,
+        error: result.error
+      });
+      return;
+    }
+    await resetAdminBruteForceForRequest(req);
+    const { token, expiresAt } = issueAdminSessionToken();
+    const maxAgeSec = Math.max(60, Math.floor((expiresAt - Date.now()) / 1e3));
+    res.setHeader("Set-Cookie", buildAdminSessionCookieHeader(token, maxAgeSec, req));
+    res.json({ ok: true, token, expiresAt });
+  } catch (err) {
+    console.error("Error in /api/admin/setup:", err);
+    res.status(500).json({ ok: false, error: "Error al configurar la clave inicial." });
+  }
 });
 app.post("/api/admin/login", requireAdminCsrfProtection, adminBruteForceLimiter, validateRequest({ query: emptyQuerySchema, body: adminLoginBodySchema }), async (req, res) => {
   try {
     res.setHeader("Cache-Control", "no-store");
-    const readiness = getAdminAuthReadiness();
+    const readiness = await getAdminAuthReadinessAsync();
     if (!readiness.configured) {
+      if (readiness.needsSetup) {
+        res.status(409).json({
+          ok: false,
+          needsSetup: true,
+          code: "ADMIN_SETUP_REQUIRED",
+          error: readiness.reason || "Configura primero tu clave inicial de administraci\xF3n."
+        });
+        return;
+      }
       res.status(503).json({
         ok: false,
         code: readiness.code || "ADMIN_ENV_NOT_CONFIGURED",
@@ -150,34 +195,70 @@ app.post("/api/admin/login", requireAdminCsrfProtection, adminBruteForceLimiter,
     res.status(500).json({ ok: false, error: "Error al verificar credenciales." });
   }
 });
-app.get("/api/admin/session", validateRequest({ query: emptyQuerySchema }), (req, res) => {
+app.get("/api/admin/session", validateRequest({ query: emptyQuerySchema }), async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  const readiness = getAdminAuthReadiness();
+  const readiness = await getAdminAuthReadinessAsync();
   if (!readiness.configured) {
-    res.status(503).json({ authenticated: false, code: readiness.code || "ADMIN_ENV_NOT_CONFIGURED" });
+    if (readiness.needsSetup) {
+      res.status(200).json({ authenticated: false, needsSetup: true, code: "ADMIN_SETUP_REQUIRED" });
+      return;
+    }
+    res.status(503).json({ authenticated: false, needsSetup: false, code: readiness.code || "ADMIN_ENV_NOT_CONFIGURED" });
     return;
   }
   const token = extractAdminTokenFromRequest(req);
   const check = verifyAdminSessionToken(token);
   if (!check.valid) {
-    res.status(401).json({ authenticated: false });
+    res.status(401).json({ authenticated: false, needsSetup: false });
     return;
   }
-  res.json({ authenticated: true, expiresAt: check.expiresAt });
+  res.json({ authenticated: true, needsSetup: false, expiresAt: check.expiresAt });
 });
 app.post("/api/admin/logout", requireAdminCsrfProtection, validateRequest({ query: emptyQuerySchema }), (req, res) => {
   res.setHeader("Set-Cookie", buildClearAdminSessionCookieHeader(req));
   res.setHeader("Cache-Control", "no-store");
   res.json({ ok: true });
 });
+app.post("/api/admin/change-passcode", requireAdminCsrfProtection, requireAdminAuth, adminBruteForceLimiter, validateRequest({ query: emptyQuerySchema, body: adminChangePasscodeBodySchema }), async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    const { body } = getValidated(req);
+    const result = await changeAdminPasscode(body.currentPasscode, body.newPasscode);
+    if (!result.ok) {
+      if (result.code === "INVALID_CURRENT_PASSCODE") {
+        await recordAdminLoginFailure(req);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      res.status(result.status || 400).json({
+        ok: false,
+        code: result.code,
+        error: result.error
+      });
+      return;
+    }
+    await resetAdminBruteForceForRequest(req);
+    const { token, expiresAt } = issueAdminSessionToken();
+    const maxAgeSec = Math.max(60, Math.floor((expiresAt - Date.now()) / 1e3));
+    res.setHeader("Set-Cookie", buildAdminSessionCookieHeader(token, maxAgeSec, req));
+    res.json({
+      ok: true,
+      token,
+      expiresAt,
+      passcodeInfo: getAdminPasscodeSourceInfo()
+    });
+  } catch (err) {
+    console.error("Error in POST /api/admin/change-passcode:", err);
+    res.status(500).json({ ok: false, error: "No se pudo actualizar la contrase\xF1a de administraci\xF3n." });
+  }
+});
 app.get("/api/admin/security-config", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
   try {
     const config = await getAdminSecurityConfig();
     res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, config, defaults: DEFAULT_ADMIN_SECURITY_VALUES, bounds: ADMIN_SECURITY_BOUNDS, circuits: getAllCircuitMetrics(), ...getRateLimitBackendInfo() });
+    res.json({ ok: true, config, defaults: DEFAULT_ADMIN_SECURITY_VALUES, bounds: ADMIN_SECURITY_BOUNDS, circuits: getAllCircuitMetrics(), passcodeInfo: getAdminPasscodeSourceInfo(), ...getRateLimitBackendInfo() });
   } catch (err) {
     console.error("Error in GET /api/admin/security-config:", err);
-    res.status(500).json({ ok: false, error: "No se pudo leer la configuración de seguridad." });
+    res.status(500).json({ ok: false, error: "No se pudo leer la configuraci\xF3n de seguridad." });
   }
 });
 app.put("/api/admin/security-config", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema, body: adminSecurityConfigBodySchema }), async (req, res) => {
@@ -490,6 +571,66 @@ app.post("/api/admin/form-index-config/reset-defaults", requireAdminCsrfProtecti
     res.status(500).json({ ok: false, error: "No se pudo restablecer la configuración de Estados de Forma." });
   }
 });
+app.get("/api/nba/career-pace-config", validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const config = await loadCareerHighPaceConfig(false);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config });
+  } catch (err) {
+    console.error("Error in GET /api/nba/career-pace-config:", err);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config: getCareerHighPaceConfig() });
+  }
+});
+app.get("/api/admin/career-pace-config", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const config = await loadCareerHighPaceConfig(true);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config, defaults: DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES });
+  } catch (err) {
+    console.error("Error in GET /api/admin/career-pace-config:", err);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config: getCareerHighPaceConfig(), defaults: DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES });
+  }
+});
+app.put("/api/admin/career-pace-config", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema, body: careerHighPaceConfigBodySchema }), async (req, res) => {
+  try {
+    const { body } = getValidated(req);
+    const updated = await updateCareerHighPaceConfigAsync(body);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config: updated, defaults: DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES });
+  } catch (err) {
+    console.error("Error in PUT /api/admin/career-pace-config:", err);
+    res.status(500).json({ ok: false, error: "No se pudo guardar la configuración de Radar Career High." });
+  }
+});
+app.post("/api/admin/career-pace-config/reset-defaults", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const restored = await resetCareerHighPaceConfigDefaultsAsync();
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, config: restored, defaults: DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES });
+  } catch (err) {
+    console.error("Error in POST /api/admin/career-pace-config/reset-defaults:", err);
+    res.status(500).json({ ok: false, error: "No se pudo restablecer la configuración de Radar Career High." });
+  }
+});
+app.post("/api/admin/career-pace-config/preview", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema, body: careerHighPaceConfigBodySchema }), async (req, res) => {
+  try {
+    const { body } = getValidated(req);
+    const preview = await getCareerHighPacePayload(body);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      ok: true,
+      summary: preview.summary,
+      totalEvaluatedPlayers: preview.totalEvaluatedPlayers,
+      veteranEvaluatedPlayers: preview.veteranEvaluatedPlayers,
+      rookieEvaluatedPlayers: preview.rookieEvaluatedPlayers,
+    });
+  } catch (err) {
+    console.error("Error in POST /api/admin/career-pace-config/preview:", err);
+    res.status(500).json({ ok: false, error: "No se pudo calcular la vista previa del Radar Career High." });
+  }
+});
 app.get("/api/admin/milestone-notifications", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
   try {
     const loaded = await loadMilestoneNotificationsConfig(true);
@@ -625,6 +766,111 @@ app.post("/api/admin/editorial-config/reset-defaults", requireAdminCsrfProtectio
   } catch (err) {
     console.error("Error in POST /api/admin/editorial-config/reset-defaults:", err);
     res.status(500).json({ ok: false, error: "No se pudo restablecer el perfil editorial por defecto." });
+  }
+});
+app.get("/api/admin/archive/overview", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const { availableDates } = await getAvailableGameDayDates(false);
+    const overview = await buildArchiveOverviewPayload(availableDates);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, ...overview });
+  } catch (err) {
+    console.error("Error in GET /api/admin/archive/overview:", err);
+    res.status(500).json({ ok: false, error: "No se pudo cargar el inventario del archivo histórico." });
+  }
+});
+app.get("/api/admin/archive/health", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const { availableDates } = await getAvailableGameDayDates(false);
+    const health = await verifyArchiveHealth(availableDates, {
+      checkRedisLive: true,
+      verifyDiskGzip: true,
+    });
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, health });
+  } catch (err) {
+    console.error("Error in GET /api/admin/archive/health:", err);
+    res.status(500).json({ ok: false, error: "No se pudo comprobar la salud del archivo histórico." });
+  }
+});
+app.put("/api/admin/archive/config", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema, body: archiveConfigBodySchema }), async (req, res) => {
+  try {
+    const { body } = getValidated(req);
+    const config = await saveArchiveConfig(body);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      ok: true,
+      config,
+      defaults: DEFAULT_ARCHIVE_CONFIG_VALUES,
+      storage: getArchiveStorageInfo(),
+    });
+  } catch (err) {
+    console.error("Error in PUT /api/admin/archive/config:", err);
+    res.status(500).json({ ok: false, error: "No se pudo guardar la configuración de consolidación histórica." });
+  }
+});
+app.post("/api/admin/archive/config/reset-defaults", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const config = await resetArchiveConfigToDefaults();
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      ok: true,
+      config,
+      defaults: DEFAULT_ARCHIVE_CONFIG_VALUES,
+      storage: getArchiveStorageInfo(),
+    });
+  } catch (err) {
+    console.error("Error in POST /api/admin/archive/config/reset-defaults:", err);
+    res.status(500).json({ ok: false, error: "No se pudo restablecer la configuración del archivo histórico." });
+  }
+});
+app.post("/api/admin/archive/consolidate", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema, body: archiveConsolidateBodySchema }), async (req, res) => {
+  const startedAt = Date.now();
+  const { body } = getValidated(req);
+  try {
+    const result = await consolidateOrSealGameDayDate(
+      body.date,
+      {
+        getGameDayPayload,
+        getGameDayAlertsPayload,
+        buildGameOfficialReportData: (eventId, force) => scoutingEngine.buildGameOfficialReportData(eventId, force),
+        buildGameNarrativePayload: (eventId, force) => scoutingEngine.buildGameNarrativePayload(eventId, force),
+        buildGameDayChroniclePayload: (targetDate, force) => scoutingEngine.buildGameDayChroniclePayload(targetDate, force),
+      },
+      {
+        mode: body.mode,
+        includeDailyChronicle: body.includeDailyChronicle,
+        includeGameChronicles: body.includeGameChronicles,
+        forceRegenerateChronicles: body.forceRegenerateChronicles,
+        preserveChroniclesOnSeal: body.preserveChroniclesOnSeal,
+        skipExternalRefresh: body.skipExternalRefresh,
+        interGameDelayMs: body.includeGameChronicles === false ? 0 : 350,
+      }
+    );
+    const isStatsOnlyRun =
+      body.includeDailyChronicle === false && body.includeGameChronicles === false;
+    void recordArchiveRunLog({
+      source: "admin_manual",
+      status: result.errors.length > 0 ? "warning" : "ok",
+      summary: `Admin (${body.mode}${isStatsOnlyRun ? " · solo stats" : ""}) ${result.date}: ${result.boxscoresSaved}/${result.gamesCount} actas, ${result.gameChroniclesGenerated + result.gameChroniclesPreserved}/${result.gamesCount} crónicas.`,
+      datesProcessed: [result.date],
+      errors: result.errors,
+      durationMs: result.durationMs,
+    }).catch(() => {});
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, result });
+  } catch (err) {
+    const msg = err?.message || "No se pudo consolidar o sellar la jornada solicitada.";
+    void recordArchiveRunLog({
+      source: "admin_manual",
+      status: "error",
+      summary: `Error en Admin (${body.mode}) para ${body.date}: ${msg}`,
+      datesProcessed: [body.date],
+      errors: [msg],
+      durationMs: Date.now() - startedAt,
+    }).catch(() => {});
+    console.error("Error in POST /api/admin/archive/consolidate:", err);
+    res.status(500).json({ ok: false, error: msg });
   }
 });
 app.post("/api/admin/chronicles/purge-cache", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema, body: purgeChronicleCacheBodySchema }), async (req, res) => {
@@ -775,8 +1021,29 @@ app.get("/api/nba/awards", validateRequest({ query: awardsQuerySchema }), async 
 app.get("/api/nba/gameday", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
   try {
     const { query } = getValidated(req);
+    const forceRefresh = Boolean(query.refresh);
+    const { availableDates, liveOrScheduledToday, latestCompletedDate } = await getAvailableGameDayDates(forceRefresh);
+    const targetDate = (query.date || latestCompletedDate || "").slice(0, 10);
+    if (!forceRefresh && targetDate) {
+      const archived = await readArchivedGameDay(targetDate);
+      if (archived?.gameday) {
+        res.setHeader(
+          "Cache-Control",
+          archived.archiveMeta.status === "sealed"
+            ? "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
+            : "no-store"
+        );
+        res.json({
+          ...archived.gameday,
+          availableDates,
+          liveOrScheduledToday,
+          archiveMeta: archived.archiveMeta,
+        });
+        return;
+      }
+    }
     res.setHeader("Cache-Control", "no-store");
-    const payload = await getGameDayPayload(query.date, Boolean(query.refresh));
+    const payload = await getGameDayPayload(query.date, forceRefresh);
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/gameday:", err);
@@ -786,8 +1053,30 @@ app.get("/api/nba/gameday", validateRequest({ query: gamedayQuerySchema }), asyn
 app.get("/api/nba/gameday/alerts", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
   try {
     const { query } = getValidated(req);
+    const forceRefresh = Boolean(query.refresh);
+    const { latestCompletedDate } = await getAvailableGameDayDates(false);
+    const targetDate = (query.date || latestCompletedDate || "").slice(0, 10);
+    if (!forceRefresh && targetDate) {
+      const archived = await readArchivedGameDayAlerts(targetDate);
+      if (archived?.alerts) {
+        const liveCfg = await loadMilestoneNotificationsConfig(false);
+        res.setHeader("Cache-Control", "no-store");
+        res.json({
+          ...archived.alerts,
+          isLatestDate: Boolean(latestCompletedDate && targetDate === latestCompletedDate),
+          groupingPolicy: {
+            dedupePlayerGame: Boolean(liveCfg?.dedupePlayerGame ?? true),
+            noGroupTriggerKeys: Array.isArray(liveCfg?.noGroupTriggerKeys) ? [...liveCfg.noGroupTriggerKeys] : [],
+            priorityTriggerKeys: Array.isArray(liveCfg?.priorityTriggerKeys) ? [...liveCfg.priorityTriggerKeys] : [],
+            groupingPriorityOrder: sanitizeGroupingPriorityOrder(liveCfg?.groupingPriorityOrder),
+          },
+          archiveMeta: archived.archiveMeta,
+        });
+        return;
+      }
+    }
     res.setHeader("Cache-Control", "no-store");
-    const payload = await getGameDayAlertsPayload(query.date, Boolean(query.refresh));
+    const payload = await getGameDayAlertsPayload(query.date, forceRefresh);
     res.json(payload);
   } catch (err) {
     console.error("Error in GET /api/nba/gameday/alerts:", err);
@@ -818,12 +1107,37 @@ app.put("/api/nba/gameday/alerts-state", validateRequest({ query: emptyQuerySche
 app.get("/api/nba/gameday/chronicle", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
   try {
     const { query } = getValidated(req);
-    const payload = await scoutingEngine.buildGameDayChroniclePayload(query.date, Boolean(query.refresh));
+    const forceRefresh = Boolean(query.refresh);
+    let cleanReqDate = (query.date || "").slice(0, 10);
+    if (!forceRefresh && !cleanReqDate) {
+      const { latestCompletedDate } = await getAvailableGameDayDates(false);
+      cleanReqDate = (latestCompletedDate || "").slice(0, 10);
+    }
+    if (!forceRefresh && cleanReqDate) {
+      const archived = await readArchivedDailyChronicle(cleanReqDate);
+      if (archived?.chronicle && archived.chronicle.engineMode === "gemini_search") {
+        res.setHeader(
+          "Cache-Control",
+          archived.archiveMeta.status === "sealed"
+            ? "public, max-age=3600, s-maxage=604800, immutable"
+            : "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
+        );
+        res.json({
+          ...archived.chronicle,
+          archiveMeta: archived.archiveMeta,
+        });
+        return;
+      }
+    }
+    const payload = await scoutingEngine.buildGameDayChroniclePayload(query.date, forceRefresh);
     const todayIso = getEasternTodayIso();
     const targetDate = query.date || payload?.date;
     const isPastDate = Boolean(targetDate && targetDate < todayIso);
     const isAi = payload?.engineMode === "gemini_search";
     const isUpcomingOrWaiting = payload?.engineMode === "upcoming_not_played";
+    if (isAi && targetDate) {
+      void saveOpportunisticDailyChronicle(targetDate, payload).catch(() => {});
+    }
     res.setHeader(
       "Cache-Control",
       query.refresh || isUpcomingOrWaiting
@@ -865,7 +1179,24 @@ app.get("/api/nba/scoreboard", validateRequest({ query: gamedayQuerySchema }), a
 app.get("/api/nba/game/:eventId/boxscore", validateRequest({ params: gameEventParamsSchema, query: refreshOnlyQuerySchema }), async (req, res) => {
   try {
     const { params, query } = getValidated(req);
-    const report = await scoutingEngine.buildGameOfficialReportData(params.eventId, Boolean(query.refresh));
+    const forceRefresh = Boolean(query.refresh);
+    if (!forceRefresh) {
+      const archived = await readArchivedGameBoxscore(params.eventId);
+      if (archived?.boxscore) {
+        res.setHeader(
+          "Cache-Control",
+          archived.archiveMeta.status === "sealed"
+            ? "public, max-age=3600, s-maxage=604800, immutable"
+            : "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
+        );
+        res.json({
+          ...archived.boxscore,
+          archiveMeta: archived.archiveMeta,
+        });
+        return;
+      }
+    }
+    const report = await scoutingEngine.buildGameOfficialReportData(params.eventId, forceRefresh);
     const isFinal = report?.status === "final" || report?.gameStatus === 3 || Boolean(report?.isFinal);
     res.setHeader(
       "Cache-Control",
@@ -884,9 +1215,29 @@ app.get("/api/nba/game/:eventId/boxscore", validateRequest({ params: gameEventPa
 app.get("/api/nba/game/:eventId/narrative", validateRequest({ params: gameEventParamsSchema, query: refreshOnlyQuerySchema }), async (req, res) => {
   try {
     const { params, query } = getValidated(req);
-    const narrative = await scoutingEngine.buildGameNarrativePayload(params.eventId, Boolean(query.refresh));
+    const forceRefresh = Boolean(query.refresh);
+    if (!forceRefresh) {
+      const archived = await readArchivedGameNarrative(params.eventId);
+      if (archived?.narrative && archived.narrative.engineMode === "gemini_search") {
+        res.setHeader(
+          "Cache-Control",
+          archived.archiveMeta.status === "sealed"
+            ? "public, max-age=3600, s-maxage=604800, immutable"
+            : "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
+        );
+        res.json({
+          ...archived.narrative,
+          archiveMeta: archived.archiveMeta,
+        });
+        return;
+      }
+    }
+    const narrative = await scoutingEngine.buildGameNarrativePayload(params.eventId, forceRefresh);
     const isFinal = narrative?.isFinal || Boolean(narrative?.report?.isFinal);
     const isAi = narrative?.engineMode === "gemini_search";
+    if (isAi) {
+      void saveOpportunisticGameNarrative(params.eventId, narrative).catch(() => {});
+    }
     res.setHeader(
       "Cache-Control",
       query.refresh
@@ -1087,6 +1438,17 @@ app.get("/api/nba/history/leaders", validateRequest({ query: historyLeadersQuery
   } catch (err) {
     console.error("Error in /api/nba/history/leaders:", err);
     res.status(500).json({ error: err?.message || "Error al cargar líderes históricos de carrera." });
+  }
+});
+
+app.get("/api/nba/history/career-pace", validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const payload = await getCareerHighPacePayload();
+    res.setHeader("Cache-Control", "no-store");
+    res.json(payload);
+  } catch (err) {
+    console.error("Error in /api/nba/history/career-pace:", err);
+    res.status(500).json({ error: err?.message || "Error al cargar radar de ritmo de Career High." });
   }
 });
 

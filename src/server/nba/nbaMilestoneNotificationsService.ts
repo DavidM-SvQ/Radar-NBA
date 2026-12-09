@@ -1,6 +1,10 @@
 // @ts-nocheck
 import { getLeagueHeroicShots } from "../nbaAdvancedStatsService.ts";
 import { translateHeroicShotActionCompactEs } from "../../utils/heroicPlayEs.ts";
+import {
+  consolidatePlayerGameAlerts,
+  sanitizeGroupingPriorityOrder,
+} from "../../utils/alertGrouping.ts";
 import { getPlayerPriorCareerBaseline } from "../nbaCareerHistoryService.ts";
 import {
   getAutoStreaksConfig,
@@ -108,6 +112,14 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
   const sortedDates = [...allDatesSet].sort((a, b) => b.localeCompare(a));
   const latestDate = sortedDates[0] || "";
   const activeDatesSet = new Set(sortedDates.slice(0, cfg.lookbackDays));
+  const teamsPlayedOnLatestDate = new Set();
+  if (latestDate) {
+    for (const t of teams) {
+      if ((t.games || []).some((g) => String(g.date || "").slice(0, 10) === latestDate)) {
+        if (t.abbreviation) teamsPlayedOnLatestDate.add(t.abbreviation);
+      }
+    }
+  }
 
   const notifications = [];
   const seenIds = new Set();
@@ -645,7 +657,10 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
     }
 
     // 28. Hitos Inminentes ("A las puertas" en todas las estadísticas habilitadas)
-    if (cfg.imminentMilestonesEnabled && latestDate) {
+    const passesPlayerImminentTeamFilter =
+      !cfg.imminentOnlyTeamsPlayedThatNight ||
+      teamsPlayedOnLatestDate.has(p.teamAbbr);
+    if (cfg.imminentMilestonesEnabled && latestDate && passesPlayerImminentTeamFilter) {
       const imminentChecks = [
         { enabled: cfg.cumPointsEnabled, curr: cumPts, step: cfg.seasonPointsStep, within: cfg.imminentPtsWithin, minBase: 100, unit: "PTS", noun: "puntos", key: "immpts" },
         { enabled: cfg.cum3pmEnabled, curr: cum3pm, step: cfg.season3pmStep, within: cfg.imminentOtherWithin, minBase: 25, unit: "3PM", noun: "triples", key: "imm3p" },
@@ -694,9 +709,7 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
               else break;
             }
             const activeRun = vals.length;
-            const isStreakMilestone =
-              activeRun >= sr.requiredGames &&
-              (activeRun === sr.requiredGames || activeRun % 5 === 0);
+            const isStreakMilestone = activeRun >= sr.requiredGames;
             if (isStreakMilestone) {
               const cand = {
                 kind: "active",
@@ -926,11 +939,15 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
     }
 
     // Hito Inminente de Victorias de Temporada
+    const passesTeamImminentFilter =
+      !cfg.imminentOnlyTeamsPlayedThatNight ||
+      teamsPlayedOnLatestDate.has(tm.abbreviation);
     if (
       cfg.imminentMilestonesEnabled &&
       cfg.teamSeasonWinsMilestoneEnabled &&
       cfg.teamSeasonWinsStep > 0 &&
-      latestDate
+      latestDate &&
+      passesTeamImminentFilter
     ) {
       const nextWinBarrier = (Math.floor(totalWins / cfg.teamSeasonWinsStep) + 1) * cfg.teamSeasonWinsStep;
       if (totalWins >= Math.max(4, cfg.teamSeasonWinsStep - 2) && nextWinBarrier - totalWins === 1) {
@@ -1084,67 +1101,19 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
     return true;
   });
 
-  // Consolidación anti-ruido: 1 alerta principal por jugador y partido (respetando métricas marcadas como No agrupar)
-  let consolidatedCount = 0;
-  let postDedupe = severityFiltered;
-  if (cfg.dedupePlayerGame) {
-    const byPlayerGame = new Map();
-    const mergedList = [];
-    for (const item of severityFiltered) {
-      const canConsolidate =
-        item.entityType === "player" &&
-        Boolean(item.eventId) &&
-        !isNoGroupNotif(item) &&
-        item.category !== "cumulative" &&
-        item.category !== "imminent" &&
-        item.category !== "streak";
-      if (!canConsolidate) {
-        mergedList.push(item);
-        continue;
-      }
-      const key = `${item.entityId}:${item.eventId}`;
-      const existing = byPlayerGame.get(key);
-      if (!existing) {
-        const clone = { ...item, _extraBadges: [], _mergedItems: [], _mergedCount: 1 };
-        byPlayerGame.set(key, clone);
-        mergedList.push(clone);
-      } else {
-        existing._mergedCount += 1;
-        consolidatedCount += 1;
-        existing._mergedItems.push({
-          id: item.id,
-          category: item.category,
-          severity: item.severity,
-          title: item.title,
-          detail: item.detail,
-          badgeText: item.badgeText,
-        });
-        if (
-          item.badgeText &&
-          item.badgeText !== existing.badgeText &&
-          !existing._extraBadges.includes(item.badgeText) &&
-          existing._extraBadges.length < 3
-        ) {
-          existing._extraBadges.push(item.badgeText);
-        }
-      }
-    }
-    postDedupe = mergedList.map((item) => {
-      if (item._mergedCount && item._mergedCount > 1) {
-        const extraStr =
-          item._extraBadges && item._extraBadges.length > 0
-            ? ` · También: ${item._extraBadges.join(" · ")}`
-            : "";
-        return {
-          ...item,
-          detail: `${item.detail}${extraStr}`,
-          mergedCount: item._mergedCount,
-          mergedItems: Array.isArray(item._mergedItems) ? item._mergedItems : [],
-        };
-      }
-      return item;
-    });
-  }
+  // Consolidación anti-ruido según prioridad configurable en Admin
+  const consolidatedResult = consolidatePlayerGameAlerts(
+    severityFiltered,
+    {
+      dedupePlayerGame: Boolean(cfg.dedupePlayerGame),
+      noGroupTriggerKeys: Array.isArray(cfg.noGroupTriggerKeys) ? cfg.noGroupTriggerKeys : [],
+      priorityTriggerKeys: Array.isArray(cfg.priorityTriggerKeys) ? cfg.priorityTriggerKeys : [],
+      groupingPriorityOrder: sanitizeGroupingPriorityOrder(cfg.groupingPriorityOrder),
+    },
+    { appendExtraBadgesToDetail: true }
+  );
+  const consolidatedCount = consolidatedResult.collapsedCount;
+  const postDedupe = consolidatedResult.alerts;
 
   // Exención de tope y prioridad: las métricas marcadas como Prioritarias salen primero y nunca se recortan por maxNotifications
   const exemptItems = [];
@@ -1161,7 +1130,7 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
   const capped = postDedupe
     .filter((item) => selectedSet.has(item))
     .map((item) => {
-      const { _priority, _extraBadges, _mergedItems, _mergedCount, ...rest } = item;
+      const { _priority, ...rest } = item;
       return rest;
     });
   const payload = {
@@ -1208,7 +1177,16 @@ async function getMilestoneNotificationsSeasonCounts(rawConfig) {
     }
   }
   const sortedDates = [...allDatesSet].sort((a, b) => b.localeCompare(a));
+  const previewLatestDate = sortedDates[0] || "";
   const activeDatesSet = new Set(sortedDates.slice(0, cfg.lookbackDays));
+  const previewTeamsPlayedOnLatestDate = new Set();
+  if (previewLatestDate) {
+    for (const t of teams) {
+      if ((t.games || []).some((g) => String(g.date || "").slice(0, 10) === previewLatestDate)) {
+        if (t.abbreviation) previewTeamsPlayedOnLatestDate.add(t.abbreviation);
+      }
+    }
+  }
 
   const makeEmptyCounts = () => ({
     scoringMilestoneEnabled: 0,
@@ -1494,9 +1472,7 @@ async function getMilestoneNotificationsSeasonCounts(rawConfig) {
               if (sr.check(gItem)) activeRun++;
               else break;
             }
-            const isStreakMilestone =
-              activeRun >= sr.requiredGames &&
-              (activeRun === sr.requiredGames || activeRun % 5 === 0);
+            const isStreakMilestone = activeRun >= sr.requiredGames;
             if (isStreakMilestone) {
               const cand = { kind: "active", run: activeRun, requiredGames: sr.requiredGames, priority: sr.priority };
               if (
@@ -1544,21 +1520,26 @@ async function getMilestoneNotificationsSeasonCounts(rawConfig) {
     }
 
     // Current imminent player milestones (severity: info)
-    const immChecks = [
-      { enabled: cfg.cumPointsEnabled, curr: cumPts, step: cfg.seasonPointsStep, within: cfg.imminentPtsWithin, minBase: 100 },
-      { enabled: cfg.cum3pmEnabled, curr: cum3pm, step: cfg.season3pmStep, within: cfg.imminentOtherWithin, minBase: 25 },
-      { enabled: cfg.cumRebEnabled, curr: cumReb, step: cfg.seasonRebStep, within: cfg.imminentOtherWithin * 2, minBase: 60 },
-      { enabled: cfg.cumOrebEnabled, curr: cumOreb, step: cfg.seasonOrebStep, within: cfg.imminentOtherWithin, minBase: 20 },
-      { enabled: cfg.cumAstEnabled, curr: cumAst, step: cfg.seasonAstStep, within: cfg.imminentOtherWithin * 2, minBase: 50 },
-      { enabled: cfg.cumStlEnabled, curr: cumStl, step: cfg.seasonStlStep, within: Math.max(1, Math.round(cfg.imminentOtherWithin * 0.5)), minBase: 12 },
-      { enabled: cfg.cumBlkEnabled, curr: cumBlk, step: cfg.seasonBlkStep, within: Math.max(1, Math.round(cfg.imminentOtherWithin * 0.5)), minBase: 12 },
-    ];
-    for (const ic of immChecks) {
-      if (!ic.enabled || ic.curr < ic.minBase || ic.step <= 0) continue;
-      const nextB = (Math.floor(ic.curr / ic.step) + 1) * ic.step;
-      const rem = nextB - ic.curr;
-      if (rem > 0 && rem <= ic.within) {
-        bump("imminentMilestonesEnabled", true, "info");
+    const passesPreviewPlayerImminentTeam =
+      !cfg.imminentOnlyTeamsPlayedThatNight ||
+      previewTeamsPlayedOnLatestDate.has(p.teamAbbr);
+    if (passesPreviewPlayerImminentTeam) {
+      const immChecks = [
+        { enabled: cfg.cumPointsEnabled, curr: cumPts, step: cfg.seasonPointsStep, within: cfg.imminentPtsWithin, minBase: 100 },
+        { enabled: cfg.cum3pmEnabled, curr: cum3pm, step: cfg.season3pmStep, within: cfg.imminentOtherWithin, minBase: 25 },
+        { enabled: cfg.cumRebEnabled, curr: cumReb, step: cfg.seasonRebStep, within: cfg.imminentOtherWithin * 2, minBase: 60 },
+        { enabled: cfg.cumOrebEnabled, curr: cumOreb, step: cfg.seasonOrebStep, within: cfg.imminentOtherWithin, minBase: 20 },
+        { enabled: cfg.cumAstEnabled, curr: cumAst, step: cfg.seasonAstStep, within: cfg.imminentOtherWithin * 2, minBase: 50 },
+        { enabled: cfg.cumStlEnabled, curr: cumStl, step: cfg.seasonStlStep, within: Math.max(1, Math.round(cfg.imminentOtherWithin * 0.5)), minBase: 12 },
+        { enabled: cfg.cumBlkEnabled, curr: cumBlk, step: cfg.seasonBlkStep, within: Math.max(1, Math.round(cfg.imminentOtherWithin * 0.5)), minBase: 12 },
+      ];
+      for (const ic of immChecks) {
+        if (!ic.enabled || ic.curr < ic.minBase || ic.step <= 0) continue;
+        const nextB = (Math.floor(ic.curr / ic.step) + 1) * ic.step;
+        const rem = nextB - ic.curr;
+        if (rem > 0 && rem <= ic.within) {
+          bump("imminentMilestonesEnabled", true, "info");
+        }
       }
     }
   }
@@ -1655,7 +1636,10 @@ async function getMilestoneNotificationsSeasonCounts(rawConfig) {
       }
     }
 
-    if (cfg.teamSeasonWinsMilestoneEnabled && cfg.teamSeasonWinsStep > 0) {
+    const passesPreviewTeamImminent =
+      !cfg.imminentOnlyTeamsPlayedThatNight ||
+      previewTeamsPlayedOnLatestDate.has(tm.abbreviation);
+    if (cfg.teamSeasonWinsMilestoneEnabled && cfg.teamSeasonWinsStep > 0 && passesPreviewTeamImminent) {
       const nextWinB = (Math.floor(cumW / cfg.teamSeasonWinsStep) + 1) * cfg.teamSeasonWinsStep;
       if (cumW >= Math.max(4, cfg.teamSeasonWinsStep - 2) && nextWinB - cumW === 1) {
         bump("imminentMilestonesEnabled", true, "info");
@@ -2386,6 +2370,12 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
   );
   const unifiedPlayerStreakRules = compileUnifiedPlayerStreakRules(activeAutoStreaksNow, cfg.streakMinGames);
   const unifiedTeamStreakCfg = getUnifiedTeamWinLossStreakConfig(activeAutoStreaksNow, cfg.teamWinStreakMin);
+  const teamsPlayedOnSelectedDate = new Set();
+  for (const t of teams) {
+    if ((t.games || []).some((g) => String(g.date || "").slice(0, 10) === selectedDate)) {
+      if (t.abbreviation) teamsPlayedOnSelectedDate.add(t.abbreviation);
+    }
+  }
 
   const alerts = [];
   const seenIds = new Set();
@@ -2842,7 +2832,10 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
     }
 
     // Hitos Inminentes únicamente en la jornada más reciente
-    if (cfg.imminentMilestonesEnabled && isLatestDate) {
+    const passesDatePlayerImminentTeam =
+      !cfg.imminentOnlyTeamsPlayedThatNight ||
+      teamsPlayedOnSelectedDate.has(p.teamAbbr);
+    if (cfg.imminentMilestonesEnabled && isLatestDate && passesDatePlayerImminentTeam) {
       const imminentChecks = [
         { enabled: cfg.cumPointsEnabled, curr: cumPts, step: cfg.seasonPointsStep, within: cfg.imminentPtsWithin, minBase: 100, unit: "PTS", noun: "puntos", key: "immpts" },
         { enabled: cfg.cum3pmEnabled, curr: cum3pm, step: cfg.season3pmStep, within: cfg.imminentOtherWithin, minBase: 25, unit: "3PM", noun: "triples", key: "imm3p" },
@@ -2891,9 +2884,7 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
               else break;
             }
             const activeRun = vals.length;
-            const isStreakMilestone =
-              activeRun >= sr.requiredGames &&
-              (activeRun === sr.requiredGames || activeRun % 5 === 0);
+            const isStreakMilestone = activeRun >= sr.requiredGames;
             if (isStreakMilestone) {
               const cand = {
                 kind: "active",
@@ -3126,11 +3117,15 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
       }
     }
 
+    const passesDateTeamImminent =
+      !cfg.imminentOnlyTeamsPlayedThatNight ||
+      teamsPlayedOnSelectedDate.has(tm.abbreviation);
     if (
       cfg.imminentMilestonesEnabled &&
       cfg.teamSeasonWinsMilestoneEnabled &&
       cfg.teamSeasonWinsStep > 0 &&
-      isLatestDate
+      isLatestDate &&
+      passesDateTeamImminent
     ) {
       const nextWinBarrier = (Math.floor(totalWinsUpToDate / cfg.teamSeasonWinsStep) + 1) * cfg.teamSeasonWinsStep;
       if (totalWinsUpToDate >= Math.max(4, cfg.teamSeasonWinsStep - 2) && nextWinBarrier - totalWinsUpToDate === 1) {
@@ -3294,6 +3289,12 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
       imminentCount: cleanAlerts.filter((n) => Boolean(n.isImminent)).length,
       recordsCount: cleanAlerts.filter((n) => n.category === "record").length,
       streaksCount: cleanAlerts.filter((n) => n.category === "streak").length,
+    },
+    groupingPolicy: {
+      dedupePlayerGame: Boolean(cfg.dedupePlayerGame),
+      noGroupTriggerKeys: Array.isArray(cfg.noGroupTriggerKeys) ? [...cfg.noGroupTriggerKeys] : [],
+      priorityTriggerKeys: Array.isArray(cfg.priorityTriggerKeys) ? [...cfg.priorityTriggerKeys] : [],
+      groupingPriorityOrder: sanitizeGroupingPriorityOrder(cfg.groupingPriorityOrder),
     },
   };
 }

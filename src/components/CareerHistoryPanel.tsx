@@ -29,6 +29,13 @@ import {
   buildTableSnapshotBlob,
   sanitizeExportFilename,
 } from '../utils/exportImageCard';
+import {
+  DEFAULT_CAREER_HIGH_PACE_CONFIG,
+  normalizeCareerHighPaceConfig,
+  type CareerHighPaceConfig,
+  type CareerPaceStatus,
+} from '../utils/careerHighPaceConfig';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 
 interface CareerHistoryPanelProps {
   entityType: 'player' | 'team';
@@ -46,6 +53,7 @@ export interface CareerHighKpiBadge {
   key: string;
   shortLabel: string;
   badgeText: string;
+  status?: CareerPaceStatus;
   tooltip: string;
   currentFormatted: string;
   prevBestFormatted: string;
@@ -103,16 +111,28 @@ export async function fetchTeamCareerHistoryCached(
 }
 
 export function computeActivePlayerCareerHighKpis(
-  profile: PlayerCareerProfile | null
+  profile: PlayerCareerProfile | null,
+  careerPaceConfig?: CareerHighPaceConfig
 ): Record<string, CareerHighKpiBadge> {
   const out: Record<string, CareerHighKpiBadge> = {};
   if (!profile) return out;
+  const cfg = careerPaceConfig
+    ? normalizeCareerHighPaceConfig(careerPaceConfig)
+    : DEFAULT_CAREER_HIGH_PACE_CONFIG;
   const seasons = profile.regular?.seasons || [];
   const current = seasons.find((s) => s.season === '2026-27');
-  const priorAll = seasons.filter((s) => s.season !== '2026-27');
-  if (!current || current.gp < 5 || priorAll.length === 0) return out;
+  const priorAll = seasons.filter((s) => s.season !== '2026-27' && s.gp > 0);
+  const totalSeasonsPlayed = priorAll.length + 1;
+  if (
+    !current ||
+    current.gp < cfg.minCurrentSeasonGp ||
+    priorAll.length === 0 ||
+    totalSeasonsPlayed < cfg.minSeasonsPlayed
+  ) {
+    return out;
+  }
 
-  const priorQualified = priorAll.filter((s) => s.gp >= 10);
+  const priorQualified = priorAll.filter((s) => s.gp >= cfg.minPriorSeasonGp);
   const priorBase = priorQualified.length > 0 ? priorQualified : priorAll;
 
   const specs: Array<{
@@ -120,39 +140,44 @@ export function computeActivePlayerCareerHighKpis(
     shortLabel: string;
     decimals: number;
     suffix?: string;
+    isPercentage?: boolean;
     getVal: (s: CareerSeasonLine) => number;
     minCurOk?: (s: CareerSeasonLine) => boolean;
     priorFilter?: (s: CareerSeasonLine) => boolean;
   }> = [
-    { key: 'basic_pts', shortLabel: 'PTS', decimals: 1, getVal: (s) => s.ptsPg },
-    { key: 'basic_reb', shortLabel: 'REB', decimals: 1, getVal: (s) => s.rebPg },
-    { key: 'basic_ast', shortLabel: 'AST', decimals: 1, getVal: (s) => s.astPg },
-    { key: 'basic_stl', shortLabel: 'ROB', decimals: 1, getVal: (s) => s.stlPg },
-    { key: 'basic_blk', shortLabel: 'TAP', decimals: 1, getVal: (s) => s.blkPg },
+    { key: 'basic_pts', shortLabel: 'PTS', decimals: 1, getVal: (s) => s.ptsPg, minCurOk: (s) => s.ptsPg >= 4 },
+    { key: 'basic_reb', shortLabel: 'REB', decimals: 1, getVal: (s) => s.rebPg, minCurOk: (s) => s.rebPg >= 2 },
+    { key: 'basic_ast', shortLabel: 'AST', decimals: 1, getVal: (s) => s.astPg, minCurOk: (s) => s.astPg >= 1.5 },
+    { key: 'basic_stl', shortLabel: 'ROB', decimals: 1, getVal: (s) => s.stlPg, minCurOk: (s) => s.stlPg >= 0.5 },
+    { key: 'basic_blk', shortLabel: 'TAP', decimals: 1, getVal: (s) => s.blkPg, minCurOk: (s) => s.blkPg >= 0.4 },
     {
       key: 'basic_fg3m',
       shortLabel: '3PM',
       decimals: 1,
       getVal: (s) => (s.gp > 0 ? s.fg3m / s.gp : 0),
+      minCurOk: (s) => s.gp > 0 && s.fg3m / s.gp >= 0.5,
     },
-    { key: 'basic_min', shortLabel: 'MIN', decimals: 1, getVal: (s) => s.minPg },
+    { key: 'basic_min', shortLabel: 'MIN', decimals: 1, getVal: (s) => s.minPg, minCurOk: (s) => s.minPg >= 10 },
     {
       key: 'basic_pra',
       shortLabel: 'PRA',
       decimals: 1,
       getVal: (s) => s.ptsPg + s.rebPg + s.astPg,
+      minCurOk: (s) => s.ptsPg + s.rebPg + s.astPg >= 8,
     },
     {
       key: 'basic_stocks',
       shortLabel: 'ROB+TAP',
       decimals: 1,
       getVal: (s) => s.stlPg + s.blkPg,
+      minCurOk: (s) => s.stlPg + s.blkPg >= 1,
     },
     {
       key: 'basic_fgPct',
       shortLabel: 'TC%',
       decimals: 1,
       suffix: '%',
+      isPercentage: true,
       getVal: (s) => s.fgPct,
       minCurOk: (s) => s.fga >= 30,
       priorFilter: (s) => s.fga >= 30,
@@ -162,6 +187,7 @@ export function computeActivePlayerCareerHighKpis(
       shortLabel: 'T3%',
       decimals: 1,
       suffix: '%',
+      isPercentage: true,
       getVal: (s) => s.fg3Pct,
       minCurOk: (s) => s.fg3a >= 15,
       priorFilter: (s) => s.fg3a >= 15,
@@ -171,6 +197,7 @@ export function computeActivePlayerCareerHighKpis(
       shortLabel: 'TL%',
       decimals: 1,
       suffix: '%',
+      isPercentage: true,
       getVal: (s) => s.ftPct,
       minCurOk: (s) => s.fta >= 15,
       priorFilter: (s) => s.fta >= 15,
@@ -180,20 +207,22 @@ export function computeActivePlayerCareerHighKpis(
       shortLabel: 'TS%',
       decimals: 1,
       suffix: '%',
+      isPercentage: true,
       getVal: (s) => s.tsPct,
-      minCurOk: (s) => s.fga >= 30,
-      priorFilter: (s) => s.fga >= 30,
+      minCurOk: (s) => s.fga + s.fta >= 35,
+      priorFilter: (s) => s.fga + s.fta >= 35,
     },
     {
       key: 'adv_efgPct',
       shortLabel: 'eFG%',
       decimals: 1,
       suffix: '%',
+      isPercentage: true,
       getVal: (s) => s.efgPct,
       minCurOk: (s) => s.fga >= 30,
       priorFilter: (s) => s.fga >= 30,
     },
-    { key: 'adv_gmSc', shortLabel: 'GmSc', decimals: 1, getVal: (s) => s.gmScPg },
+    { key: 'adv_gmSc', shortLabel: 'GmSc', decimals: 1, getVal: (s) => s.gmScPg, minCurOk: (s) => s.gmScPg >= 4 },
   ];
 
   for (const sp of specs) {
@@ -217,19 +246,52 @@ export function computeActivePlayerCareerHighKpis(
 
     const curRounded = Number(curVal.toFixed(sp.decimals));
     const prevRounded = Number(bestPriorVal.toFixed(sp.decimals));
-    if (curRounded >= prevRounded && curVal >= bestPriorVal - 0.005) {
-      const suf = sp.suffix || '';
-      const currentFormatted = `${curVal.toFixed(sp.decimals)}${suf}`;
-      const prevBestFormatted = `${bestPriorVal.toFixed(sp.decimals)}${suf}`;
-      const verb = curRounded > prevRounded ? 'Supera' : 'Iguala';
+    const suf = sp.suffix || '';
+    const currentFormatted = `${curRounded.toFixed(sp.decimals)}${suf}`;
+    const prevBestFormatted = `${prevRounded.toFixed(sp.decimals)}${suf}`;
+
+    let status: CareerPaceStatus | null = null;
+    if (curRounded > prevRounded + 1e-6) {
+      status = 'beating';
+    } else if (Math.abs(curRounded - prevRounded) <= 1e-6) {
+      status = cfg.treatTieAsBeating ? 'tied' : 'near';
+    } else {
+      const gap = Number((prevRounded - curRounded).toFixed(sp.decimals));
+      if (sp.isPercentage) {
+        if (gap <= cfg.nearAvgPctPoints + 1e-6) {
+          status = 'near';
+        }
+      } else {
+        const pctBelow = prevRounded > 0 ? (gap / prevRounded) * 100 : 999;
+        if (pctBelow <= cfg.nearAvgVolumePct + 1e-6) {
+          status = 'near';
+        }
+      }
+    }
+
+    if (status) {
+      const gapStr = `${Math.max(0, prevRounded - curRounded).toFixed(sp.decimals)}${suf}`;
+      const badgeText =
+        status === 'beating'
+          ? 'Career High'
+          : status === 'tied'
+          ? 'Iguala CH'
+          : 'A las puertas CH';
+      const tooltip =
+        status === 'near'
+          ? `A las puertas de Career High 2026-27 (${currentFormatted}, a ${gapStr} de su récord ${prevBestFormatted} en ${bestPrior.season}).`
+          : `En ritmo de Career High 2026-27 (${currentFormatted}). ${
+              status === 'beating' ? 'Supera' : 'Iguala'
+            } su anterior mejor curso: ${prevBestFormatted} en ${bestPrior.season} (${bestPrior.gp} PJ).`;
       out[sp.key] = {
         key: sp.key,
         shortLabel: sp.shortLabel,
-        badgeText: 'Career High',
+        badgeText,
+        status,
         currentFormatted,
         prevBestFormatted,
         prevBestSeason: bestPrior.season,
-        tooltip: `En ritmo de Career High 2026-27 (${currentFormatted}). ${verb} su anterior mejor curso: ${prevBestFormatted} en ${bestPrior.season} (${bestPrior.gp} PJ).`,
+        tooltip,
       };
     }
   }
@@ -1896,11 +1958,11 @@ export function CareerHistoryPanel({
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[460px]">
+              <StickyTableScrollContainer className="overflow-y-auto max-h-[460px]">
                 <table className="w-full text-xs">
                   <thead className={STICKY_THEAD_CLASS}>
                     <tr className="text-[11px] text-slate-400 uppercase tracking-wider">
-                      <SortableTh label="Temp." title="Temporada (curso NBA)" active={playerSort.sortKey === 'season'} asc={playerSort.sortAsc} onSort={() => playerSort.toggleSort('season')} align="left" className="px-3 py-2.5" />
+                      <SortableTh label="Temp." title="Temporada (curso NBA)" active={playerSort.sortKey === 'season'} asc={playerSort.sortAsc} onSort={() => playerSort.toggleSort('season')} align="left" className="px-3 py-2.5 sticky-col-first" />
                       <SortableTh label="Eq." title="Equipo o franquicia en esa temporada (incluye traspasos)" active={playerSort.sortKey === 'teamAbbr'} asc={playerSort.sortAsc} onSort={() => playerSort.toggleSort('teamAbbr')} align="left" className="px-2 py-2.5" />
                       <SortableTh label="PJ" helpKey="gp" title="Partidos Jugados oficiales" active={playerSort.sortKey === 'gp'} asc={playerSort.sortAsc} onSort={() => playerSort.toggleSort('gp')} className="px-2 py-2.5" />
                       <SortableTh label="MIN" helpKey="min" title="Minutos disputados (por partido o totales según vista activa)" active={playerSort.sortKey === 'minPg'} asc={playerSort.sortAsc} onSort={() => playerSort.toggleSort('minPg')} className="px-2 py-2.5" />
@@ -2004,7 +2066,7 @@ export function CareerHistoryPanel({
                             isPeak ? 'bg-amber-500/8' : ''
                           }`}
                         >
-                          <td className="px-3 py-2 font-mono tabular-nums font-semibold text-white whitespace-nowrap">
+                          <td className="px-3 py-2 font-mono tabular-nums font-semibold text-white whitespace-nowrap sticky-col-first">
                             {s.season}
                             {isPeak && (
                               <Crown
@@ -2237,7 +2299,7 @@ export function CareerHistoryPanel({
                     </tr>
                   </tfoot>
                 </table>
-              </div>
+              </StickyTableScrollContainer>
             </div>
           </>
         )}
@@ -2701,11 +2763,11 @@ export function CareerHistoryPanel({
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[460px]">
+              <StickyTableScrollContainer className="overflow-y-auto max-h-[460px]">
                 <table className="w-full text-xs">
                   <thead className={STICKY_THEAD_CLASS}>
                     <tr className="text-[11px] text-slate-400 uppercase tracking-wider">
-                      <SortableTh label="Temp." title="Temporada (curso NBA)" active={teamSort.sortKey === 'season'} asc={teamSort.sortAsc} onSort={() => teamSort.toggleSort('season')} align="left" className="px-3 py-2.5" />
+                      <SortableTh label="Temp." title="Temporada (curso NBA)" active={teamSort.sortKey === 'season'} asc={teamSort.sortAsc} onSort={() => teamSort.toggleSort('season')} align="left" className="px-3 py-2.5 sticky-col-first" />
                       <SortableTh label="PJ" helpKey="gp" title="Partidos Jugados en temporada regular" active={teamSort.sortKey === 'gp'} asc={teamSort.sortAsc} onSort={() => teamSort.toggleSort('gp')} className="px-2 py-2.5" />
                       <SortableTh label="V-D" title="Balance de Victorias y Derrotas del equipo" active={teamSort.sortKey === 'wins'} asc={teamSort.sortAsc} onSort={() => teamSort.toggleSort('wins')} className="px-2 py-2.5" />
                       <SortableTh label="%V" helpKey="winPct" title="Porcentaje de Victorias (% de partidos ganados)" active={teamSort.sortKey === 'winPct'} asc={teamSort.sortAsc} onSort={() => teamSort.toggleSort('winPct')} className="px-2 py-2.5" />
@@ -2749,7 +2811,7 @@ export function CareerHistoryPanel({
                             fin.isChamp ? 'bg-amber-500/8' : ''
                           }`}
                         >
-                          <td className="px-3 py-2 font-mono tabular-nums font-semibold text-white whitespace-nowrap">
+                          <td className="px-3 py-2 font-mono tabular-nums font-semibold text-white whitespace-nowrap sticky-col-first">
                             {s.season}
                             {fin.isChamp && (
                               <Trophy className="w-3 h-3 text-amber-400 inline ml-1.5 -mt-0.5" />
@@ -2898,7 +2960,7 @@ export function CareerHistoryPanel({
                     </tr>
                   </tfoot>
                 </table>
-              </div>
+              </StickyTableScrollContainer>
             </div>
           );
         })()}

@@ -2915,6 +2915,27 @@ export const COLUMN_HELP: Record<string, ColumnHelpEntry> = {
     calculation: 'OffRtg del quinteto − DefRtg del quinteto (NBA.com Lineups).',
     benchmarkText: 'Permite detectar los quintetos cerradores reales de cada franquicia.',
   },
+  synergyLift: {
+    title: 'Sinergia de Parejas / Quinteto (Δ Sinergia)',
+    simpleDesc:
+      'Mide si dos o más jugadores se potencian mutuamente al coincidir en pista por encima de lo que promedian por separado cuando están en cancha.',
+    calculation: 'NetRtg juntos (A+B) − Media de sus NetRtg individuales ON.',
+    benchmarkText: 'Valores ≥ +3.0 indican química excelente (encaje complementario); ≤ −3.0 señalan solapamiento o fricción táctica.',
+  },
+  labSampleReliability: {
+    title: 'Fiabilidad de Muestra (MIN / Posesiones)',
+    simpleDesc:
+      'Indica si el volumen de minutos compartidos es suficiente para extraer conclusiones sólidas o si puede haber ruido por rachas puntuales de tiro.',
+    calculation: 'Sólida: ≥25 min (o ≥50 poss) · Moderada: 10–24 min · Baja: <10 min · 0 min: sin coincidencia real (se muestran tríos, dúos y On/Off reales).',
+    benchmarkText: 'Nunca se inventan ratings ficticios: con poca muestra, contrasta siempre con tríos, dúos y splits On/Off.',
+  },
+  labPairMatrix: {
+    title: 'Matriz de Sinergia de Parejas (N×N)',
+    simpleDesc:
+      'Mapa interactivo de los jugadores principales de la rotación que cruza cada pareja real (2-Man) para ver quién potencia a quién.',
+    calculation: 'Alterna entre Sinergia Δ (NetRtg del dúo − media NetRtg On), NetRtg absoluto juntos y Δ frente al NetRtg base del equipo.',
+    benchmarkText: 'Pulsa cualquier celda para auditar el dúo en detalle o cargarlo directo en el Constructor / Comparador A vs B.',
+  },
   restrictedArea: {
     title: 'Zona Restringida (Bajo el Aro)',
     simpleDesc:
@@ -3332,6 +3353,9 @@ const METRIC_KEY_ALIASES: Record<string, string> = {
   onOffSwing: 'onOffSwing',
   netDiff: 'onOffSwing',
   lineupNetRtg: 'lineupNetRtg',
+  synergyLift: 'synergyLift',
+  labSampleReliability: 'labSampleReliability',
+  labPairMatrix: 'labPairMatrix',
   restrictedArea: 'restrictedArea',
   aboveBreak3: 'corner3',
   corner3: 'corner3',

@@ -325,7 +325,22 @@ function getSnapshotCandidatePaths() {
 function getPrimarySnapshotWritePath() {
   return getPrimaryDataFileWritePath("nba-snapshot.json.gz");
 }
-let memorySnapshotCache = null;
+let memorySnapshotCache: { filePath: string; mtimeMs: number; snapshot: any } | null = null;
+let legacyMonolithIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let legacyMonolithLoadsCount = 0;
+const LEGACY_MONOLITH_IDLE_TTL_MS = 90 * 1000;
+
+function scheduleLegacyMonolithEviction() {
+  if (legacyMonolithIdleTimer) clearTimeout(legacyMonolithIdleTimer);
+  legacyMonolithIdleTimer = setTimeout(() => {
+    memorySnapshotCache = null;
+    legacyMonolithIdleTimer = null;
+  }, LEGACY_MONOLITH_IDLE_TTL_MS);
+  if (typeof legacyMonolithIdleTimer.unref === "function") {
+    legacyMonolithIdleTimer.unref();
+  }
+}
+
 function isValidSnapshotPayload(candidate) {
   if (!candidate || typeof candidate !== "object") return false;
   const snap = candidate;
@@ -351,6 +366,7 @@ function readNbaSnapshotFromDisk() {
       if (!fs.existsSync(filePath)) continue;
       const stat = fs.statSync(filePath);
       if (memorySnapshotCache && memorySnapshotCache.filePath === filePath && memorySnapshotCache.mtimeMs === stat.mtimeMs) {
+        scheduleLegacyMonolithEviction();
         return memorySnapshotCache.snapshot;
       }
       const compressed = fs.readFileSync(filePath);
@@ -360,7 +376,9 @@ function readNbaSnapshotFromDisk() {
         console.warn(`[RadarNBA Snapshot] Archivo ignorado por validaci\xF3n incompleta: ${filePath}`);
         continue;
       }
+      legacyMonolithLoadsCount += 1;
       memorySnapshotCache = { filePath, mtimeMs: stat.mtimeMs, snapshot: parsed };
+      scheduleLegacyMonolithEviction();
       return parsed;
     } catch (err) {
       console.warn(`[RadarNBA Snapshot] No se pudo leer ${filePath}:`, err);
@@ -375,6 +393,7 @@ function writeNbaSnapshotToDisk(snapshot) {
   const targetPath = getPrimarySnapshotWritePath();
   const written = writeGzipJsonAtomic(targetPath, snapshot, 9);
   memorySnapshotCache = { filePath: targetPath, mtimeMs: written.mtimeMs, snapshot };
+  scheduleLegacyMonolithEviction();
   return { filePath: targetPath, bytesCompressed: written.bytesCompressed, bytesUncompressed: written.bytesUncompressed };
 }
 
@@ -490,7 +509,29 @@ function getPrimaryAdvancedSnapshotWritePath(): string {
 }
 
 let memoryAdvancedSnapshotCache: { filePath: string; mtimeMs: number; snapshot: NbaAdvancedSnapshotPayload } | null = null;
+let memoryAdvancedLineupsOnlyCache: {
+  filePath: string;
+  mtimeMs: number;
+  season: string;
+  generatedAt: string;
+  lineups: NbaAdvancedSnapshotPayload["lineups"];
+} | null = null;
 let memoryAdvancedCoreSnapshotCache: { filePath: string; mtimeMs: number; snapshot: NbaAdvancedSnapshotPayload } | null = null;
+let advancedMonolithIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let advancedMonolithLoadsCount = 0;
+const ADVANCED_MONOLITH_IDLE_TTL_MS = 5 * 60 * 1000;
+
+function scheduleAdvancedMonolithEviction() {
+  if (advancedMonolithIdleTimer) clearTimeout(advancedMonolithIdleTimer);
+  advancedMonolithIdleTimer = setTimeout(() => {
+    memoryAdvancedSnapshotCache = null;
+    memoryAdvancedLineupsOnlyCache = null;
+    advancedMonolithIdleTimer = null;
+  }, ADVANCED_MONOLITH_IDLE_TTL_MS);
+  if (typeof advancedMonolithIdleTimer.unref === "function") {
+    advancedMonolithIdleTimer.unref();
+  }
+}
 
 function isValidAdvancedCoreSnapshotPayload(candidate: any): candidate is NbaAdvancedSnapshotPayload {
   if (!candidate || typeof candidate !== "object") return false;
@@ -563,6 +604,80 @@ function writeNbaAdvancedCoreSnapshotToDisk(snapshot: NbaAdvancedSnapshotPayload
   return written;
 }
 
+/**
+ * Strict on-demand reader for the heavy Lineups matrix (39+ MB uncompressed).
+ * Extracts ONLY `.lineups` + metadata into a 5-minute idle-evicting cache so the
+ * other 8 layers already held in `nba-advanced-core.json.gz` are not duplicated in RAM.
+ */
+function readNbaLineupsOnlyFromDisk(): {
+  season: string;
+  generatedAt: string;
+  lineups: NbaAdvancedSnapshotPayload["lineups"];
+} | null {
+  for (const filePath of getAdvancedSnapshotCandidatePaths()) {
+    try {
+      if (!fs.existsSync(filePath)) continue;
+      const stat = fs.statSync(filePath);
+      if (
+        memoryAdvancedLineupsOnlyCache &&
+        memoryAdvancedLineupsOnlyCache.filePath === filePath &&
+        memoryAdvancedLineupsOnlyCache.mtimeMs === stat.mtimeMs
+      ) {
+        scheduleAdvancedMonolithEviction();
+        return {
+          season: memoryAdvancedLineupsOnlyCache.season,
+          generatedAt: memoryAdvancedLineupsOnlyCache.generatedAt,
+          lineups: memoryAdvancedLineupsOnlyCache.lineups,
+        };
+      }
+      if (
+        memoryAdvancedSnapshotCache &&
+        memoryAdvancedSnapshotCache.filePath === filePath &&
+        memoryAdvancedSnapshotCache.mtimeMs === stat.mtimeMs
+      ) {
+        const snap = memoryAdvancedSnapshotCache.snapshot;
+        memoryAdvancedLineupsOnlyCache = {
+          filePath,
+          mtimeMs: stat.mtimeMs,
+          season: snap.season,
+          generatedAt: snap.generatedAt,
+          lineups: snap.lineups,
+        };
+        scheduleAdvancedMonolithEviction();
+        return {
+          season: snap.season,
+          generatedAt: snap.generatedAt,
+          lineups: snap.lineups,
+        };
+      }
+      const compressed = fs.readFileSync(filePath);
+      const jsonStr = zlib.gunzipSync(compressed).toString("utf8");
+      const parsed = JSON.parse(jsonStr);
+      if (!parsed?.lineups?.lineups5 || !parsed?.lineups?.lineups2) {
+        console.warn(`[RadarNBA Lineups Snapshot] Archivo ignorado por validación incompleta: ${filePath}`);
+        continue;
+      }
+      advancedMonolithLoadsCount += 1;
+      memoryAdvancedLineupsOnlyCache = {
+        filePath,
+        mtimeMs: stat.mtimeMs,
+        season: parsed.season || "2026-27",
+        generatedAt: parsed.generatedAt || new Date().toISOString(),
+        lineups: parsed.lineups,
+      };
+      scheduleAdvancedMonolithEviction();
+      return {
+        season: memoryAdvancedLineupsOnlyCache.season,
+        generatedAt: memoryAdvancedLineupsOnlyCache.generatedAt,
+        lineups: memoryAdvancedLineupsOnlyCache.lineups,
+      };
+    } catch (err) {
+      console.warn(`[RadarNBA Lineups Snapshot] No se pudo leer ${filePath}:`, err);
+    }
+  }
+  return null;
+}
+
 function readNbaAdvancedSnapshotFromDisk(): NbaAdvancedSnapshotPayload | null {
   for (const filePath of getAdvancedSnapshotCandidatePaths()) {
     try {
@@ -573,6 +688,7 @@ function readNbaAdvancedSnapshotFromDisk(): NbaAdvancedSnapshotPayload | null {
         memoryAdvancedSnapshotCache.filePath === filePath &&
         memoryAdvancedSnapshotCache.mtimeMs === stat.mtimeMs
       ) {
+        scheduleAdvancedMonolithEviction();
         return memoryAdvancedSnapshotCache.snapshot;
       }
       const compressed = fs.readFileSync(filePath);
@@ -582,13 +698,36 @@ function readNbaAdvancedSnapshotFromDisk(): NbaAdvancedSnapshotPayload | null {
         console.warn(`[RadarNBA Advanced Snapshot] Archivo ignorado por validación incompleta: ${filePath}`);
         continue;
       }
+      advancedMonolithLoadsCount += 1;
       memoryAdvancedSnapshotCache = { filePath, mtimeMs: stat.mtimeMs, snapshot: parsed };
+      memoryAdvancedLineupsOnlyCache = {
+        filePath,
+        mtimeMs: stat.mtimeMs,
+        season: parsed.season || "2026-27",
+        generatedAt: parsed.generatedAt || new Date().toISOString(),
+        lineups: parsed.lineups,
+      };
+      scheduleAdvancedMonolithEviction();
       return parsed;
     } catch (err) {
       console.warn(`[RadarNBA Advanced Snapshot] No se pudo leer ${filePath}:`, err);
     }
   }
   return null;
+}
+
+function getSnapshotMemoryStats() {
+  return {
+    legacyMonolithLoadedInRam: Boolean(memorySnapshotCache),
+    legacyMonolithLoadsCount,
+    advancedMonolithLoadedInRam: Boolean(memoryAdvancedSnapshotCache),
+    lineupsOnlyLoadedInRam: Boolean(memoryAdvancedLineupsOnlyCache),
+    advancedMonolithLoadsCount,
+    coreSnapshotLoadedInRam: Boolean(memoryAdvancedCoreSnapshotCache),
+    heroicMicroSnapshotLoadedInRam: Boolean(memoryHeroicShotsCache),
+    biosLoadedInRam: Boolean(memoryBiosSnapshotCache),
+    modularSeasonsLoadedInRam: [...memorySeasonSnapshotCache.keys()],
+  };
 }
 
 function writeNbaAdvancedSnapshotToDisk(snapshot: NbaAdvancedSnapshotPayload) {
@@ -1102,13 +1241,15 @@ async function applyCdnDeltaGamesTo2027(dataset, biosMap, options) {
   ) || null;
 
   if (allMissingRefs.length === 0) {
+    const diskStats = collectDatasetGameStats(readNbaSeasonSnapshotFromDisk("2026-27"));
+    const recoveredVsDisk = Math.max(0, baseStats.gamesCount - diskStats.gamesCount);
     lastDeltaIntegrityReport = {
       checkedAt: new Date().toISOString(),
       checkedAtMs: Date.now(),
-      snapshotGamesCount: baseStats.gamesCount,
-      snapshotLastGameDate: baseStats.lastGameDate,
-      latestCompletedGameDate: latestCandidateDate,
-      recoveredDeltaGames: 0,
+      snapshotGamesCount: diskStats.gamesCount || baseStats.gamesCount,
+      snapshotLastGameDate: diskStats.lastGameDate || baseStats.lastGameDate,
+      latestCompletedGameDate: latestCandidateDate || baseStats.lastGameDate,
+      recoveredDeltaGames: recoveredVsDisk,
       missingGamesCount: 0,
       missingDateRange: null,
       hasGap: false,
@@ -1419,6 +1560,7 @@ export {
   getPrimaryAdvancedSnapshotWritePath,
   getPrimarySnapshotWritePath,
   getSnapshotCandidatePaths,
+  getSnapshotMemoryStats,
   hasNbaSeasonSnapshotOnDisk,
   hydrateSeasonDatasetFromSnapshot,
   isValidAdvancedCoreSnapshotPayload,
@@ -1430,6 +1572,7 @@ export {
   readNbaAdvancedSnapshotFromDisk,
   readNbaBiosSnapshotFromDisk,
   readNbaHeroicShotsFromDisk,
+  readNbaLineupsOnlyFromDisk,
   readNbaSeasonSnapshotFromDisk,
   readNbaSnapshotFromDisk,
   readNbaSnapshotMetadataFromDisk,

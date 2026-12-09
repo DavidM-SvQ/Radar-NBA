@@ -5,45 +5,37 @@ import type {
   RotationBeneficiaryItem,
   TeamInjuryRotationImpact,
 } from '../types/nba';
+import {
+  invalidateSwrCache,
+  peekSwrCache,
+  swrFetchJson,
+} from './swrHttpClient';
 
-let cachedPayload: { data: InjuriesRotationPayload; fetchedAt: number } | null = null;
-let inFlightPromise: Promise<InjuriesRotationPayload> | null = null;
-const CLIENT_TTL_MS = 5 * 60 * 1000;
+const INJURIES_SWR_KEY = 'nba:injuries';
+const CLIENT_FRESH_TTL_MS = 5 * 60 * 1000;
+const CLIENT_STALE_TTL_MS = 20 * 60 * 1000;
 
 export function peekCachedInjuriesReportClient(): InjuriesRotationPayload | null {
-  if (!cachedPayload) return null;
-  if (Date.now() - cachedPayload.fetchedAt > CLIENT_TTL_MS) return null;
-  return cachedPayload.data;
+  return peekSwrCache<InjuriesRotationPayload>(INJURIES_SWR_KEY, {
+    allowStale: true,
+  });
+}
+
+export function invalidateInjuriesReportClientCache(): void {
+  invalidateSwrCache(INJURIES_SWR_KEY);
 }
 
 export async function fetchInjuriesReportClient(
   forceRefresh = false
 ): Promise<InjuriesRotationPayload> {
-  if (!forceRefresh) {
-    const peek = peekCachedInjuriesReportClient();
-    if (peek) return peek;
-    if (inFlightPromise) return inFlightPromise;
-  }
-
-  const url = forceRefresh ? '/api/nba/injuries?refresh=1' : '/api/nba/injuries';
-  const req = fetch(url)
-    .then(async (res) => {
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(
-          body?.error || 'No se pudo cargar el parte médico de la NBA.'
-        );
-      }
-      const data = (await res.json()) as InjuriesRotationPayload;
-      cachedPayload = { data, fetchedAt: Date.now() };
-      return data;
-    })
-    .finally(() => {
-      inFlightPromise = null;
-    });
-
-  inFlightPromise = req;
-  return req;
+  return swrFetchJson<InjuriesRotationPayload>({
+    key: INJURIES_SWR_KEY,
+    url: forceRefresh ? '/api/nba/injuries?refresh=1' : '/api/nba/injuries',
+    freshTtlMs: CLIENT_FRESH_TTL_MS,
+    staleTtlMs: CLIENT_STALE_TTL_MS,
+    forceRefresh,
+    fallbackErrorMessage: 'No se pudo cargar el parte médico de la NBA.',
+  });
 }
 
 export function normalizeInjuryLookupName(name: string): string {

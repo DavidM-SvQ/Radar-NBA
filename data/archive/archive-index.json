@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "updatedAt": 1796733919430,
+  "dates": {
+    "2026-12-07": {
+      "date": "2026-12-07",
+      "seasonLabel": "2026-27",
+      "status": "consolidated",
+      "gamesCount": 4,
+      "eventIds": [
+        "0022601215",
+        "0022601213",
+        "0022601214",
+        "0022601212"
+      ],
+      "hasGameDay": true,
+      "hasAlerts": true,
+      "hasDailyChronicle": true,
+      "dailyChronicleEngineMode": "gemini_search",
+      "archivedBoxscoresCount": 4,
+      "archivedGameChroniclesCount": 4,
+      "consolidatedAt": 1796725333117,
+      "statsRefreshedAt": 1796733525853,
+      "sealedAt": null,
+      "statsRevision": 1,
+      "archiveMonth": "2026-12"
+    }
+  }
+}

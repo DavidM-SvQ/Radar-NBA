@@ -54,6 +54,8 @@ import {
   type TradeMachineSnapshotAsset,
 } from '../utils/exportImageCard';
 import { TeamLogo, PlayerAvatar } from './NbaVisuals';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 
 import { normalizeSearchText } from '../utils/analytics';
 
@@ -245,6 +247,7 @@ export function ContractsHubView({
   onInspectEntity,
   onRefresh,
 }: ContractsHubViewProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const [activeTab, setActiveTab] = useState<ContractsTab>('sheets');
 
   // Tab 1 state: Cap Sheets
@@ -1309,12 +1312,12 @@ export function ContractsHubView({
                     </div>
                   </div>
 
-                  <div className="overflow-x-auto">
+                  <StickyTableScrollContainer>
                     {rosterTableView === 'current' ? (
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="text-xs text-slate-400 border-b border-[#1E293B]">
-                            <th className="py-2.5 px-3 font-medium">Jugador</th>
+                            <th className="py-2.5 px-3 font-medium sticky-col-first">Jugador</th>
                             <th className="py-2.5 px-2 text-center font-medium">Pos</th>
                             <th className="py-2.5 px-2 text-right font-medium">Salario 26-27</th>
                             <th className="py-2.5 px-2 text-right font-medium">% Cap</th>
@@ -1328,7 +1331,21 @@ export function ContractsHubView({
                             const effMeta = getEfficiencyTierMeta(p.efficiencyTier);
                             return (
                               <tr key={p.id} className="hover:bg-[#182338]/60 transition-colors">
-                                <td className="py-2.5 px-3">
+                                <td
+                                  className="py-2.5 px-3 sticky-col-first"
+                                  onMouseEnter={(e) =>
+                                    showPreview(
+                                      {
+                                        type: 'player',
+                                        id: p.playerId || undefined,
+                                        name: p.name,
+                                        abbr: selectedTeamSheet.teamAbbr,
+                                      },
+                                      e.currentTarget
+                                    )
+                                  }
+                                  onMouseLeave={hidePreview}
+                                >
                                   <div className="flex items-center gap-2.5">
                                     <PlayerAvatar
                                       playerId={p.playerId}
@@ -1417,7 +1434,7 @@ export function ContractsHubView({
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="text-xs text-slate-400 border-b border-[#1E293B]">
-                            <th className="py-2.5 px-3 font-medium">Jugador</th>
+                            <th className="py-2.5 px-3 font-medium sticky-col-first">Jugador</th>
                             <th className="py-2.5 px-2 text-right font-medium font-mono">2026-27</th>
                             <th className="py-2.5 px-2 text-right font-medium font-mono">2027-28</th>
                             <th className="py-2.5 px-2 text-right font-medium font-mono">2028-29</th>
@@ -1429,7 +1446,21 @@ export function ContractsHubView({
                             const seasons = ['2026-27', '2027-28', '2028-29', '2029-30'] as const;
                             return (
                               <tr key={p.id} className="hover:bg-[#182338]/60 transition-colors">
-                                <td className="py-2.5 px-3">
+                                <td
+                                  className="py-2.5 px-3 sticky-col-first"
+                                  onMouseEnter={(e) =>
+                                    showPreview(
+                                      {
+                                        type: 'player',
+                                        id: p.playerId || undefined,
+                                        name: p.name,
+                                        abbr: selectedTeamSheet.teamAbbr,
+                                      },
+                                      e.currentTarget
+                                    )
+                                  }
+                                  onMouseLeave={hidePreview}
+                                >
                                   <div className="flex items-center gap-2">
                                     <PlayerAvatar
                                       playerId={p.playerId}
@@ -1502,7 +1533,7 @@ export function ContractsHubView({
                         </tbody>
                       </table>
                     )}
-                  </div>
+                  </StickyTableScrollContainer>
                 </div>
               </>
             ) : (

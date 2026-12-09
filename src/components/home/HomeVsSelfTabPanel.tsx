@@ -33,6 +33,8 @@ import {
   SortableTh,
 } from '../MetricUiHelpers';
 import { EntityBadge, MiniSparkline } from '../NbaVisuals';
+import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
+import { useHoverPreview } from '../../context/HoverPreviewContext';
 
 export interface BreakoutAxisSummaryItem {
   id: TrendBreakoutAxis;
@@ -86,6 +88,7 @@ export function HomeVsSelfTabPanel({
   onNavigateSection,
   onResetFilters,
 }: HomeVsSelfTabPanelProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const {
     sortKey: protSortKey,
     sortAsc: protSortAsc,
@@ -376,7 +379,7 @@ export function HomeVsSelfTabPanel({
             </div>
 
             {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto">
+            <StickyTableScrollContainer className="hidden md:block">
               <table className="w-full text-left border-collapse">
                 <thead className={STICKY_THEAD_CLASS}>
                   <tr className="text-xs text-slate-400">
@@ -401,7 +404,7 @@ export function HomeVsSelfTabPanel({
                       asc={protSortAsc}
                       onSort={() => toggleProtSort('name')}
                       align="left"
-                      className="py-2.5 px-3"
+                      className="py-2.5 px-3 sticky-col-first"
                     />
                     <SortableTh
                       label="Aspecto destacado"
@@ -481,7 +484,21 @@ export function HomeVsSelfTabPanel({
                             />
                           </button>
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td
+                          className="py-2.5 px-3 sticky-col-first"
+                          onMouseEnter={(e) =>
+                            showPreview(
+                              {
+                                type: sig.entityType,
+                                id: sig.entityId,
+                                name: sig.entityName,
+                                abbr: sig.teamAbbr,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="flex items-center gap-2.5">
                             <EntityBadge
                               entityType={sig.entityType}
@@ -621,7 +638,7 @@ export function HomeVsSelfTabPanel({
                   })}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScrollContainer>
           </>
         )}
       </div>

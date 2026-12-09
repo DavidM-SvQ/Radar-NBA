@@ -7,8 +7,11 @@ import {
   CalendarDays,
   Compass,
   CornerDownLeft,
+  Crown,
   Flame,
+  FlaskConical,
   HeartPulse,
+  ListOrdered,
   Loader2,
   Lock,
   Search,
@@ -16,6 +19,7 @@ import {
   Sliders,
   Star,
   Swords,
+  TrendingUp,
   Trophy,
   Users,
   X,
@@ -42,6 +46,10 @@ interface GlobalCommandPaletteProps {
   experienceMode: ExperienceMode;
   onNavigateSection: (section: ActiveSection) => void;
   onNavigateAward: (category: AwardCategoryId) => void;
+  onNavigateTop10?: () => void;
+  onNavigateCareerPace?: () => void;
+  onNavigateIdealLineups?: () => void;
+  onNavigateLineupLab?: (teamId?: string) => void;
   onToggleExperienceMode: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
   onOpenInComparator: (entityType: 'player' | 'team', entityId: string) => void;
@@ -89,6 +97,16 @@ type PaletteEntry =
     }
   | {
       key: string;
+      kind: 'subview';
+      subviewId: 'top10' | 'career_pace' | 'ideal_lineups' | 'lineup_lab';
+      label: string;
+      subtitle: string;
+      badgeLabel: string;
+      keywords: string;
+      icon: typeof Compass;
+    }
+  | {
+      key: string;
       kind: 'action_mode';
       label: string;
       subtitle: string;
@@ -124,8 +142,8 @@ const SECTION_COMMANDS: Array<{
   {
     sectionId: 'lineups',
     label: 'Alineaciones',
-    subtitle: 'Rendimiento en pista de alineaciones de 5, 3 y 2 jugadores (NBA.com)',
-    keywords: 'quintetos alineaciones lineups parejas trios formaciones',
+    subtitle: 'Alineaciones reales (5/3/2), Quintetos Ideales por tramo y Laboratorio On/Off',
+    keywords: 'quintetos alineaciones lineups parejas trios formaciones ideales laboratorio on off sinergia matriz',
     icon: Users,
   },
   {
@@ -180,8 +198,8 @@ const SECTION_COMMANDS: Array<{
   {
     sectionId: 'milestones',
     label: 'Hitos de Temporada',
-    subtitle: 'Récords en un partido, dobles-dobles, triples-dobles y líderes',
-    keywords: 'hitos records lideres triples dobles anotacion topes',
+    subtitle: 'Top 10 Temporada (34 métricas), En Ritmo de Récord (Career High) e histórico',
+    keywords: 'hitos records lideres top 10 top10 career high ritmo record personal estadisticas triples dobles anotacion topes clutch hustle playtypes',
     icon: Trophy,
   },
   {
@@ -253,6 +271,48 @@ const AWARD_SHORTCUTS: Array<{
   },
 ];
 
+const SUBVIEW_SHORTCUTS: Array<{
+  subviewId: 'top10' | 'career_pace' | 'ideal_lineups' | 'lineup_lab';
+  label: string;
+  subtitle: string;
+  badgeLabel: string;
+  keywords: string;
+  icon: typeof Compass;
+}> = [
+  {
+    subviewId: 'top10',
+    label: 'Top 10 Temporada — Líderes NBA (34 métricas)',
+    subtitle: 'Hitos de Temporada · Tradicionales, Eficiencia, Avanzadas, Clutch, Hustle y Playtypes',
+    badgeLabel: 'Hitos →',
+    keywords: 'top 10 top10 lideres estadisticas puntos rebotes asistencias triples clutch hustle playtypes ranking',
+    icon: ListOrdered,
+  },
+  {
+    subviewId: 'career_pace',
+    label: 'En Ritmo de Récord — Radar Career High 2026-27',
+    subtitle: 'Hitos de Temporada · Jugadores superando o a las puertas de su mejor curso y topes de 1 partido',
+    badgeLabel: 'Hitos →',
+    keywords: 'career high ritmo record personal radar tope 1 partido mejor temporada a las puertas superando',
+    icon: TrendingUp,
+  },
+  {
+    subviewId: 'ideal_lineups',
+    label: 'Quintetos Ideales por Tramo (Semana / Quincena / Mes / Temp.)',
+    subtitle: 'Alineaciones · 1er y 2º Quinteto (2G · 2F · 1C) + MVP, Defensor y 6º Hombre',
+    badgeLabel: 'Alineaciones →',
+    keywords: 'quintetos ideales semana mes quincena tramo mejor quinteto mvp defensor sexto hombre',
+    icon: Crown,
+  },
+  {
+    subviewId: 'lineup_lab',
+    label: 'Laboratorio de Quintetos y Sinergias On/Off',
+    subtitle: 'Alineaciones · Constructor (2–5 jugadores), Presets, Comparador A vs B y Matriz de Parejas',
+    badgeLabel: 'Alineaciones →',
+    keywords: 'laboratorio quintetos sinergia sinergias on off on/off matriz parejas comparador a vs b sin lesionados presets',
+    icon: FlaskConical,
+  },
+];
+
 function scorePlayerMatch(p: CandidatePlayerRef, normQuery: string): number {
   if (!normQuery) return 0;
   const normName = normalizeSearchText(p.name);
@@ -277,6 +337,10 @@ export function GlobalCommandPalette({
   experienceMode,
   onNavigateSection,
   onNavigateAward,
+  onNavigateTop10,
+  onNavigateCareerPace,
+  onNavigateIdealLineups,
+  onNavigateLineupLab,
   onToggleExperienceMode,
   onInspectEntity,
   onOpenInComparator,
@@ -614,6 +678,20 @@ export function GlobalCommandPalette({
       }
     }
 
+    for (const sub of SUBVIEW_SHORTCUTS) {
+      if (
+        normalizeSearchText(
+          `${sub.label} ${sub.subtitle} ${sub.keywords}`
+        ).includes(normQ)
+      ) {
+        result.push({
+          key: `subview:${sub.subviewId}`,
+          kind: 'subview',
+          ...sub,
+        });
+      }
+    }
+
     for (const aw of AWARD_SHORTCUTS) {
       if (
         normalizeSearchText(
@@ -711,6 +789,24 @@ export function GlobalCommandPalette({
 
       if (entry.kind === 'award') {
         onNavigateAward(entry.awardId);
+        onClose();
+        return;
+      }
+
+      if (entry.kind === 'subview') {
+        if (entry.subviewId === 'top10') {
+          if (onNavigateTop10) onNavigateTop10();
+          else onNavigateSection('milestones');
+        } else if (entry.subviewId === 'career_pace') {
+          if (onNavigateCareerPace) onNavigateCareerPace();
+          else onNavigateSection('milestones');
+        } else if (entry.subviewId === 'lineup_lab') {
+          if (onNavigateLineupLab) onNavigateLineupLab();
+          else onNavigateSection('lineups');
+        } else {
+          if (onNavigateIdealLineups) onNavigateIdealLineups();
+          else onNavigateSection('lineups');
+        }
         onClose();
         return;
       }
@@ -1146,6 +1242,38 @@ export function GlobalCommandPalette({
                     </div>
                     <span className="text-xs font-mono text-slate-400 whitespace-nowrap shrink-0">
                       Ir →
+                    </span>
+                  </div>
+                );
+              }
+
+              if (entry.kind === 'subview') {
+                const Icon = entry.icon;
+                return (
+                  <div
+                    key={entry.key}
+                    data-palette-idx={idx}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => void executeEntryPrimary(entry)}
+                    className={`px-3.5 sm:px-4 py-2.5 cursor-pointer transition-colors flex items-center justify-between gap-3 ${
+                      isSelected ? 'bg-[#182338]' : 'hover:bg-[#131C2E]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-[#0B1120] border border-[#1E293B] flex items-center justify-center shrink-0">
+                        <Icon className="w-4 h-4 text-orange-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-slate-100 truncate">
+                          {entry.label}
+                        </div>
+                        <div className="text-xs text-slate-400 truncate">
+                          {entry.subtitle}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-xs font-mono text-orange-400 whitespace-nowrap shrink-0">
+                      {entry.badgeLabel}
                     </span>
                   </div>
                 );

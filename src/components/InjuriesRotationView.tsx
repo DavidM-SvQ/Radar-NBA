@@ -32,6 +32,8 @@ import {
 import { SortableTh } from './MetricUiHelpers';
 import { STICKY_THEAD_CLASS, compareSortValues } from '../utils/tableSort';
 import { useThemeStyle } from '../context/ThemeStyleContext';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 
 interface InjuriesRotationViewProps {
   injuriesData: InjuriesRotationPayload | null;
@@ -84,6 +86,7 @@ export function InjuriesRotationView({
   onRefresh,
 }: InjuriesRotationViewProps) {
   const { isV2, isV3 } = useThemeStyle();
+  const { showPreview, hidePreview } = useHoverPreview();
   const [activeTab, setActiveTab] = useState<InjuriesTab>('teams');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [confFilter, setConfFilter] = useState<'all' | 'East' | 'West'>('all');
@@ -766,6 +769,18 @@ export function InjuriesRotationView({
                       <button
                         type="button"
                         onClick={() => onInspectEntity('team', team.teamId)}
+                        onMouseEnter={(e) =>
+                          showPreview(
+                            {
+                              type: 'team',
+                              id: team.teamId,
+                              name: team.teamName,
+                              abbr: team.teamAbbr,
+                            },
+                            e.currentTarget
+                          )
+                        }
+                        onMouseLeave={hidePreview}
                         className="flex items-center gap-2.5 text-left group min-w-0"
                       >
                         <TeamLogo
@@ -844,6 +859,20 @@ export function InjuriesRotationView({
                                     inj.playerId &&
                                     onInspectEntity('player', inj.playerId)
                                   }
+                                  onMouseEnter={(e) => {
+                                    if (inj.playerId) {
+                                      showPreview(
+                                        {
+                                          type: 'player',
+                                          id: inj.playerId,
+                                          name: inj.name,
+                                          abbr: team.teamAbbr,
+                                        },
+                                        e.currentTarget
+                                      );
+                                    }
+                                  }}
+                                  onMouseLeave={hidePreview}
                                   className="text-xs font-semibold text-slate-100 hover:text-orange-300 truncate text-left"
                                 >
                                   {inj.name}
@@ -901,6 +930,18 @@ export function InjuriesRotationView({
                             key={b.playerId}
                             type="button"
                             onClick={() => onInspectEntity('player', b.playerId)}
+                            onMouseEnter={(e) =>
+                              showPreview(
+                                {
+                                  type: 'player',
+                                  id: b.playerId,
+                                  name: b.name,
+                                  abbr: b.teamAbbr,
+                                },
+                                e.currentTarget
+                              )
+                            }
+                            onMouseLeave={hidePreview}
                             className="w-full flex items-center justify-between gap-2 py-1 px-2 -mx-2 rounded-md hover:bg-[#182338] transition-colors text-left"
                           >
                             <div className="flex items-center gap-2 min-w-0">
@@ -974,7 +1015,7 @@ export function InjuriesRotationView({
               No se detectan oportunidades de rotación con los filtros actuales.
             </div>
           ) : (
-            <div className="overflow-auto max-h-[70vh]">
+            <StickyTableScrollContainer className="overflow-y-auto max-h-[70vh]">
               <table className="w-full text-left border-collapse">
                 <thead className={STICKY_THEAD_CLASS}>
                   <tr className="text-xs text-slate-400">
@@ -984,7 +1025,7 @@ export function InjuriesRotationView({
                       asc={benSortAsc}
                       onSort={() => toggleBenSort('name')}
                       align="left"
-                      className="py-3 pl-4 pr-3"
+                      className="py-3 pl-4 pr-3 sticky-col-first"
                     />
                     <th className="py-3 px-2.5 text-left font-medium text-slate-400 whitespace-nowrap">
                       Baja que abre hueco
@@ -1041,7 +1082,21 @@ export function InjuriesRotationView({
                       onClick={() => onInspectEntity('player', b.playerId)}
                       className="hover:bg-[#182338] cursor-pointer transition-colors"
                     >
-                      <td className="py-2.5 pl-4 pr-3">
+                      <td
+                        className="py-2.5 pl-4 pr-3 sticky-col-first"
+                        onMouseEnter={(e) =>
+                          showPreview(
+                            {
+                              type: 'player',
+                              id: b.playerId,
+                              name: b.name,
+                              abbr: b.teamAbbr,
+                            },
+                            e.currentTarget
+                          )
+                        }
+                        onMouseLeave={hidePreview}
+                      >
                         <div className="flex items-center gap-2.5">
                           <PlayerAvatar
                             playerId={b.playerId}
@@ -1101,7 +1156,7 @@ export function InjuriesRotationView({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScrollContainer>
           )}
         </div>
       )}
@@ -1114,7 +1169,7 @@ export function InjuriesRotationView({
               No hay jugadores en el parte médico con los filtros seleccionados.
             </div>
           ) : (
-            <div className="overflow-auto max-h-[72vh]">
+            <StickyTableScrollContainer className="overflow-y-auto max-h-[72vh]">
               <table className="w-full text-left border-collapse">
                 <thead className={STICKY_THEAD_CLASS}>
                   <tr className="text-xs text-slate-400">
@@ -1125,7 +1180,7 @@ export function InjuriesRotationView({
                       asc={reportSortAsc}
                       onSort={() => toggleReportSort('name')}
                       align="left"
-                      className="py-3 px-3"
+                      className="py-3 px-3 sticky-col-first"
                     />
                     <SortableTh
                       label="Equipo"
@@ -1214,7 +1269,23 @@ export function InjuriesRotationView({
                             </button>
                           ) : null}
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td
+                          className="py-2.5 px-3 sticky-col-first"
+                          onMouseEnter={(e) => {
+                            if (item.playerId) {
+                              showPreview(
+                                {
+                                  type: 'player',
+                                  id: item.playerId,
+                                  name: item.name,
+                                  abbr: item.teamAbbr,
+                                },
+                                e.currentTarget
+                              );
+                            }
+                          }}
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="flex items-center gap-2.5">
                             <PlayerAvatar
                               playerId={item.playerId || item.id}
@@ -1234,7 +1305,23 @@ export function InjuriesRotationView({
                             </div>
                           </div>
                         </td>
-                        <td className="py-2.5 px-2.5 whitespace-nowrap">
+                        <td
+                          className="py-2.5 px-2.5 whitespace-nowrap"
+                          onMouseEnter={(e) => {
+                            if (item.teamId) {
+                              showPreview(
+                                {
+                                  type: 'team',
+                                  id: item.teamId,
+                                  name: item.teamName,
+                                  abbr: item.teamAbbr,
+                                },
+                                e.currentTarget
+                              );
+                            }
+                          }}
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200">
                             <TeamLogo abbr={item.teamAbbr} size="xs" />
                             <span>{item.teamAbbr}</span>
@@ -1278,7 +1365,7 @@ export function InjuriesRotationView({
                   })}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScrollContainer>
           )}
         </div>
       )}

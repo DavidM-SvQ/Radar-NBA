@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpDown,
@@ -14,8 +14,8 @@ import {
   Search,
   Sparkles,
   Trophy,
-  Users,
 } from 'lucide-react';
+import { useTableVirtualizer } from '../hooks/useTableVirtualizer';
 import type {
   DraftHistoryPayload,
   DraftPickRecord,
@@ -42,6 +42,8 @@ import {
   DraftStealsPanel,
 } from './DraftEvaluatorTabs';
 import { DraftFuturePicksTab } from './DraftFuturePicksTab';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 
 export interface PreselectDraftTarget {
   year: number;
@@ -95,6 +97,7 @@ export function DraftHubView({
   onRefreshFuturePicks,
   onOpenTradeMachine,
 }: DraftHubViewProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const [activeTab, setActiveTab] = useState<DraftTab>('class');
 
   // Tab 1: Class Archive (single Draft year)
@@ -118,7 +121,7 @@ export function DraftHubView({
   const [globalPickMax, setGlobalPickMax] = useState<string>('60');
   const [globalOnlyActive, setGlobalOnlyActive] = useState<boolean>(false);
   const [globalSortKey, setGlobalSortKey] = useState<'year_desc' | 'overall' | 'careerPpg' | 'season27PtsPg' | 'careerPtsTotal'>('year_desc');
-  const [globalVisibleLimit, setGlobalVisibleLimit] = useState<number>(80);
+  const globalTableTbodyRef = useRef<HTMLTableSectionElement | null>(null);
 
   const classes = draftData?.classes || [];
   const summary = draftData?.summary;
@@ -248,6 +251,22 @@ export function DraftHubView({
     globalSortKey,
   ]);
 
+  // Fase 10B-1: Virtualización 60 FPS en el Buscador Global del Draft (+1.540 elecciones)
+  const globalVirtualResetKey = `${globalQuery}|${globalTeamFilter}|${globalTierFilter}|${globalPickMin}|${globalPickMax}|${globalOnlyActive}|${globalSortKey}|${filteredGlobalPicks.length}`;
+  const globalVirtual = useTableVirtualizer({
+    itemCount: filteredGlobalPicks.length,
+    estimateRowHeight: 54,
+    overscan: 12,
+    threshold: 50,
+    enabled: activeTab === 'explorer',
+    tbodyRef: globalTableTbodyRef,
+    resetKey: globalVirtualResetKey,
+  });
+  const globalVisiblePicks = useMemo(
+    () => filteredGlobalPicks.slice(globalVirtual.startIndex, globalVirtual.endIndex),
+    [filteredGlobalPicks, globalVirtual.startIndex, globalVirtual.endIndex]
+  );
+
   const handleToggleClassSort = (key: ClassSortKey) => {
     if (classSortKey === key) {
       setClassSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
@@ -260,7 +279,6 @@ export function DraftHubView({
   const handleApplyGlobalPreset = (
     preset: 'number_ones' | 'second_round_gems' | 'lottery_scorers' | 'duke_alumni'
   ) => {
-    setGlobalVisibleLimit(80);
     if (preset === 'number_ones') {
       setGlobalQuery('');
       setGlobalTeamFilter('all');
@@ -1061,7 +1079,7 @@ export function DraftHubView({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <StickyTableScrollContainer>
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="text-xs text-slate-400 border-b border-[#1E293B]">
@@ -1075,7 +1093,7 @@ export function DraftHubView({
                         <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="py-2.5 px-3 font-medium">Jugador y procedencia</th>
+                    <th className="py-2.5 px-3 font-medium sticky-col-first">Jugador y procedencia</th>
                     <th className="py-2.5 px-2.5 font-medium">Franquicia</th>
                     <th className="py-2.5 px-2 text-center font-medium">Pos / Talla</th>
                     <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">
@@ -1139,7 +1157,21 @@ export function DraftHubView({
                           </div>
                         </td>
 
-                        <td className="py-2.5 px-3">
+                        <td
+                          className="py-2.5 px-3 sticky-col-first"
+                          onMouseEnter={(e) =>
+                            showPreview(
+                              {
+                                type: 'player',
+                                id: p.playerId || undefined,
+                                name: p.playerName,
+                                abbr: p.currentTeamAbbr || p.draftedByTeamAbbr,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="flex items-center gap-2.5">
                             <PlayerAvatar
                               playerId={p.playerId}
@@ -1177,7 +1209,21 @@ export function DraftHubView({
                           </div>
                         </td>
 
-                        <td className="py-2.5 px-2.5 whitespace-nowrap">
+                        <td
+                          className="py-2.5 px-2.5 whitespace-nowrap"
+                          onMouseEnter={(e) =>
+                            showPreview(
+                              {
+                                type: 'team',
+                                id: p.draftedByTeamAbbr,
+                                name: p.draftedByTeamName || p.draftedByTeamAbbr,
+                                abbr: p.draftedByTeamAbbr,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="flex items-center gap-2">
                             <TeamLogo
                               abbr={p.draftedByTeamAbbr}
@@ -1261,7 +1307,7 @@ export function DraftHubView({
                   )}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScrollContainer>
           </div>
         </div>
       )}
@@ -1357,10 +1403,7 @@ export function DraftHubView({
               <input
                 type="text"
                 value={globalQuery}
-                onChange={(e) => {
-                  setGlobalQuery(e.target.value);
-                  setGlobalVisibleLimit(80);
-                }}
+                onChange={(e) => setGlobalQuery(e.target.value)}
                 placeholder="Jugador, universidad, país o año..."
                 className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-orange-500/60"
               />
@@ -1369,10 +1412,7 @@ export function DraftHubView({
             <select
               aria-label="Filtrar por franquicia"
               value={globalTeamFilter}
-              onChange={(e) => {
-                setGlobalTeamFilter(e.target.value);
-                setGlobalVisibleLimit(80);
-              }}
+              onChange={(e) => setGlobalTeamFilter(e.target.value)}
               className="h-9 px-2.5 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
             >
               <option value="all">Todas las franquicias</option>
@@ -1386,10 +1426,7 @@ export function DraftHubView({
             <select
               aria-label="Filtrar por tramo del Draft"
               value={globalTierFilter}
-              onChange={(e) => {
-                setGlobalTierFilter(e.target.value as TierFilter);
-                setGlobalVisibleLimit(80);
-              }}
+              onChange={(e) => setGlobalTierFilter(e.target.value as TierFilter)}
               className="h-9 px-2.5 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
             >
               <option value="all">Todas las rondas</option>
@@ -1461,12 +1498,12 @@ export function DraftHubView({
           </div>
 
           {/* Global Results Table */}
-          <div className="overflow-x-auto">
+          <StickyTableScrollContainer>
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="text-xs text-slate-400 border-b border-[#1E293B]">
                   <th className="py-2.5 px-2.5 font-medium">Año / Pick</th>
-                  <th className="py-2.5 px-3 font-medium">Jugador y procedencia</th>
+                  <th className="py-2.5 px-3 font-medium sticky-col-first">Jugador y procedencia</th>
                   <th className="py-2.5 px-2.5 font-medium">Elegido por</th>
                   <th className="py-2.5 px-2 text-right font-medium">26–27 PTS</th>
                   <th className="py-2.5 px-2 text-right font-medium">Carrera PTS</th>
@@ -1475,11 +1512,24 @@ export function DraftHubView({
                   <th className="py-2.5 px-3 text-right font-medium">Ficha</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#1E293B]/60 text-xs">
-                {filteredGlobalPicks.slice(0, globalVisibleLimit).map((p) => {
+              <tbody ref={globalTableTbodyRef} className="divide-y divide-[#1E293B]/60 text-xs">
+                {globalVirtual.topSpacerPx > 0 && (
+                  <tr aria-hidden="true" className="border-0 pointer-events-none">
+                    <td
+                      colSpan={8}
+                      className="p-0 border-0"
+                      style={{ height: `${globalVirtual.topSpacerPx}px` }}
+                    />
+                  </tr>
+                )}
+                {globalVisiblePicks.map((p) => {
                   const tierMeta = getDraftTierMeta(p.tier);
                   return (
-                    <tr key={p.id} className="hover:bg-[#182338]/60 transition-colors">
+                    <tr
+                      key={p.id}
+                      data-virtual-row="true"
+                      className="hover:bg-[#182338]/60 transition-colors"
+                    >
                       <td className="py-2.5 px-2.5 font-mono tabular-nums whitespace-nowrap">
                         <button
                           type="button"
@@ -1503,7 +1553,21 @@ export function DraftHubView({
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-3">
+                      <td
+                        className="py-2.5 px-3 sticky-col-first"
+                        onMouseEnter={(e) =>
+                          showPreview(
+                            {
+                              type: 'player',
+                              id: p.playerId || undefined,
+                              name: p.playerName,
+                              abbr: p.currentTeamAbbr || p.draftedByTeamAbbr,
+                            },
+                            e.currentTarget
+                          )
+                        }
+                        onMouseLeave={hidePreview}
+                      >
                         <div className="flex items-center gap-2.5">
                           <PlayerAvatar
                             playerId={p.playerId}
@@ -1540,7 +1604,21 @@ export function DraftHubView({
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <td
+                        className="py-2.5 px-2.5 whitespace-nowrap"
+                        onMouseEnter={(e) =>
+                          showPreview(
+                            {
+                              type: 'team',
+                              id: p.draftedByTeamAbbr,
+                              name: p.draftedByTeamName || p.draftedByTeamAbbr,
+                              abbr: p.draftedByTeamAbbr,
+                            },
+                            e.currentTarget
+                          )
+                        }
+                        onMouseLeave={hidePreview}
+                      >
                         <div className="flex items-center gap-2">
                           <TeamLogo
                             abbr={p.draftedByTeamAbbr}
@@ -1598,6 +1676,15 @@ export function DraftHubView({
                     </tr>
                   );
                 })}
+                {globalVirtual.bottomSpacerPx > 0 && (
+                  <tr aria-hidden="true" className="border-0 pointer-events-none">
+                    <td
+                      colSpan={8}
+                      className="p-0 border-0"
+                      style={{ height: `${globalVirtual.bottomSpacerPx}px` }}
+                    />
+                  </tr>
+                )}
                 {filteredGlobalPicks.length === 0 && (
                   <tr>
                     <td colSpan={8} className="py-10 text-center text-xs text-slate-400">
@@ -1607,20 +1694,7 @@ export function DraftHubView({
                 )}
               </tbody>
             </table>
-          </div>
-
-          {filteredGlobalPicks.length > globalVisibleLimit && (
-            <div className="pt-2 flex justify-center">
-              <button
-                type="button"
-                onClick={() => setGlobalVisibleLimit((prev) => prev + 100)}
-                className="h-9 px-4 rounded-lg bg-[#0B1120] border border-[#1E293B] hover:border-orange-500/60 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 transition-colors"
-              >
-                <Users className="w-3.5 h-3.5 text-orange-400" />
-                Mostrar 100 elecciones más ({filteredGlobalPicks.length - globalVisibleLimit} restantes)
-              </button>
-            </div>
-          )}
+          </StickyTableScrollContainer>
         </div>
       )}
 

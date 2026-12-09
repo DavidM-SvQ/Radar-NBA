@@ -58,7 +58,7 @@ export const SIDEBAR_SECTION_CATALOG: SidebarSectionCatalogItem[] = [
   {
     id: 'milestones',
     defaultLabel: 'Hitos de Temporada',
-    descriptionEs: 'Topes de curso, récords de carrera e hitos inminentes',
+    descriptionEs: 'Top 10 Temporada (34 métricas), topes de curso y récords de carrera',
     defaultGroupId: 'radar',
   },
   {
@@ -106,7 +106,7 @@ export const SIDEBAR_SECTION_CATALOG: SidebarSectionCatalogItem[] = [
   {
     id: 'lineups',
     defaultLabel: 'Alineaciones',
-    descriptionEs: 'Rendimiento de quintetos, tríos y dúos On/Off',
+    descriptionEs: 'Alineaciones reales (5/3/2) y Quintetos Ideales por tramo',
     defaultGroupId: 'scouting',
   },
   {

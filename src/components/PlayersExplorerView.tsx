@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Search, Sliders, Star, Users } from 'lucide-react';
+import { useTableVirtualizer } from '../hooks/useTableVirtualizer';
 import type {
   ExperienceMode,
   InjuriesRotationPayload,
@@ -52,6 +53,8 @@ import {
 } from '../utils/exportImageCard';
 import { LayerColumnCustomizer } from './LayerColumnCustomizer';
 import { useThemeStyle } from '../context/ThemeStyleContext';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 import { buildInjuriesLookupIndex, findPlayerInjury } from '../utils/injuriesClient';
 import { InjuryStatusBadge } from './InjuryStatusBadge';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
@@ -61,6 +64,17 @@ import {
   normalizeFormIndexConfig,
   type FormIndexConfig,
 } from '../utils/formIndexConfig';
+import {
+  CAREER_PACE_AVG_METRICS,
+  type CareerHighPaceConfig,
+  type CareerPaceAvgMetricKey,
+  type CareerPacePlayerEntry,
+} from '../utils/careerHighPaceConfig';
+import {
+  buildCareerPaceByPlayerIdMap,
+  fetchCareerHighPaceCached,
+  getCachedCareerHighPace,
+} from '../utils/careerHighPaceClient';
 
 interface PlayersExplorerViewProps {
   players: PlayerSummary[];
@@ -75,6 +89,7 @@ interface PlayersExplorerViewProps {
   onLoadAllPlayers: () => void;
   windowSize: WindowSize;
   formConfig?: FormIndexConfig;
+  careerPaceConfig?: CareerHighPaceConfig;
   watchlistIds: Set<string>;
   onlyWatchlist: boolean;
   onToggleWatchlist: (entityKey: string) => void;
@@ -607,6 +622,7 @@ export function PlayersExplorerView({
   onLoadAllPlayers,
   windowSize,
   formConfig,
+  careerPaceConfig,
   watchlistIds,
   onlyWatchlist,
   onToggleWatchlist,
@@ -621,11 +637,52 @@ export function PlayersExplorerView({
     [formConfig]
   );
   const { isV3 } = useThemeStyle();
+  const { showPreview, hidePreview } = useHoverPreview();
   const injuriesIndex = useMemo(
     () => buildInjuriesLookupIndex(injuriesData),
     [injuriesData]
   );
   const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'injured' | 'hide_out'>('all');
+  const [careerPaceFilter, setCareerPaceFilter] = useState<'all' | 'beating' | 'near' | 'both'>('all');
+  const [careerPaceMetric, setCareerPaceMetric] = useState<'all' | CareerPaceAvgMetricKey>('all');
+  const [careerPaceIncludeRookies, setCareerPaceIncludeRookies] = useState<boolean>(false);
+  const [careerPaceMap, setCareerPaceMap] = useState<Map<string, CareerPacePlayerEntry>>(() =>
+    buildCareerPaceByPlayerIdMap(getCachedCareerHighPace())
+  );
+  const [loadingCareerPace, setLoadingCareerPace] = useState<boolean>(false);
+
+  const isCareerPaceSeason = seasonToken === '2027';
+  const careerPaceRevision = careerPaceConfig?.updatedAt ?? 0;
+
+  useEffect(() => {
+    if (!isCareerPaceSeason) return;
+    let active = true;
+    const cached = getCachedCareerHighPace();
+    const needsFresh =
+      !cached || (careerPaceRevision > 0 && cached.config.updatedAt !== careerPaceRevision);
+    if (cached && !needsFresh) {
+      setCareerPaceMap(buildCareerPaceByPlayerIdMap(cached));
+      setLoadingCareerPace(false);
+      return () => {
+        active = false;
+      };
+    }
+    setLoadingCareerPace(true);
+    fetchCareerHighPaceCached(needsFresh && Boolean(cached))
+      .then((res) => {
+        if (active) setCareerPaceMap(buildCareerPaceByPlayerIdMap(res));
+      })
+      .catch(() => {
+        // Keep silent if history snapshot unavailable
+      })
+      .finally(() => {
+        if (active) setLoadingCareerPace(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isCareerPaceSeason, careerPaceRevision]);
+
   const [viewMode, setViewMode] = useState<TableViewMode>('basic');
   const [statMode, setStatMode] = useState<StatScaleMode>(loadPlayerStatMode);
   const [visibleColsByLayer, setVisibleColsByLayer] = useState<Record<TableViewMode, string[]>>(loadSavedPlayerCols);
@@ -1206,6 +1263,26 @@ export function PlayersExplorerView({
             return false;
           }
         }
+        if (isCareerPaceSeason && careerPaceFilter !== 'all') {
+          const cp = careerPaceMap.get(r.id);
+          if (!cp) return false;
+          if (!careerPaceIncludeRookies && cp.isRookie) return false;
+          const matchingAvg = cp.avgItems.filter((item) => {
+            if (careerPaceMetric !== 'all' && item.metricKey !== careerPaceMetric) return false;
+            if (careerPaceFilter === 'beating') return item.status === 'beating' || item.status === 'tied';
+            if (careerPaceFilter === 'near') return item.status === 'near';
+            return true;
+          });
+          const matchingGame =
+            careerPaceMetric === 'all'
+              ? cp.singleGameItems.filter((item) => {
+                  if (careerPaceFilter === 'beating') return item.status === 'beating' || item.status === 'tied';
+                  if (careerPaceFilter === 'near') return item.status === 'near';
+                  return true;
+                })
+              : [];
+          if (matchingAvg.length === 0 && matchingGame.length === 0) return false;
+        }
         if (q) {
           const hay = normalizeSearchText(
             `${r.name} ${r.teamAbbr} ${r.teamName} ${r.position} ${r.country || ''}`
@@ -1241,7 +1318,7 @@ export function PlayersExplorerView({
         }
         return b.ptsBase - a.ptsBase;
       });
-  }, [rows, onlyWatchlist, watchlistIds, unifiedFilters, entityLookup, query, sortKey, sortAsc, activeSortColDef, availabilityFilter, injuriesIndex]);
+  }, [rows, onlyWatchlist, watchlistIds, unifiedFilters, entityLookup, query, sortKey, sortAsc, activeSortColDef, availabilityFilter, injuriesIndex, isCareerPaceSeason, careerPaceFilter, careerPaceMetric, careerPaceIncludeRookies, careerPaceMap]);
 
   const v3ColMax = useMemo(() => {
     let ptsBase = 1;
@@ -1468,6 +1545,25 @@ export function PlayersExplorerView({
   const mobileVisiblePlayers = useMemo(
     () => filtered.slice(mobileStartIndex, mobileEndIndex),
     [filtered, mobileStartIndex, mobileEndIndex]
+  );
+
+  // Fase 10B-1: Virtualización 60 FPS para la tabla desktop (+550 jugadores)
+  const desktopTableScrollRef = useRef<HTMLDivElement | null>(null);
+  const desktopTableTbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const desktopColCount = 2 + (experienceMode === 'simple' ? 9 : activeLayerColumns.length);
+  const desktopVirtualResetKey = `${experienceMode}|${viewMode}|${statMode}|${sortKey}|${sortAsc}|${query}|${filtered.length}`;
+  const desktopVirtual = useTableVirtualizer({
+    itemCount: filtered.length,
+    estimateRowHeight: experienceMode === 'simple' ? 60 : 54,
+    overscan: 10,
+    threshold: 45,
+    scrollContainerRef: desktopTableScrollRef,
+    tbodyRef: desktopTableTbodyRef,
+    resetKey: desktopVirtualResetKey,
+  });
+  const desktopVisiblePlayers = useMemo(
+    () => filtered.slice(desktopVirtual.startIndex, desktopVirtual.endIndex),
+    [filtered, desktopVirtual.startIndex, desktopVirtual.endIndex]
   );
 
   const getToneTextClass = (col: PlayerColDef, r: EnrichedPlayerRow): string => {
@@ -1834,12 +1930,125 @@ export function PlayersExplorerView({
               </button>
             </div>
 
+            {/* Career High Pace Quick Filter (2026-27) */}
+            {isCareerPaceSeason && (
+              <div
+                className="inline-flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg text-xs"
+                role="group"
+                aria-label="Filtro de ritmo de Career High"
+              >
+                <span className="px-1.5 text-[11px] font-medium text-slate-500 whitespace-nowrap hidden sm:inline">
+                  Récord:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCareerPaceFilter('all');
+                    setCareerPaceMetric('all');
+                  }}
+                  className={`min-h-[28px] px-2 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                    careerPaceFilter === 'all'
+                      ? 'bg-[#1E293B] text-white font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Todos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCareerPaceFilter('beating')}
+                  className={`min-h-[28px] px-2 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                    careerPaceFilter === 'beating'
+                      ? 'bg-emerald-500/20 text-emerald-300 font-semibold'
+                      : 'text-slate-400 hover:text-emerald-300'
+                  }`}
+                >
+                  En récord
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCareerPaceFilter('near')}
+                  className={`min-h-[28px] px-2 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                    careerPaceFilter === 'near'
+                      ? 'bg-amber-500/20 text-amber-300 font-semibold'
+                      : 'text-slate-400 hover:text-amber-300'
+                  }`}
+                >
+                  A las puertas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCareerPaceFilter('both')}
+                  className={`min-h-[28px] px-2 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                    careerPaceFilter === 'both'
+                      ? 'bg-orange-500/20 text-orange-300 font-semibold'
+                      : 'text-slate-400 hover:text-orange-300'
+                  }`}
+                >
+                  Ambos
+                </button>
+              </div>
+            )}
+
             <ExportImageButton
               onBuildImage={handleBuildPlayersSnapshot}
               disabled={filtered.length === 0}
             />
           </div>
         </div>
+
+        {/* Sub-bar for Career High metric & rookie toggle when active */}
+        {isCareerPaceSeason && careerPaceFilter !== 'all' && (
+          <div className="pt-2.5 mt-2.5 border-t border-[#1E293B] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap shrink-0">
+                Estadística Career High:
+              </span>
+              <button
+                type="button"
+                onClick={() => setCareerPaceMetric('all')}
+                className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  careerPaceMetric === 'all'
+                    ? 'bg-orange-500 text-slate-950'
+                    : 'bg-[#0B1120] border border-[#1E293B] text-slate-300 hover:text-white'
+                }`}
+              >
+                Cualquiera
+              </button>
+              {CAREER_PACE_AVG_METRICS.map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => setCareerPaceMetric(m.key)}
+                  className={`h-7 px-2 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    careerPaceMetric === m.key
+                      ? 'bg-orange-500 text-slate-950'
+                      : 'bg-[#0B1120] border border-[#1E293B] text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {m.shortLabel}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {loadingCareerPace && (
+                <span className="text-[11px] text-slate-400">Cargando radar...</span>
+              )}
+              <button
+                type="button"
+                onClick={() => setCareerPaceIncludeRookies((v) => !v)}
+                className={`h-7 px-2.5 rounded-md border text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  careerPaceIncludeRookies
+                    ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
+                    : 'bg-[#0B1120] border-[#1E293B] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {careerPaceIncludeRookies ? 'Rookies incluidos' : 'Excluir rookies (activo)'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <UnifiedEntityFilterBar
@@ -2003,6 +2212,69 @@ export function PlayersExplorerView({
                               </span>
                               <span aria-hidden="true"> · </span>
                               <span className={roleHint.textClass}>{roleHint.label}</span>
+                              {isCareerPaceSeason && (() => {
+                                const cp = careerPaceMap.get(p.id);
+                                if (!cp || (cp.isRookie && !careerPaceIncludeRookies)) return null;
+                                const beatAvg = cp.avgItems.filter((i) => i.status === 'beating' || i.status === 'tied');
+                                const nearAvg = cp.avgItems.filter((i) => i.status === 'near');
+                                const beatGame = cp.singleGameItems.filter((i) => i.status === 'beating' || i.status === 'tied');
+                                const nearGame = cp.singleGameItems.filter((i) => i.status === 'near');
+                                if (beatAvg.length > 0) {
+                                  return (
+                                    <>
+                                      <span aria-hidden="true"> · </span>
+                                      <span
+                                        className="text-emerald-400 font-semibold"
+                                        title={`En ritmo de Career High 26-27: ${beatAvg.map((i) => `${i.shortLabel} ${i.currentValue} (prev. ${i.prevBestValue})`).join(', ')}`}
+                                      >
+                                        Récord {beatAvg.slice(0, 2).map((i) => i.shortLabel).join('/')}
+                                        {beatAvg.length > 2 ? ` +${beatAvg.length - 2}` : ''}
+                                      </span>
+                                    </>
+                                  );
+                                }
+                                if (beatGame.length > 0) {
+                                  return (
+                                    <>
+                                      <span aria-hidden="true"> · </span>
+                                      <span
+                                        className="text-emerald-400 font-semibold"
+                                        title={`Nuevo tope 1P 26-27: ${beatGame.map((i) => `${i.shortLabel} ${i.seasonBestValue} (prev. ${i.prevCareerHigh})`).join(', ')}`}
+                                      >
+                                        Tope 1P {beatGame.slice(0, 2).map((i) => i.shortLabel).join('/')}
+                                        {beatGame.length > 2 ? ` +${beatGame.length - 2}` : ''}
+                                      </span>
+                                    </>
+                                  );
+                                }
+                                if (nearAvg.length > 0) {
+                                  return (
+                                    <>
+                                      <span aria-hidden="true"> · </span>
+                                      <span
+                                        className="text-amber-400 font-semibold"
+                                        title={`A las puertas de Career High 26-27: ${nearAvg.map((i) => `${i.shortLabel} ${i.currentValue} (a ${i.gapToRecord})`).join(', ')}`}
+                                      >
+                                        Cerca CH {nearAvg.slice(0, 2).map((i) => i.shortLabel).join('/')}
+                                      </span>
+                                    </>
+                                  );
+                                }
+                                if (nearGame.length > 0) {
+                                  return (
+                                    <>
+                                      <span aria-hidden="true"> · </span>
+                                      <span
+                                        className="text-amber-400 font-semibold"
+                                        title={`Rozando tope 1P 26-27: ${nearGame.map((i) => `${i.shortLabel} ${i.seasonBestValue} (a ${i.gapToRecord} de ${i.prevCareerHigh})`).join(', ')}`}
+                                      >
+                                        Cerca 1P {nearGame.slice(0, 2).map((i) => i.shortLabel).join('/')}
+                                      </span>
+                                    </>
+                                  );
+                                }
+                                return null;
+                              })()}
                             </div>
                           </div>
                         </div>
@@ -2125,7 +2397,10 @@ export function PlayersExplorerView({
             </div>
 
             {/* Desktop Full Table (md+) */}
-            <div className="hidden md:block overflow-auto max-h-[72vh]">
+            <StickyTableScrollContainer
+              ref={desktopTableScrollRef}
+              className="hidden md:block max-h-[72vh]"
+            >
               <table className="w-full text-left border-collapse">
                 <thead className={STICKY_THEAD_CLASS}>
                   <tr className="text-xs text-slate-400">
@@ -2144,7 +2419,7 @@ export function PlayersExplorerView({
                       asc={sortAsc}
                       onSort={() => toggleSort('name')}
                       align="left"
-                      className="py-3 px-3"
+                      className="py-3 px-3 sticky-col-first"
                     />
 
                     {experienceMode === 'simple' ? (
@@ -2189,8 +2464,17 @@ export function PlayersExplorerView({
                     )}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#1E293B] text-sm">
-                  {filtered.map((p) => {
+                <tbody ref={desktopTableTbodyRef} className="divide-y divide-[#1E293B] text-sm">
+                  {desktopVirtual.topSpacerPx > 0 && (
+                    <tr aria-hidden="true" className="border-0 pointer-events-none">
+                      <td
+                        colSpan={desktopColCount}
+                        className="p-0 border-0"
+                        style={{ height: `${desktopVirtual.topSpacerPx}px` }}
+                      />
+                    </tr>
+                  )}
+                  {desktopVisiblePlayers.map((p) => {
                     const wKey = `player:${p.id}`;
                     const watched = watchlistIds.has(wKey);
                     const playerInj = findPlayerInjury(injuriesIndex, p.id, p.name);
@@ -2201,6 +2485,7 @@ export function PlayersExplorerView({
                     return (
                       <tr
                         key={p.id}
+                        data-virtual-row="true"
                         onClick={() => onInspectEntity('player', p.id)}
                         className="hover:bg-[#182338] cursor-pointer transition-colors"
                       >
@@ -2224,7 +2509,16 @@ export function PlayersExplorerView({
                           </button>
                         </td>
 
-                        <td className="py-2.5 px-3">
+                        <td
+                          className="py-2.5 px-3 sticky-col-first"
+                          onMouseEnter={(e) =>
+                            showPreview(
+                              { type: 'player', id: p.id, name: p.name },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="flex items-center gap-2.5">
                             <PlayerAvatar
                               playerId={p.id}
@@ -2261,6 +2555,69 @@ export function PlayersExplorerView({
                                 </span>
                                 <span aria-hidden="true"> · </span>
                                 <span className={roleHint.textClass}>{roleHint.label}</span>
+                                {isCareerPaceSeason && (() => {
+                                  const cp = careerPaceMap.get(p.id);
+                                  if (!cp || (cp.isRookie && !careerPaceIncludeRookies)) return null;
+                                  const beatAvg = cp.avgItems.filter((i) => i.status === 'beating' || i.status === 'tied');
+                                  const nearAvg = cp.avgItems.filter((i) => i.status === 'near');
+                                  const beatGame = cp.singleGameItems.filter((i) => i.status === 'beating' || i.status === 'tied');
+                                  const nearGame = cp.singleGameItems.filter((i) => i.status === 'near');
+                                  if (beatAvg.length > 0) {
+                                    return (
+                                      <>
+                                        <span aria-hidden="true"> · </span>
+                                        <span
+                                          className="text-emerald-400 font-semibold"
+                                          title={`En ritmo de Career High 26-27: ${beatAvg.map((i) => `${i.shortLabel} ${i.currentValue} (prev. ${i.prevBestValue})`).join(', ')}`}
+                                        >
+                                          Récord {beatAvg.slice(0, 2).map((i) => i.shortLabel).join('/')}
+                                          {beatAvg.length > 2 ? ` +${beatAvg.length - 2}` : ''}
+                                        </span>
+                                      </>
+                                    );
+                                  }
+                                  if (beatGame.length > 0) {
+                                    return (
+                                      <>
+                                        <span aria-hidden="true"> · </span>
+                                        <span
+                                          className="text-emerald-400 font-semibold"
+                                          title={`Nuevo tope 1P 26-27: ${beatGame.map((i) => `${i.shortLabel} ${i.seasonBestValue} (prev. ${i.prevCareerHigh})`).join(', ')}`}
+                                        >
+                                          Tope 1P {beatGame.slice(0, 2).map((i) => i.shortLabel).join('/')}
+                                          {beatGame.length > 2 ? ` +${beatGame.length - 2}` : ''}
+                                        </span>
+                                      </>
+                                    );
+                                  }
+                                  if (nearAvg.length > 0) {
+                                    return (
+                                      <>
+                                        <span aria-hidden="true"> · </span>
+                                        <span
+                                          className="text-amber-400 font-semibold"
+                                          title={`A las puertas de Career High 26-27: ${nearAvg.map((i) => `${i.shortLabel} ${i.currentValue} (a ${i.gapToRecord})`).join(', ')}`}
+                                        >
+                                          Cerca CH {nearAvg.slice(0, 2).map((i) => i.shortLabel).join('/')}
+                                        </span>
+                                      </>
+                                    );
+                                  }
+                                  if (nearGame.length > 0) {
+                                    return (
+                                      <>
+                                        <span aria-hidden="true"> · </span>
+                                        <span
+                                          className="text-amber-400 font-semibold"
+                                          title={`Rozando tope 1P 26-27: ${nearGame.map((i) => `${i.shortLabel} ${i.seasonBestValue} (a ${i.gapToRecord} de ${i.prevCareerHigh})`).join(', ')}`}
+                                        >
+                                          Cerca 1P {nearGame.slice(0, 2).map((i) => i.shortLabel).join('/')}
+                                        </span>
+                                      </>
+                                    );
+                                  }
+                                  return null;
+                                })()}
                               </div>
                             </div>
                           </div>
@@ -2429,9 +2786,18 @@ export function PlayersExplorerView({
                       </tr>
                     );
                   })}
+                  {desktopVirtual.bottomSpacerPx > 0 && (
+                    <tr aria-hidden="true" className="border-0 pointer-events-none">
+                      <td
+                        colSpan={desktopColCount}
+                        className="p-0 border-0"
+                        style={{ height: `${desktopVirtual.bottomSpacerPx}px` }}
+                      />
+                    </tr>
+                  )}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScrollContainer>
           </>
         )}
       </div>

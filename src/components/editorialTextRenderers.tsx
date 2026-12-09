@@ -1,3 +1,5 @@
+import { useHoverPreview } from '../context/HoverPreviewContext';
+
 const DEFAULT_NBA_TEAM_ENTITIES = [
   'Atlanta Hawks',
   'Boston Celtics',
@@ -111,6 +113,58 @@ function buildInlineEntityRegex(extraEntities?: string[]): RegExp | null {
   }
 }
 
+/**
+ * Interactive mention inside editorial chronicles.
+ * Resolves against live RadarNBA players/teams to show the Hover Preview Card on desktop
+ * hover/focus and open the Inspector on click when matched.
+ */
+function EditorialEntityMention({
+  label,
+  bold = false,
+}: {
+  label: string;
+  bold?: boolean;
+}) {
+  const { showPreview, hidePreview, resolveEntity, inspectEntity } =
+    useHoverPreview();
+
+  const resolved = resolveEntity({ type: 'auto', name: label });
+
+  if (!resolved) {
+    return (
+      <strong className={bold ? 'font-bold text-white' : 'font-semibold text-white'}>
+        {label}
+      </strong>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onMouseEnter={(e) =>
+        showPreview({ type: 'auto', name: label }, e.currentTarget)
+      }
+      onMouseLeave={hidePreview}
+      onFocus={(e) =>
+        showPreview({ type: 'auto', name: label }, e.currentTarget)
+      }
+      onBlur={hidePreview}
+      onClick={() => {
+        if (resolved.type === 'player') {
+          inspectEntity('player', resolved.player.id);
+        } else {
+          inspectEntity('team', resolved.team.id);
+        }
+      }}
+      className={`inline p-0 m-0 bg-transparent border-0 align-baseline cursor-pointer underline decoration-slate-500/50 decoration-dotted underline-offset-[3px] hover:decoration-amber-400 hover:text-amber-300 transition-colors ${
+        bold ? 'font-bold text-white' : 'font-semibold text-white'
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
 export function renderHighlightedInline(
   text: string | null | undefined,
   highlightEntities?: string[]
@@ -124,11 +178,8 @@ export function renderHighlightedInline(
   return mdParts.map((part, idx) => {
     if (!part) return null;
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return (
-        <strong key={idx} className="font-bold text-white">
-          {part.slice(2, -2)}
-        </strong>
-      );
+      const inner = part.slice(2, -2);
+      return <EditorialEntityMention key={idx} label={inner} bold />;
     }
     if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
       return (
@@ -152,11 +203,7 @@ export function renderHighlightedInline(
         {segments.map((seg, sIdx) => {
           if (!seg) return null;
           if (sIdx % 2 === 1) {
-            return (
-              <strong key={sIdx} className="font-semibold text-white">
-                {seg}
-              </strong>
-            );
+            return <EditorialEntityMention key={sIdx} label={seg} />;
           }
           return <span key={sIdx}>{seg}</span>;
         })}

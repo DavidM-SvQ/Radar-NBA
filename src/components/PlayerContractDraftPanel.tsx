@@ -28,6 +28,8 @@ import {
   type PlayerContractClauseItem,
 } from '../utils/playerContractDraftResolver';
 import { PlayerAvatar, TeamLogo } from './NbaVisuals';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 
 export interface PlayerContractDraftSharedProps {
   player: PlayerSummary;
@@ -279,6 +281,7 @@ export function PlayerContractDraftPanel({
   onOpenTeamCapSheet,
   onOpenDraftClass,
 }: PlayerContractDraftPanelProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const profile = useMemo(
     () => resolvePlayerContractDraftProfile(player, contractsData, draftData),
     [player, contractsData, draftData]
@@ -784,7 +787,7 @@ export function PlayerContractDraftPanel({
             </div>
 
             {/* Top 5 of the Draft Class (Re-Draft) */}
-            <div className="overflow-x-auto">
+            <div>
               <div className="px-4 py-2.5 sm:px-5 border-b border-[#1E293B] flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Top 5 de la Camada {d.pick.year} (Re-Draft)
@@ -795,18 +798,19 @@ export function PlayerContractDraftPanel({
                 </span>
               </div>
 
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-[#1E293B] bg-[#0B1120]/70 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    <th className="py-2 pl-4 pr-2 w-14">Re-Dr.</th>
-                    <th className="py-2 px-2">Jugador</th>
-                    <th className="py-2 px-2 text-right">Pick</th>
-                    <th className="py-2 px-2 text-right">Salto</th>
-                    <th className="py-2 px-2 text-right">Carrera (P/R/A)</th>
-                    <th className="py-2 px-2 text-right">26–27 PTS</th>
-                    <th className="py-2 pl-2 pr-4 text-right">Índice</th>
-                  </tr>
-                </thead>
+              <StickyTableScrollContainer>
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#1E293B] bg-[#0B1120]/70 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      <th className="py-2 pl-4 pr-2 w-14">Re-Dr.</th>
+                      <th className="py-2 px-2 sticky-col-first">Jugador</th>
+                      <th className="py-2 px-2 text-right">Pick</th>
+                      <th className="py-2 px-2 text-right">Salto</th>
+                      <th className="py-2 px-2 text-right">Carrera (P/R/A)</th>
+                      <th className="py-2 px-2 text-right">26–27 PTS</th>
+                      <th className="py-2 pl-2 pr-4 text-right">Índice</th>
+                    </tr>
+                  </thead>
                 <tbody className="divide-y divide-[#1E293B]/75 text-xs">
                   {(d.isInTop5 ? d.top5Peers : [...d.top5Peers, d.pick]).map(
                     (peer, idx) => {
@@ -841,7 +845,23 @@ export function PlayerContractDraftPanel({
                           <td className="py-2 pl-4 pr-2 font-mono font-bold tabular-nums text-slate-200">
                             #{peer.redraftRank}
                           </td>
-                          <td className="py-2 px-2">
+                          <td
+                            className="py-2 px-2 sticky-col-first"
+                            onMouseEnter={(e) => {
+                              if (!isCurrentPlayer) {
+                                showPreview(
+                                  {
+                                    type: 'player',
+                                    id: peer.playerId || undefined,
+                                    name: peer.playerName,
+                                    abbr: peer.currentTeamAbbr || peer.draftedByTeamAbbr,
+                                  },
+                                  e.currentTarget
+                                );
+                              }
+                            }}
+                            onMouseLeave={hidePreview}
+                          >
                             <div className="flex items-center gap-2 min-w-0">
                               <PlayerAvatar
                                 playerId={peer.playerId}
@@ -905,7 +925,8 @@ export function PlayerContractDraftPanel({
                     }
                   )}
                 </tbody>
-              </table>
+                </table>
+              </StickyTableScrollContainer>
             </div>
           </>
         )}

@@ -91,6 +91,8 @@ import {
   normalizeFormIndexConfig,
   type FormIndexConfig,
 } from '../utils/formIndexConfig';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 
 interface GuidedHomeViewProps {
   players: PlayerSummary[];
@@ -150,6 +152,7 @@ export function GuidedHomeView({
   seasonAwardsData = null,
   onOpenMvpAwards,
 }: GuidedHomeViewProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const resolvedFormConfig = useMemo(
     () => normalizeFormIndexConfig(formIndexConfig),
     [formIndexConfig]
@@ -1349,7 +1352,7 @@ export function GuidedHomeView({
             </div>
 
             {/* Desktop Compact Table */}
-            <div className="hidden sm:block overflow-x-auto flex-1">
+            <StickyTableScrollContainer className="hidden sm:block flex-1">
               <table className="w-full text-left border-collapse">
                 <thead className={STICKY_THEAD_CLASS}>
                   <tr className="text-xs text-slate-400">
@@ -1359,7 +1362,7 @@ export function GuidedHomeView({
                       asc={sortAsc}
                       onSort={() => onToggleSort('name')}
                       align="left"
-                      className="py-2 pl-3.5 pr-2"
+                      className="py-2 pl-3.5 pr-2 sticky-col-first"
                     />
                     <SortableTh
                       label={`Últ. ${windowSize} PJ`}
@@ -1397,7 +1400,21 @@ export function GuidedHomeView({
                         onClick={() => onInspectEntity('team', team.id)}
                         className="hover:bg-[#182338] cursor-pointer transition-colors"
                       >
-                        <td className="py-2.5 pl-3.5 pr-2">
+                        <td
+                          className="py-2.5 pl-3.5 pr-2 sticky-col-first"
+                          onMouseEnter={(e) =>
+                            showPreview(
+                              {
+                                type: 'team',
+                                id: team.id,
+                                name: team.name,
+                                abbr: team.abbreviation,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="flex items-center gap-2">
                             <TeamLogo
                               abbr={team.abbreviation}
@@ -1465,7 +1482,7 @@ export function GuidedHomeView({
                   )}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScrollContainer>
           </>
         )}
       </div>

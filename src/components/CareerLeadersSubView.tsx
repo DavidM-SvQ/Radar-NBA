@@ -20,6 +20,8 @@ import { STICKY_THEAD_CLASS } from '../utils/tableSort';
 import { PlayerAvatar, TeamLogo } from './NbaVisuals';
 import { ExportImageButton } from './ExportImageButton';
 import { buildTableSnapshotBlob } from '../utils/exportImageCard';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 
 interface CareerLeadersSubViewProps {
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
@@ -171,6 +173,7 @@ function formatDateShort(iso: string): string {
 }
 
 export function CareerLeadersSubView({ onInspectEntity }: CareerLeadersSubViewProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const [scope, setScope] = useState<CareerScope>('regular');
   const [viewMode, setViewMode] = useState<LeaderViewMode>('totals');
   const [metricId, setMetricId] = useState<string>('pts');
@@ -512,6 +515,18 @@ export function CareerLeadersSubView({ onInspectEntity }: CareerLeadersSubViewPr
                 key={`${m.playerId}-${m.metricKey}-${m.targetValue}`}
                 type="button"
                 onClick={() => onInspectEntity('player', m.playerId)}
+                onMouseEnter={(e) =>
+                  showPreview(
+                    {
+                      type: 'player',
+                      id: m.playerId,
+                      name: m.name,
+                      abbr: m.teamAbbr,
+                    },
+                    e.currentTarget
+                  )
+                }
+                onMouseLeave={hidePreview}
                 className="text-left bg-[#0B1120] border border-[#1E293B] hover:border-orange-500/40 rounded-lg p-3 transition-colors group"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -588,12 +603,12 @@ export function CareerLeadersSubView({ onInspectEntity }: CareerLeadersSubViewPr
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <StickyTableScrollContainer>
               <table className="w-full text-xs">
                 <thead className={STICKY_THEAD_CLASS}>
                   <tr className="text-[11px] text-slate-400 uppercase tracking-wider">
                     <th className="px-3 py-2.5 text-left w-10">#</th>
-                    <th className="px-3 py-2.5 text-left">Jugador</th>
+                    <th className="px-3 py-2.5 text-left sticky-col-first">Jugador</th>
                     <th className="px-2 py-2.5 text-left">Eq.</th>
                     <th className="px-2 py-2.5 text-right">Temp.</th>
                     <th className="px-2 py-2.5 text-right">PJ</th>
@@ -639,7 +654,21 @@ export function CareerLeadersSubView({ onInspectEntity }: CareerLeadersSubViewPr
                             idx + 1
                           )}
                         </td>
-                        <td className="px-3 py-2.5">
+                        <td
+                          className="px-3 py-2.5 sticky-col-first"
+                          onMouseEnter={(e) =>
+                            showPreview(
+                              {
+                                type: 'player',
+                                id: entry.playerId,
+                                name: entry.name,
+                                abbr: entry.teamAbbr,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="flex items-center gap-2.5 min-w-[180px]">
                             <PlayerAvatar
                               playerId={entry.playerId}
@@ -715,7 +744,7 @@ export function CareerLeadersSubView({ onInspectEntity }: CareerLeadersSubViewPr
                   })}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScrollContainer>
 
             {filteredLeaders.length > visibleLimit && (
               <div className="p-3 border-t border-[#1E293B] text-center">

@@ -53,6 +53,8 @@ import {
   type TableSnapshotCell,
 } from '../utils/exportImageCard';
 import { useThemeStyle } from '../context/ThemeStyleContext';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 import { buildInjuriesLookupIndex } from '../utils/injuriesClient';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
 import { computeAllTeamsSeasonLeadersMap } from '../utils/teamSeasonLeaders';
@@ -594,6 +596,7 @@ export function TeamsExplorerView({
   injuriesData = null,
 }: TeamsExplorerViewProps) {
   const { isV3 } = useThemeStyle();
+  const { showPreview, hidePreview } = useHoverPreview();
   const injuriesIndex = useMemo(
     () => buildInjuriesLookupIndex(injuriesData),
     [injuriesData]
@@ -1985,7 +1988,7 @@ export function TeamsExplorerView({
         </div>
 
         {/* Desktop Full Table (md+) */}
-        <div className="hidden md:block overflow-auto max-h-[72vh]">
+        <StickyTableScrollContainer className="hidden md:block max-h-[72vh]">
           <table className="w-full text-left border-collapse">
             <thead className={STICKY_THEAD_CLASS}>
               <tr className="text-xs text-slate-400">
@@ -2004,7 +2007,7 @@ export function TeamsExplorerView({
                   asc={sortAsc}
                   onSort={() => handleSort('name')}
                   align="left"
-                  className="py-3 px-3"
+                  className="py-3 px-3 sticky-col-first"
                 />
 
                 {experienceMode === 'simple' ? (
@@ -2051,7 +2054,7 @@ export function TeamsExplorerView({
               {/* Reference Row: PROMEDIO NBA */}
               <tr className="border-b-2 border-[#1E293B] bg-[#1E293B]/30 sticky top-[41px] z-20">
                 <td className="py-2.5 pl-4 pr-2 bg-slate-800/40" />
-                <td className="py-2.5 px-3 bg-slate-800/40">
+                <td className="py-2.5 px-3 sticky-col-first">
                   <div className="flex items-center gap-2">
                     <div className="w-8 h-8 rounded bg-slate-700/50 flex items-center justify-center text-[10px] font-bold text-slate-400">
                       NBA
@@ -2116,7 +2119,21 @@ export function TeamsExplorerView({
                         />
                       </button>
                     </td>
-                    <td className="py-2.5 px-3">
+                    <td
+                      className="py-2.5 px-3 sticky-col-first"
+                      onMouseEnter={(e) =>
+                        showPreview(
+                          {
+                            type: 'team',
+                            id: t.id,
+                            name: t.name,
+                            abbr: t.abbreviation,
+                          },
+                          e.currentTarget
+                        )
+                      }
+                      onMouseLeave={hidePreview}
+                    >
                       <div className="flex items-center gap-2.5">
                         <TeamLogo
                           abbr={t.abbreviation}
@@ -2336,7 +2353,7 @@ export function TeamsExplorerView({
               })}
             </tbody>
           </table>
-        </div>
+        </StickyTableScrollContainer>
       </div>
       )}
     </div>

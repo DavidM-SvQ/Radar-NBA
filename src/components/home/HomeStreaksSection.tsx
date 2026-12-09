@@ -29,6 +29,8 @@ import {
 import { EntityBadge, MiniSparkline } from '../NbaVisuals';
 import { ExportImageButton } from '../ExportImageButton';
 import { buildTableSnapshotBlob } from '../../utils/exportImageCard';
+import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
+import { useHoverPreview } from '../../context/HoverPreviewContext';
 
 interface HomeStreaksSectionProps {
   streaksRows: StreakEntry[];
@@ -65,6 +67,7 @@ export function HomeStreaksSection({
   onNavigateSection,
   onResetFilters,
 }: HomeStreaksSectionProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const {
     sortKey: strSortKey,
     sortAsc: strSortAsc,
@@ -362,7 +365,7 @@ export function HomeStreaksSection({
             </div>
 
             {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto">
+            <StickyTableScrollContainer className="hidden md:block">
               <table className="w-full text-left border-collapse">
                 <thead className={STICKY_THEAD_CLASS}>
                   <tr className="text-xs text-slate-400">
@@ -381,7 +384,7 @@ export function HomeStreaksSection({
                       asc={strSortAsc}
                       onSort={() => toggleStrSort('name')}
                       align="left"
-                      className="py-2.5 px-3"
+                      className="py-2.5 px-3 sticky-col-first"
                     />
                     <th className="py-2.5 px-3 text-left font-medium text-xs text-slate-400 whitespace-nowrap">
                       Umbral consecutivo mantenido
@@ -448,7 +451,21 @@ export function HomeStreaksSection({
                             />
                           </button>
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td
+                          className="py-2.5 px-3 sticky-col-first"
+                          onMouseEnter={(e) =>
+                            showPreview(
+                              {
+                                type: st.entityType,
+                                id: st.entityId,
+                                name: st.entityName,
+                                abbr: st.teamAbbr,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="flex items-center gap-2.5">
                             <EntityBadge
                               entityType={st.entityType}
@@ -527,7 +544,7 @@ export function HomeStreaksSection({
                   })}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScrollContainer>
           </>
         )}
       </div>

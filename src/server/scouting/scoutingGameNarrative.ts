@@ -396,7 +396,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           gameEditorialBlock,
         ].filter(Boolean).join("\n");
         try {
-          const cascadeBudgetMs = 48000;
+          const cascadeBudgetMs = isServerless ? 48000 : 65000;
           const geminiCall = generateWithGeminiCascade({
             systemInstruction,
             contents: dossier,
@@ -448,9 +448,13 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         } catch (err) {
           const rawErrStr = String(err instanceof Error ? err.message : err || "timeout/offline");
           const cleanReason = rawErrStr.replace(/[\{\}\"\:]/g, " ").replace(/\s+/g, " ").slice(0, 160);
-          console.info(`[RadarNBA] Motor determinista v1 activo para ${eventId} -> ${cleanReason}`);
           const isQuota = isQuotaExhaustedError(err) || cleanReason.includes("cuota_agotada_429");
           const isOverload = isTransientOverloadError(err) || cleanReason.includes("alta_demanda_503");
+          console.info(
+            `[RadarNBA] Motor determinista v1 activo para ${eventId} (${
+              isQuota ? "cuota_429" : isOverload ? "alta_demanda_503" : "respaldo"
+            }: ${cleanReason})`
+          );
           const fallback = buildDeterministicGameNarrative(report, "v1_classic");
           fallback.generationTimeMs = Date.now() - startTime;
           fallback.missingApiKey = false;
@@ -583,7 +587,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       ].filter(Boolean).join("\n");
 
       try {
-        const cascadeBudgetMs = 52000;
+        const cascadeBudgetMs = isServerless ? 48000 : 65000;
         const geminiCall = generateWithGeminiCascade({
           systemInstruction: v2SystemInstruction,
           contents: v2Dossier,
@@ -662,9 +666,13 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       } catch (err) {
         const rawErrStr = String(err instanceof Error ? err.message : err || "timeout/offline");
         const cleanReason = rawErrStr.replace(/[\{\}\"\:]/g, " ").replace(/\s+/g, " ").slice(0, 160);
-        console.info(`[RadarNBA] Motor determinista v2 activo para ${eventId} -> ${cleanReason}`);
         const isQuota = isQuotaExhaustedError(err) || cleanReason.includes("cuota_agotada_429");
         const isOverload = isTransientOverloadError(err) || cleanReason.includes("alta_demanda_503");
+        console.info(
+          `[RadarNBA] Motor determinista v2 activo para ${eventId} (${
+            isQuota ? "cuota_429" : isOverload ? "alta_demanda_503" : "respaldo"
+          }: ${cleanReason})`
+        );
         const fallback = buildDeterministicGameNarrative(report, "v2_tactical");
         fallback.generationTimeMs = Date.now() - startTime;
         fallback.missingApiKey = false;

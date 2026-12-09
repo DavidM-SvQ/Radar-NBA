@@ -111,6 +111,10 @@ export function parseRouteFromSearch(
   let section: ActiveSection = 'home';
   if (rawView === 'admin') {
     section = 'fantasy_espn';
+  } else if (rawView === 'top10' || rawView === 'career_pace') {
+    section = 'milestones';
+  } else if (rawView === 'lineup_lab') {
+    section = 'lineups';
   } else if (VALID_SECTIONS.has(rawView as ActiveSection)) {
     section = rawView as ActiveSection;
   } else if (isCleanAdminPathname(pathname)) {

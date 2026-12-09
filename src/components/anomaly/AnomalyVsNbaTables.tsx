@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Star } from 'lucide-react';
+import { useTableVirtualizer } from '../../hooks/useTableVirtualizer';
 import type { ExperienceMode, WindowSize } from '../../types/nba';
 import { formatSigned } from '../../utils/analytics';
 import {
@@ -13,6 +14,12 @@ import {
 import { STICKY_THEAD_CLASS, sortRows } from '../../utils/tableSort';
 import { NbaComparisonBar, SortableTh } from '../MetricUiHelpers';
 import { MiniSparkline, PlayerAvatar, TeamLogo } from '../NbaVisuals';
+import {
+  MobilePaginationBar,
+  useMobileCardPagination,
+} from './MobileCardPaginator';
+import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
+import { useHoverPreview } from '../../context/HoverPreviewContext';
 
 export interface ActiveStreakMeta {
   count: number;
@@ -50,6 +57,7 @@ export function PlayerVsNbaExplorerTable({
   onInspectEntity,
   onResetFilters,
 }: PlayerVsNbaExplorerTableProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const [sortField, setSortField] = useState<PlayerVsNbaSortField | null>(null);
   const [sortAsc, setSortAsc] = useState(false);
 
@@ -99,6 +107,27 @@ export function PlayerVsNbaExplorerTable({
     return `${numStr}${activeMeta.unit === '%' ? '%' : ''}`;
   };
 
+  const mobilePagination = useMobileCardPagination(
+    sortedRows,
+    `p:${metricKey}:${sortField ?? 'default'}:${sortAsc}:${sortedRows.length}:${windowSize}`
+  );
+
+  const desktopScrollRef = useRef<HTMLDivElement | null>(null);
+  const desktopTbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const desktopVirtual = useTableVirtualizer({
+    itemCount: sortedRows.length,
+    estimateRowHeight: 64,
+    overscan: 10,
+    threshold: 45,
+    scrollContainerRef: desktopScrollRef,
+    tbodyRef: desktopTbodyRef,
+    resetKey: `p|${metricKey}|${sortField ?? 'default'}|${sortAsc}|${sortedRows.length}|${windowSize}`,
+  });
+  const desktopVisibleRows = useMemo(
+    () => sortedRows.slice(desktopVirtual.startIndex, desktopVirtual.endIndex),
+    [sortedRows, desktopVirtual.startIndex, desktopVirtual.endIndex]
+  );
+
   if (sortedRows.length === 0) {
     return (
       <div className="py-10 px-6 text-center">
@@ -128,8 +157,8 @@ export function PlayerVsNbaExplorerTable({
 
   return (
     <div>
-      {/* Mobile Sort Strip + Cards */}
-      <div className="md:hidden">
+      {/* Mobile Sort Strip + Paginated Cards */}
+      <div ref={mobilePagination.containerRef} className="md:hidden">
         <div className="px-3.5 py-2 bg-[#0F172A]/70 border-b border-[#1E293B] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">
             Ordenar:
@@ -155,7 +184,7 @@ export function PlayerVsNbaExplorerTable({
         </div>
 
         <div className="divide-y divide-[#1E293B]">
-          {sortedRows.map((r) => {
+          {mobilePagination.pageItems.map((r) => {
             const wKey = `player:${r.playerId}`;
             const watched = watchlistIds.has(wKey);
             const isPos = r.direction === 'positive';
@@ -256,10 +285,22 @@ export function PlayerVsNbaExplorerTable({
             );
           })}
         </div>
+        <MobilePaginationBar
+          page={mobilePagination.page}
+          totalPages={mobilePagination.totalPages}
+          totalItems={mobilePagination.totalItems}
+          startIdx={mobilePagination.startIdx}
+          endIdx={mobilePagination.endIdx}
+          onPageChange={mobilePagination.setPage}
+          entityLabel="jugadores"
+        />
       </div>
 
       {/* Desktop Full Scrollable Table */}
-      <div className="hidden md:block overflow-auto max-h-[68vh]">
+      <StickyTableScrollContainer
+        ref={desktopScrollRef}
+        className="hidden md:block overflow-y-auto max-h-[68vh]"
+      >
         <table className="w-full text-left border-collapse">
           <thead className={STICKY_THEAD_CLASS}>
             <tr className="border-b border-[#1E293B] text-xs text-slate-400">
@@ -278,7 +319,7 @@ export function PlayerVsNbaExplorerTable({
                 active={sortField === 'name'}
                 asc={sortAsc}
                 onSort={() => handleSort('name')}
-                className="py-3 px-3"
+                className="py-3 px-3 sticky-col-first"
               />
               <SortableTh
                 label={`Últ. ${windowSize} PJ`}
@@ -318,8 +359,17 @@ export function PlayerVsNbaExplorerTable({
               />
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#1E293B] text-sm">
-            {sortedRows.map((r) => {
+          <tbody ref={desktopTbodyRef} className="divide-y divide-[#1E293B] text-sm">
+            {desktopVirtual.topSpacerPx > 0 && (
+              <tr aria-hidden="true" className="border-0 pointer-events-none">
+                <td
+                  colSpan={6}
+                  className="p-0 border-0"
+                  style={{ height: `${desktopVirtual.topSpacerPx}px` }}
+                />
+              </tr>
+            )}
+            {desktopVisibleRows.map((r) => {
               const wKey = `player:${r.playerId}`;
               const watched = watchlistIds.has(wKey);
               const isPos = r.direction === 'positive';
@@ -328,6 +378,7 @@ export function PlayerVsNbaExplorerTable({
               return (
                 <tr
                   key={r.playerId}
+                  data-virtual-row="true"
                   onClick={() => onInspectEntity('player', r.playerId)}
                   className="hover:bg-[#182338] cursor-pointer transition-colors"
                 >
@@ -350,7 +401,21 @@ export function PlayerVsNbaExplorerTable({
                       />
                     </button>
                   </td>
-                  <td className="py-2.5 px-3">
+                  <td
+                    className="py-2.5 px-3 sticky-col-first"
+                    onMouseEnter={(e) =>
+                      showPreview(
+                        {
+                          type: 'player',
+                          id: r.playerId,
+                          name: r.playerName,
+                          abbr: r.teamAbbr,
+                        },
+                        e.currentTarget
+                      )
+                    }
+                    onMouseLeave={hidePreview}
+                  >
                     <div className="flex items-center gap-2.5">
                       <PlayerAvatar
                         playerId={r.playerId}
@@ -462,9 +527,18 @@ export function PlayerVsNbaExplorerTable({
                 </tr>
               );
             })}
+            {desktopVirtual.bottomSpacerPx > 0 && (
+              <tr aria-hidden="true" className="border-0 pointer-events-none">
+                <td
+                  colSpan={6}
+                  className="p-0 border-0"
+                  style={{ height: `${desktopVirtual.bottomSpacerPx}px` }}
+                />
+              </tr>
+            )}
           </tbody>
         </table>
-      </div>
+      </StickyTableScrollContainer>
     </div>
   );
 }
@@ -500,6 +574,7 @@ export function TeamVsNbaExplorerTable({
   onInspectEntity,
   onResetFilters,
 }: TeamVsNbaExplorerTableProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const [sortField, setSortField] = useState<TeamVsNbaSortField | null>(null);
   const [sortAsc, setSortAsc] = useState(false);
 
@@ -549,6 +624,11 @@ export function TeamVsNbaExplorerTable({
     return `${numStr}${activeMeta.unit}`;
   };
 
+  const mobilePagination = useMobileCardPagination(
+    sortedRows,
+    `t:${metricKey}:${sortField ?? 'default'}:${sortAsc}:${sortedRows.length}:${windowSize}`
+  );
+
   if (sortedRows.length === 0) {
     return (
       <div className="py-10 px-6 text-center">
@@ -578,8 +658,8 @@ export function TeamVsNbaExplorerTable({
 
   return (
     <div>
-      {/* Mobile Sort Strip + Cards */}
-      <div className="md:hidden">
+      {/* Mobile Sort Strip + Paginated Cards */}
+      <div ref={mobilePagination.containerRef} className="md:hidden">
         <div className="px-3.5 py-2 bg-[#0F172A]/70 border-b border-[#1E293B] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">
             Ordenar:
@@ -605,7 +685,7 @@ export function TeamVsNbaExplorerTable({
         </div>
 
         <div className="divide-y divide-[#1E293B]">
-          {sortedRows.map((r) => {
+          {mobilePagination.pageItems.map((r) => {
             const wKey = `team:${r.teamId}`;
             const watched = watchlistIds.has(wKey);
             const isPos = r.direction === 'positive';
@@ -710,10 +790,19 @@ export function TeamVsNbaExplorerTable({
             );
           })}
         </div>
+        <MobilePaginationBar
+          page={mobilePagination.page}
+          totalPages={mobilePagination.totalPages}
+          totalItems={mobilePagination.totalItems}
+          startIdx={mobilePagination.startIdx}
+          endIdx={mobilePagination.endIdx}
+          onPageChange={mobilePagination.setPage}
+          entityLabel="equipos"
+        />
       </div>
 
       {/* Desktop Full Scrollable Table */}
-      <div className="hidden md:block overflow-auto max-h-[68vh]">
+      <StickyTableScrollContainer className="hidden md:block overflow-y-auto max-h-[68vh]">
         <table className="w-full text-left border-collapse">
           <thead className={STICKY_THEAD_CLASS}>
             <tr className="border-b border-[#1E293B] text-xs text-slate-400">
@@ -732,7 +821,7 @@ export function TeamVsNbaExplorerTable({
                 active={sortField === 'name'}
                 asc={sortAsc}
                 onSort={() => handleSort('name')}
-                className="py-3 px-3"
+                className="py-3 px-3 sticky-col-first"
               />
               <SortableTh
                 label={`Últ. ${windowSize} PJ`}
@@ -804,7 +893,21 @@ export function TeamVsNbaExplorerTable({
                       />
                     </button>
                   </td>
-                  <td className="py-2.5 px-3">
+                  <td
+                    className="py-2.5 px-3 sticky-col-first"
+                    onMouseEnter={(e) =>
+                      showPreview(
+                        {
+                          type: 'team',
+                          id: r.teamId,
+                          name: r.teamName,
+                          abbr: r.teamAbbr,
+                        },
+                        e.currentTarget
+                      )
+                    }
+                    onMouseLeave={hidePreview}
+                  >
                     <div className="flex items-center gap-2.5">
                       <TeamLogo
                         abbr={r.teamAbbr}
@@ -915,7 +1018,7 @@ export function TeamVsNbaExplorerTable({
             })}
           </tbody>
         </table>
-      </div>
+      </StickyTableScrollContainer>
     </div>
   );
 }

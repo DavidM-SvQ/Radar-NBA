@@ -18,6 +18,8 @@ import type {
 } from '../types/nba';
 import { getFuturePickCategoryMeta } from '../utils/draftClient';
 import { TeamLogo } from './NbaVisuals';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 
 interface DraftFuturePicksTabProps {
   futurePicksData: FutureDraftPicksPayload | null;
@@ -38,6 +40,7 @@ export function DraftFuturePicksTab({
   onInspectEntity,
   onOpenTradeMachine,
 }: DraftFuturePicksTabProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const [subView, setSubView] = useState<'matrix' | 'team'>('matrix');
   const [selectedTeamAbbr, setSelectedTeamAbbr] = useState<string>('OKC');
   const [matrixSort, setMatrixSort] = useState<
@@ -329,12 +332,12 @@ export function DraftFuturePicksTab({
             </select>
           </div>
 
-          <div className="overflow-x-auto">
+          <StickyTableScrollContainer>
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="text-xs text-slate-400 border-b border-[#1E293B]">
                   <th className="py-2.5 px-2 font-medium">#</th>
-                  <th className="py-2.5 px-2.5 font-medium">Franquicia</th>
+                  <th className="py-2.5 px-2.5 font-medium sticky-col-first">Franquicia</th>
                   <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">Capital</th>
                   <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">1ªR (Trasp.)</th>
                   <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">2ªR</th>
@@ -355,7 +358,16 @@ export function DraftFuturePicksTab({
                     <td className="py-2.5 px-2 font-mono tabular-nums text-slate-400 font-semibold">
                       {idx + 1}
                     </td>
-                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                    <td
+                      className="py-2.5 px-2.5 whitespace-nowrap sticky-col-first"
+                      onMouseEnter={(e) =>
+                        showPreview(
+                          { type: 'team', id: t.teamAbbr, name: t.teamName, abbr: t.teamAbbr },
+                          e.currentTarget
+                        )
+                      }
+                      onMouseLeave={hidePreview}
+                    >
                       <button
                         type="button"
                         onClick={() => handleSelectTeamDetail(t.teamAbbr)}
@@ -425,7 +437,7 @@ export function DraftFuturePicksTab({
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyTableScrollContainer>
         </div>
       )}
 

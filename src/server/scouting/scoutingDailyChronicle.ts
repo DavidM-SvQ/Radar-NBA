@@ -1430,11 +1430,16 @@ export function createScoutingDailyChronicle(
         ].filter(Boolean).join("\n");
 
         try {
-          const cascadeBudgetMs = 62000;
+          const isDailyServerless =
+            Boolean(process.env.VERCEL) ||
+            Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME) ||
+            process.env.NBA_SNAPSHOT_ONLY === "1";
+          const cascadeBudgetMs = isDailyServerless ? 54000 : 72000;
           const geminiCall = generateWithGeminiCascade({
             systemInstruction: v2SystemInstruction,
             contents: v2DayDossier,
             seedSources: v2SeedSources,
+            isServerless: isDailyServerless,
             budgetMs: cascadeBudgetMs,
             enableGoogleSearch: true,
           });
@@ -1776,11 +1781,16 @@ export function createScoutingDailyChronicle(
 
       // v1_classic (100% untouched classic daily chronicle engine)
       try {
-        const cascadeBudgetMs = 48000;
+        const isDailyServerless =
+          Boolean(process.env.VERCEL) ||
+          Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME) ||
+          process.env.NBA_SNAPSHOT_ONLY === "1";
+        const cascadeBudgetMs = isDailyServerless ? 48000 : 64000;
         const geminiCall = generateWithGeminiCascade({
           systemInstruction,
           contents: dayDossier,
           seedSources: daySeedSources,
+          isServerless: isDailyServerless,
           budgetMs: cascadeBudgetMs,
         });
         const cascadeTimer = new Promise((_, reject) =>

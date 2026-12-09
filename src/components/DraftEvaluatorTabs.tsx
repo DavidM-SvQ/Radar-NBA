@@ -35,6 +35,8 @@ import {
 import { formatDraftTradeNoteEs } from '../utils/draftClient';
 import { NBA_TEAMS_MAP } from '../utils/teamLogos';
 import { PlayerAvatar, TeamLogo } from './NbaVisuals';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 
 const ALL_NBA_TEAM_ABBRS = Object.keys(NBA_TEAMS_MAP).sort((a, b) =>
   (NBA_TEAMS_MAP[a]?.name || a).localeCompare(NBA_TEAMS_MAP[b]?.name || b, 'es')
@@ -197,6 +199,7 @@ export function DraftRedraftPanel({
   onChangeRedraftMode,
   onInspectEntity,
 }: DraftRedraftPanelProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const [orderBy, setOrderBy] = useState<'redraft' | 'original'>('redraft');
   const [verdictFilter, setVerdictFilter] = useState<
     'tracked' | 'all' | 'steal' | 'underperform'
@@ -584,14 +587,14 @@ export function DraftRedraftPanel({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <StickyTableScrollContainer>
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="text-xs text-slate-400 border-b border-[#1E293B]">
                 <th className="py-2.5 px-2.5 font-medium whitespace-nowrap">Re-Draft</th>
                 <th className="py-2.5 px-2 font-medium whitespace-nowrap">Real</th>
                 <th className="py-2.5 px-2 text-center font-medium whitespace-nowrap">Δ Pos.</th>
-                <th className="py-2.5 px-3 font-medium">Jugador y franquicia</th>
+                <th className="py-2.5 px-3 font-medium sticky-col-first">Jugador y franquicia</th>
                 <th className="py-2.5 px-3 font-medium whitespace-nowrap">Índice Re-Draft</th>
                 <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">±Esp.</th>
                 <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">Carrera</th>
@@ -630,7 +633,21 @@ export function DraftRedraftPanel({
                         {delta.text}
                       </span>
                     </td>
-                    <td className="py-2.5 px-3">
+                    <td
+                      className="py-2.5 px-3 sticky-col-first"
+                      onMouseEnter={(e) =>
+                        showPreview(
+                          {
+                            type: 'player',
+                            id: p.playerId || undefined,
+                            name: p.playerName,
+                            abbr: p.currentTeamAbbr || p.draftedByTeamAbbr,
+                          },
+                          e.currentTarget
+                        )
+                      }
+                      onMouseLeave={hidePreview}
+                    >
                       <div className="flex items-center gap-2.5">
                         <PlayerAvatar
                           playerId={p.playerId}
@@ -807,7 +824,7 @@ export function DraftRedraftPanel({
               )}
             </tbody>
           </table>
-        </div>
+        </StickyTableScrollContainer>
       </div>
     </div>
   );
@@ -832,6 +849,7 @@ export function DraftStealsPanel({
   onInspectEntity,
   onJumpToClassRedraft,
 }: DraftStealsPanelProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const [viewMode, setViewMode] = useState<'steals' | 'misses'>('steals');
   const [eraFilter, setEraFilter] = useState<'all' | 'modern' | 'recent'>('all');
   const [minPickFilter, setMinPickFilter] = useState<number>(10);
@@ -1077,14 +1095,14 @@ export function DraftStealsPanel({
           </span>
         </div>
 
-        <div className="overflow-x-auto">
+        <StickyTableScrollContainer>
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="text-xs text-slate-400 border-b border-[#1E293B]">
                 <th className="py-2.5 px-2.5 font-medium">#</th>
                 <th className="py-2.5 px-2.5 font-medium whitespace-nowrap">Año / Pick</th>
                 <th className="py-2.5 px-2 font-medium whitespace-nowrap">Re-Draft</th>
-                <th className="py-2.5 px-3 font-medium">Jugador</th>
+                <th className="py-2.5 px-3 font-medium sticky-col-first">Jugador</th>
                 <th className="py-2.5 px-2 font-medium">Eq.</th>
                 <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">Índice</th>
                 <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">Esp.</th>
@@ -1122,7 +1140,21 @@ export function DraftStealsPanel({
                       <span className="text-slate-500">Sin muestra</span>
                     )}
                   </td>
-                  <td className="py-2.5 px-3">
+                  <td
+                    className="py-2.5 px-3 sticky-col-first"
+                    onMouseEnter={(e) =>
+                      showPreview(
+                        {
+                          type: 'player',
+                          id: p.playerId || undefined,
+                          name: p.playerName,
+                          abbr: p.currentTeamAbbr || p.draftedByTeamAbbr,
+                        },
+                        e.currentTarget
+                      )
+                    }
+                    onMouseLeave={hidePreview}
+                  >
                     <div className="flex items-center gap-2.5">
                       <PlayerAvatar
                         playerId={p.playerId}
@@ -1151,7 +1183,21 @@ export function DraftStealsPanel({
                       </div>
                     </div>
                   </td>
-                  <td className="py-2.5 px-2 whitespace-nowrap">
+                  <td
+                    className="py-2.5 px-2 whitespace-nowrap"
+                    onMouseEnter={(e) =>
+                      showPreview(
+                        {
+                          type: 'team',
+                          id: p.draftedByTeamAbbr,
+                          name: p.draftedByTeamName || p.draftedByTeamAbbr,
+                          abbr: p.draftedByTeamAbbr,
+                        },
+                        e.currentTarget
+                      )
+                    }
+                    onMouseLeave={hidePreview}
+                  >
                     <div className="flex items-center gap-1.5">
                       <TeamLogo
                         abbr={p.draftedByTeamAbbr}
@@ -1220,7 +1266,7 @@ export function DraftStealsPanel({
               )}
             </tbody>
           </table>
-        </div>
+        </StickyTableScrollContainer>
 
         {rankedList.length > limit && (
           <div className="flex justify-center pt-1">
@@ -1257,6 +1303,7 @@ export function DraftComparePanel({
   onInspectEntity,
   onJumpToClassRedraft,
 }: DraftComparePanelProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const [yearA, setYearA] = useState<number>(2018);
   const [yearB, setYearB] = useState<number>(2021);
   const [classesRange, setClassesRange] = useState<'modern' | 'all'>('modern');
@@ -1550,12 +1597,12 @@ export function DraftComparePanel({
           <ClassGradeLegend onClose={() => setShowCompareGradeLegend(false)} />
         )}
 
-        <div className="overflow-x-auto">
+        <StickyTableScrollContainer>
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="text-xs text-slate-400 border-b border-[#1E293B]">
                 <th className="py-2.5 px-2.5 font-medium">#</th>
-                <th className="py-2.5 px-2.5 font-medium">Camada</th>
+                <th className="py-2.5 px-2.5 font-medium sticky-col-first">Camada</th>
                 <th className="py-2.5 px-2 text-center font-medium">Nota</th>
                 <th className="py-2.5 px-2 text-right font-medium">Poder</th>
                 <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">Top 5</th>
@@ -1573,7 +1620,7 @@ export function DraftComparePanel({
                   <td className="py-2.5 px-2.5 font-mono tabular-nums text-slate-400 font-semibold">
                     {idx + 1}
                   </td>
-                  <td className="py-2.5 px-2.5 font-mono tabular-nums font-bold text-slate-100 whitespace-nowrap">
+                  <td className="py-2.5 px-2.5 font-mono tabular-nums font-bold text-slate-100 whitespace-nowrap sticky-col-first">
                     Draft {cls.year}
                     {cls.isPartialLegacyCoverage && (
                       <span className="text-[10px] font-normal text-amber-400/80 ml-1.5">
@@ -1657,7 +1704,7 @@ export function DraftComparePanel({
               ))}
             </tbody>
           </table>
-        </div>
+        </StickyTableScrollContainer>
       </div>
 
       {/* SECTION C: FRANCHISE DRAFTING EFFICIENCY (30 TEAMS) */}
@@ -1713,12 +1760,12 @@ export function DraftComparePanel({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <StickyTableScrollContainer>
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="text-xs text-slate-400 border-b border-[#1E293B]">
                 <th className="py-2.5 px-2.5 font-medium">#</th>
-                <th className="py-2.5 px-3 font-medium">Franquicia</th>
+                <th className="py-2.5 px-3 font-medium sticky-col-first">Franquicia</th>
                 <th className="py-2.5 px-2 text-right font-medium">Picks</th>
                 <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">Pick Medio</th>
                 <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">Activos</th>
@@ -1735,7 +1782,16 @@ export function DraftComparePanel({
                   <td className="py-2.5 px-2.5 font-mono tabular-nums text-slate-400 font-semibold">
                     {idx + 1}
                   </td>
-                  <td className="py-2.5 px-3 whitespace-nowrap">
+                  <td
+                    className="py-2.5 px-3 whitespace-nowrap sticky-col-first"
+                    onMouseEnter={(e) =>
+                      showPreview(
+                        { type: 'team', id: row.teamAbbr, name: row.teamName, abbr: row.teamAbbr },
+                        e.currentTarget
+                      )
+                    }
+                    onMouseLeave={hidePreview}
+                  >
                     <button
                       type="button"
                       onClick={() => onInspectEntity('team', row.teamAbbr)}
@@ -1806,7 +1862,7 @@ export function DraftComparePanel({
               ))}
             </tbody>
           </table>
-        </div>
+        </StickyTableScrollContainer>
       </div>
     </div>
   );

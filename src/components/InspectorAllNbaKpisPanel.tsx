@@ -587,41 +587,77 @@ export function InspectorAllNbaKpisPanel({
       )}
 
       {/* Active Career High / Franchise Record Pace Banner */}
-      {activeCareerHighList.length > 0 && (
-        <div className="bg-amber-500/10 border border-amber-500/35 rounded-lg px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300 whitespace-nowrap">
-              <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span>
-                {entityType === 'player'
-                  ? 'En ritmo de Career High (2026-27):'
-                  : 'En ritmo de Récord Histórico (2026-27):'}
-              </span>
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {activeCareerHighList.map((ch) => (
-                <span
-                  key={ch.key}
-                  title={ch.tooltip}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0B1120]/90 border border-amber-500/35 text-[11px] font-mono tabular-nums text-amber-200"
-                >
-                  <strong className="text-amber-300">{ch.shortLabel}</strong>
-                  <span>{ch.currentFormatted}</span>
+      {activeCareerHighList.length > 0 && (() => {
+        const beatingItems = activeCareerHighList.filter((ch) => ch.status !== 'near');
+        const nearItems = activeCareerHighList.filter((ch) => ch.status === 'near');
+        const hasBeating = beatingItems.length > 0;
+        return (
+          <div
+            className={`rounded-lg px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 border ${
+              hasBeating
+                ? 'bg-emerald-500/10 border-emerald-500/30'
+                : 'bg-amber-500/10 border-amber-500/30'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span
+                className={`inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap ${
+                  hasBeating ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
+                <Crown
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    hasBeating ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
+                />
+                <span>
+                  {entityType === 'player'
+                    ? hasBeating
+                      ? 'En ritmo de Career High (2026-27):'
+                      : 'A las puertas de Career High (2026-27):'
+                    : 'En ritmo de Récord Histórico (2026-27):'}
                 </span>
-              ))}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {beatingItems.map((ch) => (
+                  <span
+                    key={ch.key}
+                    title={ch.tooltip}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0B1120]/90 border border-emerald-500/35 text-[11px] font-mono tabular-nums text-emerald-200"
+                  >
+                    <strong className="text-emerald-300">{ch.shortLabel}</strong>
+                    <span>{ch.currentFormatted}</span>
+                  </span>
+                ))}
+                {nearItems.map((ch) => (
+                  <span
+                    key={ch.key}
+                    title={ch.tooltip}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0B1120]/90 border border-amber-500/35 text-[11px] font-mono tabular-nums text-amber-200"
+                  >
+                    <strong className="text-amber-300">{ch.shortLabel}</strong>
+                    <span>{ch.currentFormatted}</span>
+                    <span className="text-[10px] text-amber-400/90 font-sans">cerca</span>
+                  </span>
+                ))}
+              </div>
             </div>
+            {onOpenCareerTab && (
+              <button
+                type="button"
+                onClick={onOpenCareerTab}
+                className={`text-[11px] font-semibold underline underline-offset-2 whitespace-nowrap shrink-0 ${
+                  hasBeating
+                    ? 'text-emerald-300 hover:text-emerald-200'
+                    : 'text-amber-300 hover:text-amber-200'
+                }`}
+              >
+                {entityType === 'player' ? 'Ver Trayectoria & Highs →' : 'Ver Historia Franquicia →'}
+              </button>
+            )}
           </div>
-          {onOpenCareerTab && (
-            <button
-              type="button"
-              onClick={onOpenCareerTab}
-              className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-2 whitespace-nowrap shrink-0"
-            >
-              {entityType === 'player' ? 'Ver Trayectoria & Highs →' : 'Ver Historia Franquicia →'}
-            </button>
-          )}
-        </div>
-      )}
+        );
+      })()}
 
       {/* Active KPIs Grid with NBA Mean + Deviation Bar (and Own Baseline or Team Percentile) on every card */}
       {entityType === 'player' && sampleGames && sampleGames.length === 0 ? (
@@ -705,12 +741,16 @@ export function InspectorAllNbaKpisPanel({
                 ? 'text-orange-400'
                 : 'text-slate-100';
 
+            const isNearBadge = chBadge?.status === 'near';
+
             return (
               <div
                 key={def.key}
                 className={`p-3.5 border-b border-r border-[#1E293B] flex flex-col justify-between gap-2 transition-colors ${
                   chBadge
-                    ? 'bg-amber-500/[0.06] ring-1 ring-inset ring-amber-500/30 hover:bg-amber-500/[0.11]'
+                    ? isNearBadge
+                      ? 'bg-amber-500/[0.05] ring-1 ring-inset ring-amber-500/25 hover:bg-amber-500/[0.09]'
+                      : 'bg-emerald-500/[0.06] ring-1 ring-inset ring-emerald-500/30 hover:bg-emerald-500/[0.11]'
                     : 'hover:bg-[#182338]/40'
                 }`}
               >
@@ -754,12 +794,14 @@ export function InspectorAllNbaKpisPanel({
                 {chBadge && (
                   <span
                     title={chBadge.tooltip}
-                    className="inline-flex items-center gap-1 self-start px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-semibold text-amber-300 -mt-0.5"
+                    className={`inline-flex items-center gap-1 self-start text-[10.5px] font-semibold -mt-0.5 ${
+                      isNearBadge ? 'text-amber-400' : 'text-emerald-400'
+                    }`}
                   >
-                    <Crown className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+                    <Crown className={`w-3 h-3 shrink-0 ${isNearBadge ? 'text-amber-400' : 'text-emerald-400'}`} />
                     <span>{chBadge.badgeText} 26-27</span>
-                    <span className="text-amber-200/75 font-mono font-normal">
-                      (ant. {chBadge.prevBestFormatted})
+                    <span className="text-slate-400 font-mono tabular-nums font-normal">
+                      · prev. {chBadge.prevBestFormatted}
                     </span>
                   </span>
                 )}

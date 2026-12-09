@@ -32,10 +32,12 @@ import {
 } from 'lucide-react';
 import type {
   ActiveSection,
+  AnomalySignal,
   AutoStreaksConfig,
   AwardCategoryId,
   AwardSeasonScope,
   BootstrapPayload,
+  ConsistencyEntry,
   DataIntegrityStatus,
   DraftHistoryPayload,
   ExperienceMetricsConfig,
@@ -50,17 +52,14 @@ import type {
   SearchPlayerResult,
   SeasonAwardsPayload,
   SeasonMode,
+  StreakEntry,
   TeamSummary,
   ThresholdSettings,
+  TrendBreakoutAlert,
   TrendBreakoutAxis,
   WindowSize,
 } from './types/nba';
-import {
-  computeConsistencyTable,
-  detectActiveStreaks,
-  detectAnomalies,
-  detectTrendBreakouts,
-} from './utils/analytics';
+import { runAnalyticsBundleInWorker } from './workers/analyticsWorkerClient';
 import {
   computeLeagueBenchmarks,
   detectActivePreset,
@@ -70,6 +69,9 @@ import { LiveGamedayBanner } from './components/LiveGamedayBanner';
 import { BroadcastScoreboardRibbon } from './components/BroadcastScoreboardRibbon';
 import { GuidedHomeView } from './components/GuidedHomeView';
 import { useThemeStyle } from './context/ThemeStyleContext';
+import { useVisualDensity } from './context/VisualDensityContext';
+import { HoverPreviewProvider } from './context/HoverPreviewContext';
+import { SmoothUpdateRegion } from './components/StickyTableScrollContainer';
 import { ExperienceMetricsProvider } from './context/ExperienceMetricsContext';
 import { DEFAULT_EXPERIENCE_METRICS_CONFIG } from './utils/experienceMetricsCatalog';
 import {
@@ -94,6 +96,7 @@ import {
 import {
   CLIENT_DEFAULT_INSPECTOR_KPI_CONFIG,
   fetchPublicAutoStreaksConfig,
+  fetchPublicCareerHighPaceConfig,
   fetchPublicDailySummaryConfig,
   fetchPublicExperienceMetricsConfig,
   fetchPublicFormIndexConfig,
@@ -106,6 +109,11 @@ import {
   verifyStoredAdminSession,
 } from './utils/adminAuthClient';
 import { DEFAULT_AUTO_STREAKS_CONFIG } from './utils/autoStreaksConfig';
+import {
+  DEFAULT_CAREER_HIGH_PACE_CONFIG,
+  readLocalCareerHighPaceConfig,
+  type CareerHighPaceConfig,
+} from './utils/careerHighPaceConfig';
 import {
   DEFAULT_DAILY_SUMMARY_CONFIG,
   readLocalDailySummaryConfig,
@@ -187,6 +195,9 @@ export { ALL_AVAILABLE_SEASONS };
 
 export default function App() {
   const { isV2, isV3, setThemeStyle } = useThemeStyle();
+  const { applyServerDefaultDensity } = useVisualDensity();
+  const [isWorkerUpdating, setIsWorkerUpdating] = useState(false);
+  const hasLoadedPlayersRef = useRef(false);
   const initialRoute = useMemo(
     () =>
       parseRouteFromSearch(
@@ -428,6 +439,9 @@ export default function App() {
   const [formIndexConfig, setFormIndexConfig] = useState<FormIndexConfig>(
     () => readLocalFormIndexConfig() || DEFAULT_FORM_INDEX_CONFIG
   );
+  const [careerPaceConfig, setCareerPaceConfig] = useState<CareerHighPaceConfig>(
+    () => readLocalCareerHighPaceConfig() || DEFAULT_CAREER_HIGH_PACE_CONFIG
+  );
   const [gamedayLayoutConfig, setGamedayLayoutConfig] = useState<GamedayLayoutConfig>(
     () => readLocalGamedayLayoutConfig() || DEFAULT_GAMEDAY_LAYOUT_CONFIG
   );
@@ -478,6 +492,31 @@ export default function App() {
   const [requestedBreakoutAxis, setRequestedBreakoutAxis] = useState<
     'all' | TrendBreakoutAxis
   >('all');
+  const [requestedMilestonesTab, setRequestedMilestonesTab] = useState<
+    'top10' | 'season_2027' | 'career_pace' | 'career_history' | null
+  >(() => {
+    if (typeof window === 'undefined') return null;
+    const rawView = new URLSearchParams(window.location.search).get('view')?.trim();
+    if (rawView === 'career_pace') return 'career_pace';
+    if (rawView === 'top10') return 'top10';
+    return null;
+  });
+  const [requestedLineupsTab, setRequestedLineupsTab] = useState<
+    'real' | 'quintetos' | 'lab' | null
+  >(() => {
+    if (typeof window === 'undefined') return null;
+    const rawView = new URLSearchParams(window.location.search).get('view')?.trim();
+    if (rawView === 'lineup_lab') return 'lab';
+    return null;
+  });
+  const [requestedLabTeamId, setRequestedLabTeamId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('view')?.trim() === 'lineup_lab') {
+      return params.get('labTeam')?.trim() || params.get('team')?.trim() || null;
+    }
+    return null;
+  });
 
   useEffect(() => {
     try {
@@ -660,7 +699,8 @@ export default function App() {
           section,
           inspectedType: null,
           inspectedId: null,
-          gamedayReportId: section === 'gameday' ? prev.gamedayReportId : null,
+          gamedayDate: section === 'gameday' ? null : prev.gamedayDate,
+          gamedayReportId: null,
         }),
         'push',
         null
@@ -715,6 +755,9 @@ export default function App() {
     }
 
     setTeams(payload.teams || []);
+    if (basePlayers.length > 0) {
+      hasLoadedPlayersRef.current = true;
+    }
     setPlayers(
       extraPlayers.length > 0 ? [...extraPlayers, ...basePlayers] : basePlayers
     );
@@ -748,7 +791,7 @@ export default function App() {
 
       if (requestAllPlayers && !isManualRefresh) {
         setLoadingAllPlayers(true);
-      } else if (isManualRefresh) {
+      } else if (isManualRefresh || hasLoadedPlayersRef.current) {
         setRefreshing(true);
       } else {
         setLoading(true);
@@ -965,6 +1008,12 @@ export default function App() {
         ) {
           setThemeStyle(flags.themeStyle);
         }
+        if (
+          flags.defaultVisualDensity === 'compact' ||
+          flags.defaultVisualDensity === 'editorial'
+        ) {
+          applyServerDefaultDensity(flags.defaultVisualDensity);
+        }
         if (flags.updatedAt > 0) {
           if (
             flags.defaultSeasonMode === '2027' ||
@@ -1018,6 +1067,11 @@ export default function App() {
     void fetchPublicFormIndexConfig().then((cfg) => {
       if (!cancelled) {
         setFormIndexConfig(cfg);
+      }
+    });
+    void fetchPublicCareerHighPaceConfig().then((cfg) => {
+      if (!cancelled) {
+        setCareerPaceConfig(cfg);
       }
     });
     void fetchPublicGamedayLayoutConfig().then((cfg) => {
@@ -1482,6 +1536,74 @@ export default function App() {
     [commitRoute]
   );
 
+  const handleNavigateTop10FromPalette = useCallback(() => {
+    setMobileMenuOpen(false);
+    setRequestedMilestonesTab('top10');
+    void SeasonMilestonesView.preload();
+    commitRoute(
+      (prev) => ({
+        ...prev,
+        section: 'milestones',
+        inspectedType: null,
+        inspectedId: null,
+      }),
+      'push',
+      null
+    );
+  }, [commitRoute]);
+
+  const handleNavigateCareerPaceFromPalette = useCallback(() => {
+    setMobileMenuOpen(false);
+    setRequestedMilestonesTab('career_pace');
+    void SeasonMilestonesView.preload();
+    commitRoute(
+      (prev) => ({
+        ...prev,
+        section: 'milestones',
+        inspectedType: null,
+        inspectedId: null,
+      }),
+      'push',
+      null
+    );
+  }, [commitRoute]);
+
+  const handleNavigateIdealLineupsFromPalette = useCallback(() => {
+    setMobileMenuOpen(false);
+    setRequestedLineupsTab('quintetos');
+    void LineupsExplorerView.preload();
+    commitRoute(
+      (prev) => ({
+        ...prev,
+        section: 'lineups',
+        inspectedType: null,
+        inspectedId: null,
+      }),
+      'push',
+      null
+    );
+  }, [commitRoute]);
+
+  const handleOpenLineupLab = useCallback(
+    (teamId?: string) => {
+      setMobileMenuOpen(false);
+      setRequestedLineupsTab('lab');
+      setRequestedLabTeamId(teamId || null);
+      void LineupsExplorerView.preload();
+      commitRoute(
+        (prev) => ({
+          ...prev,
+          section: 'lineups',
+          inspectedType: null,
+          inspectedId: null,
+        }),
+        'push',
+        null
+      );
+    },
+    [commitRoute]
+  );
+
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   useEffect(() => {
@@ -1651,56 +1773,173 @@ export default function App() {
   );
   const seasonReferenceSlices = seasonSlicesMemo.value;
 
-  const streaksMemo = useOnDemandMemo(
-    needsStreaks,
-    EMPTY_STREAKS,
-    () =>
-      detectActiveStreaks(
-        players,
-        teams,
-        autoStreaksConfig.minStreakGames,
-        deferredSettings.windowSize,
-        seasonReferenceSlices,
-        autoStreaksConfig
-      ),
-    [
+  // Fase 10C: Analítica pesada en cliente ejecutada en Web Worker dedicado
+  const [workerAnalytics, setWorkerAnalytics] = useState<{
+    streaks: StreakEntry[];
+    anomalies: AnomalySignal[];
+    trendBreakouts: TrendBreakoutAlert[];
+    consistencyRows: ConsistencyEntry[];
+    hasComputedStreaks: boolean;
+    hasComputedAnomalies: boolean;
+  }>({
+    streaks: EMPTY_STREAKS,
+    anomalies: EMPTY_ANOMALIES,
+    trendBreakouts: EMPTY_BREAKOUTS,
+    consistencyRows: EMPTY_CONSISTENCY,
+    hasComputedStreaks: false,
+    hasComputedAnomalies: false,
+  });
+
+  const analyticsReqSeqRef = useRef(0);
+  const analyticsInputsRef = useRef<{
+    players: PlayerSummary[] | null;
+    teams: TeamSummary[] | null;
+    slices: typeof seasonReferenceSlices | null;
+    streaksKey: string;
+    anomaliesKey: string;
+    breakoutsKey: string;
+    consistencyKey: string;
+  }>({
+    players: null,
+    teams: null,
+    slices: null,
+    streaksKey: '',
+    anomaliesKey: '',
+    breakoutsKey: '',
+    consistencyKey: '',
+  });
+
+  const autoStreaksConfigKey = useMemo(
+    () => JSON.stringify(autoStreaksConfig),
+    [autoStreaksConfig]
+  );
+
+  useEffect(() => {
+    if (players.length === 0) {
+      analyticsReqSeqRef.current += 1;
+      analyticsInputsRef.current = {
+        players: null,
+        teams: null,
+        slices: null,
+        streaksKey: '',
+        anomaliesKey: '',
+        breakoutsKey: '',
+        consistencyKey: '',
+      };
+      setWorkerAnalytics((prev) =>
+        prev.hasComputedStreaks || prev.hasComputedAnomalies
+          ? {
+              streaks: EMPTY_STREAKS,
+              anomalies: EMPTY_ANOMALIES,
+              trendBreakouts: EMPTY_BREAKOUTS,
+              consistencyRows: EMPTY_CONSISTENCY,
+              hasComputedStreaks: false,
+              hasComputedAnomalies: false,
+            }
+          : prev
+      );
+      return;
+    }
+
+    const prevInputs = analyticsInputsRef.current;
+    const datasetChanged =
+      prevInputs.players !== players ||
+      prevInputs.teams !== teams ||
+      prevInputs.slices !== seasonReferenceSlices;
+
+    if (datasetChanged) {
+      prevInputs.players = players;
+      prevInputs.teams = teams;
+      prevInputs.slices = seasonReferenceSlices;
+      prevInputs.streaksKey = '';
+      prevInputs.anomaliesKey = '';
+      prevInputs.breakoutsKey = '';
+      prevInputs.consistencyKey = '';
+    }
+
+    const settingsKey = JSON.stringify(deferredSettings);
+    const streaksKey = `${deferredSettings.windowSize}|${autoStreaksConfigKey}`;
+    const anomaliesKey = `${settingsKey}|${streaksKey}`;
+    const breakoutsKey = `${settingsKey}|${streaksKey}`;
+    const consistencyKey = `${deferredSettings.minMinutes}|${deferredSettings.windowSize}`;
+
+    const needStreaksNow = needsStreaks && prevInputs.streaksKey !== streaksKey;
+    const needAnomaliesNow =
+      needsAnomalies && prevInputs.anomaliesKey !== anomaliesKey;
+    const needBreakoutsNow =
+      needsTrendBreakouts && prevInputs.breakoutsKey !== breakoutsKey;
+    const needConsistencyNow =
+      needsConsistencyRows && prevInputs.consistencyKey !== consistencyKey;
+
+    if (
+      !needStreaksNow &&
+      !needAnomaliesNow &&
+      !needBreakoutsNow &&
+      !needConsistencyNow
+    ) {
+      return;
+    }
+
+    const seq = ++analyticsReqSeqRef.current;
+    let cancelled = false;
+    setIsWorkerUpdating(true);
+
+    void runAnalyticsBundleInWorker({
       players,
       teams,
-      autoStreaksConfig,
-      deferredSettings.windowSize,
       seasonReferenceSlices,
-    ]
-  );
-  const streaks = streaksMemo.value;
+      settings: deferredSettings,
+      autoStreaksConfig,
+      needStreaks: needStreaksNow,
+      needAnomalies: needAnomaliesNow,
+      needBreakouts: needBreakoutsNow,
+      needConsistency: needConsistencyNow,
+    })
+      .then((result) => {
+        if (cancelled || analyticsReqSeqRef.current !== seq) return;
+        if (needStreaksNow) analyticsInputsRef.current.streaksKey = streaksKey;
+        if (needAnomaliesNow) analyticsInputsRef.current.anomaliesKey = anomaliesKey;
+        if (needBreakoutsNow) analyticsInputsRef.current.breakoutsKey = breakoutsKey;
+        if (needConsistencyNow) {
+          analyticsInputsRef.current.consistencyKey = consistencyKey;
+        }
 
-  const anomaliesMemo = useOnDemandMemo(
+        setWorkerAnalytics((prev) => ({
+          streaks: result.streaks ?? prev.streaks,
+          anomalies: result.anomalies ?? prev.anomalies,
+          trendBreakouts: result.trendBreakouts ?? prev.trendBreakouts,
+          consistencyRows: result.consistencyRows ?? prev.consistencyRows,
+          hasComputedStreaks: prev.hasComputedStreaks || Boolean(result.streaks),
+          hasComputedAnomalies:
+            prev.hasComputedAnomalies || Boolean(result.anomalies),
+        }));
+      })
+      .finally(() => {
+        if (!cancelled && analyticsReqSeqRef.current === seq) {
+          setIsWorkerUpdating(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    players,
+    teams,
+    seasonReferenceSlices,
+    deferredSettings,
+    autoStreaksConfig,
+    autoStreaksConfigKey,
+    needsStreaks,
     needsAnomalies,
-    EMPTY_ANOMALIES,
-    () => detectAnomalies(players, teams, deferredSettings, streaks),
-    [players, teams, deferredSettings, streaks]
-  );
-  const anomalies = anomaliesMemo.value;
-
-  const trendBreakoutsMemo = useOnDemandMemo(
     needsTrendBreakouts,
-    EMPTY_BREAKOUTS,
-    () => detectTrendBreakouts(players, deferredSettings, streaks),
-    [players, deferredSettings, streaks]
-  );
-  const trendBreakouts = trendBreakoutsMemo.value;
-
-  const consistencyMemo = useOnDemandMemo(
     needsConsistencyRows,
-    EMPTY_CONSISTENCY,
-    () =>
-      computeConsistencyTable(
-        players,
-        deferredSettings.minMinutes,
-        deferredSettings.windowSize
-      ),
-    [players, deferredSettings.minMinutes, deferredSettings.windowSize]
-  );
-  const consistencyRows = consistencyMemo.value;
+  ]);
+
+  const streaks = workerAnalytics.streaks;
+  const anomalies = workerAnalytics.anomalies;
+  const trendBreakouts = workerAnalytics.trendBreakouts;
+  const consistencyRows = workerAnalytics.consistencyRows;
 
   const benchmarksMemo = useOnDemandMemo<LeagueBenchmarks>(
     needsBenchmarks,
@@ -1749,13 +1988,13 @@ export default function App() {
     {
       id: 'anomalies',
       label: 'Radar de Anomalías',
-      count: anomaliesMemo.hasComputed ? anomalies.length : undefined,
+      count: workerAnalytics.hasComputedAnomalies ? anomalies.length : undefined,
       icon: Activity,
     },
     {
       id: 'streaks',
       label: 'Rachas y Consistencia',
-      count: streaksMemo.hasComputed ? streaks.length : undefined,
+      count: workerAnalytics.hasComputedStreaks ? streaks.length : undefined,
       icon: Flame,
     },
     {
@@ -1860,6 +2099,12 @@ export default function App() {
       experienceMode={experienceMode}
       config={experienceMetricsConfig}
     >
+      <HoverPreviewProvider
+        players={players}
+        teams={teams}
+        injuriesData={injuriesData}
+        onInspectEntity={handleInspectEntity}
+      >
       <div className="min-h-screen bg-[#0B1120] text-slate-100 flex">
       <AppSidebarAndMobileDrawer
         isV2={isV2}
@@ -2036,11 +2281,16 @@ export default function App() {
             </div>
           )}
 
+          <SmoothUpdateRegion
+            isUpdating={refreshing || isWorkerUpdating || settings !== deferredSettings}
+            label="Actualizando datos y filtros NBA…"
+          >
           <Suspense fallback={<SectionViewSkeleton />}>
             {activeSection === 'glossary' ? (
               <GlossaryView
                 onNavigateSection={handleNavigateSection}
                 formIndexConfig={formIndexConfig}
+                careerPaceConfig={careerPaceConfig}
               />
             ) : activeSection === 'fantasy_espn' ? (
               <AppAdminWorkspace
@@ -2069,6 +2319,8 @@ export default function App() {
                 }}
                 formIndexConfig={formIndexConfig}
                 onFormIndexConfigSaved={setFormIndexConfig}
+                careerPaceConfig={careerPaceConfig}
+                onCareerPaceConfigSaved={setCareerPaceConfig}
                 gamedayLayoutConfig={gamedayLayoutConfig}
                 onGamedayLayoutConfigSaved={setGamedayLayoutConfig}
                 fantasyTab={fantasyTab}
@@ -2091,6 +2343,8 @@ export default function App() {
               <GameDayAnalyzerView
                 players={players}
                 teams={teams}
+                streaks={streaks}
+                scoreboard={scoreboard}
                 experienceMode={experienceMode}
                 watchlistIds={watchlistIds}
                 onToggleWatchlist={handleToggleWatchlist}
@@ -2173,10 +2427,23 @@ export default function App() {
                 errorMsg={milestonesError}
                 players={players}
                 teams={teams}
+                seasonToken={selectedSeasonTokens[0] || '2027'}
                 experienceMode={experienceMode}
+                watchlistIds={watchlistIds}
+                onlyWatchlist={onlyWatchlist}
+                onToggleOnlyWatchlist={() => setOnlyWatchlist((prev) => !prev)}
+                onToggleWatchlist={handleToggleWatchlist}
+                injuriesData={injuriesData}
+                allPlayersLoaded={allPlayersLoaded}
+                loadingAllPlayers={loadingAllPlayers}
+                totalLeaguePlayersAvailable={totalLeaguePlayersAvailable}
+                onLoadAllPlayers={handleLoadAllPlayers}
+                requestedTab={requestedMilestonesTab}
+                onConsumeRequestedTab={() => setRequestedMilestonesTab(null)}
                 onSwitchToAdvanced={() => handleChangeExperienceMode('advanced')}
                 onRetry={() => void fetchMilestones(false)}
                 onInspectEntity={handleInspectEntity}
+                careerPaceConfig={careerPaceConfig}
               />
             ) : activeSection === 'heroic' ? (
               <HeroicShotsView
@@ -2373,20 +2640,36 @@ export default function App() {
                     addingPlayerId={addingPlayerId}
                     showHeroicBadges={showHeroicBadges}
                     injuriesData={injuriesData}
+                    careerPaceConfig={careerPaceConfig}
                   />
                 )}
 
                 {activeSection === 'lineups' && (
                   <LineupsExplorerView
                     teams={teams}
+                    players={players}
                     seasonToken={selectedSeasonTokens[0] || '2027'}
+                    experienceMode={experienceMode}
+                    watchlistIds={watchlistIds}
+                    onlyWatchlist={onlyWatchlist}
+                    onToggleOnlyWatchlist={() => setOnlyWatchlist((prev) => !prev)}
+                    onToggleWatchlist={handleToggleWatchlist}
                     onInspectEntity={handleInspectEntity}
                     injuriesData={injuriesData}
+                    allPlayersLoaded={allPlayersLoaded}
+                    loadingAllPlayers={loadingAllPlayers}
+                    totalLeaguePlayersAvailable={totalLeaguePlayersAvailable}
+                    onLoadAllPlayers={handleLoadAllPlayers}
+                    requestedTab={requestedLineupsTab}
+                    onConsumeRequestedTab={() => setRequestedLineupsTab(null)}
+                    requestedLabTeamId={requestedLabTeamId}
+                    onConsumeRequestedLabTeamId={() => setRequestedLabTeamId(null)}
                   />
                 )}
               </>
             )}
           </Suspense>
+          </SmoothUpdateRegion>
 
           {/* Discreet Workspace Page Footer (accessible on mobile & desktop) */}
           <footer className="pt-4 mt-6 border-t border-[#1E293B]/70 flex items-center justify-between text-xs text-slate-500">
@@ -2474,6 +2757,8 @@ export default function App() {
               handleCloseInspector();
               handleNavigateSection('draft');
             }}
+            onOpenLineupLab={handleOpenLineupLab}
+            careerPaceConfig={careerPaceConfig}
           />
         </Suspense>
       )}
@@ -2491,6 +2776,10 @@ export default function App() {
             experienceMode={experienceMode}
             onNavigateSection={handleNavigateSection}
             onNavigateAward={handleNavigateAwardFromPalette}
+            onNavigateTop10={handleNavigateTop10FromPalette}
+            onNavigateCareerPace={handleNavigateCareerPaceFromPalette}
+            onNavigateIdealLineups={handleNavigateIdealLineupsFromPalette}
+            onNavigateLineupLab={handleOpenLineupLab}
             onToggleExperienceMode={() =>
               handleChangeExperienceMode(
                 experienceMode === 'simple' ? 'advanced' : 'simple'
@@ -2504,6 +2793,7 @@ export default function App() {
         </Suspense>
       )}
       </div>
+      </HoverPreviewProvider>
     </ExperienceMetricsProvider>
   );
 }

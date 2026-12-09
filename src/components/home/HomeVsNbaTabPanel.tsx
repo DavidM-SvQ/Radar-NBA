@@ -20,6 +20,8 @@ import {
   SortableTh,
 } from '../MetricUiHelpers';
 import { MiniSparkline, PlayerAvatar } from '../NbaVisuals';
+import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
+import { useHoverPreview } from '../../context/HoverPreviewContext';
 
 interface HomeVsNbaTabPanelProps {
   rows: VsNbaPerformanceRow[];
@@ -50,6 +52,7 @@ export function HomeVsNbaTabPanel({
   onNavigateSection,
   onResetFilters,
 }: HomeVsNbaTabPanelProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const {
     sortKey,
     sortAsc,
@@ -264,7 +267,7 @@ export function HomeVsNbaTabPanel({
             </div>
 
             {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto">
+            <StickyTableScrollContainer className="hidden md:block">
               <table className="w-full text-left border-collapse">
                 <thead className={STICKY_THEAD_CLASS}>
                   <tr className="text-xs text-slate-400">
@@ -283,7 +286,7 @@ export function HomeVsNbaTabPanel({
                       asc={sortAsc}
                       onSort={() => toggleSort('name')}
                       align="left"
-                      className="py-2.5 px-3"
+                      className="py-2.5 px-3 sticky-col-first"
                     />
                     <SortableTh
                       label={`Últ. ${windowSize} PJ`}
@@ -354,7 +357,21 @@ export function HomeVsNbaTabPanel({
                             />
                           </button>
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td
+                          className="py-2.5 px-3 sticky-col-first"
+                          onMouseEnter={(e) =>
+                            showPreview(
+                              {
+                                type: 'player',
+                                id: r.playerId,
+                                name: r.playerName,
+                                abbr: r.teamAbbr,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="flex items-center gap-2.5">
                             <PlayerAvatar
                               playerId={r.playerId}
@@ -445,7 +462,7 @@ export function HomeVsNbaTabPanel({
                   })}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScrollContainer>
           </>
         )}
       </div>

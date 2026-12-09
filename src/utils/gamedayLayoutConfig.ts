@@ -4,7 +4,8 @@ export type GamedaySectionId =
   | 'ideal_five'
   | 'alerts_table'
   | 'matchups'
-  | 'performance_table';
+  | 'performance_table'
+  | 'next_day_previews';
 
 export const DEFAULT_GAMEDAY_SECTION_ORDER: GamedaySectionId[] = [
   'kpi_pulse',
@@ -13,6 +14,7 @@ export const DEFAULT_GAMEDAY_SECTION_ORDER: GamedaySectionId[] = [
   'alerts_table',
   'matchups',
   'performance_table',
+  'next_day_previews',
 ];
 
 export const GAMEDAY_SECTION_CATALOG: ReadonlyArray<{
@@ -55,6 +57,12 @@ export const GAMEDAY_SECTION_CATALOG: ReadonlyArray<{
     id: 'performance_table',
     label: 'Rendimiento y Rotación vs Media 25 PJ',
     shortDesc: 'Tabla unificada con Explosiones (▲), Batacazos (▼) y Picos de Minutos/Rol.',
+    supportsNumbering: true,
+  },
+  {
+    id: 'next_day_previews',
+    label: 'Próxima jornada - Previas tácticas',
+    shortDesc: 'Cruces programados del próximo día NBA con Four Factors, bajas y Termómetro de Favorito.',
     supportsNumbering: true,
   },
 ];

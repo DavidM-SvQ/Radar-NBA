@@ -11,11 +11,14 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Rows3,
+  Rows4,
   Search,
   Shield,
   Users,
   X,
 } from "lucide-react";
+import { useVisualDensity } from "../../context/VisualDensityContext";
 import type {
   ActiveSection,
   ExperienceMode,
@@ -81,6 +84,7 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
     handleNavigateSection,
     handleOpenGamedayDate,
   } = props;
+  const { density, setDensity } = useVisualDensity();
 
   return (
     <>
@@ -529,6 +533,37 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                   Modo Avanzado
                 </button>
               </div>
+              <p className="px-1 mt-2.5 mb-1.5 text-[11px] font-medium text-slate-400">
+                Densidad visual
+              </p>
+              <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setDensity('editorial')}
+                  aria-pressed={density === 'editorial'}
+                  className={`min-h-[36px] px-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    density === 'editorial'
+                      ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40 font-semibold'
+                      : 'text-slate-300 hover:text-white border border-transparent'
+                  }`}
+                >
+                  <Rows3 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Editorial</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDensity('compact')}
+                  aria-pressed={density === 'compact'}
+                  className={`min-h-[36px] px-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    density === 'compact'
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40 font-semibold'
+                      : 'text-slate-300 hover:text-white border border-transparent'
+                  }`}
+                >
+                  <Rows4 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Compacta Pro</span>
+                </button>
+              </div>
             </div>
             <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
               {isV3 ? (
@@ -725,6 +760,7 @@ export function AppTopHeader(props: AppTopHeaderProps) {
     handleCopyShareUrl,
     handleManualRefresh,
   } = props;
+  const { isCompact, toggleDensity } = useVisualDensity();
 
   return (
     // Strict Single-Row Contextual Top Header (48px on mobile + 56px bottom nav <= 13% viewport cap)
@@ -806,6 +842,37 @@ export function AppTopHeader(props: AppTopHeaderProps) {
                 Avanzado
               </button>
             </div>
+
+            {/* Quick Visual Density Switcher (Editorial vs Compacta Pro) */}
+            <button
+              type="button"
+              onClick={toggleDensity}
+              aria-pressed={isCompact}
+              aria-label={
+                isCompact
+                  ? 'Densidad Compacta Pro activa. Pulsar para cambiar a Editorial.'
+                  : 'Densidad Editorial activa. Pulsar para cambiar a Compacta Pro.'
+              }
+              title={
+                isCompact
+                  ? 'Densidad: Compacta Pro (más filas visibles por pantalla). Pulsa para volver a Editorial.'
+                  : 'Densidad: Editorial (lectura aireada). Pulsa para activar Compacta Pro.'
+              }
+              className={`inline-flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                isCompact
+                  ? 'bg-amber-500/15 border-amber-400/45 text-amber-300 hover:bg-amber-500/20'
+                  : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] text-slate-300 hover:text-white'
+              }`}
+            >
+              {isCompact ? (
+                <Rows4 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              ) : (
+                <Rows3 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              )}
+              <span className="hidden sm:inline">
+                {isCompact ? 'Compacta' : 'Editorial'}
+              </span>
+            </button>
 
             <button
               type="button"

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, Eye, EyeOff, Flame, Search, Sliders, Trophy } from 'lucide-react';
+import { BarChart3, Eye, EyeOff, Flame, ListOrdered, Search, Sliders, TrendingUp, Trophy } from 'lucide-react';
 import type {
   ExperienceMode,
+  InjuriesRotationPayload,
   MilestoneComparisonMode,
   MilestonesPayload,
   PlayerSummary,
@@ -26,7 +27,16 @@ import {
   type UnifiedTableFiltersState,
 } from '../utils/entityFilters';
 import { CareerLeadersSubView } from './CareerLeadersSubView';
+import { CareerHighPaceSubView } from './CareerHighPaceSubView';
+import { Top10LeadersHubView } from './Top10LeadersHubView';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
+import type { CareerHighPaceConfig } from '../utils/careerHighPaceConfig';
+
+export type MilestonesSectionTab = 'top10' | 'season_2027' | 'career_pace' | 'career_history';
+
+const EMPTY_WATCHLIST_SET = new Set<string>();
+const NOOP = () => {};
+const NOOP_STR = (_key: string) => {};
 
 interface SeasonMilestonesViewProps {
   data: MilestonesPayload | null;
@@ -34,7 +44,20 @@ interface SeasonMilestonesViewProps {
   errorMsg: string | null;
   players?: PlayerSummary[];
   teams?: TeamSummary[];
+  seasonToken?: string;
   experienceMode: ExperienceMode;
+  watchlistIds?: Set<string>;
+  onlyWatchlist?: boolean;
+  onToggleOnlyWatchlist?: () => void;
+  onToggleWatchlist?: (entityKey: string) => void;
+  injuriesData?: InjuriesRotationPayload | null;
+  allPlayersLoaded?: boolean;
+  loadingAllPlayers?: boolean;
+  totalLeaguePlayersAvailable?: number;
+  onLoadAllPlayers?: () => void;
+  requestedTab?: MilestonesSectionTab | null;
+  onConsumeRequestedTab?: () => void;
+  careerPaceConfig?: CareerHighPaceConfig;
   onSwitchToAdvanced: () => void;
   onRetry: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
@@ -46,13 +69,34 @@ export function SeasonMilestonesView({
   errorMsg,
   players = [],
   teams = [],
+  seasonToken = '2027',
   experienceMode,
+  watchlistIds,
+  onlyWatchlist = false,
+  onToggleOnlyWatchlist,
+  onToggleWatchlist,
+  injuriesData = null,
+  allPlayersLoaded = true,
+  loadingAllPlayers = false,
+  totalLeaguePlayersAvailable = 0,
+  onLoadAllPlayers,
+  requestedTab = null,
+  onConsumeRequestedTab,
+  careerPaceConfig,
   onSwitchToAdvanced,
   onRetry,
   onInspectEntity,
 }: SeasonMilestonesViewProps) {
   const { isMetricAllowed } = useExperienceMetrics();
-  const [sectionMode, setSectionMode] = useState<'season_2027' | 'career_history'>('season_2027');
+  const [sectionMode, setSectionMode] = useState<MilestonesSectionTab>(
+    requestedTab ?? 'top10'
+  );
+
+  useEffect(() => {
+    if (!requestedTab) return;
+    setSectionMode(requestedTab);
+    onConsumeRequestedTab?.();
+  }, [requestedTab, onConsumeRequestedTab]);
   const [compMode, setCompMode] = useState<MilestoneComparisonMode>('full_season');
   const [showCurSeasonCol, setShowCurSeasonCol] = useState(true);
   const [showPrevSeasonCol, setShowPrevSeasonCol] = useState(true);
@@ -269,39 +313,108 @@ export function SeasonMilestonesView({
 
   const topSectionSwitcher = (
     <div className="flex flex-wrap items-center justify-between gap-3 bg-[#131C2E] border border-[#1E293B] rounded-xl px-4 py-3">
-      <div className="inline-flex rounded-lg bg-[#0B1120] border border-[#1E293B] p-0.5">
+      <div className="inline-flex items-center gap-1 rounded-lg bg-[#0B1120] border border-[#1E293B] p-1 overflow-x-auto max-w-full no-scrollbar">
+        <button
+          type="button"
+          onClick={() => setSectionMode('top10')}
+          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            sectionMode === 'top10'
+              ? 'bg-orange-500 text-slate-950'
+              : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          <ListOrdered className="w-3.5 h-3.5 shrink-0" />
+          <span>Top 10 Temporada</span>
+        </button>
         <button
           type="button"
           onClick={() => setSectionMode('season_2027')}
-          className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
             sectionMode === 'season_2027'
-              ? 'bg-orange-500 text-white'
-              : 'text-slate-400 hover:text-white'
+              ? 'bg-orange-500 text-slate-950'
+              : 'text-slate-300 hover:text-white'
           }`}
         >
-          <Flame className="w-3.5 h-3.5" />
+          <Flame className="w-3.5 h-3.5 shrink-0" />
           <span>Temporada 2026-27 vs 2025-26</span>
         </button>
         <button
           type="button"
-          onClick={() => setSectionMode('career_history')}
-          className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors flex items-center gap-1.5 ${
-            sectionMode === 'career_history'
-              ? 'bg-orange-500 text-white'
-              : 'text-slate-400 hover:text-white'
+          onClick={() => setSectionMode('career_pace')}
+          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            sectionMode === 'career_pace'
+              ? 'bg-orange-500 text-slate-950'
+              : 'text-slate-300 hover:text-white'
           }`}
         >
-          <Trophy className="w-3.5 h-3.5" />
+          <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+          <span>En Ritmo de Récord</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionMode('career_history')}
+          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            sectionMode === 'career_history'
+              ? 'bg-orange-500 text-slate-950'
+              : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          <Trophy className="w-3.5 h-3.5 shrink-0" />
           <span>Histórico & Récords de Carrera</span>
         </button>
       </div>
       <span className="text-xs text-slate-400">
-        {sectionMode === 'career_history'
+        {sectionMode === 'top10'
+          ? 'Rankings Top 10 NBA en 34 categorías por tramo, conferencia y posición'
+          : sectionMode === 'career_pace'
+          ? 'Jugadores batiendo o rozando su mejor temporada histórica y topes de 1 partido en 2026-27'
+          : sectionMode === 'career_history'
           ? 'Buscador global de acumulados, promedios y Career Highs (2003-04 a 2026-27)'
           : 'Comparativa interanual oficial y topes del curso actual'}
       </span>
     </div>
   );
+
+  if (sectionMode === 'top10') {
+    return (
+      <div className="space-y-4 sm:space-y-5 min-w-0">
+        {topSectionSwitcher}
+        <Top10LeadersHubView
+          embeddedMode="top10"
+          players={players}
+          teams={teams}
+          seasonToken={seasonToken}
+          experienceMode={experienceMode}
+          watchlistIds={watchlistIds ?? EMPTY_WATCHLIST_SET}
+          onlyWatchlist={onlyWatchlist}
+          onToggleOnlyWatchlist={onToggleOnlyWatchlist ?? NOOP}
+          onToggleWatchlist={onToggleWatchlist ?? NOOP_STR}
+          onInspectEntity={onInspectEntity}
+          injuriesData={injuriesData}
+          allPlayersLoaded={allPlayersLoaded}
+          loadingAllPlayers={loadingAllPlayers}
+          totalLeaguePlayersAvailable={totalLeaguePlayersAvailable}
+          onLoadAllPlayers={onLoadAllPlayers}
+        />
+      </div>
+    );
+  }
+
+  if (sectionMode === 'career_pace') {
+    return (
+      <div className="space-y-4 sm:space-y-5 min-w-0">
+        {topSectionSwitcher}
+        <CareerHighPaceSubView
+          careerPaceConfig={careerPaceConfig}
+          watchlistIds={watchlistIds}
+          onlyWatchlist={onlyWatchlist}
+          onToggleOnlyWatchlist={onToggleOnlyWatchlist}
+          injuriesData={injuriesData}
+          onInspectEntity={onInspectEntity}
+        />
+      </div>
+    );
+  }
 
   if (sectionMode === 'career_history') {
     return (

@@ -48,6 +48,7 @@ export function hasLiveGroundingChunks(response): boolean {
   return Array.isArray(chunks) && chunks.some((ch) => Boolean(String(ch?.web?.uri || "").trim()));
 }
 const modelCooldownMap = new Map<string, number>();
+const searchGroundingCooldownMap = new Map<string, number>();
 const deprecatedModelsSet = new Set<string>();
 const MODEL_DISCOVERY_TTL_MS = 6 * 60 * 60 * 1000;
 let discoveredModelsCache: { models: string[]; expiresAt: number } = { models: [], expiresAt: 0 };
@@ -66,8 +67,12 @@ function isTransientOverloadError(err: unknown): boolean {
   const msg = String(err instanceof Error ? err.message : err || "");
   return (
     msg.includes("503") ||
+    msg.includes("502") ||
+    msg.includes("504") ||
     msg.includes("high demand") ||
     msg.includes("UNAVAILABLE") ||
+    msg.includes("SERVICE_UNAVAILABLE") ||
+    msg.includes("BAD_GATEWAY") ||
     msg.includes("overloaded")
   );
 }
@@ -104,7 +109,7 @@ function isSuitableAutoTextModel(modelId: string, supportedActions?: string[]): 
   if (/(?:image|nano-banana|tts|live|transcribe|translate|audio|speech|embedding|aqa|omni|robotics|computer-use|deep-research|customtools|decision|genie|lyria)/i.test(low)) {
     return false;
   }
-  if (/^gemini-(?:1\.|2\.|pro$|pro-vision)/i.test(low)) {
+  if (/^gemini-(?:1\.|2\.0|3\.8|pro$|pro-vision)/i.test(low)) {
     return false;
   }
   if (/(?:-argon|-carbon|-neon|-ultra|-pro(?:$|-))/i.test(low)) {
@@ -151,7 +156,7 @@ async function discoverLiveGeminiTextModels(ai: GoogleGenAI, forceRefresh = fals
   discoveryInflight = (async () => {
     try {
       const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("models.list timeout")), 4500)
+        setTimeout(() => reject(new Error("models.list timeout")), 2500)
       );
       const listPromise = (async () => {
         const pager = await ai.models.list({ config: { pageSize: 100 } });
@@ -196,15 +201,16 @@ export async function generateWithGeminiCascade(params: {
   budgetMs?: number;
   enableGoogleSearch?: boolean;
 }) {
-  const totalBudgetMs = Math.max(10000, params.budgetMs ?? 48000);
+  const totalBudgetMs = Math.max(10000, params.budgetMs ?? 54000);
   const deadlineAt = Date.now() + totalBudgetMs;
+  const isServerless = Boolean(params.isServerless);
 
-  const ai = getGeminiClient(totalBudgetMs);
+  const ai = getGeminiClient(Math.max(40000, totalBudgetMs));
   if (!ai) {
     throw new Error("GEMINI_API_KEY unavailable");
   }
 
-  // Stick strictly to active, low-latency free-tier text models (no deprecated 2.x or overloaded preview discovery on 503/timeout)
+  // Stick strictly to active, low-latency free-tier text models (no deprecated 1.x / 2.0 or overloaded preview discovery)
   const seedNames = [
     process.env.GEMINI_MODEL_PRIMARY,
     process.env.GEMINI_MODEL_SECONDARY,
@@ -216,12 +222,15 @@ export async function generateWithGeminiCascade(params: {
   const getPreferredModelCapMs = (modelName: string, isRetryPass = false): number => {
     const low = modelName.toLowerCase();
     if (low.includes("lite")) {
-      return isRetryPass ? 16000 : 20000;
+      if (isServerless) return isRetryPass ? 24000 : 28000;
+      return isRetryPass ? 28000 : 32000;
     }
     if (low.includes("hydrogen")) {
-      return isRetryPass ? 20000 : 26000;
+      if (isServerless) return isRetryPass ? 22000 : 25000;
+      return isRetryPass ? 26000 : 28000;
     }
-    return isRetryPass ? 16000 : 20000;
+    if (isServerless) return isRetryPass ? 20000 : 24000;
+    return isRetryPass ? 24000 : 28000;
   };
 
   const buildOrderedQueue = (
@@ -245,24 +254,26 @@ export async function generateWithGeminiCascade(params: {
 
   const triedNames = new Set<string>();
   const transientFailedModels = new Set<string>();
+  const timedOutModels = new Map<string, number>();
   const attemptErrors: string[] = [];
   let lastErr: unknown = null;
   let sawDeprecatedError = false;
   let sawAuthError = false;
 
   // Optional Pass 0: Google Search Grounding (used by Game & Daily Chronicles v2_tactical).
-  // Automatically falls back to the non-search cascade if search grounding times out or errors.
+  // Search grounding has its own cooldown map so search 429/timeout NEVER blacklists standard non-search generation.
   if (params.enableGoogleSearch) {
+    const nowForSearch = Date.now();
     const searchCandidates = buildOrderedQueue(
       seedNames.filter((n) => !n.toLowerCase().includes("lite")),
       new Set(),
       false
-    );
-    const primarySearchModel = searchCandidates[0]?.name || "gemini-4-hydrogen";
+    ).filter((m) => (searchGroundingCooldownMap.get(m.name) || 0) < nowForSearch);
+    const primarySearchModel = searchCandidates[0]?.name || "";
     const remainingForSearch = deadlineAt - Date.now();
-    if (remainingForSearch >= 16000) {
-      // Cap search grounding to <=40% of total budget (max 20s) so non-search cascade + flash-lite always retain >=30s
-      const searchTimeoutMs = Math.min(20000, Math.floor(remainingForSearch * 0.40));
+    if (primarySearchModel && remainingForSearch >= 22000) {
+      // Cap search grounding to <=32% of total budget (max 16s) so Pass 1 non-search models always retain >=34s
+      const searchTimeoutMs = Math.min(16000, Math.floor(remainingForSearch * 0.32));
       const searchController = new AbortController();
       let searchTimer: ReturnType<typeof setTimeout> | null = null;
       try {
@@ -292,6 +303,7 @@ export async function generateWithGeminiCascade(params: {
         const searchText = (searchResp?.text || "").trim();
         if (searchText && searchText.length > 80) {
           modelCooldownMap.delete(primarySearchModel);
+          searchGroundingCooldownMap.delete(primarySearchModel);
           return {
             text: searchText,
             model: primarySearchModel,
@@ -311,9 +323,10 @@ export async function generateWithGeminiCascade(params: {
           const isOverload = isTransientOverloadError(err);
           const isTimeout = rawMsg.toLowerCase().includes("timeout") || rawMsg.toLowerCase().includes("abort");
           if (isQuota) {
-            modelCooldownMap.set(primarySearchModel, Date.now() + 5 * 60 * 1000);
-          } else if (isOverload) {
-            modelCooldownMap.set(primarySearchModel, Date.now() + 10 * 1000);
+            // Only cool down Google Search Grounding; keep the model eligible for non-search generation in Pass 1!
+            searchGroundingCooldownMap.set(primarySearchModel, Date.now() + 5 * 60 * 1000);
+          } else if (isOverload || isTimeout) {
+            searchGroundingCooldownMap.set(primarySearchModel, Date.now() + 30 * 1000);
           }
           const tag = isQuota
             ? "cuota_agotada_429"
@@ -343,11 +356,12 @@ export async function generateWithGeminiCascade(params: {
         attemptErrors.push(`budget_exhausted_before_${model}`);
         break;
       }
-      // Guarantee at least 14s for the next fallback model (e.g. gemini-3.1-flash-lite) so primary cannot starve it
+      // Guarantee ample time for the fallback model, while giving the final model in queue generous breathing room
       const hasNextModel = qIdx < queue.length - 1;
-      const reserveForNext = hasNextModel ? 14000 : 0;
-      const maxAllowedThisAttempt = hasNextModel ? Math.max(10000, remainingMs - reserveForNext) : remainingMs;
-      const timeoutMs = Math.min(capMs, maxAllowedThisAttempt, remainingMs);
+      const reserveForNext = hasNextModel ? (isServerless ? 18000 : 22000) : 0;
+      const maxAllowedThisAttempt = hasNextModel ? Math.max(14000, remainingMs - reserveForNext) : remainingMs;
+      const effectiveCapMs = hasNextModel ? capMs : Math.max(capMs, isServerless ? 28000 : 34000);
+      const timeoutMs = Math.min(effectiveCapMs, maxAllowedThisAttempt, remainingMs);
       triedNames.add(model);
 
       const attemptController = new AbortController();
@@ -414,14 +428,19 @@ export async function generateWithGeminiCascade(params: {
           modelCooldownMap.set(model, Date.now() + 8 * 1000);
           reasonTag = "alta_demanda_503";
         } else {
-          transientFailedModels.add(model);
           const rawMsg = err instanceof Error ? err.message : String(err || "");
           const isAbort =
             (err instanceof Error && err.name === "AbortError") ||
             attemptController.signal.aborted ||
             rawMsg.toLowerCase().includes("timeout") ||
             rawMsg.toLowerCase().includes("aborted");
-          reasonTag = isAbort ? "timeout" : "error_transitorio";
+          if (isAbort) {
+            timedOutModels.set(model, timeoutMs);
+            reasonTag = "timeout";
+          } else {
+            transientFailedModels.add(model);
+            reasonTag = "error_transitorio";
+          }
         }
         attemptErrors.push(`${model}: ${reasonTag}`);
         console.info(`[RadarNBA] Transición de modelo ${model} -> ${reasonTag}`);
@@ -442,12 +461,15 @@ export async function generateWithGeminiCascade(params: {
   }
 
   if (!sawAuthError) {
-    // Only run live model discovery if a seed model actually returned 404/NOT_FOUND
     let liveDiscovered: string[] = [];
-    if (sawDeprecatedError && deadlineAt - Date.now() >= 6000) {
+    let discoveryTried = false;
+
+    // If a seed model returned 404/NOT_FOUND, discover active replacement models right away
+    if (sawDeprecatedError && deadlineAt - Date.now() >= 8000) {
+      discoveryTried = true;
       liveDiscovered = await discoverLiveGeminiTextModels(ai, true);
-      const unseenDiscoveredQueue = buildOrderedQueue(liveDiscovered, triedNames, true);
-      if (unseenDiscoveredQueue.length > 0 && deadlineAt - Date.now() >= 4000) {
+      const unseenDiscoveredQueue = buildOrderedQueue(liveDiscovered, triedNames, true).slice(0, 2);
+      if (unseenDiscoveredQueue.length > 0 && deadlineAt - Date.now() >= 6000) {
         const discoveredResult = await tryQueue(unseenDiscoveredQueue, { isRetryPass: true });
         if (discoveredResult) {
           return discoveredResult;
@@ -455,48 +477,71 @@ export async function generateWithGeminiCascade(params: {
       }
     }
 
-    // Exponential backoff with jitter for transient 503 / timeout spikes on active seed models
-    const retryCandidates = [
-      ...new Set([
-        ...seedNames.filter((m) => !deprecatedModelsSet.has(m) && transientFailedModels.has(m)),
-        ...liveDiscovered.filter((m) => !deprecatedModelsSet.has(m)),
-      ]),
-    ].filter((m) => {
-      const cooldownUntil = modelCooldownMap.get(m) || 0;
-      // Allow transient 503 models to retry after backoff; respect 5-min 429 quota cooldowns
-      return cooldownUntil <= Date.now() + 20 * 1000;
-    });
-
-    const maxBackoffRounds = 2;
+    // Exponential backoff with jitter for transient 503/error_transitorio spikes (2.2s -> 5s -> 8.5s).
+    // Timed-out models are ONLY retried if the remaining budget exceeds their previous timeout (+4s),
+    // preventing pointless consecutive short-timeout loops.
+    const maxBackoffRounds = isServerless ? 2 : 3;
+    const baseDelaysMs = [2200, 5000, 8500];
     for (let round = 1; round <= maxBackoffRounds; round++) {
-      if (retryCandidates.length === 0 || sawAuthError) break;
+      if (sawAuthError) break;
       const remainingBeforeWait = deadlineAt - Date.now();
-      if (remainingBeforeWait < 6000) break;
+      if (remainingBeforeWait < 8000) break;
 
-      const baseDelay = round === 1 ? 1100 : 2400;
-      const jitter = Math.floor(Math.random() * 500);
-      const waitMs = Math.min(baseDelay + jitter, remainingBeforeWait - 4500);
-      if (waitMs > 200) {
-        await new Promise((resolve) => setTimeout(resolve, waitMs));
-      }
+      const retryCandidates = [
+        ...new Set([
+          ...seedNames.filter((m) => {
+            if (deprecatedModelsSet.has(m)) return false;
+            if (transientFailedModels.has(m)) return true;
+            const prevTimeout = timedOutModels.get(m);
+            return typeof prevTimeout === "number" && round === 1 && remainingBeforeWait >= Math.max(26000, prevTimeout + 4000);
+          }),
+          ...liveDiscovered.filter((m) => !deprecatedModelsSet.has(m) && !timedOutModels.has(m)),
+        ]),
+      ].filter((m) => {
+        const cooldownUntil = modelCooldownMap.get(m) || 0;
+        return cooldownUntil <= Date.now() + 20 * 1000;
+      });
 
-      // Clear short transient 503 cooldowns so the backoff round can retry active models cleanly
-      for (const m of retryCandidates) {
-        if ((modelCooldownMap.get(m) || 0) <= Date.now() + 20 * 1000) {
-          modelCooldownMap.delete(m);
+      if (retryCandidates.length > 0) {
+        const baseDelay = baseDelaysMs[round - 1] ?? 5000;
+        const jitter = Math.floor(Math.random() * 600);
+        const waitMs = Math.min(baseDelay + jitter, remainingBeforeWait - 6000);
+        if (waitMs > 200) {
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
+        }
+
+        for (const m of retryCandidates) {
+          if ((modelCooldownMap.get(m) || 0) <= Date.now() + 20 * 1000) {
+            modelCooldownMap.delete(m);
+          }
+        }
+
+        const retryQueue = buildOrderedQueue(retryCandidates, new Set(), true);
+        const retryResult = await tryQueue(retryQueue, { isRetryPass: true });
+        if (retryResult) {
+          return retryResult;
         }
       }
 
-      const retryQueue = buildOrderedQueue(retryCandidates, new Set(), true);
-      const retryResult = await tryQueue(retryQueue, { isRetryPass: true });
-      if (retryResult) {
-        return retryResult;
+      // After Round 1 backoff still fails (e.g., all seed models returned 429 or persistent 503), try up to 2 discovered models once
+      if (round === 1 && !discoveryTried && deadlineAt - Date.now() >= 10000) {
+        discoveryTried = true;
+        liveDiscovered = await discoverLiveGeminiTextModels(ai, false);
+        const unseenDiscoveredQueue = buildOrderedQueue(liveDiscovered, triedNames, true).slice(0, 2);
+        if (unseenDiscoveredQueue.length > 0 && deadlineAt - Date.now() >= 6000) {
+          const discoveredResult = await tryQueue(unseenDiscoveredQueue, { isRetryPass: true });
+          if (discoveredResult) {
+            return discoveredResult;
+          }
+        }
       }
+
+      if (retryCandidates.length === 0 && !discoveryTried) break;
     }
   }
 
   if (attemptErrors.length > 0) {
-    throw new Error(`Cascade failed (${attemptErrors.join(" | ")})`);
+    throw new Error(`Cascada IA sin disponibilidad (${attemptErrors.join(" | ")})`);
   }
-  throw lastErr || new Error("All Gemini cascade models failed");
+  throw lastErr || new Error("Ningun modelo de la cascada Gemini pudo responder");
 }

@@ -1,6 +1,9 @@
-import { Suspense, useState, type Dispatch, type SetStateAction } from "react";
+import { Suspense, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import {
+  AlertTriangle,
+  Archive,
   Bell,
+  Crown,
   Database,
   FileText,
   Flame,
@@ -18,6 +21,7 @@ import {
 import type {
   AutoStreaksConfig,
   ExperienceMetricsConfig,
+  GameDayArchiveHealthReport,
   InjuriesRotationPayload,
   InspectorDefaultKpisConfig,
   PlayerSummary,
@@ -30,10 +34,18 @@ import type {
 import type { SidebarMenuConfig } from "../../utils/sidebarMenuConfig";
 import type { DailySummaryConfig } from "../../utils/dailySummaryConfig";
 import type { FormIndexConfig } from "../../utils/formIndexConfig";
+import type { CareerHighPaceConfig } from "../../utils/careerHighPaceConfig";
 import type { GamedayLayoutConfig } from "../../utils/gamedayLayoutConfig";
 import type { FantasyUrlTab } from "../../utils/urlRouting";
-import { loginAdminWithPasscode } from "../../utils/adminAuthClient";
 import {
+  fetchAdminArchiveHealth,
+  fetchAdminSessionStatus,
+  loginAdminWithPasscode,
+  setupInitialAdminPasscode,
+} from "../../utils/adminAuthClient";
+import {
+  AdminArchivePanel,
+  AdminCareerPacePanel,
   AdminDailySummaryPanel,
   AdminDataSourcesPanel,
   AdminEditorialConfigPanel,
@@ -74,6 +86,8 @@ export interface AppAdminWorkspaceProps {
   onDailySummaryConfigSaved: (saved: DailySummaryConfig) => void;
   formIndexConfig: FormIndexConfig;
   onFormIndexConfigSaved: (saved: FormIndexConfig) => void;
+  careerPaceConfig: CareerHighPaceConfig;
+  onCareerPaceConfigSaved: (saved: CareerHighPaceConfig) => void;
   gamedayLayoutConfig: GamedayLayoutConfig;
   onGamedayLayoutConfigSaved: (saved: GamedayLayoutConfig) => void;
   fantasyTab: FantasyUrlTab | undefined;
@@ -114,6 +128,8 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
     onDailySummaryConfigSaved,
     formIndexConfig,
     onFormIndexConfigSaved,
+    careerPaceConfig,
+    onCareerPaceConfigSaved,
     gamedayLayoutConfig,
     onGamedayLayoutConfigSaved,
     fantasyTab,
@@ -134,9 +150,55 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
   } = props;
 
   const [passcodeAttempt, setPasscodeAttempt] = useState("");
+  const [confirmPasscodeAttempt, setConfirmPasscodeAttempt] = useState("");
   const [passcodeErrorMsg, setPasscodeErrorMsg] = useState<string | null>(null);
   const [passcodeLockedOut, setPasscodeLockedOut] = useState(false);
   const [verifyingPasscode, setVerifyingPasscode] = useState(false);
+  const [needsInitialSetup, setNeedsInitialSetup] = useState(false);
+  const [archiveHealth, setArchiveHealth] = useState<GameDayArchiveHealthReport | null>(null);
+  const [archiveBannerDismissed, setArchiveBannerDismissed] = useState(false);
+
+  const refreshArchiveHealthBanner = () => {
+    void fetchAdminArchiveHealth().then((res) => {
+      if (res.ok && res.health) {
+        setArchiveHealth(res.health);
+      }
+    });
+  };
+
+  useEffect(() => {
+    if (!isPrivateUnlocked) {
+      setArchiveHealth(null);
+      setArchiveBannerDismissed(false);
+      return;
+    }
+    let active = true;
+    void fetchAdminArchiveHealth().then((res) => {
+      if (!active) return;
+      if (res.ok && res.health) {
+        setArchiveHealth(res.health);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isPrivateUnlocked]);
+
+  useEffect(() => {
+    if (isPrivateUnlocked || checkingAdminSession) return;
+    let active = true;
+    void fetchAdminSessionStatus().then((status) => {
+      if (!active) return;
+      if (status.authenticated) {
+        setIsPrivateUnlocked(true);
+      } else {
+        setNeedsInitialSetup(status.needsSetup);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isPrivateUnlocked, checkingAdminSession, setIsPrivateUnlocked]);
 
   return (
     <>
@@ -151,41 +213,86 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                     <div className="w-12 h-12 bg-orange-500/10 border border-orange-500/30 rounded-full flex items-center justify-center mx-auto text-orange-400 mb-2">
                       <Shield className="w-6 h-6" />
                     </div>
-                    <h3 className="text-lg font-bold text-slate-100">Zona Privada · Administración</h3>
+                    <h3 className="text-lg font-bold text-slate-100">
+                      {needsInitialSetup
+                        ? "Primer Acceso · Configurar Clave Admin"
+                        : "Zona Privada · Administración"}
+                    </h3>
                     <p className="text-xs text-slate-400">
-                      Introduce la clave de acceso para desbloquear tu panel privado.
+                      {needsInitialSetup
+                        ? "Define tu clave privada inicial (mín. 8 caracteres) para proteger y desbloquear el panel en este entorno."
+                        : "Introduce la clave de acceso para desbloquear tu panel privado."}
                     </p>
                   </div>
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      if (verifyingPasscode || !passcodeAttempt.trim()) return;
+                      const cleanPass = passcodeAttempt.trim();
+                      if (verifyingPasscode || !cleanPass) return;
+
+                      if (needsInitialSetup) {
+                        if (cleanPass.length < 8) {
+                          setPasscodeErrorMsg("La clave inicial debe tener al menos 8 caracteres.");
+                          return;
+                        }
+                        if (cleanPass !== confirmPasscodeAttempt.trim()) {
+                          setPasscodeErrorMsg("Las dos claves no coinciden.");
+                          return;
+                        }
+                        setVerifyingPasscode(true);
+                        setPasscodeErrorMsg(null);
+                        void (async () => {
+                          const result = await setupInitialAdminPasscode(cleanPass);
+                          setVerifyingPasscode(false);
+                          if (result.ok) {
+                            setPasscodeAttempt("");
+                            setConfirmPasscodeAttempt("");
+                            setPasscodeLockedOut(false);
+                            setPasscodeErrorMsg(null);
+                            setNeedsInitialSetup(false);
+                            setIsPrivateUnlocked(true);
+                          } else {
+                            setPasscodeErrorMsg(
+                              result.error || "No se pudo guardar la clave inicial."
+                            );
+                          }
+                        })();
+                        return;
+                      }
+
                       setVerifyingPasscode(true);
                       setPasscodeErrorMsg(null);
                       void (async () => {
-                        const result = await loginAdminWithPasscode(passcodeAttempt.trim());
+                        const result = await loginAdminWithPasscode(cleanPass);
                         setVerifyingPasscode(false);
                         if (result.ok) {
-                          setPasscodeAttempt('');
+                          setPasscodeAttempt("");
                           setPasscodeLockedOut(false);
                           setPasscodeErrorMsg(null);
                           setIsPrivateUnlocked(true);
+                        } else if (result.needsSetup) {
+                          setNeedsInitialSetup(true);
+                          setPasscodeErrorMsg(null);
                         } else {
                           setPasscodeLockedOut(
                             Boolean(result.lockedOut || result.notConfigured)
                           );
                           setPasscodeErrorMsg(
-                            result.error || 'Clave incorrecta. Inténtalo de nuevo.'
+                            result.error || "Clave incorrecta. Inténtalo de nuevo."
                           );
                         }
                       })();
                     }}
                     className="space-y-4"
                   >
-                    <div>
+                    <div className="space-y-3">
                       <input
                         type="password"
-                        placeholder="Clave de acceso"
+                        placeholder={
+                          needsInitialSetup
+                            ? "Nueva clave privada (mín. 8 caracteres)"
+                            : "Clave de acceso"
+                        }
                         disabled={verifyingPasscode}
                         value={passcodeAttempt}
                         onChange={(e) => {
@@ -197,12 +304,27 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                         className="w-full px-3.5 py-2 bg-[#0B1120] border border-[#1E293B] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-orange-500 disabled:opacity-60"
                         autoFocus
                       />
+                      {needsInitialSetup && (
+                        <input
+                          type="password"
+                          placeholder="Confirmar clave privada"
+                          disabled={verifyingPasscode}
+                          value={confirmPasscodeAttempt}
+                          onChange={(e) => {
+                            setConfirmPasscodeAttempt(e.target.value);
+                            if (passcodeErrorMsg) {
+                              setPasscodeErrorMsg(null);
+                            }
+                          }}
+                          className="w-full px-3.5 py-2 bg-[#0B1120] border border-[#1E293B] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-orange-500 disabled:opacity-60"
+                        />
+                      )}
                       {passcodeErrorMsg && (
                         <p
                           className={`mt-2 text-xs leading-relaxed ${
                             passcodeLockedOut
-                              ? 'p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 font-medium'
-                              : 'text-rose-400'
+                              ? "p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 font-medium"
+                              : "text-rose-400"
                           }`}
                         >
                           {passcodeErrorMsg}
@@ -211,14 +333,31 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                     </div>
                     <button
                       type="submit"
-                      disabled={verifyingPasscode || !passcodeAttempt.trim()}
+                      disabled={
+                        verifyingPasscode ||
+                        !passcodeAttempt.trim() ||
+                        (needsInitialSetup && !confirmPasscodeAttempt.trim())
+                      }
                       className="w-full py-2.5 bg-orange-500 hover:bg-orange-400 disabled:opacity-60 font-semibold text-slate-950 text-xs rounded-lg transition-colors inline-flex items-center justify-center gap-2"
                     >
                       {verifyingPasscode && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
                       <span>
-                        {verifyingPasscode ? 'Verificando acceso...' : 'Desbloquear Zona Privada'}
+                        {verifyingPasscode
+                          ? needsInitialSetup
+                            ? "Guardando clave y desbloqueando..."
+                            : "Verificando acceso..."
+                          : needsInitialSetup
+                          ? "Guardar Clave y Entrar"
+                          : "Desbloquear Zona Privada"}
                       </span>
                     </button>
+                    {needsInitialSetup && (
+                      <p className="text-[11px] text-slate-400 text-center leading-relaxed">
+                        Solo activo una vez en vista previa local cuando falta{" "}
+                        <span className="font-mono text-slate-300">ADMIN_PASSCODE</span>. En producción queda bloqueado automáticamente y solo acepta tu clave en{" "}
+                        <span className="font-mono text-slate-300">Settings → Secrets</span>.
+                      </p>
+                    )}
                   </form>
                 </div>
               ) : (
@@ -265,6 +404,18 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                         >
                           <Gauge className="w-3.5 h-3.5 shrink-0" />
                           <span>Estados de Forma</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAdminZoneSection('career_pace')}
+                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
+                            adminZoneSection === 'career_pace'
+                              ? 'bg-orange-500 text-slate-950 shadow-sm'
+                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
+                          }`}
+                        >
+                          <Crown className="w-3.5 h-3.5 shrink-0" />
+                          <span>Radar Career High</span>
                         </button>
                         <button
                           type="button"
@@ -342,6 +493,31 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                         </button>
                         <button
                           type="button"
+                          onClick={() => setAdminZoneSection('archive')}
+                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
+                            adminZoneSection === 'archive'
+                              ? 'bg-orange-500 text-slate-950 shadow-sm'
+                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
+                          }`}
+                        >
+                          <Archive className="w-3.5 h-3.5 shrink-0" />
+                          <span>Archivo Histórico</span>
+                          {archiveHealth && archiveHealth.issues.length > 0 && (
+                            <span
+                              className={`font-mono tabular-nums text-[10px] font-bold ${
+                                adminZoneSection === 'archive'
+                                  ? 'text-slate-950'
+                                  : archiveHealth.status === 'error'
+                                  ? 'text-rose-400'
+                                  : 'text-amber-400'
+                              }`}
+                            >
+                              ({archiveHealth.issues.length})
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setAdminZoneSection('data_sources')}
                           className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
                             adminZoneSection === 'data_sources'
@@ -377,6 +553,58 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                     </button>
                   </div>
 
+                  {/* Global Admin Notification Banner for Archive Health Issues */}
+                  {archiveHealth &&
+                    !archiveBannerDismissed &&
+                    (archiveHealth.status === 'error' ||
+                      (archiveHealth.status === 'warning' && adminZoneSection !== 'archive')) && (
+                      <div
+                        className={`rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                          archiveHealth.status === 'error'
+                            ? 'bg-rose-500/10 border-rose-500/35 text-rose-200'
+                            : 'bg-amber-500/10 border-amber-500/35 text-amber-200'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <AlertTriangle
+                            className={`w-4 h-4 shrink-0 mt-0.5 ${
+                              archiveHealth.status === 'error'
+                                ? 'text-rose-400'
+                                : 'text-amber-400'
+                            }`}
+                          />
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="font-semibold">
+                              {archiveHealth.status === 'error'
+                                ? `Alerta de Archivo Histórico (${archiveHealth.issues.filter((i) => i.severity === 'error').length} error${archiveHealth.issues.filter((i) => i.severity === 'error').length === 1 ? '' : 'es'})`
+                                : `Aviso de Archivo Histórico (${archiveHealth.issues.length} ${archiveHealth.issues.length === 1 ? 'aviso' : 'avisos'})`}
+                            </div>
+                            <p className="text-[11px] opacity-90 leading-relaxed">
+                              {archiveHealth.issues[0]?.message}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {adminZoneSection !== 'archive' && (
+                            <button
+                              type="button"
+                              onClick={() => setAdminZoneSection('archive')}
+                              className="px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 font-semibold text-xs transition-colors whitespace-nowrap"
+                            >
+                              Revisar Archivo Histórico
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setArchiveBannerDismissed(true)}
+                            className="px-2 py-1 text-[11px] font-medium opacity-75 hover:opacity-100"
+                          >
+                            Ocultar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                   {/* Active Section Content */}
                   <Suspense fallback={<SectionViewSkeleton />}>
                     {adminZoneSection === 'fantasy' ? (
@@ -402,6 +630,12 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                       <AdminFormIndexPanel
                         currentConfig={formIndexConfig}
                         onConfigSaved={onFormIndexConfigSaved}
+                        onLockSession={handleLockAdminSession}
+                      />
+                    ) : adminZoneSection === 'career_pace' ? (
+                      <AdminCareerPacePanel
+                        currentConfig={careerPaceConfig}
+                        onConfigSaved={onCareerPaceConfigSaved}
                         onLockSession={handleLockAdminSession}
                       />
                     ) : adminZoneSection === 'thresholds' ? (
@@ -447,6 +681,14 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                     ) : adminZoneSection === 'editorial' ? (
                       <AdminEditorialConfigPanel
                         onLockSession={handleLockAdminSession}
+                      />
+                    ) : adminZoneSection === 'archive' ? (
+                      <AdminArchivePanel
+                        onLockSession={handleLockAdminSession}
+                        onArchiveMutated={() => {
+                          setGamedayRefreshCounter((c) => c + 1);
+                          refreshArchiveHealthBanner();
+                        }}
                       />
                     ) : adminZoneSection === 'data_sources' ? (
                       <AdminDataSourcesPanel />

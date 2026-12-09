@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Crown, FlaskConical, Layers, Search } from 'lucide-react';
 import type {
+  ExperienceMode,
   InjuriesRotationPayload,
   InjuryPlayerReportItem,
   NbaClutchEntry,
@@ -12,6 +13,7 @@ import type {
   NbaShotZonesEntry,
   NbaTrackingEntry,
   NbaViolationsEntry,
+  PlayerSummary,
   TeamSummary,
 } from '../types/nba';
 import {
@@ -36,12 +38,36 @@ import {
   normalizeInjuryLookupName,
 } from '../utils/injuriesClient';
 import { InjuryStatusBadge } from './InjuryStatusBadge';
+import { Top10LeadersHubView } from './Top10LeadersHubView';
+import { LineupSynergyLabView } from './LineupSynergyLabView';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
+
+export type LineupsHubTab = 'real' | 'quintetos' | 'lab';
+
+const EMPTY_LINEUPS_WATCHLIST = new Set<string>();
+const NOOP_LINEUPS = () => {};
+const NOOP_LINEUPS_STR = (_key: string) => {};
 
 interface LineupsExplorerViewProps {
   teams: TeamSummary[];
+  players?: PlayerSummary[];
   seasonToken: string;
+  experienceMode?: ExperienceMode;
+  watchlistIds?: Set<string>;
+  onlyWatchlist?: boolean;
+  onToggleOnlyWatchlist?: () => void;
+  onToggleWatchlist?: (entityKey: string) => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
   injuriesData?: InjuriesRotationPayload | null;
+  allPlayersLoaded?: boolean;
+  loadingAllPlayers?: boolean;
+  totalLeaguePlayersAvailable?: number;
+  onLoadAllPlayers?: () => void;
+  requestedTab?: LineupsHubTab | null;
+  onConsumeRequestedTab?: () => void;
+  requestedLabTeamId?: string | null;
+  onConsumeRequestedLabTeamId?: () => void;
 }
 
 type LineupTableView =
@@ -464,10 +490,33 @@ function getToneTextClass(col: LineupColDef, row: EnrichedLineupRow): string {
 
 export function LineupsExplorerView({
   teams,
+  players = [],
   seasonToken,
+  experienceMode = 'simple',
+  watchlistIds,
+  onlyWatchlist = false,
+  onToggleOnlyWatchlist,
+  onToggleWatchlist,
   onInspectEntity,
   injuriesData = null,
+  allPlayersLoaded = true,
+  loadingAllPlayers = false,
+  totalLeaguePlayersAvailable = 0,
+  onLoadAllPlayers,
+  requestedTab = null,
+  onConsumeRequestedTab,
+  requestedLabTeamId = null,
+  onConsumeRequestedLabTeamId,
 }: LineupsExplorerViewProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
+  const [hubTab, setHubTab] = useState<LineupsHubTab>(requestedTab ?? 'real');
+
+  useEffect(() => {
+    if (!requestedTab) return;
+    setHubTab(requestedTab);
+    onConsumeRequestedTab?.();
+  }, [requestedTab, onConsumeRequestedTab]);
+
   const injuriesIndex = useMemo(
     () => buildInjuriesLookupIndex(injuriesData),
     [injuriesData]
@@ -995,8 +1044,101 @@ export function LineupsExplorerView({
     [activeLayerColumns, statMode]
   );
 
+  const topHubSwitcher = (
+    <div className="flex flex-wrap items-center justify-between gap-3 bg-[#131C2E] border border-[#1E293B] rounded-xl px-4 py-3">
+      <div className="inline-flex items-center gap-1 rounded-lg bg-[#0B1120] border border-[#1E293B] p-1 overflow-x-auto max-w-full no-scrollbar">
+        <button
+          type="button"
+          onClick={() => setHubTab('real')}
+          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            hubTab === 'real'
+              ? 'bg-orange-500 text-slate-950'
+              : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5 shrink-0" />
+          <span>Alineaciones Reales (5/3/2)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setHubTab('quintetos')}
+          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            hubTab === 'quintetos'
+              ? 'bg-orange-500 text-slate-950'
+              : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          <Crown className="w-3.5 h-3.5 shrink-0" />
+          <span>Quintetos Ideales por Tramo</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setHubTab('lab')}
+          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            hubTab === 'lab'
+              ? 'bg-orange-500 text-slate-950'
+              : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+          <span>Laboratorio On/Off</span>
+        </button>
+      </div>
+      <span className="text-xs text-slate-400">
+        {hubTab === 'quintetos'
+          ? '1er y 2º Quinteto Ideal (2G · 2F · 1C) · Semana, Quincena, Mes y Temporada completa'
+          : hubTab === 'lab'
+          ? 'Constructor interactivo (2–5 jugadores), Comparador A vs B y Matriz de Sinergia On/Off'
+          : 'Rendimiento oficial en pista de quintetos, tríos y duplas NBA.com'}
+      </span>
+    </div>
+  );
+
+  if (hubTab === 'lab') {
+    return (
+      <div className="space-y-4 sm:space-y-5 min-w-0">
+        {topHubSwitcher}
+        <LineupSynergyLabView
+          teams={teams}
+          players={players}
+          seasonToken={seasonToken}
+          injuriesData={injuriesData}
+          onInspectEntity={onInspectEntity}
+          initialTeamId={requestedLabTeamId}
+          onConsumeInitialTeamId={onConsumeRequestedLabTeamId}
+        />
+      </div>
+    );
+  }
+
+  if (hubTab === 'quintetos') {
+    return (
+      <div className="space-y-4 sm:space-y-5 min-w-0">
+        {topHubSwitcher}
+        <Top10LeadersHubView
+          embeddedMode="quintetos"
+          players={players}
+          teams={teams}
+          seasonToken={seasonToken}
+          experienceMode={experienceMode}
+          watchlistIds={watchlistIds ?? EMPTY_LINEUPS_WATCHLIST}
+          onlyWatchlist={onlyWatchlist}
+          onToggleOnlyWatchlist={onToggleOnlyWatchlist ?? NOOP_LINEUPS}
+          onToggleWatchlist={onToggleWatchlist ?? NOOP_LINEUPS_STR}
+          onInspectEntity={onInspectEntity}
+          injuriesData={injuriesData}
+          allPlayersLoaded={allPlayersLoaded}
+          loadingAllPlayers={loadingAllPlayers}
+          totalLeaguePlayersAvailable={totalLeaguePlayersAvailable}
+          onLoadAllPlayers={onLoadAllPlayers}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
+      {topHubSwitcher}
       {/* Row 1: Homogeneous 4-Column Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden [&>*:nth-child(odd)]:border-r [&>*:nth-child(odd)]:border-[#1E293B] [&>*:nth-child(-n+2)]:border-b [&>*:nth-child(-n+2)]:border-[#1E293B] lg:[&>*]:border-b-0 lg:[&>*]:border-r lg:[&>*:last-child]:border-r-0">
         <div className="p-3.5 sm:p-4">
@@ -1328,12 +1470,12 @@ export function LineupsExplorerView({
             </div>
 
             {/* Desktop Full Table (md+) */}
-            <div className="hidden md:block overflow-auto max-h-[72vh]">
+            <StickyTableScrollContainer className="hidden md:block overflow-y-auto max-h-[72vh]">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className={STICKY_THEAD_CLASS}>
                   <tr className="text-slate-400">
                     <SH label="Equipo" k="teamAbbr" align="left" className="py-3 pl-4 pr-2 w-24" />
-                    <SH label="Alineación / Jugadores en Pista" k="groupName" align="left" className="py-3 px-3" />
+                    <SH label="Alineación / Jugadores en Pista" k="groupName" align="left" className="py-3 px-3 sticky-col-first" />
                     {activeLayerColumns.map((col, idx) => (
                       <SH
                         key={col.key}
@@ -1351,7 +1493,7 @@ export function LineupsExplorerView({
                     <td className="py-2 pl-4 pr-2 bg-slate-800/40 font-mono text-[10px] font-bold text-slate-400">
                       NBA
                     </td>
-                    <td className="py-2 px-3 bg-slate-800/40 text-xs font-bold text-slate-300 tracking-wider">
+                    <td className="py-2 px-3 bg-slate-800/40 text-xs font-bold text-slate-300 tracking-wider sticky-col-first">
                       PROMEDIO COHORTE ({filtered.length})
                     </td>
                     {activeLayerColumns.map((col, idx) => {
@@ -1390,6 +1532,20 @@ export function LineupsExplorerView({
                           <button
                             type="button"
                             onClick={() => matchTeam && onInspectEntity('team', matchTeam.id)}
+                            onMouseEnter={(e) => {
+                              if (matchTeam) {
+                                showPreview(
+                                  {
+                                    type: 'team',
+                                    id: matchTeam.id,
+                                    name: matchTeam.name,
+                                    abbr: l.teamAbbr,
+                                  },
+                                  e.currentTarget
+                                );
+                              }
+                            }}
+                            onMouseLeave={hidePreview}
                             className="inline-flex items-center gap-1.5 font-semibold text-slate-200 hover:text-orange-400 transition-colors"
                             title={`Inspeccionar franquicia ${l.teamAbbr}`}
                           >
@@ -1397,7 +1553,7 @@ export function LineupsExplorerView({
                             <span>{l.teamAbbr}</span>
                           </button>
                         </td>
-                        <td className="py-2.5 px-3 font-sans font-medium text-slate-100 min-w-[240px]">
+                        <td className="py-2.5 px-3 font-sans font-medium text-slate-100 min-w-[240px] sticky-col-first">
                           <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
                             {playerParts.map((part, pIdx) => {
                               const partInj = findLineupMemberInjury(part, l.teamAbbr);
@@ -1407,6 +1563,18 @@ export function LineupsExplorerView({
                                     <button
                                       type="button"
                                       onClick={() => onInspectEntity('player', part.id!)}
+                                      onMouseEnter={(e) =>
+                                        showPreview(
+                                          {
+                                            type: 'player',
+                                            id: part.id!,
+                                            name: part.name,
+                                            abbr: l.teamAbbr,
+                                          },
+                                          e.currentTarget
+                                        )
+                                      }
+                                      onMouseLeave={hidePreview}
                                       className="hover:text-orange-400 hover:underline transition-colors text-left"
                                       title={`Abrir ficha de ${part.name}`}
                                     >
@@ -1442,7 +1610,7 @@ export function LineupsExplorerView({
                   })}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScrollContainer>
           </>
         )}
       </div>

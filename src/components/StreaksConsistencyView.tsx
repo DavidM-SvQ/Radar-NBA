@@ -1,4 +1,5 @@
 import { Suspense, lazy, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useTableVirtualizer } from '../hooks/useTableVirtualizer';
 import {
   ChevronDown,
   LineChart,
@@ -50,6 +51,8 @@ import { EntityBadge, PlayerAvatar } from './NbaVisuals';
 import { ExportImageButton } from './ExportImageButton';
 import { buildTableSnapshotBlob } from '../utils/exportImageCard';
 import { UnifiedEntityFilterBar } from './UnifiedEntityFilterBar';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useHoverPreview } from '../context/HoverPreviewContext';
 import {
   DEFAULT_UNIFIED_FILTERS,
   buildEntityLookupContext,
@@ -333,6 +336,7 @@ export function StreaksConsistencyView({
   onLoadAllPlayers,
 }: StreaksConsistencyViewProps) {
   const { isMetricAllowed } = useExperienceMetrics();
+  const { showPreview, hidePreview } = useHoverPreview();
 
   const allowedMetricOptions = useMemo(() => {
     const filtered = STREAK_METRIC_OPTIONS.filter((m) => isMetricAllowed(m.id));
@@ -909,6 +913,50 @@ export function StreaksConsistencyView({
     unifiedFilters,
     entityLookup,
   ]);
+
+  // Fase 10B-2: Virtualización 60 FPS para tablas desktop de Rachas Automáticas y Consistencia
+  const autoStreaksScrollRef = useRef<HTMLDivElement | null>(null);
+  const autoStreaksTbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const autoStreaksVirtual = useTableVirtualizer({
+    itemCount: filteredStreaks.length,
+    estimateRowHeight: 58,
+    overscan: 10,
+    threshold: 45,
+    enabled: subTab === 'streaks' && streakEvalMode === 'auto',
+    scrollContainerRef: autoStreaksScrollRef,
+    tbodyRef: autoStreaksTbodyRef,
+    resetKey: `${streakFilter}|${autoSignFilter}|${autoAxisFilter}|${autoSort}|${autoAsc}|${deferredQuery}|${filteredStreaks.length}|${windowSize}`,
+  });
+  const autoVisibleStreaks = useMemo(
+    () =>
+      filteredStreaks.slice(
+        autoStreaksVirtual.startIndex,
+        autoStreaksVirtual.endIndex
+      ),
+    [filteredStreaks, autoStreaksVirtual.startIndex, autoStreaksVirtual.endIndex]
+  );
+
+  const consistencyScrollRef = useRef<HTMLDivElement | null>(null);
+  const consistencyTbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const consistencyColCount = experienceMode === 'advanced' ? 9 : 8;
+  const consistencyVirtual = useTableVirtualizer({
+    itemCount: filteredConsistency.length,
+    estimateRowHeight: 58,
+    overscan: 10,
+    threshold: 45,
+    enabled: subTab === 'consistency',
+    scrollContainerRef: consistencyScrollRef,
+    tbodyRef: consistencyTbodyRef,
+    resetKey: `${consSort}|${consAsc}|${deferredQuery}|${filteredConsistency.length}|${windowSize}|${experienceMode}`,
+  });
+  const consistencyVisibleRows = useMemo(
+    () =>
+      filteredConsistency.slice(
+        consistencyVirtual.startIndex,
+        consistencyVirtual.endIndex
+      ),
+    [filteredConsistency, consistencyVirtual.startIndex, consistencyVirtual.endIndex]
+  );
 
   const topCustomRow = customEvaluatedRows[0];
   const topStreak = streaks[0];
@@ -2291,8 +2339,8 @@ export function StreaksConsistencyView({
                 </div>
 
                 {/* Desktop Virtualized Table (md+) */}
-                <div
-                  className="hidden md:block overflow-auto max-h-[600px]"
+                <StickyTableScrollContainer
+                  className="hidden md:block overflow-y-auto max-h-[600px]"
                   onScroll={(e) => setCustomScrollTop(e.currentTarget.scrollTop)}
                 >
                   <table className="w-full text-left border-collapse">
@@ -2313,7 +2361,7 @@ export function StreaksConsistencyView({
                         active={customSort === 'playerName'}
                         asc={customAsc}
                         onSort={() => toggleCustomSort('playerName')}
-                        className="py-3 px-3"
+                        className="py-3 px-3 sticky-col-first"
                       />
                       <SortableTh
                         label={`Serie reciente (${activeMetric.shortLabel} ${operatorSymbol} ${formattedThreshold})`}
@@ -2419,7 +2467,21 @@ export function StreaksConsistencyView({
                               />
                             </button>
                           </td>
-                          <td className="py-2 px-3">
+                          <td
+                            className="py-2 px-3 sticky-col-first"
+                            onMouseEnter={(e) =>
+                              showPreview(
+                                {
+                                  type: 'player',
+                                  id: row.playerId,
+                                  name: row.playerName,
+                                  abbr: row.teamAbbr,
+                                },
+                                e.currentTarget
+                              )
+                            }
+                            onMouseLeave={hidePreview}
+                          >
                             <div className="flex items-center gap-2.5">
                               <PlayerAvatar
                                 playerId={row.playerId}
@@ -2564,7 +2626,7 @@ export function StreaksConsistencyView({
                     )}
                   </tbody>
                 </table>
-                </div>
+                </StickyTableScrollContainer>
               </>
             )
           ) : filteredStreaks.length === 0 ? (
@@ -2721,7 +2783,10 @@ export function StreaksConsistencyView({
               </div>
 
               {/* Desktop Auto-Streaks Table (md+) */}
-              <div className="hidden md:block overflow-auto max-h-[68vh]">
+              <StickyTableScrollContainer
+                ref={autoStreaksScrollRef}
+                className="hidden md:block overflow-y-auto max-h-[68vh]"
+              >
                 <table className="w-full text-left border-collapse">
                 <thead className={STICKY_THEAD_CLASS}>
                   <tr className="border-b border-[#1E293B] text-xs text-slate-400">
@@ -2740,7 +2805,7 @@ export function StreaksConsistencyView({
                       active={autoSort === 'entityName'}
                       asc={autoAsc}
                       onSort={() => toggleAutoSort('entityName')}
-                      className="py-3 px-3"
+                      className="py-3 px-3 sticky-col-first"
                     />
                     <SortableTh
                       label="Qué lleva haciendo seguido"
@@ -2807,8 +2872,17 @@ export function StreaksConsistencyView({
                     />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#1E293B] text-sm">
-                  {filteredStreaks.map((st) => {
+                <tbody ref={autoStreaksTbodyRef} className="divide-y divide-[#1E293B] text-sm">
+                  {autoStreaksVirtual.topSpacerPx > 0 && (
+                    <tr aria-hidden="true" className="border-0 pointer-events-none">
+                      <td
+                        colSpan={9}
+                        className="p-0 border-0"
+                        style={{ height: `${autoStreaksVirtual.topSpacerPx}px` }}
+                      />
+                    </tr>
+                  )}
+                  {autoVisibleStreaks.map((st) => {
                     const wKey = `${st.entityType}:${st.entityId}`;
                     const watched = watchlistIds.has(wKey);
                     const rowHelpKey = resolveAutoStreakHelpKey(st);
@@ -2817,6 +2891,7 @@ export function StreaksConsistencyView({
                     return (
                       <tr
                         key={st.id}
+                        data-virtual-row="true"
                         onClick={() =>
                           onInspectEntity(st.entityType, st.entityId)
                         }
@@ -2841,7 +2916,21 @@ export function StreaksConsistencyView({
                             />
                           </button>
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td
+                          className="py-2.5 px-3 sticky-col-first"
+                          onMouseEnter={(e) =>
+                            showPreview(
+                              {
+                                type: st.entityType,
+                                id: st.entityId,
+                                name: st.entityName,
+                                abbr: st.teamAbbr,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="flex items-center gap-2.5">
                             <EntityBadge
                               entityType={st.entityType}
@@ -2966,9 +3055,18 @@ export function StreaksConsistencyView({
                       </tr>
                     );
                   })}
+                  {autoStreaksVirtual.bottomSpacerPx > 0 && (
+                    <tr aria-hidden="true" className="border-0 pointer-events-none">
+                      <td
+                        colSpan={9}
+                        className="p-0 border-0"
+                        style={{ height: `${autoStreaksVirtual.bottomSpacerPx}px` }}
+                      />
+                    </tr>
+                  )}
                 </tbody>
               </table>
-              </div>
+              </StickyTableScrollContainer>
             </>
           )
         ) : (
@@ -3146,7 +3244,10 @@ export function StreaksConsistencyView({
             </div>
 
             {/* Desktop Consistency Table (md+) */}
-            <div className="hidden md:block overflow-auto max-h-[68vh]">
+            <StickyTableScrollContainer
+              ref={consistencyScrollRef}
+              className="hidden md:block overflow-y-auto max-h-[68vh]"
+            >
               <table className="w-full text-left border-collapse">
               <thead className={STICKY_THEAD_CLASS}>
                 <tr className="border-b border-[#1E293B] text-xs text-slate-400">
@@ -3165,7 +3266,7 @@ export function StreaksConsistencyView({
                     active={consSort === 'entityName'}
                     asc={consAsc}
                     onSort={() => toggleConsSort('entityName')}
-                    className="py-3 px-3"
+                    className="py-3 px-3 sticky-col-first"
                   />
                   <SortableTh
                     label="Fiabilidad y tendencia"
@@ -3242,8 +3343,17 @@ export function StreaksConsistencyView({
                   />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#1E293B] text-sm">
-                {filteredConsistency.map((row) => {
+              <tbody ref={consistencyTbodyRef} className="divide-y divide-[#1E293B] text-sm">
+                {consistencyVirtual.topSpacerPx > 0 && (
+                  <tr aria-hidden="true" className="border-0 pointer-events-none">
+                    <td
+                      colSpan={consistencyColCount}
+                      className="p-0 border-0"
+                      style={{ height: `${consistencyVirtual.topSpacerPx}px` }}
+                    />
+                  </tr>
+                )}
+                {consistencyVisibleRows.map((row) => {
                   const wKey = `player:${row.entityId}`;
                   const watched = watchlistIds.has(wKey);
                   const brk = breakoutsByPlayerId.get(row.entityId);
@@ -3251,6 +3361,7 @@ export function StreaksConsistencyView({
                   return (
                     <tr
                       key={row.entityId}
+                      data-virtual-row="true"
                       onClick={() => onInspectEntity('player', row.entityId)}
                       className="hover:bg-[#182338] cursor-pointer transition-colors"
                     >
@@ -3273,7 +3384,21 @@ export function StreaksConsistencyView({
                           />
                         </button>
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td
+                        className="py-2.5 px-3 sticky-col-first"
+                        onMouseEnter={(e) =>
+                          showPreview(
+                            {
+                              type: 'player',
+                              id: row.entityId,
+                              name: row.entityName,
+                              abbr: row.teamAbbr,
+                            },
+                            e.currentTarget
+                          )
+                        }
+                        onMouseLeave={hidePreview}
+                      >
                         <div className="flex items-center gap-2.5">
                           <PlayerAvatar
                             playerId={row.entityId}
@@ -3380,9 +3505,18 @@ export function StreaksConsistencyView({
                     </tr>
                   );
                 })}
+                {consistencyVirtual.bottomSpacerPx > 0 && (
+                  <tr aria-hidden="true" className="border-0 pointer-events-none">
+                    <td
+                      colSpan={consistencyColCount}
+                      className="p-0 border-0"
+                      style={{ height: `${consistencyVirtual.bottomSpacerPx}px` }}
+                    />
+                  </tr>
+                )}
               </tbody>
             </table>
-            </div>
+            </StickyTableScrollContainer>
           </>
         )}
       </div>

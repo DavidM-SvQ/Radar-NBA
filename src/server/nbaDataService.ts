@@ -5,9 +5,11 @@ import { buildFantasyEspnSyncPayload } from "./fantasyEspnService.ts";
 import { buildSeasonAwardsPayload } from "./seasonAwardsService.ts";
 import { syncNbaAdvancedSnapshotToDisk } from "./nbaAdvancedStatsService.ts";
 import {
+  getCareerHighPaceResponse,
   getCareerLeadersResponse,
   getPlayerCareerProfile,
   getTeamCareerHistory,
+  invalidateCareerPaceServerCache,
 } from "./nbaCareerHistoryService.ts";
 import { buildInjuriesRotationPayload } from "./injuriesRotationService.ts";
 import { buildLeagueContractsPayload } from "./contractsService.ts";
@@ -24,11 +26,14 @@ import {
   DEFAULT_SIDEBAR_MENU_CONFIG_VALUES,
   DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
   DEFAULT_FORM_INDEX_CONFIG_VALUES,
+  DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
   DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
   DEFAULT_WEB_FEATURE_FLAGS,
   getAutoStreaksConfig,
   getDailySummaryConfig,
   getFormIndexConfig,
+  getCareerHighPaceConfig,
+  loadCareerHighPaceConfig,
   getGamedayLayoutConfig,
   loadGamedayLayoutConfig,
   getExperienceMetricsConfig,
@@ -41,6 +46,8 @@ import {
   resetAutoStreaksConfigDefaults,
   resetDailySummaryConfigDefaults,
   resetFormIndexConfigDefaults,
+  resetCareerHighPaceConfigDefaults,
+  resetCareerHighPaceConfigDefaultsAsync,
   resetGamedayLayoutConfigDefaultsAsync,
   resetExperienceMetricsConfigDefaults,
   resetGamedayThresholdsConfigDefaults,
@@ -51,6 +58,8 @@ import {
   updateAutoStreaksConfig,
   updateDailySummaryConfig,
   updateFormIndexConfig,
+  updateCareerHighPaceConfig,
+  updateCareerHighPaceConfigAsync,
   updateGamedayLayoutConfigAsync,
   updateExperienceMetricsConfig,
   updateGamedayThresholdsConfig,
@@ -85,6 +94,7 @@ import {
 } from "./nba/nbaDatasetAndBootstrap.ts";
 
 import {
+  getAvailableGameDayDates,
   getGameDayPayload,
   getGamedayThresholdsSeasonCounts,
 } from "./nba/nbaGameDayService.ts";
@@ -162,6 +172,42 @@ async function getCareerLeadersPayload(scope = "regular") {
   return getCareerLeadersResponse(scope, s27, biosById);
 }
 
+async function getCareerHighPacePayload(overrideConfig = null) {
+  const [s27, biosById, storedCfg] = await Promise.all([
+    buildSingleSeasonDataset("2026-27", false),
+    getPlayerBiosMap(false),
+    overrideConfig ? Promise.resolve(overrideConfig) : loadCareerHighPaceConfig(false),
+  ]);
+  const cfg = overrideConfig || storedCfg || getCareerHighPaceConfig();
+  return getCareerHighPaceResponse(s27, biosById, cfg, {
+    skipCache: Boolean(overrideConfig),
+  });
+}
+
+function updateCareerHighPaceConfigAndInvalidate(values) {
+  const updated = updateCareerHighPaceConfig(values);
+  invalidateCareerPaceServerCache();
+  return updated;
+}
+
+async function updateCareerHighPaceConfigAsyncAndInvalidate(values) {
+  const updated = await updateCareerHighPaceConfigAsync(values);
+  invalidateCareerPaceServerCache();
+  return updated;
+}
+
+function resetCareerHighPaceConfigDefaultsAndInvalidate() {
+  const restored = resetCareerHighPaceConfigDefaults();
+  invalidateCareerPaceServerCache();
+  return restored;
+}
+
+async function resetCareerHighPaceConfigDefaultsAsyncAndInvalidate() {
+  const restored = await resetCareerHighPaceConfigDefaultsAsync();
+  invalidateCareerPaceServerCache();
+  return restored;
+}
+
 async function getInjuriesReportPayload(forceRefresh = false) {
   const [s27, biosById] = await Promise.all([
     buildSingleSeasonDataset("2026-27", false),
@@ -219,6 +265,7 @@ export {
   getBootstrapPayload,
   getBootstrapWireBuffers,
   getBootstrapWirePayload,
+  getCareerHighPacePayload,
   getCareerLeadersPayload,
   getContractsPayload,
   getDraftHistoryPayload,
@@ -249,6 +296,13 @@ export {
   getFormIndexConfig,
   updateFormIndexConfig,
   resetFormIndexConfigDefaults,
+  DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
+  getCareerHighPaceConfig,
+  loadCareerHighPaceConfig,
+  updateCareerHighPaceConfigAndInvalidate as updateCareerHighPaceConfig,
+  updateCareerHighPaceConfigAsyncAndInvalidate as updateCareerHighPaceConfigAsync,
+  resetCareerHighPaceConfigDefaultsAndInvalidate as resetCareerHighPaceConfigDefaults,
+  resetCareerHighPaceConfigDefaultsAsyncAndInvalidate as resetCareerHighPaceConfigDefaultsAsync,
   DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
   getGamedayLayoutConfig,
   loadGamedayLayoutConfig,
@@ -260,6 +314,7 @@ export {
   updateInspectorKpiDefaultsConfig,
   resetInspectorKpiDefaultsConfig,
   getInjuriesReportPayload,
+  getAvailableGameDayDates,
   getGameDayAlertsPayload,
   getMilestoneNotificationsConfig,
   loadMilestoneNotificationsConfig,

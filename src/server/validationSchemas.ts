@@ -29,6 +29,11 @@ const teamParamsSchema = z.strictObject({ teamId: safeEntityIdSchema });
 const gamedayQuerySchema = z.strictObject({ date: z.preprocess((val) => val === "" ? void 0 : val, isoDateSchema.optional()), refresh: booleanQueryFlagSchema });
 const gameEventParamsSchema = z.strictObject({ eventId: safeEntityIdSchema });
 const adminLoginBodySchema = z.strictObject({ passcode: z.string({ error: "Debes introducir una clave de acceso v\xE1lida." }).trim().min(1, "La clave de acceso no puede estar vac\xEDa.").max(128, "La clave supera la longitud m\xE1xima permitida.") });
+const adminSetupBodySchema = z.strictObject({ passcode: z.string({ error: "Debes introducir una clave de acceso v\xE1lida." }).trim().min(8, "La clave inicial debe tener al menos 8 caracteres.").max(128, "La clave supera la longitud m\xE1xima permitida.") });
+const adminChangePasscodeBodySchema = z.strictObject({
+  currentPasscode: z.string({ error: "Debes introducir tu contrase\xF1a actual." }).trim().min(1, "Introduce tu contrase\xF1a actual.").max(128, "La contrase\xF1a supera la longitud m\xE1xima permitida."),
+  newPasscode: z.string({ error: "Debes introducir una nueva contrase\xF1a v\xE1lida." }).trim().min(8, "La nueva contrase\xF1a debe tener al menos 8 caracteres.").max(128, "La nueva contrase\xF1a no puede superar 128 caracteres.")
+});
 const ADMIN_SECURITY_BOUNDS = { nbaApiLimit: { min: 20, max: 2e3 }, nbaApiWindowMinutes: { min: 1, max: 60 }, nbaRefreshLimit: { min: 2, max: 200 }, nbaRefreshWindowMinutes: { min: 1, max: 60 }, adminBruteForceMaxAttempts: { min: 2, max: 25 }, adminBruteForceWindowMinutes: { min: 1, max: 180 }, adminFloodLimit: { min: 10, max: 500 }, adminFloodWindowMinutes: { min: 1, max: 180 }, adminSessionTtlHours: { min: 1, max: 168 } };
 const adminSecurityConfigBodySchema = z.strictObject({ nbaApiLimit: z.coerce.number({ error: "El l\xEDmite de peticiones API debe ser num\xE9rico." }).int("Debe ser un n\xFAmero entero.").min(ADMIN_SECURITY_BOUNDS.nbaApiLimit.min, "M\xEDnimo 20 peticiones.").max(ADMIN_SECURITY_BOUNDS.nbaApiLimit.max, "M\xE1ximo 2000 peticiones."), nbaApiWindowMinutes: z.coerce.number({ error: "La ventana de tiempo API debe ser num\xE9rica." }).int("Debe ser un n\xFAmero entero.").min(ADMIN_SECURITY_BOUNDS.nbaApiWindowMinutes.min, "M\xEDnimo 1 minuto.").max(ADMIN_SECURITY_BOUNDS.nbaApiWindowMinutes.max, "M\xE1ximo 60 minutos."), nbaRefreshLimit: z.coerce.number({ error: "El l\xEDmite de recargas forzadas debe ser num\xE9rico." }).int("Debe ser un n\xFAmero entero.").min(ADMIN_SECURITY_BOUNDS.nbaRefreshLimit.min, "M\xEDnimo 2 recargas.").max(ADMIN_SECURITY_BOUNDS.nbaRefreshLimit.max, "M\xE1ximo 200 recargas."), nbaRefreshWindowMinutes: z.coerce.number({ error: "La ventana de recargas forzadas debe ser num\xE9rica." }).int("Debe ser un n\xFAmero entero.").min(ADMIN_SECURITY_BOUNDS.nbaRefreshWindowMinutes.min, "M\xEDnimo 1 minuto.").max(ADMIN_SECURITY_BOUNDS.nbaRefreshWindowMinutes.max, "M\xE1ximo 60 minutos."), adminBruteForceMaxAttempts: z.coerce.number({ error: "El m\xE1ximo de intentos fallidos debe ser num\xE9rico." }).int("Debe ser un n\xFAmero entero.").min(ADMIN_SECURITY_BOUNDS.adminBruteForceMaxAttempts.min, "M\xEDnimo 2 intentos.").max(ADMIN_SECURITY_BOUNDS.adminBruteForceMaxAttempts.max, "M\xE1ximo 25 intentos."), adminBruteForceWindowMinutes: z.coerce.number({ error: "El tiempo de bloqueo login debe ser num\xE9rico." }).int("Debe ser un n\xFAmero entero.").min(ADMIN_SECURITY_BOUNDS.adminBruteForceWindowMinutes.min, "M\xEDnimo 1 minuto.").max(ADMIN_SECURITY_BOUNDS.adminBruteForceWindowMinutes.max, "M\xE1ximo 180 minutos."), adminFloodLimit: z.coerce.number({ error: "El l\xEDmite de tr\xE1fico admin debe ser num\xE9rico." }).int("Debe ser un n\xFAmero entero.").min(ADMIN_SECURITY_BOUNDS.adminFloodLimit.min, "M\xEDnimo 10 solicitudes.").max(ADMIN_SECURITY_BOUNDS.adminFloodLimit.max, "M\xE1ximo 500 solicitudes."), adminFloodWindowMinutes: z.coerce.number({ error: "La ventana de tr\xE1fico admin debe ser num\xE9rica." }).int("Debe ser un n\xFAmero entero.").min(ADMIN_SECURITY_BOUNDS.adminFloodWindowMinutes.min, "M\xEDnimo 1 minuto.").max(ADMIN_SECURITY_BOUNDS.adminFloodWindowMinutes.max, "M\xE1ximo 180 minutos."), adminSessionTtlHours: z.coerce.number({ error: "La duraci\xF3n de sesi\xF3n debe ser num\xE9rica." }).int("Debe ser un n\xFAmero entero.").min(ADMIN_SECURITY_BOUNDS.adminSessionTtlHours.min, "M\xEDnimo 1 hora.").max(ADMIN_SECURITY_BOUNDS.adminSessionTtlHours.max, "M\xE1ximo 168 horas (7 d\xEDas).") });
 const explosionCategoryIdSchema = z.enum(
@@ -70,6 +75,7 @@ const gamedayThresholdsBodySchema = z.strictObject({
 const webFeatureFlagsBodySchema = z.strictObject({
   showHeroicBadges: z.boolean({ error: "El estado de insignias debe ser booleano." }).optional(),
   themeStyle: z.enum(["v3_broadcast", "v2_editorial", "classic"], { error: "Estilo visual no válido (permitidos: v3_broadcast, v2_editorial, classic)." }).optional(),
+  defaultVisualDensity: z.enum(["editorial", "compact"], { error: "Densidad visual no válida (permitidos: editorial, compact)." }).optional(),
   defaultSeasonMode: z.enum(["2027", "2026", "2025", "2024"], { error: "Temporada por defecto no válida." }).optional(),
   defaultPlayerMatchWindow: z.coerce.number().int().min(3).max(82).optional(),
   minZScore: z.coerce.number().min(0.5).max(3.0).optional(),
@@ -79,6 +85,7 @@ const webFeatureFlagsBodySchema = z.strictObject({
   (data) =>
     data.showHeroicBadges !== undefined ||
     data.themeStyle !== undefined ||
+    data.defaultVisualDensity !== undefined ||
     data.defaultSeasonMode !== undefined ||
     data.defaultPlayerMatchWindow !== undefined ||
     data.minZScore !== undefined ||
@@ -247,6 +254,7 @@ const milestoneNotificationsBodySchema = z.strictObject({
   teamSeasonWinsStep: z.coerce.number().int().min(5).max(25),
 
   imminentMilestonesEnabled: z.boolean(),
+  imminentOnlyTeamsPlayedThatNight: z.boolean().optional(),
   imminentPtsWithin: z.coerce.number().int().min(5).max(60),
   imminentOtherWithin: z.coerce.number().int().min(1).max(15),
   streakMilestoneEnabled: z.boolean(),
@@ -257,6 +265,7 @@ const milestoneNotificationsBodySchema = z.strictObject({
   teamWinStreakMin: z.coerce.number().int().min(0).max(25),
   noGroupTriggerKeys: z.array(z.string().trim().min(1).max(60)).max(40).optional(),
   priorityTriggerKeys: z.array(z.string().trim().min(1).max(60)).max(40).optional(),
+  groupingPriorityOrder: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
   nbaAvgAutoEnabled: z.boolean().optional(),
   nbaAvgMinGamesPct: z.coerce.number().int().min(10).max(90).optional(),
   nbaAvgManualOverrideKeys: z.array(z.string().trim().min(1).max(60)).max(50).optional(),
@@ -424,30 +433,91 @@ const gamedayAlertsReadStateBodySchema = z.strictObject({
   { message: "Debes indicar al menos un identificador de alerta para actualizar su estado." }
 );
 const gamedaySectionIdSchema = z.enum(
-  ["kpi_pulse", "chronicle", "ideal_five", "alerts_table", "matchups", "performance_table"],
+  [
+    "kpi_pulse",
+    "chronicle",
+    "ideal_five",
+    "alerts_table",
+    "matchups",
+    "performance_table",
+    "next_day_previews",
+  ],
   { error: "Bloque del Analizador de Jornada no válido." }
 );
 const gamedayLayoutConfigBodySchema = z.strictObject({
   sectionOrder: z
     .array(gamedaySectionIdSchema)
-    .length(6, "Deben incluirse exactamente los 6 bloques del Analizador.")
+    .length(7, "Deben incluirse exactamente los 7 bloques del Analizador.")
     .refine((arr) => new Set(arr).size === arr.length, {
       message: "El orden de los bloques no puede contener duplicados.",
     }),
   hiddenSections: z
     .array(gamedaySectionIdSchema)
-    .max(5, "Debe permanecer visible al menos un bloque del Analizador.")
+    .max(6, "Debe permanecer visible al menos un bloque del Analizador.")
     .refine((arr) => new Set(arr).size === arr.length, {
       message: "La lista de bloques ocultos no puede contener duplicados.",
     }),
 });
+const careerHighPaceConfigBodySchema = z.strictObject({
+  nearAvgVolumePct: z.coerce
+    .number({ error: "El margen porcentual debe ser numérico." })
+    .finite()
+    .min(1, "El margen mínimo es 1%.")
+    .max(20, "El margen máximo es 20%."),
+  nearAvgPctPoints: z.coerce
+    .number({ error: "El margen en puntos porcentuales debe ser numérico." })
+    .finite()
+    .min(0.2, "El margen mínimo en porcentajes es 0.2.")
+    .max(5.0, "El margen máximo en porcentajes es 5.0."),
+  nearSingleGameMargins: z.strictObject({
+    pts: z.coerce.number().int().min(1).max(10),
+    reb: z.coerce.number().int().min(1).max(6),
+    ast: z.coerce.number().int().min(1).max(6),
+    fg3m: z.coerce.number().int().min(1).max(4),
+    stl: z.coerce.number().int().min(1).max(3),
+    blk: z.coerce.number().int().min(1).max(3),
+    pra: z.coerce.number().int().min(1).max(12),
+    gameScore: z.coerce.number().finite().min(0.5).max(8),
+  }),
+  minCurrentSeasonGp: z.coerce.number().int().min(1).max(30),
+  minPriorSeasonGp: z.coerce.number().int().min(1).max(40),
+  minSeasonsPlayed: z.coerce.number().int().min(2).max(10).default(2),
+  treatTieAsBeating: z.boolean(),
+});
+const archiveConfigBodySchema = z.strictObject({
+  enabled: z.boolean(),
+  sealAfterDays: z.coerce
+    .number({ error: "Los días hasta el sellado definitivo deben ser un número entero." })
+    .int("Los días hasta el sellado definitivo deben ser un número entero.")
+    .min(1, "El mínimo es 1 día.")
+    .max(14, "El máximo es 14 días."),
+  autoGenerateDailyChronicle: z.boolean(),
+  autoGenerateGameChronicles: z.boolean(),
+  preserveChroniclesOnSeal: z.boolean(),
+});
+const archiveConsolidateBodySchema = z.strictObject({
+  date: isoDateSchema,
+  mode: z.enum(
+    ["consolidate", "seal", "refresh_stats", "regenerate_chronicles"],
+    { error: "Modo de archivo no válido." }
+  ),
+  includeDailyChronicle: z.boolean().optional(),
+  includeGameChronicles: z.boolean().optional(),
+  forceRegenerateChronicles: z.boolean().optional(),
+  preserveChroniclesOnSeal: z.boolean().optional(),
+  skipExternalRefresh: z.boolean().optional(),
+});
+
 export {
   ADMIN_SECURITY_BOUNDS,
+  adminChangePasscodeBodySchema,
   adminLoginBodySchema,
+  adminSetupBodySchema,
   adminSecurityConfigBodySchema,
   awardsQuerySchema,
   booleanQueryFlagSchema,
   bootstrapQuerySchema,
+  careerHighPaceConfigBodySchema,
   emptyQuerySchema,
   gameEventParamsSchema,
   gamedayAlertsReadStateBodySchema,
@@ -481,6 +551,8 @@ export {
   milestoneNotificationsBodySchema,
   milestoneNotificationsNbaAvgBodySchema,
   editorialConfigBodySchema,
-  purgeChronicleCacheBodySchema
+  purgeChronicleCacheBodySchema,
+  archiveConfigBodySchema,
+  archiveConsolidateBodySchema
 };
 

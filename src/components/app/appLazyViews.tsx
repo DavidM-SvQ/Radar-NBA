@@ -23,12 +23,14 @@ export type AdminZoneSection =
   | "fantasy"
   | "daily_summary"
   | "form_index"
+  | "career_pace"
   | "thresholds"
   | "streaks"
   | "experience_metrics"
   | "sidebar_menu"
   | "notifications"
   | "editorial"
+  | "archive"
   | "data_sources"
   | "web_config";
 
@@ -165,6 +167,11 @@ export const AdminEditorialConfigPanel = lazyWithPreload(() =>
     default: m.AdminEditorialConfigPanel,
   }))
 );
+export const AdminArchivePanel = lazyWithPreload(() =>
+  import('../AdminArchivePanel').then((m) => ({
+    default: m.AdminArchivePanel,
+  }))
+);
 export const AdminStreaksConfigPanel = lazyWithPreload(() =>
   import('../AdminStreaksConfigPanel').then((m) => ({
     default: m.AdminStreaksConfigPanel,
@@ -193,6 +200,11 @@ export const AdminDailySummaryPanel = lazyWithPreload(() =>
 export const AdminFormIndexPanel = lazyWithPreload(() =>
   import('../AdminFormIndexPanel').then((m) => ({
     default: m.AdminFormIndexPanel,
+  }))
+);
+export const AdminCareerPacePanel = lazyWithPreload(() =>
+  import('../AdminCareerPacePanel').then((m) => ({
+    default: m.AdminCareerPacePanel,
   }))
 );
 export const EntityInspectorDrawer = lazyWithPreload(() =>
@@ -260,11 +272,13 @@ export function preloadSectionChunk(section: ActiveSection): void {
       void AdminSecurityConfigPanel.preload();
       void AdminMilestoneNotificationsPanel.preload();
       void AdminEditorialConfigPanel.preload();
+      void AdminArchivePanel.preload();
       void AdminExperienceMetricsPanel.preload();
       void AdminDataSourcesPanel.preload();
       void AdminSidebarMenuPanel.preload();
       void AdminDailySummaryPanel.preload();
       void AdminFormIndexPanel.preload();
+      void AdminCareerPacePanel.preload();
       break;
   }
 }

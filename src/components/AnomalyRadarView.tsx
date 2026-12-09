@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTableVirtualizer } from '../hooks/useTableVirtualizer';
 import {
   Activity,
   BarChart3,
@@ -66,6 +67,10 @@ import {
   TeamVsNbaExplorerTable,
   type ActiveStreakMeta,
 } from './anomaly/AnomalyVsNbaTables';
+import {
+  MobilePaginationBar,
+  useMobileCardPagination,
+} from './anomaly/MobileCardPaginator';
 import { PlayerFormIndexTable } from './home/PlayerFormIndexTable';
 import { computePlayerFormIndex } from '../utils/formIndex';
 import {
@@ -315,6 +320,27 @@ function AnomalyBlockTable({
     }
   };
 
+  const mobilePagination = useMobileCardPagination(
+    sortedRows,
+    `${subjectColumnLabel}:${sortField}:${sortAsc}:${sortedRows.length}:${windowSize}`
+  );
+
+  const desktopScrollRef = useRef<HTMLDivElement | null>(null);
+  const desktopTbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const desktopVirtual = useTableVirtualizer({
+    itemCount: sortedRows.length,
+    estimateRowHeight: 68,
+    overscan: 10,
+    threshold: 45,
+    scrollContainerRef: desktopScrollRef,
+    tbodyRef: desktopTbodyRef,
+    resetKey: `${subjectColumnLabel}|${sortField}|${sortAsc}|${sortedRows.length}|${windowSize}|${experienceMode}`,
+  });
+  const desktopVisibleRows = useMemo(
+    () => sortedRows.slice(desktopVirtual.startIndex, desktopVirtual.endIndex),
+    [sortedRows, desktopVirtual.startIndex, desktopVirtual.endIndex]
+  );
+
   if (sortedRows.length === 0) {
     return (
       <div className="py-10 px-6 text-center">
@@ -347,8 +373,8 @@ function AnomalyBlockTable({
 
   return (
     <div>
-      {/* Mobile Sort Strip + Card List (< md) */}
-      <div className="md:hidden">
+      {/* Mobile Sort Strip + Paginated Card List (< md) */}
+      <div ref={mobilePagination.containerRef} className="md:hidden">
         <div className="px-3.5 py-2 bg-[#0F172A]/70 border-b border-[#1E293B] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">
             Ordenar:
@@ -374,7 +400,7 @@ function AnomalyBlockTable({
         </div>
 
         <div className="divide-y divide-[#1E293B]">
-          {sortedRows.map((sig) => {
+          {mobilePagination.pageItems.map((sig) => {
             const wKey = `${sig.entityType}:${sig.entityId}`;
             const isWatched = watchlistIds.has(wKey);
             const isUp = sig.absDelta >= 0;
@@ -546,10 +572,23 @@ function AnomalyBlockTable({
             );
           })}
         </div>
+
+        <MobilePaginationBar
+          page={mobilePagination.page}
+          totalPages={mobilePagination.totalPages}
+          totalItems={mobilePagination.totalItems}
+          startIdx={mobilePagination.startIdx}
+          endIdx={mobilePagination.endIdx}
+          onPageChange={mobilePagination.setPage}
+          entityLabel={subjectColumnLabel === 'Franquicia' ? 'equipos' : 'señales'}
+        />
       </div>
 
       {/* Desktop Full Table (md+) */}
-      <div className="hidden md:block overflow-auto max-h-[68vh]">
+      <div
+        ref={desktopScrollRef}
+        className="hidden md:block overflow-auto max-h-[68vh]"
+      >
         <table className="w-full text-left border-collapse">
           <thead className={STICKY_THEAD_CLASS}>
             <tr className="border-b border-[#1E293B] text-xs text-slate-400">
@@ -644,8 +683,17 @@ function AnomalyBlockTable({
               />
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#1E293B] text-sm">
-            {sortedRows.map((sig) => {
+          <tbody ref={desktopTbodyRef} className="divide-y divide-[#1E293B] text-sm">
+            {desktopVirtual.topSpacerPx > 0 && (
+              <tr aria-hidden="true" className="border-0 pointer-events-none">
+                <td
+                  colSpan={9}
+                  className="p-0 border-0"
+                  style={{ height: `${desktopVirtual.topSpacerPx}px` }}
+                />
+              </tr>
+            )}
+            {desktopVisibleRows.map((sig) => {
               const wKey = `${sig.entityType}:${sig.entityId}`;
               const isWatched = watchlistIds.has(wKey);
               const isUp = sig.absDelta >= 0;
@@ -657,6 +705,7 @@ function AnomalyBlockTable({
               return (
                 <tr
                   key={sig.id}
+                  data-virtual-row="true"
                   onClick={() => onInspectEntity(sig.entityType, sig.entityId)}
                   className="hover:bg-[#182338] cursor-pointer transition-colors"
                 >
@@ -871,6 +920,15 @@ function AnomalyBlockTable({
                 </tr>
               );
             })}
+            {desktopVirtual.bottomSpacerPx > 0 && (
+              <tr aria-hidden="true" className="border-0 pointer-events-none">
+                <td
+                  colSpan={9}
+                  className="p-0 border-0"
+                  style={{ height: `${desktopVirtual.bottomSpacerPx}px` }}
+                />
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -1201,6 +1259,31 @@ export function AnomalyRadarView({
       breakoutSortField,
       breakoutSortAsc,
     ]);
+
+  const breakoutsMobilePagination = useMobileCardPagination(
+    filteredBreakouts,
+    `${breakoutAxisFilter}:${directionFilter}:${onlyWithActiveStreak}:${breakoutSortField}:${breakoutSortAsc}:${query}:${filteredBreakouts.length}:${windowSize}`
+  );
+
+  const breakoutsScrollRef = useRef<HTMLDivElement | null>(null);
+  const breakoutsTbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const breakoutsVirtual = useTableVirtualizer({
+    itemCount: filteredBreakouts.length,
+    estimateRowHeight: 68,
+    overscan: 10,
+    threshold: 40,
+    scrollContainerRef: breakoutsScrollRef,
+    tbodyRef: breakoutsTbodyRef,
+    resetKey: `${breakoutAxisFilter}|${directionFilter}|${onlyWithActiveStreak}|${breakoutSortField}|${breakoutSortAsc}|${query}|${filteredBreakouts.length}|${windowSize}|${experienceMode}`,
+  });
+  const desktopVisibleBreakouts = useMemo(
+    () =>
+      filteredBreakouts.slice(
+        breakoutsVirtual.startIndex,
+        breakoutsVirtual.endIndex
+      ),
+    [filteredBreakouts, breakoutsVirtual.startIndex, breakoutsVirtual.endIndex]
+  );
 
   const { playerSignals, teamSignals } = useMemo(() => {
     const q = normalizeSearchText(query.trim());
@@ -2166,9 +2249,10 @@ export function AnomalyRadarView({
             </div>
           ) : (
             <>
-              {/* Mobile Cards (< md) */}
-              <div className="md:hidden divide-y divide-[#1E293B]">
-                {filteredBreakouts.slice(0, 30).map((b) => {
+              {/* Mobile Paginated Cards (< md) */}
+              <div ref={breakoutsMobilePagination.containerRef} className="md:hidden">
+              <div className="divide-y divide-[#1E293B]">
+                {breakoutsMobilePagination.pageItems.map((b) => {
                   const wKey = `player:${b.playerId}`;
                   const watched = watchlistIds.has(wKey);
                   const isPos = b.direction === 'positive';
@@ -2277,9 +2361,22 @@ export function AnomalyRadarView({
                   );
                 })}
               </div>
+              <MobilePaginationBar
+                page={breakoutsMobilePagination.page}
+                totalPages={breakoutsMobilePagination.totalPages}
+                totalItems={breakoutsMobilePagination.totalItems}
+                startIdx={breakoutsMobilePagination.startIdx}
+                endIdx={breakoutsMobilePagination.endIdx}
+                onPageChange={breakoutsMobilePagination.setPage}
+                entityLabel="rupturas"
+              />
+              </div>
 
               {/* Desktop Table (md+) */}
-              <div className="hidden md:block overflow-auto max-h-[66vh]">
+              <div
+                ref={breakoutsScrollRef}
+                className="hidden md:block overflow-auto max-h-[66vh]"
+              >
                 <table className="w-full text-left border-collapse">
                   <thead className={STICKY_THEAD_CLASS}>
                     <tr className="border-b border-[#1E293B] text-xs text-slate-400">
@@ -2354,8 +2451,17 @@ export function AnomalyRadarView({
                       />
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#1E293B] text-sm">
-                    {filteredBreakouts.slice(0, 40).map((b) => {
+                  <tbody ref={breakoutsTbodyRef} className="divide-y divide-[#1E293B] text-sm">
+                    {breakoutsVirtual.topSpacerPx > 0 && (
+                      <tr aria-hidden="true" className="border-0 pointer-events-none">
+                        <td
+                          colSpan={7}
+                          className="p-0 border-0"
+                          style={{ height: `${breakoutsVirtual.topSpacerPx}px` }}
+                        />
+                      </tr>
+                    )}
+                    {desktopVisibleBreakouts.map((b) => {
                       const wKey = `player:${b.playerId}`;
                       const watched = watchlistIds.has(wKey);
                       const isPos = b.direction === 'positive';
@@ -2363,6 +2469,7 @@ export function AnomalyRadarView({
                       return (
                         <tr
                           key={b.id}
+                          data-virtual-row="true"
                           onClick={() => onInspectEntity('player', b.playerId)}
                           className="hover:bg-[#182338] cursor-pointer transition-colors"
                         >
@@ -2556,6 +2663,15 @@ export function AnomalyRadarView({
                         </tr>
                       );
                     })}
+                    {breakoutsVirtual.bottomSpacerPx > 0 && (
+                      <tr aria-hidden="true" className="border-0 pointer-events-none">
+                        <td
+                          colSpan={7}
+                          className="p-0 border-0"
+                          style={{ height: `${breakoutsVirtual.bottomSpacerPx}px` }}
+                        />
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>

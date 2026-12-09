@@ -5,45 +5,37 @@ import type {
   PlayerContractRecord,
   TeamCapSheet,
 } from '../types/nba';
+import {
+  invalidateSwrCache,
+  peekSwrCache,
+  swrFetchJson,
+} from './swrHttpClient';
 
-let cachedPayload: { data: LeagueContractsPayload; fetchedAt: number } | null = null;
-let inFlightPromise: Promise<LeagueContractsPayload> | null = null;
-const CLIENT_TTL_MS = 15 * 60 * 1000;
+const CONTRACTS_SWR_KEY = 'nba:contracts';
+const CLIENT_FRESH_TTL_MS = 15 * 60 * 1000;
+const CLIENT_STALE_TTL_MS = 45 * 60 * 1000;
 
 export function peekCachedContractsClient(): LeagueContractsPayload | null {
-  if (!cachedPayload) return null;
-  if (Date.now() - cachedPayload.fetchedAt > CLIENT_TTL_MS) return null;
-  return cachedPayload.data;
+  return peekSwrCache<LeagueContractsPayload>(CONTRACTS_SWR_KEY, {
+    allowStale: true,
+  });
+}
+
+export function invalidateContractsClientCache(): void {
+  invalidateSwrCache(CONTRACTS_SWR_KEY);
 }
 
 export async function fetchLeagueContractsClient(
   forceRefresh = false
 ): Promise<LeagueContractsPayload> {
-  if (!forceRefresh) {
-    const peek = peekCachedContractsClient();
-    if (peek) return peek;
-    if (inFlightPromise) return inFlightPromise;
-  }
-
-  const url = forceRefresh ? '/api/nba/contracts?refresh=1' : '/api/nba/contracts';
-  const req = fetch(url)
-    .then(async (res) => {
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(
-          body?.error || 'No se pudieron cargar las nóminas y contratos NBA.'
-        );
-      }
-      const data = (await res.json()) as LeagueContractsPayload;
-      cachedPayload = { data, fetchedAt: Date.now() };
-      return data;
-    })
-    .finally(() => {
-      inFlightPromise = null;
-    });
-
-  inFlightPromise = req;
-  return req;
+  return swrFetchJson<LeagueContractsPayload>({
+    key: CONTRACTS_SWR_KEY,
+    url: forceRefresh ? '/api/nba/contracts?refresh=1' : '/api/nba/contracts',
+    freshTtlMs: CLIENT_FRESH_TTL_MS,
+    staleTtlMs: CLIENT_STALE_TTL_MS,
+    forceRefresh,
+    fallbackErrorMessage: 'No se pudieron cargar las nóminas y contratos NBA.',
+  });
 }
 
 export function formatSalaryShort(usd: number | null | undefined): string {

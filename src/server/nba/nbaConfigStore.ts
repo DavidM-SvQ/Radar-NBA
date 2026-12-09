@@ -29,6 +29,15 @@ import {
   DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
   normalizeGamedayLayoutConfig,
 } from "../../utils/gamedayLayoutConfig.ts";
+import {
+  DEFAULT_GROUPING_PRIORITY_ORDER,
+  sanitizeGroupingPriorityOrder,
+} from "../../utils/alertGrouping.ts";
+import {
+  DEFAULT_CAREER_HIGH_PACE_CONFIG,
+  DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
+  normalizeCareerHighPaceConfig,
+} from "../../utils/careerHighPaceConfig.ts";
 
 export const milestoneNotificationsCache = { value: null as any };
 
@@ -257,6 +266,7 @@ const WEB_FEATURE_FLAGS_TMP_FILE = path.resolve("/tmp", "radarnba-web-feature-fl
 export const DEFAULT_WEB_FEATURE_FLAGS = {
   showHeroicBadges: false,
   themeStyle: "v3_broadcast",
+  defaultVisualDensity: "editorial",
   defaultSeasonMode: "2027",
   defaultPlayerMatchWindow: 18,
   minZScore: 1.5,
@@ -291,6 +301,11 @@ function sanitizeWebFeatureFlagsPayload(parsed, base) {
       parsed?.themeStyle === "v3_broadcast"
         ? parsed.themeStyle
         : base.themeStyle,
+    defaultVisualDensity:
+      parsed?.defaultVisualDensity === "compact" ||
+      parsed?.defaultVisualDensity === "editorial"
+        ? parsed.defaultVisualDensity
+        : base.defaultVisualDensity ?? "editorial",
     defaultSeasonMode: validSeason,
     defaultPlayerMatchWindow: clampNum(parsed?.defaultPlayerMatchWindow, 3, 82, base.defaultPlayerMatchWindow, 0),
     minZScore: clampNum(parsed?.minZScore, 0.5, 3.0, base.minZScore, 1),
@@ -607,6 +622,164 @@ function resetFormIndexConfigDefaults() {
   return getFormIndexConfig();
 }
 
+const CAREER_HIGH_PACE_CONFIG_FILE = path.resolve(process.cwd(), "data", "career-high-pace-config.json");
+const CAREER_HIGH_PACE_CONFIG_TMP_FILE = path.resolve("/tmp", "radarnba-career-high-pace-config.json");
+const CAREER_HIGH_PACE_REDIS_KEY = "radarnba:career-high-pace-config:v1";
+const CAREER_HIGH_PACE_MEMORY_TTL_MS = 1000 * 30;
+
+let activeCareerHighPaceConfig = normalizeCareerHighPaceConfig(DEFAULT_CAREER_HIGH_PACE_CONFIG);
+let lastCareerHighPaceSyncAt = 0;
+
+function readCareerHighPaceConfigFromDisk() {
+  for (const candidatePath of [CAREER_HIGH_PACE_CONFIG_FILE, CAREER_HIGH_PACE_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(candidatePath)) {
+        const raw = fs.readFileSync(candidatePath, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return normalizeCareerHighPaceConfig(parsed);
+        }
+      }
+    } catch {
+      // Try next path
+    }
+  }
+  return null;
+}
+
+function writeCareerHighPaceConfigToDisk(config) {
+  for (const targetPath of [CAREER_HIGH_PACE_CONFIG_FILE, CAREER_HIGH_PACE_CONFIG_TMP_FILE]) {
+    try {
+      const dir = path.dirname(targetPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const tmp = `${targetPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(config, null, 2), "utf-8");
+      fs.renameSync(tmp, targetPath);
+      return;
+    } catch {
+      // Fallback to /tmp in read-only runtimes
+    }
+  }
+}
+
+function initCareerHighPaceConfigFromDisk() {
+  const fromDisk = readCareerHighPaceConfigFromDisk();
+  if (fromDisk) {
+    activeCareerHighPaceConfig = fromDisk;
+  }
+}
+initCareerHighPaceConfigFromDisk();
+
+function getCareerHighPaceConfig() {
+  return {
+    ...activeCareerHighPaceConfig,
+    nearSingleGameMargins: { ...activeCareerHighPaceConfig.nearSingleGameMargins },
+  };
+}
+
+async function loadCareerHighPaceConfig(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && lastCareerHighPaceSyncAt > 0 && now - lastCareerHighPaceSyncAt < CAREER_HIGH_PACE_MEMORY_TTL_MS) {
+    return getCareerHighPaceConfig();
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    try {
+      const raw = await executeUpstashCommand(redisCfg, ["GET", CAREER_HIGH_PACE_REDIS_KEY], 2500);
+      if (raw) {
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (parsed && typeof parsed === "object") {
+          const normalized = normalizeCareerHighPaceConfig(parsed);
+          activeCareerHighPaceConfig = normalized;
+          lastCareerHighPaceSyncAt = now;
+          writeCareerHighPaceConfigToDisk(normalized);
+          return getCareerHighPaceConfig();
+        }
+      }
+    } catch {
+      // Fallback to disk/memory
+    }
+  }
+  const fromDisk = readCareerHighPaceConfigFromDisk();
+  if (fromDisk) {
+    activeCareerHighPaceConfig = fromDisk;
+  }
+  lastCareerHighPaceSyncAt = now;
+  return getCareerHighPaceConfig();
+}
+
+function updateCareerHighPaceConfig(values) {
+  const normalized = normalizeCareerHighPaceConfig({
+    ...values,
+    updatedAt: Date.now(),
+  });
+  activeCareerHighPaceConfig = normalized;
+  lastCareerHighPaceSyncAt = Date.now();
+  writeCareerHighPaceConfigToDisk(normalized);
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    executeUpstashCommand(redisCfg, ["SET", CAREER_HIGH_PACE_REDIS_KEY, JSON.stringify(normalized)], 3500).catch(() => {});
+  }
+  return getCareerHighPaceConfig();
+}
+
+async function updateCareerHighPaceConfigAsync(values) {
+  const normalized = normalizeCareerHighPaceConfig({
+    ...values,
+    updatedAt: Date.now(),
+  });
+  activeCareerHighPaceConfig = normalized;
+  lastCareerHighPaceSyncAt = Date.now();
+  writeCareerHighPaceConfigToDisk(normalized);
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", CAREER_HIGH_PACE_REDIS_KEY, JSON.stringify(normalized)], 3500);
+  }
+  return getCareerHighPaceConfig();
+}
+
+function resetCareerHighPaceConfigDefaults() {
+  const reset = normalizeCareerHighPaceConfig({
+    ...DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
+    updatedAt: Date.now(),
+  });
+  activeCareerHighPaceConfig = reset;
+  lastCareerHighPaceSyncAt = Date.now();
+  for (const targetPath of [CAREER_HIGH_PACE_CONFIG_FILE, CAREER_HIGH_PACE_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+    } catch {
+      // Ignore unlink errors
+    }
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    executeUpstashCommand(redisCfg, ["SET", CAREER_HIGH_PACE_REDIS_KEY, JSON.stringify(reset)], 3500).catch(() => {});
+  }
+  return getCareerHighPaceConfig();
+}
+
+async function resetCareerHighPaceConfigDefaultsAsync() {
+  const reset = normalizeCareerHighPaceConfig({
+    ...DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
+    updatedAt: Date.now(),
+  });
+  activeCareerHighPaceConfig = reset;
+  lastCareerHighPaceSyncAt = Date.now();
+  for (const targetPath of [CAREER_HIGH_PACE_CONFIG_FILE, CAREER_HIGH_PACE_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+    } catch {
+      // Ignore unlink errors
+    }
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", CAREER_HIGH_PACE_REDIS_KEY, JSON.stringify(reset)], 3500);
+  }
+  return getCareerHighPaceConfig();
+}
+
 const INSPECTOR_KPI_DEFAULTS_FILE = path.resolve(process.cwd(), "data", "inspector-kpi-defaults.json");
 
 export const DEFAULT_INSPECTOR_KPI_CONFIG = {
@@ -861,6 +1034,7 @@ export const DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG = {
   teamSeasonWinsStep: 15,
 
   imminentMilestonesEnabled: true,
+  imminentOnlyTeamsPlayedThatNight: true,
   imminentPtsWithin: 15,
   imminentOtherWithin: 3,
   streakMilestoneEnabled: true,
@@ -896,6 +1070,7 @@ export const DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG = {
     "heroicGameWinnerEnabled",
     "heroicLongRangeEnabled",
   ],
+  groupingPriorityOrder: [...DEFAULT_GROUPING_PRIORITY_ORDER],
   nbaAvgAutoEnabled: true,
   nbaAvgMinGamesPct: 60,
   nbaAvgManualOverrideKeys: [],
@@ -1006,6 +1181,7 @@ function sanitizeMilestoneNotificationsConfig(values) {
     teamSeasonWinsStep: numClamp(values?.teamSeasonWinsStep, d.teamSeasonWinsStep, 5, 25),
 
     imminentMilestonesEnabled: boolVal(values?.imminentMilestonesEnabled, d.imminentMilestonesEnabled),
+    imminentOnlyTeamsPlayedThatNight: boolVal(values?.imminentOnlyTeamsPlayedThatNight, d.imminentOnlyTeamsPlayedThatNight),
     imminentPtsWithin: numClamp(values?.imminentPtsWithin, d.imminentPtsWithin, 5, 60),
     imminentOtherWithin: numClamp(values?.imminentOtherWithin, d.imminentOtherWithin, 1, 15),
     streakMilestoneEnabled: boolVal(values?.streakMilestoneEnabled, d.streakMilestoneEnabled),
@@ -1019,6 +1195,7 @@ function sanitizeMilestoneNotificationsConfig(values) {
     priorityTriggerKeys: Array.isArray(values?.priorityTriggerKeys)
       ? [...new Set(values.priorityTriggerKeys.map((k) => String(k || "").trim()).filter((k) => VALID_MILESTONE_TRIGGER_KEYS.has(k)))]
       : [...d.priorityTriggerKeys],
+    groupingPriorityOrder: sanitizeGroupingPriorityOrder(values?.groupingPriorityOrder),
     nbaAvgAutoEnabled: boolVal(values?.nbaAvgAutoEnabled, d.nbaAvgAutoEnabled),
     nbaAvgMinGamesPct: numClamp(values?.nbaAvgMinGamesPct, d.nbaAvgMinGamesPct, 10, 90),
     nbaAvgManualOverrideKeys: Array.isArray(values?.nbaAvgManualOverrideKeys)
@@ -1453,6 +1630,7 @@ export {
   DEFAULT_SIDEBAR_MENU_CONFIG_VALUES,
   DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
   DEFAULT_FORM_INDEX_CONFIG_VALUES,
+  DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
   DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
   getAutoStreaksConfig,
   updateAutoStreaksConfig,
@@ -1475,6 +1653,12 @@ export {
   getFormIndexConfig,
   updateFormIndexConfig,
   resetFormIndexConfigDefaults,
+  getCareerHighPaceConfig,
+  loadCareerHighPaceConfig,
+  updateCareerHighPaceConfig,
+  updateCareerHighPaceConfigAsync,
+  resetCareerHighPaceConfigDefaults,
+  resetCareerHighPaceConfigDefaultsAsync,
   getGamedayLayoutConfig,
   loadGamedayLayoutConfig,
   updateGamedayLayoutConfigAsync,

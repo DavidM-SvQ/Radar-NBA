@@ -3,8 +3,10 @@ import {
   ArrowUpRight,
   BookOpen,
   Calculator,
+  Crown,
   Database,
   Flame,
+  FlaskConical,
   Gauge,
   HeartPulse,
   Lightbulb,
@@ -20,6 +22,13 @@ import {
   normalizeFormIndexConfig,
   type FormIndexConfig,
 } from '../utils/formIndexConfig';
+import {
+  CAREER_PACE_GAME_METRICS,
+  DEFAULT_CAREER_HIGH_PACE_CONFIG,
+  formatCareerPaceValue,
+  normalizeCareerHighPaceConfig,
+  type CareerHighPaceConfig,
+} from '../utils/careerHighPaceConfig';
 import { MetricInfoTooltip, SortableTh } from './MetricUiHelpers';
 import {
   STICKY_THEAD_CLASS,
@@ -30,6 +39,7 @@ import {
 interface GlossaryViewProps {
   onNavigateSection: (section: ActiveSection) => void;
   formIndexConfig?: FormIndexConfig;
+  careerPaceConfig?: CareerHighPaceConfig;
 }
 
 type GlossaryFilter =
@@ -144,13 +154,13 @@ const APP_SECTIONS_DOCS: AppSectionDoc[] = [
   },
   {
     id: 'milestones',
-    title: 'Hitos de la Temporada (2026-27 vs. 2025-26)',
+    title: 'Hitos de la Temporada (Top 10 · 26-27 vs 25-26 · En Ritmo de Récord · Histórico)',
     purpose:
-      'Compara la evolución macro de toda la NBA (~580 jugadores y 30 equipos) entre la temporada actual y la anterior, incluyendo topes de una noche y líderes anuales.',
+      'Central de líderes Top 10 por tramo, comparativa macro 2026-27 vs 2025-26, Radar de Career High en progreso ("En Ritmo de Récord") y buscador histórico de acumulados y topes de carrera.',
     measuredStats:
-      '19 indicadores globales NBA (Pace, OffRtg, eFG%, TS%, OREB%, Pintura, 2ª Oportunidad), 12 récords en un partido (incluyendo GmSc, +/-, OR y Stocks) y 19 categorías de líderes básicos, avanzados y Hustle.',
+      'Top 10 en 34 categorías, 19 indicadores globales NBA, Radar de Career High (13 promedios de temporada y 8 topes de 1 partido en 2026-27 diferenciando Superando vs A las puertas y exclusión de rookies) y archivo histórico de carrera.',
     whenToUse:
-      'Para comprobar con sus 3 modos de comparador si la liga juega más rápido, más eficiente o carga más el rebote ofensivo que el curso pasado y quién lidera cada apartado.',
+      'Para ver quién lidera cada categoría en el último tramo, detectar qué veteranos van en ritmo de récord personal o rozan un Career High y consultar récords acumulados de la liga.',
   },
   {
     id: 'heroic',
@@ -176,31 +186,31 @@ const APP_SECTIONS_DOCS: AppSectionDoc[] = [
     id: 'players',
     title: 'Jugadores NBA (~580 Activos · Por Partido / Totales)',
     purpose:
-      'Tabla completa de toda la liga con las 10 capas estadísticas oficiales de NBA.com, conmutador Por Partido (priorizado por defecto) | Totales y personalización de columnas dentro de cada capa.',
+      'Tabla completa de toda la liga con las 10 capas estadísticas oficiales de NBA.com, filtro rápido de Radar Career High (En récord / A las puertas), conmutador Por Partido | Totales y personalización de columnas.',
     measuredStats:
-      '1) Básica y Tiro (con PF, PFD, BLKA, NBA FPTS) · 2) Avanzada y Ratios · 3) Scoring Splits · 4) Zonas de Tiro · 5) Tracking Óptico (Drives, C&S, PullUp, Pases, Toques, Velocidad, Reb Chances) · 6) Hustle y Pintura · 7) Defensa · 8) Clutch · 9) Playtypes Synergy · 10) Violations y Hitos.',
+      '1) Básica y Tiro (con PF, PFD, BLKA, NBA FPTS) · 2) Avanzada y Ratios · 3) Scoring Splits · 4) Zonas de Tiro · 5) Tracking Óptico · 6) Hustle y Pintura · 7) Defensa · 8) Clutch · 9) Playtypes Synergy · 10) Violations, Estado de Forma y señales de Career High en progreso.',
     whenToUse:
-      'Para ordenar líderes de toda la NBA en cualquier faceta (tanto por partido como en acumulados de temporada) y abrir el Inspector de cualquier jugador.',
+      'Para ordenar líderes de toda la NBA en cualquier faceta, filtrar directamente a quienes van en ritmo de récord personal y abrir la Ficha Inspectora completa de cualquier jugador.',
   },
   {
     id: 'lineups',
-    title: 'Alineaciones (Quintetos y Dúos NBA.com)',
+    title: 'Alineaciones (Reales 5/3/2 · Quintetos Ideales · Laboratorio On/Off)',
     purpose:
-      'Analizador de quintetos de 5 hombres, parejas (2 hombres), tríos y cuartetos reales con filtros unificados por Conferencia, División, Equipo, partidos mínimos y minutos dinámicos.',
+      'Hub unificado con 3 pestañas internas: 1) Alineaciones reales de 5, 3 y 2 hombres NBA.com con 10 capas estadísticas; 2) Quintetos Ideales por Tramo (7d, 15d, 30d y temporada); y 3) Laboratorio de Quintetos y Sinergias On/Off para combinar de 2 a 5 jugadores de una franquicia, usar presets rápidos, enfrentar dos unidades A vs B y explorar la Matriz de Sinergia de Parejas N×N (también accesible en 1 clic desde cualquier Ficha de Equipo).',
     measuredStats:
-      'Minutos juntos, OffRtg, DefRtg, NetRtg, Pace, eFG%, TS%, AST%, OREB%, DREB%, TOV%, PIE%, Pintura, Contraataque, 2ª Oportunidad, Tras Pérdida, Puntos de 2P/3P/TL y % Asistido con columnas personalizables.',
+      'Minutos juntos, Posesiones, OffRtg, DefRtg, NetRtg, Pace, Cuatro Factores (eFG%, TS%, OREB%, TOV%), splits individuales On vs Off (Δ On-Off), Sinergia de Parejas (Δ), semáforo de fiabilidad de muestra, sub-unidades reales (tríos/dúos) y quintetos vecinos (4/5), más exportación PNG con veredicto táctico.',
     whenToUse:
-      'Para detectar qué quintetos cerradores, dúos estelares o rotaciones de banquillo dominan realmente el marcador de cada franquicia.',
+      'Para auditar qué quintetos cerradores dominan el marcador, experimentar combinaciones con o sin jugadores lesionados, detectar qué dúos se potencian entre sí y comparar dos alineaciones A vs B sobre posesiones reales.',
   },
   {
     id: 'fantasy_espn',
-    title: 'Asistente Fantasy NBA (Liga Privada + Movimientos Masivos)',
+    title: 'Zona Privada Admin y Asistente Fantasy NBA',
     purpose:
-      'Gestor completo de tu equipo Fantasy y los equipos rivales con cálculo exacto partido a partido, proyecciones semanales de cierre, filtro de Waivers y gestor de Movimientos Masivos y Traspasos entre cualquier par de equipos.',
+      'Panel privado protegido para gestionar tu liga Fantasy, configurar los baremos de Estado de Forma, el Radar de Career High ("A las puertas"), alertas de jornada, rachas automáticas y fuentes de datos.',
     measuredStats:
-      'FPTS oficiales por partido y acumulados, proyección semanal Lun–Dom ajustada por bajas puntuales/IR/B2B, comparador de Trades y editor masivo por lotes (altas, cortes y traspasos Rival ↔ Rival o Mi Equipo ↔ Rival) con botón Deshacer.',
+      'FPTS oficiales y proyecciones semanales, configuración de márgenes del Radar Career High con previsualización en vivo, pesos del Índice de Forma, umbrales de alertas y estilo de crónicas.',
     whenToUse:
-      'Para optimizar tu quinteto semanal, detectar agentes libres reales libres en tu liga y actualizar en bloque fichajes, cortes o traspasos entre rivales.',
+      'Para ajustar los criterios analíticos de toda la aplicación a tu gusto con previsualización sobre datos reales y optimizar tu equipo Fantasy.',
   },
 ];
 
@@ -1150,6 +1160,89 @@ const METRICS_DICTIONARY: MetricDefinition[] = [
     formula: 'minAvg ≥ 25 · ptsAvg ≥ 15 · ptsDelta ≤ −7.5 PTS',
     benchmark: 'El planteamiento defensivo rival logró aislarle del balón, negarle recepciones o forzarle a ceder la responsabilidad.',
   },
+  {
+    code: 'CH 26-27 (En Ritmo de Récord)',
+    name: 'Radar de Career High en Progreso (Promedios de Temporada)',
+    category: 'Motor de Anomalías',
+    description:
+      'Identifica qué veteranos están firmando en 2026-27 su mejor promedio histórico en 13 estadísticas (PTS, REB, AST, 3PM, ROB, TAP, TS%, MIN, PRA, GmSc, TC%, 3P%, TL%) respecto a su mejor temporada anterior cualificada.',
+    formula:
+      'Promedio 2026-27 vs Máximo histórico previo (con mínimo de PJ actual/previo y suelos mínimos de volumen para evitar falsos positivos)',
+    benchmark:
+      'Los rookies se excluyen por defecto (con filtro opcional) porque su primer año sería siempre récord; se muestra en verde al superar/igualar y en ámbar al estar "A las puertas".',
+  },
+  {
+    code: 'A las puertas (CH)',
+    name: 'Zona Previa al Récord Personal (Configurable en Admin)',
+    category: 'Motor de Anomalías',
+    description:
+      'Clasifica a los jugadores que aún no baten su récord previo pero están dentro de un margen configurable: porcentaje relativo en volumen (PTS, REB, AST...), puntos porcentuales en tiro (TS%, TC%, 3P%, TL%) o unidades en topes de 1 partido.',
+    formula:
+      'Volumen: (Previo − Actual) / Previo ≤ margen % · Eficiencia: (Previo − Actual) ≤ pts % · Topes 1P: (CH previo − Mejor 26-27) ≤ margen unidades',
+    benchmark:
+      'Zona segura recomendada en Admin: 3%–7% en volumen, 1.0–2.0 pts en porcentajes y 1–4 unidades según estadística en 1 partido.',
+  },
+  {
+    code: 'Tope 1P 26-27 (CH 1P)',
+    name: 'Récords y Casi-Récords de 1 Partido en la Temporada Actual',
+    category: 'Motor de Anomalías',
+    description:
+      'Compara la mejor actuación individual de cada jugador en 2026-27 frente a su Career High previo a esta campaña en PTS, REB, AST, 3PM, ROB, TAP, PRA y Game Score, marcando si lo batió, igualó o rozó.',
+    formula:
+      'Mejor partido 2026-27 vs Career High de temporadas anteriores (con rival, fecha y margen exacto)',
+    benchmark:
+      'Permite localizar de un vistazo las explosiones históricas de la temporada y quién se quedó a 1–3 unidades de su techo personal.',
+  },
+  {
+    code: 'Vs Peak (GmSc)',
+    name: 'Comparativa del Curso Actual frente a la Temporada Peak',
+    category: 'Equipo y Contexto',
+    description:
+      'Compara el Game Score medio de 2026-27 frente a la mejor temporada global (Peak) de la carrera del jugador para distinguir si está haciendo el mejor año completo de su trayectoria o solo un récord aislado en una categoría.',
+    formula: 'GmSc medio 2026-27 vs GmSc medio de la temporada Peak previa (mín. partidos cualificados)',
+    benchmark:
+      'Etiqueta "Año Peak" cuando el Game Score actual iguala o supera su mejor curso completo histórico.',
+  },
+  {
+    code: 'Δ On-Off (Net Swing)',
+    name: 'Diferencial On/Off Court por 100 Posesiones',
+    category: 'Avanzada y 4 Factores',
+    description:
+      'Mide cuántos puntos por cada 100 posesiones mejora o empeora el equipo cuando un jugador está en pista (ON) en comparación con los minutos en que descansa en el banquillo (OFF).',
+    formula: 'Δ On-Off = NetRtg (Con el jugador ON) − NetRtg (Sin el jugador OFF)',
+    benchmark:
+      '≥ +6.0 impacto diferencial de estrella; entre −2.0 y +2.0 impacto neutro; conviene cruzarlo con la calidad del banquillo suplente.',
+  },
+  {
+    code: 'Sinergia de Parejas (Δ)',
+    name: 'Elevación de Sinergia en Dúos y Quintetos (Laboratorio On/Off)',
+    category: 'Equipo y Contexto',
+    description:
+      'Responde a "¿quién potencia a quién?" comparando el NetRtg real cuando dos jugadores coinciden juntos (A+B) frente al promedio de sus NetRtg individuales en pista (ON). Un valor positivo indica química complementaria superior a la suma individual.',
+    formula: 'Sinergia Δ = NetRtg(A + B juntos) − ((NetRtg On(A) + NetRtg On(B)) / 2)',
+    benchmark:
+      '≥ +3.0 química excelente (se potencian mutuamente); ≤ −3.0 indica solapamiento de espacios, redundancia defensiva o fricción táctica.',
+  },
+  {
+    code: 'Fiabilidad de Muestra (MIN / Poss)',
+    name: 'Semáforo de Volumen Real en el Laboratorio de Quintetos',
+    category: 'Equipo y Contexto',
+    description:
+      'Clasifica la solidez estadística de una combinación según sus minutos y posesiones reales juntas. Cuando una combinación tiene 0 min o <10 min, el Laboratorio nunca fabrica ratings sintéticos: muestra un aviso explícito y desglosa los tríos reales, dúos reales, quintetos vecinos (4/5) y splits On/Off.',
+    formula: 'Sólida: ≥25 min o ≥50 poss · Moderada: 10–24 min · Baja: <10 min · Sin muestra: 0 min exactos',
+    benchmark:
+      'En quintetos de 5 jugadores, las conclusiones estables empiezan a partir de 25–40 minutos (≥50–80 posesiones) compartidos.',
+  },
+  {
+    code: 'Matriz de Sinergia (N×N)',
+    name: 'Mapa Interactivo de Compatibilidad de Parejas (2-Man)',
+    category: 'Equipo y Contexto',
+    description:
+      'Cuadrícula simétrica de los 10 jugadores principales de una franquicia que cruza todas sus parejas reales (2-Man) con filtro de minutos mínimos compartidos y cambio rápido entre Sinergia Δ, NetRtg juntos y Δ frente a la media del equipo.',
+    formula: 'Cruce 2-Man de todos los pares (i, j) del núcleo de rotación ordenado por minutos ON',
+    benchmark:
+      'Útil para detectar el mejor socio de cada estrella, identificar parejas con fricción y cargar cualquier dúo en 1 clic al Constructor o Comparador A vs B.',
+  },
 ];
 
 export interface GamedayTagDoc {
@@ -1352,6 +1445,18 @@ const PRACTICAL_RULES: PracticalRule[] = [
     interpretation:
       'El ranking de Estado de Forma descarta automáticamente a jugadores de baja médica (Out/IR/Susp) o que llevan partidos/días sin jugar con su equipo, evitando que un lesionado antiguo aparezca "En forma" por sus últimos partidos jugados semanas atrás.',
   },
+  {
+    title: '08. Cómo interpretar el Radar de Career High (En Ritmo de Récord) sin caer en ruido',
+    signalExample: 'Veterano en su 6ª temporada promediando 22.4 PTS (+2.1 vs ant. 20.3) con estado "Año Peak" en GmSc',
+    interpretation:
+      'El radar excluye rookies por defecto y exige partidos mínimos tanto en 2026-27 como en las temporadas previas para no comparar frente a muestras de 2–3 encuentros. Cruza siempre el estado Superando / A las puertas con la columna Vs Peak (GmSc) para saber si es una mejora integral de carrera o un pico aislado en una sola estadística.',
+  },
+  {
+    title: '09. Cómo leer el Laboratorio de Quintetos y Sinergias On/Off sin confundir ruido con química real',
+    signalExample: 'Quinteto con +14.2 NetRtg en 62 min (128 poss) y Sinergia +4.1 Δ frente a quinteto ficticio con 0 min exactos',
+    interpretation:
+      'Comprueba siempre el volumen real (MIN y posesiones) antes de dar por definitivo un NetRtg extremo. Si pruebas 5 jugadores que apenas han coincidido (<10 min o 0 min), el Laboratorio activa el Aviso de Muestra y te muestra sus tríos reales, dúos reales, los quintetos más parecidos (4 de 5 en común) y sus splits On/Off individuales. Para saber quién potencia a quién, usa la Matriz de Sinergia (Δ) con un filtro de al menos 15–30 minutos compartidos.',
+  },
 ];
 
 const METRIC_CATEGORIES: MetricCategoryFilter[] = [
@@ -1369,10 +1474,15 @@ const METRIC_CATEGORIES: MetricCategoryFilter[] = [
 export function GlossaryView({
   onNavigateSection,
   formIndexConfig = DEFAULT_FORM_INDEX_CONFIG,
+  careerPaceConfig = DEFAULT_CAREER_HIGH_PACE_CONFIG,
 }: GlossaryViewProps) {
   const formConfig = useMemo(
     () => normalizeFormIndexConfig(formIndexConfig),
     [formIndexConfig]
+  );
+  const paceConfig = useMemo(
+    () => normalizeCareerHighPaceConfig(careerPaceConfig),
+    [careerPaceConfig]
   );
   const [filter, setFilter] = useState<GlossaryFilter>('all');
   const [metricCategory, setMetricCategory] = useState<MetricCategoryFilter>('Todas');
@@ -2031,6 +2141,134 @@ export function GlossaryView({
                 <strong className="font-mono text-rose-300">{formConfig.maxMissedTeamGames}+</strong> partidos recientes de su equipo, lleven{' '}
                 <strong className="font-mono text-rose-300">{formConfig.maxDaysInactive}+ días</strong> sin disputar un encuentro o promedien menos del suelo de{' '}
                 <strong className="font-mono text-slate-100">{formConfig.minMinutesFloor} MIN</strong>.
+              </div>
+            </div>
+          </div>
+
+          {/* Guía dedicada del Radar de Career High en Progreso (Fase 28) */}
+          <div className="bg-[#131C2E] border border-emerald-500/30 rounded-lg p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#1E293B]">
+              <div className="flex items-center gap-2">
+                <Crown className="w-4 h-4 text-emerald-400 shrink-0" />
+                <h3 className="text-sm font-semibold text-slate-100">
+                  Cómo funciona el Radar de Career High en Progreso (&ldquo;En Ritmo de Récord Personal&rdquo;)
+                </h3>
+              </div>
+              <span className="text-[11px] font-mono text-emerald-300">
+                Configuración activa · ≥ {paceConfig.minSeasonsPlayed} temp. · ≤ {paceConfig.nearAvgVolumePct.toFixed(1)}% vol · ≤ {paceConfig.nearAvgPctPoints.toFixed(1)} pts % · ≥ {paceConfig.minCurrentSeasonGp} PJ
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Integrado en <strong>Hitos → En Ritmo de Récord</strong>, el filtro rápido de <strong>Jugadores NBA</strong> y la <strong>Ficha Inspectora</strong> (cabecera, banda en <em>Resumen</em> y <em>Todos los KPIs</em>). Detecta de forma automática qué jugadores están superando o rozando su techo personal histórico en 2026-27:
+            </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="p-3 rounded-lg bg-[#0B1120] border border-[#1E293B] space-y-1">
+                <div className="flex items-center justify-between text-xs font-semibold text-emerald-400">
+                  <span>1. Promedios de Temporada</span>
+                  <span className="font-mono tabular-nums">13 métricas</span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Evalúa <strong>PTS, REB, AST, 3PM, ROB, TAP, TS%, MIN, PRA, GmSc, TC%, 3P% y TL%</strong> frente al mejor curso anterior cualificado. &ldquo;A las puertas&rdquo; se activa a{' '}
+                  <strong className="font-mono text-amber-300">≤ {paceConfig.nearAvgVolumePct.toFixed(1)}%</strong> en volumen y{' '}
+                  <strong className="font-mono text-amber-300">≤ {paceConfig.nearAvgPctPoints.toFixed(1)} pts</strong> en porcentajes.
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0B1120] border border-[#1E293B] space-y-1">
+                <div className="flex items-center justify-between text-xs font-semibold text-amber-400">
+                  <span>2. Topes de 1 Partido (2026-27)</span>
+                  <span className="font-mono tabular-nums">8 categorías</span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Compara la mejor noche del curso frente al Career High previo en{' '}
+                  {CAREER_PACE_GAME_METRICS.map((m) => (
+                    <span key={m.key} className="inline-block mr-1.5 font-mono text-slate-200">
+                      {m.shortLabel} ≤{formatCareerPaceValue(paceConfig.nearSingleGameMargins[m.key], m.decimals)}
+                    </span>
+                  ))}
+                  para distinguir nuevos récords, empates o partidos que se quedaron a las puertas.
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0B1120] border border-[#1E293B] space-y-1">
+                <div className="flex items-center justify-between text-xs font-semibold text-sky-400">
+                  <span>3. Temporadas, Muestra y Rookies</span>
+                  <span className="font-mono tabular-nums">≥{paceConfig.minSeasonsPlayed}T · {paceConfig.minCurrentSeasonGp}/{paceConfig.minPriorSeasonGp} PJ</span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Excluye <strong>rookies por defecto</strong> y exige al menos{' '}
+                  <strong className="font-mono text-slate-200">{paceConfig.minSeasonsPlayed} temporadas NBA</strong> (incluyendo 2026-27), mínimo{' '}
+                  <strong className="font-mono text-slate-200">{paceConfig.minCurrentSeasonGp} PJ</strong> este curso y{' '}
+                  <strong className="font-mono text-slate-200">{paceConfig.minPriorSeasonGp} PJ</strong> en cursos previos.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-slate-200">
+                <span className="font-semibold text-emerald-300">Superando / Igualando récord:</span>{' '}
+                el promedio actual o mejor partido 2026-27 mejora el techo previo
+                {paceConfig.treatTieAsBeating
+                  ? ' (los empates exactos cuentan en este grupo).'
+                  : ' de forma estricta (los empates exactos pasan a "A las puertas").'}
+              </div>
+              <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/25 text-slate-200">
+                <span className="font-semibold text-amber-300">A las puertas:</span>{' '}
+                aún por debajo del récord personal previo, pero dentro del rango configurado en <strong>Zona Privada Admin → Radar Career High</strong>.
+              </div>
+            </div>
+          </div>
+
+          {/* Guía dedicada del Laboratorio de Quintetos y Sinergias On/Off (Fase 24) */}
+          <div className="bg-[#131C2E] border border-orange-500/30 rounded-lg p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#1E293B]">
+              <div className="flex items-center gap-2">
+                <FlaskConical className="w-4 h-4 text-orange-400 shrink-0" />
+                <h3 className="text-sm font-semibold text-slate-100">
+                  Cómo funciona el Laboratorio de Quintetos y Sinergias On/Off
+                </h3>
+              </div>
+              <span className="text-[11px] font-mono text-orange-300">
+                Alineaciones → Laboratorio On/Off · Ficha de Equipo · Cmd+K
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Integrado como <strong>3.ª pestaña dentro de Alineaciones</strong> y accesible en 1 clic desde cualquier <strong>Ficha de Equipo</strong> (cabecera y bloque On/Off). Permite experimentar con la plantilla real de las 30 franquicias sobre posesiones oficiales NBA.com:
+            </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3 rounded-lg bg-[#0B1120] border border-[#1E293B] space-y-1">
+                <div className="text-xs font-semibold text-orange-300">
+                  1. Constructor (2–5) y Presets
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Combina de 2 a 5 jugadores o carga al instante <strong className="text-slate-200">Titulares habituales</strong>, <strong className="text-slate-200">Mejor NetRtg</strong>, <strong className="text-slate-200">Sin lesionados</strong> (filtra bajas OUT/IR/Doubtful del parte médico) y <strong className="text-slate-200">Cierre / Clutch</strong>.
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0B1120] border border-[#1E293B] space-y-1">
+                <div className="text-xs font-semibold text-amber-300">
+                  2. Honestidad de Muestra
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Sólida (<span className="font-mono text-slate-200">≥25m</span>), Moderada (<span className="font-mono text-slate-200">10–24m</span>), Baja (<span className="font-mono text-slate-200">&lt;10m</span>) y <span className="font-mono text-slate-200">0m</span>. Si no han coincidido juntos, nunca se inventan ratings: se muestran los <strong className="text-slate-200">tríos/dúos reales</strong>, <strong className="text-slate-200">quintetos vecinos (4/5)</strong> y <strong className="text-slate-200">splits On/Off</strong>.
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0B1120] border border-[#1E293B] space-y-1">
+                <div className="text-xs font-semibold text-sky-300">
+                  3. Comparador A vs B y PNG
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Enfrenta dos combinaciones de la franquicia (p. ej. Titulares vs Mejor NetRtg) en 12 métricas con barras divergentes, marcador de categorías ganadas y <strong className="text-slate-200">exportación PNG con veredicto táctico</strong>.
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#0B1120] border border-[#1E293B] space-y-1">
+                <div className="text-xs font-semibold text-emerald-300">
+                  4. Matriz de Sinergia (N×N)
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Cruza el núcleo de rotación para ver <span className="font-mono text-slate-200">Sinergia Δ = NetRtg(A+B) − media NetRtg On</span>, destaca el Top 3 de mayor química y mayor fricción, y permite cargar cualquier pareja con un clic.
+                </p>
               </div>
             </div>
           </div>

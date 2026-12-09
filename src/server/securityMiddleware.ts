@@ -17,12 +17,16 @@ const DATA_DIR = [
 ].find((p) => fs.existsSync(p)) || path.resolve(process.cwd(), "data");
 const SECURITY_CONFIG_FILE = path.join(DATA_DIR, "admin-security-config.json");
 const SERVERLESS_TMP_SECURITY_CONFIG_FILE = "/tmp/radarnba-admin-security-config.json";
+const ADMIN_PASSCODE_HASH_FILE = path.join(DATA_DIR, "admin-passcode-hash.json");
+const SERVERLESS_TMP_ADMIN_PASSCODE_HASH_FILE = "/tmp/radarnba-admin-passcode-hash.json";
 
 const ADMIN_COOKIE_NAME = "radarnba_admin_session";
 const ADMIN_CSRF_HEADER_NAME = "x-radarnba-csrf";
 const ADMIN_CSRF_HEADER_VALUE = "1";
 
 const REDIS_SECURITY_STATE_KEY = "radarnba:security:state_v1";
+const REDIS_CLAIMED_ADMIN_HASH_KEY = "radarnba:admin:claimed_hash_v1";
+const REDIS_ROTATED_ADMIN_HASH_KEY = "radarnba:admin:passcode_override_v1";
 const REDIS_RATE_LIMIT_KEY_PREFIX = "radarnba:rl:v1";
 const REDIS_RATE_LIMIT_TIMEOUT_MS = 2500;
 const SECURITY_STATE_SYNC_TTL_MS = 10000;
@@ -96,67 +100,489 @@ __name(isHttpsOrProductionRequest, "isHttpsOrProductionRequest");
 
 function buildAdminSessionCookieHeader(token, maxAgeSec, req) {
   const safeMaxAge = Math.max(60, Math.floor(maxAgeSec));
-  const secureAttr = isHttpsOrProductionRequest(req) ? "; Secure" : "";
-  return `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${safeMaxAge}; HttpOnly; SameSite=Lax${secureAttr}`;
+  if (isHttpsOrProductionRequest(req)) {
+    return `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${safeMaxAge}; HttpOnly; Secure; SameSite=None; Partitioned`;
+  }
+  return `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${safeMaxAge}; HttpOnly; SameSite=Lax`;
 }
 __name(buildAdminSessionCookieHeader, "buildAdminSessionCookieHeader");
 
 function buildClearAdminSessionCookieHeader(req) {
-  const secureAttr = isHttpsOrProductionRequest(req) ? "; Secure" : "";
-  return `${ADMIN_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax${secureAttr}`;
+  if (isHttpsOrProductionRequest(req)) {
+    return `${ADMIN_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=None; Partitioned`;
+  }
+  return `${ADMIN_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax`;
 }
 __name(buildClearAdminSessionCookieHeader, "buildClearAdminSessionCookieHeader");
 
-function resolveValidatedAdminSecrets() {
+let claimedAdminAuthRecord = null;
+let rotatedAdminAuthRecord = null;
+let rotatedAdminStorageKind = "memory";
+let claimedAdminHashHydrated = false;
+let rotatedAdminHashHydrated = false;
+let inflightClaimedAdminHydration = null;
+let inflightRotatedAdminHydration = null;
+
+function parseClaimedAdminAuthRecord(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      parsed.version === 1 &&
+      typeof parsed.saltHex === "string" &&
+      /^[0-9a-f]{32}$/i.test(parsed.saltHex) &&
+      typeof parsed.hashHex === "string" &&
+      /^[0-9a-f]{128}$/i.test(parsed.hashHex)
+    ) {
+      return {
+        version: 1,
+        saltHex: parsed.saltHex.toLowerCase(),
+        hashHex: parsed.hashHex.toLowerCase(),
+        createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : Date.now(),
+        updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : (typeof parsed.createdAt === "number" ? parsed.createdAt : Date.now())
+      };
+    }
+  } catch {
+  }
+  return null;
+}
+__name(parseClaimedAdminAuthRecord, "parseClaimedAdminAuthRecord");
+
+function readRotatedAdminHashFromDisk() {
+  const candidates = process.env.VERCEL
+    ? [SERVERLESS_TMP_ADMIN_PASSCODE_HASH_FILE, ADMIN_PASSCODE_HASH_FILE]
+    : [ADMIN_PASSCODE_HASH_FILE];
+  for (const target of candidates) {
+    try {
+      if (!fs.existsSync(target)) continue;
+      const raw = fs.readFileSync(target, "utf8");
+      const parsed = parseClaimedAdminAuthRecord(raw);
+      if (parsed) return parsed;
+    } catch {
+    }
+  }
+  return null;
+}
+__name(readRotatedAdminHashFromDisk, "readRotatedAdminHashFromDisk");
+
+function writeRotatedAdminHashToDisk(record) {
+  try {
+    const payload = JSON.stringify(record, null, 2);
+    if (process.env.VERCEL) {
+      const tmpTarget = `${SERVERLESS_TMP_ADMIN_PASSCODE_HASH_FILE}.tmp`;
+      fs.writeFileSync(tmpTarget, payload, { encoding: "utf8", mode: 0o600 });
+      fs.renameSync(tmpTarget, SERVERLESS_TMP_ADMIN_PASSCODE_HASH_FILE);
+    } else {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const tmpFile = `${ADMIN_PASSCODE_HASH_FILE}.tmp`;
+      fs.writeFileSync(tmpFile, payload, { encoding: "utf8", mode: 0o600 });
+      fs.renameSync(tmpFile, ADMIN_PASSCODE_HASH_FILE);
+    }
+    return true;
+  } catch (err) {
+    console.warn("[RadarNBA Security] Could not write hashed passcode record to disk:", err?.message || err);
+    return false;
+  }
+}
+__name(writeRotatedAdminHashToDisk, "writeRotatedAdminHashToDisk");
+
+async function hydrateRotatedAdminHashIfNeeded() {
+  if (rotatedAdminHashHydrated) return rotatedAdminAuthRecord;
+  if (inflightRotatedAdminHydration) {
+    return inflightRotatedAdminHydration;
+  }
+  inflightRotatedAdminHydration = (async () => {
+    try {
+      const redisCfg = getRedisRestConfig();
+      if (redisCfg) {
+        const raw = await executeUpstashCommand(redisCfg, ["GET", REDIS_ROTATED_ADMIN_HASH_KEY], REDIS_RATE_LIMIT_TIMEOUT_MS);
+        const parsed = parseClaimedAdminAuthRecord(raw);
+        if (parsed && !rotatedAdminAuthRecord) {
+          rotatedAdminAuthRecord = parsed;
+          rotatedAdminStorageKind = "upstash-redis";
+        }
+      }
+      if (!rotatedAdminAuthRecord) {
+        const diskRec = readRotatedAdminHashFromDisk();
+        if (diskRec) {
+          rotatedAdminAuthRecord = diskRec;
+          rotatedAdminStorageKind = "disk";
+        }
+      }
+      rotatedAdminHashHydrated = true;
+    } catch {
+      const diskRec = readRotatedAdminHashFromDisk();
+      if (diskRec && !rotatedAdminAuthRecord) {
+        rotatedAdminAuthRecord = diskRec;
+        rotatedAdminStorageKind = "disk";
+      }
+    } finally {
+      inflightRotatedAdminHydration = null;
+    }
+    return rotatedAdminAuthRecord;
+  })();
+  return inflightRotatedAdminHydration;
+}
+__name(hydrateRotatedAdminHashIfNeeded, "hydrateRotatedAdminHashIfNeeded");
+
+async function hydrateClaimedAdminHashIfNeeded() {
+  if (claimedAdminHashHydrated) return claimedAdminAuthRecord;
+  const redisCfg = getRedisRestConfig();
+  if (!redisCfg) {
+    claimedAdminHashHydrated = true;
+    return claimedAdminAuthRecord;
+  }
+  if (inflightClaimedAdminHydration) {
+    return inflightClaimedAdminHydration;
+  }
+  inflightClaimedAdminHydration = (async () => {
+    try {
+      const raw = await executeUpstashCommand(redisCfg, ["GET", REDIS_CLAIMED_ADMIN_HASH_KEY], REDIS_RATE_LIMIT_TIMEOUT_MS);
+      const parsed = parseClaimedAdminAuthRecord(raw);
+      if (parsed && !claimedAdminAuthRecord) {
+        claimedAdminAuthRecord = parsed;
+      }
+      claimedAdminHashHydrated = true;
+    } catch {
+      // Allow retry on next call if Redis had a transient blip
+    } finally {
+      inflightClaimedAdminHydration = null;
+    }
+    return claimedAdminAuthRecord;
+  })();
+  return inflightClaimedAdminHydration;
+}
+__name(hydrateClaimedAdminHashIfNeeded, "hydrateClaimedAdminHashIfNeeded");
+
+function resolveEffectiveTokenSecret(envPasscode) {
   const isProd = isProductionSecurityRuntime();
-  const rawPasscode = (process.env.ADMIN_PASSCODE || "19.Sirio.85").trim();
-  const rawTokenSecret = (process.env.ADMIN_TOKEN_SECRET || "radarnba-default-production-token-secret-32-chars-v1").trim();
-  if (!rawPasscode || rawPasscode.length < MIN_ADMIN_PASSCODE_LENGTH || FORBIDDEN_PLACEHOLDER_SECRETS.has(rawPasscode.toLowerCase())) {
+  const rawTokenSecret = (process.env.ADMIN_TOKEN_SECRET || "").trim();
+  if (rawTokenSecret) {
+    const minLen = isProd ? MIN_PROD_TOKEN_SECRET_LENGTH : MIN_DEV_TOKEN_SECRET_LENGTH;
+    if (rawTokenSecret.length < minLen || FORBIDDEN_PLACEHOLDER_SECRETS.has(rawTokenSecret.toLowerCase()) || (envPasscode && rawTokenSecret === envPasscode)) {
+      return {
+        valid: false,
+        reason: `ADMIN_TOKEN_SECRET no v\xE1lido (usa al menos ${minLen} caracteres aleatorios y distintos de ADMIN_PASSCODE).`
+      };
+    }
+    return { valid: true, tokenSecret: rawTokenSecret };
+  }
+  return { valid: true, tokenSecret: EPHEMERAL_DEV_TOKEN_SECRET };
+}
+__name(resolveEffectiveTokenSecret, "resolveEffectiveTokenSecret");
+
+function resolveValidatedAdminSecrets() {
+  if (rotatedAdminAuthRecord) {
+    const tokenSecretRes = resolveEffectiveTokenSecret("");
+    if (!tokenSecretRes.valid) {
+      return {
+        configured: false,
+        needsSetup: false,
+        code: "ADMIN_ENV_NOT_CONFIGURED",
+        reason: tokenSecretRes.reason
+      };
+    }
     return {
-      configured: false,
-      code: "ADMIN_ENV_NOT_CONFIGURED",
-      reason: `Acceso administrativo deshabilitado por seguridad: configura la variable de entorno obligatoria ADMIN_PASSCODE (m\xEDn. ${MIN_ADMIN_PASSCODE_LENGTH} caracteres) en el servidor.`
+      configured: true,
+      source: "rotated",
+      hashRecord: rotatedAdminAuthRecord,
+      tokenSecret: tokenSecretRes.tokenSecret
     };
   }
+
+  const rawPasscode = (process.env.ADMIN_PASSCODE || "").trim();
+  if (rawPasscode) {
+    if (rawPasscode.length < MIN_ADMIN_PASSCODE_LENGTH || FORBIDDEN_PLACEHOLDER_SECRETS.has(rawPasscode.toLowerCase())) {
+      return {
+        configured: false,
+        needsSetup: false,
+        code: "ADMIN_ENV_NOT_CONFIGURED",
+        reason: `Acceso administrativo deshabilitado por seguridad: ADMIN_PASSCODE debe tener al menos ${MIN_ADMIN_PASSCODE_LENGTH} caracteres y no usar valores gen\xE9ricos.`
+      };
+    }
+    const tokenSecretRes = resolveEffectiveTokenSecret(rawPasscode);
+    if (!tokenSecretRes.valid) {
+      return {
+        configured: false,
+        needsSetup: false,
+        code: "ADMIN_ENV_NOT_CONFIGURED",
+        reason: tokenSecretRes.reason
+      };
+    }
+    return { configured: true, source: "env", passcode: rawPasscode, tokenSecret: tokenSecretRes.tokenSecret };
+  }
+
+  const isProd = isProductionSecurityRuntime();
   if (isProd) {
-    if (!rawTokenSecret || rawTokenSecret.length < MIN_PROD_TOKEN_SECRET_LENGTH || FORBIDDEN_PLACEHOLDER_SECRETS.has(rawTokenSecret.toLowerCase())) {
-      return {
-        configured: false,
-        code: "ADMIN_ENV_NOT_CONFIGURED",
-        reason: `Acceso administrativo deshabilitado por seguridad: en producci\xF3n es obligatorio configurar ADMIN_TOKEN_SECRET (m\xEDn. ${MIN_PROD_TOKEN_SECRET_LENGTH} caracteres aleatorios) en el servidor.`
-      };
-    }
-    if (rawTokenSecret === rawPasscode) {
-      return {
-        configured: false,
-        code: "ADMIN_ENV_NOT_CONFIGURED",
-        reason: "Acceso administrativo deshabilitado por seguridad: ADMIN_TOKEN_SECRET debe ser distinto de ADMIN_PASSCODE."
-      };
-    }
-    return { configured: true, passcode: rawPasscode, tokenSecret: rawTokenSecret };
+    return {
+      configured: false,
+      needsSetup: false,
+      code: "ADMIN_ENV_NOT_CONFIGURED",
+      reason: "Acceso administrativo bloqueado en producci\xF3n: configura ADMIN_PASSCODE en las variables de entorno privadas del servidor."
+    };
   }
-  if (rawTokenSecret) {
-    if (rawTokenSecret.length < MIN_DEV_TOKEN_SECRET_LENGTH || FORBIDDEN_PLACEHOLDER_SECRETS.has(rawTokenSecret.toLowerCase()) || rawTokenSecret === rawPasscode) {
+
+  if (claimedAdminAuthRecord) {
+    const tokenSecretRes = resolveEffectiveTokenSecret("");
+    if (!tokenSecretRes.valid) {
       return {
         configured: false,
+        needsSetup: false,
         code: "ADMIN_ENV_NOT_CONFIGURED",
-        reason: `ADMIN_TOKEN_SECRET no v\xE1lido en entorno local (usa al menos ${MIN_DEV_TOKEN_SECRET_LENGTH} caracteres aleatorios y distintos de ADMIN_PASSCODE).`
+        reason: tokenSecretRes.reason
       };
     }
-    return { configured: true, passcode: rawPasscode, tokenSecret: rawTokenSecret };
+    return {
+      configured: true,
+      source: "claimed",
+      hashRecord: claimedAdminAuthRecord,
+      tokenSecret: tokenSecretRes.tokenSecret
+    };
   }
-  return { configured: true, passcode: rawPasscode, tokenSecret: EPHEMERAL_DEV_TOKEN_SECRET };
+
+  return {
+    configured: false,
+    needsSetup: true,
+    code: "ADMIN_SETUP_REQUIRED",
+    reason: "Todav\xEDa no se ha configurado ADMIN_PASSCODE en los secretos del servidor. Define tu clave inicial en este entorno de desarrollo o config\xFArala en Settings \u2192 Secrets."
+  };
 }
 __name(resolveValidatedAdminSecrets, "resolveValidatedAdminSecrets");
 
 function getAdminAuthReadiness() {
   const resolved = resolveValidatedAdminSecrets();
   if (!resolved.configured) {
-    return { configured: false, code: resolved.code, reason: resolved.reason };
+    return {
+      configured: false,
+      needsSetup: Boolean(resolved.needsSetup),
+      code: resolved.code,
+      reason: resolved.reason
+    };
   }
-  return { configured: true };
+  return { configured: true, needsSetup: false, source: resolved.source };
 }
 __name(getAdminAuthReadiness, "getAdminAuthReadiness");
+
+async function getAdminAuthReadinessAsync() {
+  await hydrateRotatedAdminHashIfNeeded();
+  if (!rotatedAdminAuthRecord && !isProductionSecurityRuntime() && !(process.env.ADMIN_PASSCODE || "").trim()) {
+    await hydrateClaimedAdminHashIfNeeded();
+  }
+  return getAdminAuthReadiness();
+}
+__name(getAdminAuthReadinessAsync, "getAdminAuthReadinessAsync");
+
+function getAdminPasscodeSourceInfo() {
+  const resolved = resolveValidatedAdminSecrets();
+  if (!resolved.configured) {
+    return { source: "unconfigured", storage: "memory", updatedAt: 0 };
+  }
+  if (resolved.source === "rotated" && resolved.hashRecord) {
+    return {
+      source: "rotated",
+      storage: rotatedAdminStorageKind,
+      updatedAt: resolved.hashRecord.updatedAt || resolved.hashRecord.createdAt || 0
+    };
+  }
+  if (resolved.source === "env") {
+    return { source: "env", storage: "env", updatedAt: 0 };
+  }
+  return {
+    source: "claimed",
+    storage: getRedisRestConfig() ? "upstash-redis" : "memory",
+    updatedAt: resolved.hashRecord?.createdAt || 0
+  };
+}
+__name(getAdminPasscodeSourceInfo, "getAdminPasscodeSourceInfo");
+
+async function claimInitialAdminPasscode(rawPasscode) {
+  if (isProductionSecurityRuntime()) {
+    return {
+      ok: false,
+      status: 403,
+      code: "ADMIN_SETUP_DISABLED_IN_PRODUCTION",
+      error: "La configuraci\xF3n inicial est\xE1 desactivada en producci\xF3n. Solo se permite acceso con la clave definida en ADMIN_PASSCODE."
+    };
+  }
+  const envPasscode = (process.env.ADMIN_PASSCODE || "").trim();
+  if (envPasscode) {
+    return {
+      ok: false,
+      status: 409,
+      code: "ADMIN_ALREADY_CONFIGURED",
+      error: "La clave de administraci\xF3n ya est\xE1 gestionada mediante la variable de entorno ADMIN_PASSCODE."
+    };
+  }
+  await hydrateRotatedAdminHashIfNeeded();
+  if (rotatedAdminAuthRecord) {
+    return {
+      ok: false,
+      status: 409,
+      code: "ADMIN_ALREADY_CONFIGURED",
+      error: "La clave de administraci\xF3n ya est\xE1 configurada. Inicia sesi\xF3n con tu clave."
+    };
+  }
+  await hydrateClaimedAdminHashIfNeeded();
+  if (claimedAdminAuthRecord) {
+    return {
+      ok: false,
+      status: 409,
+      code: "ADMIN_ALREADY_CONFIGURED",
+      error: "La clave inicial de administraci\xF3n ya fue configurada. Inicia sesi\xF3n con tu clave."
+    };
+  }
+  if (typeof rawPasscode !== "string") {
+    return { ok: false, status: 400, code: "INVALID_PASSCODE", error: "Debes introducir una clave v\xE1lida." };
+  }
+  const candidate = rawPasscode.trim();
+  if (candidate.length < MIN_ADMIN_PASSCODE_LENGTH || candidate.length > 128) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_PASSCODE",
+      error: `La clave debe tener entre ${MIN_ADMIN_PASSCODE_LENGTH} y 128 caracteres.`
+    };
+  }
+  if (FORBIDDEN_PLACEHOLDER_SECRETS.has(candidate.toLowerCase())) {
+    return {
+      ok: false,
+      status: 400,
+      code: "WEAK_PASSCODE",
+      error: "Esa clave es demasiado predecible. Elige una clave personal m\xE1s segura."
+    };
+  }
+
+  const saltBuf = crypto.randomBytes(16);
+  const derivedKey = await deriveScryptKeyAsync(candidate.normalize("NFKC"), saltBuf);
+  const now = Date.now();
+  const record = {
+    version: 1,
+    saltHex: saltBuf.toString("hex"),
+    hashHex: derivedKey.toString("hex"),
+    createdAt: now,
+    updatedAt: now
+  };
+
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    try {
+      const setRes = await executeUpstashCommand(
+        redisCfg,
+        ["SET", REDIS_CLAIMED_ADMIN_HASH_KEY, JSON.stringify(record), "NX"],
+        REDIS_RATE_LIMIT_TIMEOUT_MS
+      );
+      if (setRes !== "OK") {
+        claimedAdminHashHydrated = false;
+        await hydrateClaimedAdminHashIfNeeded();
+        return {
+          ok: false,
+          status: 409,
+          code: "ADMIN_ALREADY_CONFIGURED",
+          error: "La clave inicial de administraci\xF3n ya fue configurada. Inicia sesi\xF3n con tu clave."
+        };
+      }
+    } catch (err) {
+      console.warn("[RadarNBA Security] Could not persist claimed admin hash to Redis, using in-memory store:", err?.message || err);
+    }
+  }
+
+  claimedAdminAuthRecord = record;
+  claimedAdminHashHydrated = true;
+  cachedAdminCryptoMaterial = null;
+  return { ok: true };
+}
+__name(claimInitialAdminPasscode, "claimInitialAdminPasscode");
+
+async function changeAdminPasscode(currentPasscodeRaw, newPasscodeRaw) {
+  await getAdminAuthReadinessAsync();
+  const currentOk = await verifyAdminPasscodeConstantTime(currentPasscodeRaw);
+  if (!currentOk) {
+    return {
+      ok: false,
+      status: 401,
+      code: "INVALID_CURRENT_PASSCODE",
+      error: "La contrase\xF1a actual no es correcta."
+    };
+  }
+  if (typeof newPasscodeRaw !== "string") {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_NEW_PASSCODE",
+      error: "Introduce una nueva contrase\xF1a v\xE1lida."
+    };
+  }
+  const candidate = newPasscodeRaw.trim();
+  const currentClean = String(currentPasscodeRaw || "").trim();
+  if (candidate.length < MIN_ADMIN_PASSCODE_LENGTH || candidate.length > 128) {
+    return {
+      ok: false,
+      status: 400,
+      code: "INVALID_NEW_PASSCODE",
+      error: `La nueva contrase\xF1a debe tener entre ${MIN_ADMIN_PASSCODE_LENGTH} y 128 caracteres.`
+    };
+  }
+  if (FORBIDDEN_PLACEHOLDER_SECRETS.has(candidate.toLowerCase())) {
+    return {
+      ok: false,
+      status: 400,
+      code: "WEAK_PASSCODE",
+      error: "Esa contrase\xF1a es demasiado predecible. Elige una clave personal m\xE1s segura."
+    };
+  }
+  if (candidate.normalize("NFKC") === currentClean.normalize("NFKC")) {
+    return {
+      ok: false,
+      status: 400,
+      code: "SAME_PASSCODE",
+      error: "La nueva contrase\xF1a debe ser distinta de la contrase\xF1a actual."
+    };
+  }
+
+  const saltBuf = crypto.randomBytes(16);
+  const derivedKey = await deriveScryptKeyAsync(candidate.normalize("NFKC"), saltBuf);
+  const now = Date.now();
+  const record = {
+    version: 1,
+    saltHex: saltBuf.toString("hex"),
+    hashHex: derivedKey.toString("hex"),
+    createdAt: rotatedAdminAuthRecord?.createdAt || now,
+    updatedAt: now
+  };
+
+  let persistedStorage = "memory";
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    try {
+      await executeUpstashCommand(
+        redisCfg,
+        ["SET", REDIS_ROTATED_ADMIN_HASH_KEY, JSON.stringify(record)],
+        REDIS_RATE_LIMIT_TIMEOUT_MS
+      );
+      persistedStorage = "upstash-redis";
+    } catch (err) {
+      console.warn("[RadarNBA Security] Could not persist rotated passcode hash to Redis:", err?.message || err);
+    }
+  }
+
+  const diskWritten = writeRotatedAdminHashToDisk(record);
+  if (persistedStorage !== "upstash-redis" && diskWritten) {
+    persistedStorage = "disk";
+  }
+
+  rotatedAdminAuthRecord = record;
+  rotatedAdminStorageKind = persistedStorage;
+  rotatedAdminHashHydrated = true;
+  cachedAdminCryptoMaterial = null;
+
+  return {
+    ok: true,
+    storage: persistedStorage,
+    updatedAt: now
+  };
+}
+__name(changeAdminPasscode, "changeAdminPasscode");
 
 function deriveScryptKeyAsync(secret, salt) {
   return new Promise((resolve, reject) => {
@@ -178,9 +604,27 @@ function getDerivedAdminCryptoMaterial() {
     cachedAdminCryptoMaterial = null;
     return null;
   }
-  const normalizedPasscode = resolved.passcode.normalize("NFKC");
   const effectiveTokenSecret = resolved.tokenSecret;
-  const fingerprint = crypto.createHash("sha256").update(`${normalizedPasscode}\0${effectiveTokenSecret}`, "utf8").digest("hex");
+  if ((resolved.source === "claimed" || resolved.source === "rotated") && resolved.hashRecord) {
+    const rec = resolved.hashRecord;
+    const fingerprint = crypto.createHash("sha256").update(`${resolved.source}\0${rec.saltHex}\0${rec.hashHex}\0${effectiveTokenSecret}`, "utf8").digest("hex");
+    if (cachedAdminCryptoMaterial && cachedAdminCryptoMaterial.fingerprint === fingerprint) {
+      return cachedAdminCryptoMaterial;
+    }
+    const passcodeSalt = Buffer.from(rec.saltHex, "hex");
+    const expectedPasscodeKey = Buffer.from(rec.hashHex, "hex");
+    const sessionSigningKey = crypto.createHmac("sha256", `radarnba-admin-session-${resolved.source}-key-v2`).update(`${rec.hashHex}\0${effectiveTokenSecret}`, "utf8").digest();
+    cachedAdminCryptoMaterial = {
+      fingerprint,
+      passcodeSalt,
+      expectedPasscodeKey,
+      sessionSigningKey
+    };
+    return cachedAdminCryptoMaterial;
+  }
+
+  const normalizedPasscode = resolved.passcode.normalize("NFKC");
+  const fingerprint = crypto.createHash("sha256").update(`env\0${normalizedPasscode}\0${effectiveTokenSecret}`, "utf8").digest("hex");
   if (cachedAdminCryptoMaterial && cachedAdminCryptoMaterial.fingerprint === fingerprint) {
     return cachedAdminCryptoMaterial;
   }
@@ -197,10 +641,6 @@ function getDerivedAdminCryptoMaterial() {
   return cachedAdminCryptoMaterial;
 }
 __name(getDerivedAdminCryptoMaterial, "getDerivedAdminCryptoMaterial");
-
-if (isProductionSecurityRuntime() && !getAdminAuthReadiness().configured) {
-  console.warn("[RadarNBA Security] Zona privada /admin en modo fail-closed: faltan ADMIN_PASSCODE y/o ADMIN_TOKEN_SECRET v\xE1lidos en variables de entorno.");
-}
 
 function parseValidatedSecurityConfigObject(parsed) {
   if (!parsed || typeof parsed !== "object") return null;
@@ -660,6 +1100,7 @@ async function verifyAdminPasscodeConstantTime(candidateRaw) {
   if (typeof candidateRaw !== "string") return false;
   const candidate = candidateRaw.trim();
   if (!candidate || candidate.length > 128) return false;
+  await getAdminAuthReadinessAsync();
   const material = getDerivedAdminCryptoMaterial();
   if (!material) return false;
   const candidateKey = await deriveScryptKeyAsync(candidate.normalize("NFKC"), material.passcodeSalt);
@@ -748,11 +1189,11 @@ function getTrustedExpectedHosts(req) {
   if (hostHdr) {
     hosts.add(hostHdr.toLowerCase());
   }
+  const fwdHost = extractFirstHeaderToken(req.headers["x-forwarded-host"]);
+  if (fwdHost) {
+    hosts.add(fwdHost.toLowerCase());
+  }
   if (Boolean(process.env.VERCEL)) {
-    const fwdHost = extractFirstHeaderToken(req.headers["x-forwarded-host"]);
-    if (fwdHost) {
-      hosts.add(fwdHost.toLowerCase());
-    }
     const vercelUrl = (process.env.VERCEL_URL || "").trim();
     if (vercelUrl) {
       hosts.add(vercelUrl.replace(/^https?:\/\//i, "").replace(/\/+$/, "").toLowerCase());
@@ -850,24 +1291,36 @@ function requireAdminCsrfProtection(req, res, next) {
 }
 __name(requireAdminCsrfProtection, "requireAdminCsrfProtection");
 
-function requireAdminAuth(req, res, next) {
-  const readiness = getAdminAuthReadiness();
-  if (!readiness.configured) {
-    res.setHeader("Cache-Control", "no-store");
-    res.status(503).json({
-      error: readiness.reason || "Acceso administrativo deshabilitado por seguridad.",
-      code: readiness.code || "ADMIN_ENV_NOT_CONFIGURED"
-    });
-    return;
+async function requireAdminAuth(req, res, next) {
+  try {
+    const readiness = await getAdminAuthReadinessAsync();
+    if (!readiness.configured) {
+      res.setHeader("Cache-Control", "no-store");
+      if (readiness.needsSetup) {
+        res.status(401).json({
+          error: readiness.reason || "Configura tu clave de administrador para acceder a la zona privada.",
+          code: readiness.code || "ADMIN_SETUP_REQUIRED",
+          needsSetup: true
+        });
+        return;
+      }
+      res.status(503).json({
+        error: readiness.reason || "Acceso administrativo deshabilitado por seguridad.",
+        code: readiness.code || "ADMIN_ENV_NOT_CONFIGURED"
+      });
+      return;
+    }
+    const token = extractAdminTokenFromRequest(req);
+    const check = verifyAdminSessionToken(token);
+    if (!check.valid) {
+      res.setHeader("Cache-Control", "no-store");
+      res.status(401).json({ error: "No autorizado. Inicia sesi\xF3n en la zona privada /admin.", code: "ADMIN_AUTH_REQUIRED" });
+      return;
+    }
+    next();
+  } catch (err) {
+    next(err);
   }
-  const token = extractAdminTokenFromRequest(req);
-  const check = verifyAdminSessionToken(token);
-  if (!check.valid) {
-    res.setHeader("Cache-Control", "no-store");
-    res.status(401).json({ error: "No autorizado. Inicia sesi\xF3n en la zona privada /admin.", code: "ADMIN_AUTH_REQUIRED" });
-    return;
-  }
-  next();
 }
 __name(requireAdminAuth, "requireAdminAuth");
 
@@ -881,8 +1334,12 @@ export {
   adminEndpointFloodLimiter,
   buildAdminSessionCookieHeader,
   buildClearAdminSessionCookieHeader,
+  changeAdminPasscode,
+  claimInitialAdminPasscode,
   extractAdminTokenFromRequest,
   getAdminAuthReadiness,
+  getAdminAuthReadinessAsync,
+  getAdminPasscodeSourceInfo,
   getAdminSecurityConfig,
   getRateLimitBackendInfo,
   issueAdminSessionToken,

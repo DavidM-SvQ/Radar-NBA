@@ -1,7 +1,6 @@
 // @ts-nocheck
 import {
   getActiveAdvancedCoreSnapshot,
-  getActiveAdvancedSnapshot,
 } from "../nbaAdvancedStatsService.ts";
 import { round1 } from "./scoutingConstants.ts";
 
@@ -88,7 +87,7 @@ function resolveStartersVsBenchForSide(
 }
 
 function buildAdvancedSeasonDnaLookup() {
-  const snap = getActiveAdvancedCoreSnapshot() || getActiveAdvancedSnapshot();
+  const snap = getActiveAdvancedCoreSnapshot();
   const zonesMap = new Map<string, any>();
   const playtypesMap = new Map<string, any>();
   const hustleMap = new Map<string, any>();

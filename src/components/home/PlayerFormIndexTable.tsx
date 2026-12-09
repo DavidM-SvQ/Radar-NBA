@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ArrowRight, Eye, EyeOff, Star } from 'lucide-react';
+import { useTableVirtualizer } from '../../hooks/useTableVirtualizer';
 import type { ActiveSection, ExperienceMode } from '../../types/nba';
 import { formatSigned } from '../../utils/analytics';
 import type { PlayerFormIndexRow } from '../../utils/formIndex';
@@ -12,6 +13,12 @@ import { STICKY_THEAD_CLASS, sortRows } from '../../utils/tableSort';
 import { SortableTh } from '../MetricUiHelpers';
 import { MiniSparkline, PlayerAvatar } from '../NbaVisuals';
 import type { ActiveStreakMeta } from '../anomaly/AnomalyVsNbaTables';
+import {
+  MobilePaginationBar,
+  useMobileCardPagination,
+} from '../anomaly/MobileCardPaginator';
+import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
+import { useHoverPreview } from '../../context/HoverPreviewContext';
 
 type FormSortField =
   | 'watched'
@@ -86,6 +93,7 @@ export function PlayerFormIndexTable({
   onToggleIncludeUnavailable,
   excludedUnavailableCount = 0,
 }: PlayerFormIndexTableProps) {
+  const { showPreview, hidePreview } = useHoverPreview();
   const cfg = useMemo(
     () => (formConfig ? normalizeFormIndexConfig(formConfig) : DEFAULT_FORM_INDEX_CONFIG),
     [formConfig]
@@ -125,6 +133,27 @@ export function PlayerFormIndexTable({
       sortAsc
     );
   }, [rows, sortField, sortAsc, watchlistIds]);
+
+  const mobilePagination = useMobileCardPagination(
+    sortedRows,
+    `${sortField ?? 'default'}:${sortAsc}:${sortedRows.length}:${windowSize}:${includeUnavailable}`
+  );
+
+  const desktopScrollRef = useRef<HTMLDivElement | null>(null);
+  const desktopTbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const desktopVirtual = useTableVirtualizer({
+    itemCount: sortedRows.length,
+    estimateRowHeight: 68,
+    overscan: 10,
+    threshold: 45,
+    scrollContainerRef: desktopScrollRef,
+    tbodyRef: desktopTbodyRef,
+    resetKey: `${sortField ?? 'default'}|${sortAsc}|${sortedRows.length}|${windowSize}|${includeUnavailable}`,
+  });
+  const desktopVisibleRows = useMemo(
+    () => sortedRows.slice(desktopVirtual.startIndex, desktopVirtual.endIndex),
+    [sortedRows, desktopVirtual.startIndex, desktopVirtual.endIndex]
+  );
 
   const mobileSortOptions: Array<{ id: FormSortField; label: string }> = [
     { id: 'formScore', label: 'Forma (0-100)' },
@@ -202,8 +231,8 @@ export function PlayerFormIndexTable({
           </div>
         ) : (
           <>
-            {/* Mobile Sort + Cards */}
-            <div className="md:hidden">
+            {/* Mobile Sort + Paginated Cards */}
+            <div ref={mobilePagination.containerRef} className="md:hidden">
               <div className="px-3.5 py-2 bg-[#0F172A]/70 border-b border-[#1E293B] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">
                   Ordenar:
@@ -229,7 +258,7 @@ export function PlayerFormIndexTable({
               </div>
 
               <div className="divide-y divide-[#1E293B]">
-                {sortedRows.map((r, idx) => {
+                {mobilePagination.pageItems.map((r, idx) => {
                   const wKey = `player:${r.playerId}`;
                   const watched = watchlistIds.has(wKey);
                   const streak = activeStreaksByPlayerId?.get(r.playerId);
@@ -244,8 +273,8 @@ export function PlayerFormIndexTable({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="w-4 text-right text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
-                            {idx + 1}
+                          <span className="w-5 text-right text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
+                            {mobilePagination.startIdx + idx + 1}
                           </span>
                           <button
                             type="button"
@@ -342,10 +371,22 @@ export function PlayerFormIndexTable({
                   );
                 })}
               </div>
+              <MobilePaginationBar
+                page={mobilePagination.page}
+                totalPages={mobilePagination.totalPages}
+                totalItems={mobilePagination.totalItems}
+                startIdx={mobilePagination.startIdx}
+                endIdx={mobilePagination.endIdx}
+                onPageChange={mobilePagination.setPage}
+                entityLabel="jugadores"
+              />
             </div>
 
             {/* Desktop Full Table */}
-            <div className={`hidden md:block overflow-auto ${maxHeightClass}`}>
+            <StickyTableScrollContainer
+              ref={desktopScrollRef}
+              className={`hidden md:block overflow-y-auto ${maxHeightClass}`}
+            >
               <table className="w-full text-left border-collapse">
                 <thead className={STICKY_THEAD_CLASS}>
                   <tr className="border-b border-[#1E293B] text-xs text-slate-400">
@@ -364,7 +405,7 @@ export function PlayerFormIndexTable({
                       active={sortField === 'name'}
                       asc={sortAsc}
                       onSort={() => handleSort('name')}
-                      className="py-3 px-3"
+                      className="py-3 px-3 sticky-col-first"
                     />
                     <SortableTh
                       label="Índice Forma"
@@ -404,8 +445,17 @@ export function PlayerFormIndexTable({
                     />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#1E293B] text-sm">
-                  {sortedRows.map((r, idx) => {
+                <tbody ref={desktopTbodyRef} className="divide-y divide-[#1E293B] text-sm">
+                  {desktopVirtual.topSpacerPx > 0 && (
+                    <tr aria-hidden="true" className="border-0 pointer-events-none">
+                      <td
+                        colSpan={6}
+                        className="p-0 border-0"
+                        style={{ height: `${desktopVirtual.topSpacerPx}px` }}
+                      />
+                    </tr>
+                  )}
+                  {desktopVisibleRows.map((r, idx) => {
                     const wKey = `player:${r.playerId}`;
                     const watched = watchlistIds.has(wKey);
                     const streak = activeStreaksByPlayerId?.get(r.playerId);
@@ -415,6 +465,7 @@ export function PlayerFormIndexTable({
                     return (
                       <tr
                         key={r.playerId}
+                        data-virtual-row="true"
                         onClick={() => onInspectEntity('player', r.playerId)}
                         className="hover:bg-[#182338] cursor-pointer transition-colors"
                       >
@@ -438,10 +489,24 @@ export function PlayerFormIndexTable({
                           </button>
                         </td>
 
-                        <td className="py-2.5 px-3">
+                        <td
+                          className="py-2.5 px-3 sticky-col-first"
+                          onMouseEnter={(e) =>
+                            showPreview(
+                              {
+                                type: 'player',
+                                id: r.playerId,
+                                name: r.playerName,
+                                abbr: r.teamAbbr,
+                              },
+                              e.currentTarget
+                            )
+                          }
+                          onMouseLeave={hidePreview}
+                        >
                           <div className="flex items-center gap-2.5">
                             <span className="w-5 text-right text-xs font-mono tabular-nums text-slate-500 shrink-0">
-                              {idx + 1}
+                              {desktopVirtual.startIndex + idx + 1}
                             </span>
                             <PlayerAvatar
                               playerId={r.playerId}
@@ -562,9 +627,18 @@ export function PlayerFormIndexTable({
                       </tr>
                     );
                   })}
+                  {desktopVirtual.bottomSpacerPx > 0 && (
+                    <tr aria-hidden="true" className="border-0 pointer-events-none">
+                      <td
+                        colSpan={6}
+                        className="p-0 border-0"
+                        style={{ height: `${desktopVirtual.bottomSpacerPx}px` }}
+                      />
+                    </tr>
+                  )}
                 </tbody>
               </table>
-            </div>
+            </StickyTableScrollContainer>
           </>
         )}
       </div>

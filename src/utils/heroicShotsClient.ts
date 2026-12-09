@@ -3,13 +3,16 @@ import type {
   NbaHeroicShotEntry,
   NbaHeroicShotsResponse,
 } from '../types/nba';
+import {
+  invalidateSwrCache,
+  peekSwrCache,
+  swrFetchJson,
+} from './swrHttpClient';
 export { translatePlayDescriptionEs } from './heroicPlayEs';
 
-const CLIENT_TTL_MS = 10 * 60 * 1000;
-
-let cachedAllPayload: NbaHeroicShotsResponse | null = null;
-let cachedAllExpiresAt = 0;
-let inflightAllPromise: Promise<NbaHeroicShotsResponse> | null = null;
+const HEROIC_SHOTS_SWR_KEY = 'nba:advanced:heroic-shots:all';
+const CLIENT_FRESH_TTL_MS = 10 * 60 * 1000;
+const CLIENT_STALE_TTL_MS = 30 * 60 * 1000;
 
 function resolveTargetSeasonLabel(seasonToken?: string): string | null {
   if (!seasonToken || seasonToken === 'all' || seasonToken === 'continuous') {
@@ -89,8 +92,21 @@ function sliceHeroicResponseForSeason(
   };
 }
 
+export function peekCachedHeroicShots(
+  seasonToken?: string
+): NbaHeroicShotsResponse | null {
+  const cached = peekSwrCache<NbaHeroicShotsResponse>(HEROIC_SHOTS_SWR_KEY, {
+    allowStale: true,
+  });
+  return cached ? sliceHeroicResponseForSeason(cached, seasonToken) : null;
+}
+
+export function invalidateHeroicShotsClientCache(): void {
+  invalidateSwrCache(HEROIC_SHOTS_SWR_KEY);
+}
+
 /**
- * Cliente compartido con caché en memoria y deduplicación en vuelo:
+ * Cliente compartido con caché SWR y deduplicación en vuelo:
  * consulta el archivo completo (`season=all`) una única vez y filtra cualquier temporada en cliente,
  * evitando peticiones repetidas entre Equipos, Jugadores, Explorador Analítico y Buzzer Beaters.
  */
@@ -98,40 +114,17 @@ export async function fetchSharedHeroicShots(
   seasonToken?: string,
   forceRefresh = false
 ): Promise<NbaHeroicShotsResponse> {
-  const now = Date.now();
-  if (!forceRefresh && cachedAllPayload && cachedAllExpiresAt > now) {
-    return sliceHeroicResponseForSeason(cachedAllPayload, seasonToken);
-  }
+  const params = new URLSearchParams({ season: 'all' });
+  if (forceRefresh) params.set('refresh', '1');
 
-  if (!forceRefresh && inflightAllPromise) {
-    const res = await inflightAllPromise;
-    return sliceHeroicResponseForSeason(res, seasonToken);
-  }
-
-  const runFetch = async (): Promise<NbaHeroicShotsResponse> => {
-    const params = new URLSearchParams({ season: 'all' });
-    if (forceRefresh) params.set('refresh', '1');
-    const res = await fetch(`/api/nba/advanced/heroic-shots?${params.toString()}`);
-    if (!res.ok) {
-      throw new Error(
-        'No se pudo cargar el archivo histórico de Buzzer Beaters y Game Winners.'
-      );
-    }
-    const json = (await res.json()) as NbaHeroicShotsResponse;
-    cachedAllPayload = json;
-    cachedAllExpiresAt = Date.now() + CLIENT_TTL_MS;
-    return json;
-  };
-
-  if (forceRefresh) {
-    const fresh = await runFetch();
-    return sliceHeroicResponseForSeason(fresh, seasonToken);
-  }
-
-  inflightAllPromise = runFetch().finally(() => {
-    inflightAllPromise = null;
+  const payload = await swrFetchJson<NbaHeroicShotsResponse>({
+    key: HEROIC_SHOTS_SWR_KEY,
+    url: `/api/nba/advanced/heroic-shots?${params.toString()}`,
+    freshTtlMs: CLIENT_FRESH_TTL_MS,
+    staleTtlMs: CLIENT_STALE_TTL_MS,
+    forceRefresh,
+    fallbackErrorMessage:
+      'No se pudo cargar el archivo histórico de Buzzer Beaters y Game Winners.',
   });
-
-  const payload = await inflightAllPromise;
   return sliceHeroicResponseForSeason(payload, seasonToken);
 }

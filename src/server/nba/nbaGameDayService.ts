@@ -207,6 +207,39 @@ function buildIndividualMatchupKeys(params) {
   }
   return { simple: picked.map((p) => p.simple), advanced: picked.map((p) => p.advanced) };
 }
+async function getAvailableGameDayDates(forceRefresh = false) {
+  const full = await getFullLeagueMemory(forceRefresh);
+  const dateEventMap = /* @__PURE__ */ new Map();
+  for (const t of full.teams) {
+    for (const g of t.games) {
+      const d = g.date.slice(0, 10);
+      if (!d) continue;
+      let entry = dateEventMap.get(d);
+      if (!entry) {
+        entry = { seasonLabel: g.seasonLabel, eventIds: /* @__PURE__ */ new Set() };
+        dateEventMap.set(d, entry);
+      }
+      entry.eventIds.add(g.eventId);
+    }
+  }
+  const availableDates = [...dateEventMap.entries()]
+    .map(([date, info]) => ({ date, seasonLabel: info.seasonLabel, gamesCount: info.eventIds.size }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const liveOrScheduledToday = await fetchLiveScoreboardGames(void 0, forceRefresh);
+  const incompleteLiveDates = /* @__PURE__ */ new Set();
+  for (const lg of liveOrScheduledToday || []) {
+    const lgDate = String(lg?.date || "").slice(0, 10);
+    if (lgDate && !lg.isCompleted) {
+      incompleteLiveDates.add(lgDate);
+    }
+  }
+  const latestCompletedOpt = availableDates.find((d) => !incompleteLiveDates.has(d.date)) || availableDates[0];
+  return {
+    availableDates,
+    liveOrScheduledToday,
+    latestCompletedDate: latestCompletedOpt?.date || null,
+  };
+}
 async function getGameDayPayload(requestedDate, forceRefresh = false) {
   const full = await getFullLeagueMemory(forceRefresh);
   const dateEventMap = /* @__PURE__ */ new Map();
@@ -223,12 +256,20 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
     }
   }
   const availableDates = [...dateEventMap.entries()].map(([date, info]) => ({ date, seasonLabel: info.seasonLabel, gamesCount: info.eventIds.size })).sort((a, b) => b.date.localeCompare(a.date));
+  const liveOrScheduledToday = await fetchLiveScoreboardGames(void 0, forceRefresh);
+  const incompleteLiveDates = /* @__PURE__ */ new Set();
+  for (const lg of liveOrScheduledToday || []) {
+    const lgDate = String(lg?.date || "").slice(0, 10);
+    if (lgDate && !lg.isCompleted) {
+      incompleteLiveDates.add(lgDate);
+    }
+  }
+  const latestCompletedOpt = availableDates.find((d) => !incompleteLiveDates.has(d.date)) || availableDates[0];
   const cleanReq = (requestedDate || "").slice(0, 10);
-  const selectedOpt = availableDates.find((d) => d.date === cleanReq) || availableDates[0];
+  const selectedOpt = (cleanReq ? availableDates.find((d) => d.date === cleanReq) : null) || latestCompletedOpt;
   const selectedDate = selectedOpt?.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const seasonLabel = selectedOpt?.seasonLabel || "2026-27";
   const eventIdsSet = dateEventMap.get(selectedDate)?.eventIds || /* @__PURE__ */ new Set();
-  const liveOrScheduledToday = await fetchLiveScoreboardGames(void 0, forceRefresh);
   const seasonTotals = [];
   for (const t of full.teams) {
     for (const g of t.games) {
@@ -1138,6 +1179,7 @@ async function getGamedayThresholdsSeasonCounts(rawConfig) {
 
 export {
   buildIndividualMatchupKeys,
+  getAvailableGameDayDates,
   getGameDayPayload,
   getGamedayThresholdsSeasonCounts,
 };

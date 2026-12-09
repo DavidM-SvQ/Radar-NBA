@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   Award,
   Bell,
   BellOff,
@@ -43,6 +45,11 @@ import {
   resetAdminMilestoneNotificationsDefaults,
   updateAdminMilestoneNotificationsConfig,
 } from '../utils/adminAuthClient';
+import {
+  DEFAULT_GROUPING_PRIORITY_ORDER,
+  GROUPABLE_STAT_TRIGGER_KEYS,
+  sanitizeGroupingPriorityOrder,
+} from '../utils/alertGrouping';
 import type { ColumnHelpEntry } from '../utils/humanize';
 import { MetricInfoTooltip } from './MetricUiHelpers';
 
@@ -189,27 +196,7 @@ const TEAM_ONLY_TRIGGER_KEYS = new Set<string>([
   'teamWinStreakEnabled',
 ]);
 
-const GROUPABLE_PLAYER_GAME_TRIGGER_KEYS = new Set<string>([
-  'scoringMilestoneEnabled',
-  'seasonHighPtsEnabled',
-  'careerHighEnabled',
-  'threePointExplosionEnabled',
-  'assistExplosionEnabled',
-  'reboundExplosionEnabled',
-  'orebExplosionEnabled',
-  'tripleDoubleEnabled',
-  'twentyTwentyEnabled',
-  'doubleDoubleEnabled',
-  'efficiencySniperEnabled',
-  'cleanPlaymakerEnabled',
-  'defenseMilestoneEnabled',
-  'gameScoreMilestoneEnabled',
-  'plusMinusMilestoneEnabled',
-  'heroicBuzzerEnabled',
-  'heroicOtTieEnabled',
-  'heroicGameWinnerEnabled',
-  'heroicLongRangeEnabled',
-]);
+const GROUPABLE_PLAYER_GAME_TRIGGER_KEYS = GROUPABLE_STAT_TRIGGER_KEYS;
 
 const BOTH_ENTITY_TRIGGER_KEYS = new Set<string>([
   'imminentMilestonesEnabled',
@@ -231,7 +218,11 @@ type BooleanTriggerKey = {
 
 type TriggerToggleKey = Exclude<
   BooleanTriggerKey,
-  'enabled' | 'dedupePlayerGame' | 'streakBrokenEnabled' | 'nbaAvgAutoEnabled'
+  | 'enabled'
+  | 'dedupePlayerGame'
+  | 'streakBrokenEnabled'
+  | 'imminentOnlyTeamsPlayedThatNight'
+  | 'nbaAvgAutoEnabled'
 >;
 
 type NumericTriggerKey = keyof typeof MILESTONE_NOTIFICATIONS_BOUNDS;
@@ -1013,6 +1004,10 @@ const TRIGGER_ITEMS: TriggerCardMeta[] = [
   },
 ];
 
+const TRIGGER_TITLE_BY_KEY = new Map<string, string>(
+  TRIGGER_ITEMS.map((item) => [item.toggleKey, item.title])
+);
+
 function getLiveBadgePreview(
   toggleKey: TriggerToggleKey,
   cfg: MilestoneNotificationsConfigValues,
@@ -1073,7 +1068,9 @@ function getLiveBadgePreview(
     case 'teamSeasonWinsMilestoneEnabled':
       return `c/${cfg.teamSeasonWinsStep}V temp.`;
     case 'imminentMilestonesEnabled':
-      return `≤${cfg.imminentPtsWithin}P / ≤${cfg.imminentOtherWithin}`;
+      return `≤${cfg.imminentPtsWithin}P / ≤${cfg.imminentOtherWithin}${
+        cfg.imminentOnlyTeamsPlayedThatNight ? ' · Jugaron hoy' : ''
+      }`;
     case 'streakMilestoneEnabled': {
       const baseMin = autoStreaksConfig?.minStreakGames ?? 5;
       return cfg.streakMinGames > 0
@@ -1205,6 +1202,7 @@ export function AdminMilestoneNotificationsPanel({
   const [activeBracketModifier, setActiveBracketModifier] =
     useState<BracketModifierId | null>(null);
   const [calibratingNbaAvg, setCalibratingNbaAvg] = useState(false);
+  const [showGroupingOrder, setShowGroupingOrder] = useState(false);
   const [nbaAvgMeta, setNbaAvgMeta] =
     useState<MilestoneNbaAvgCalibrationMeta | null>(null);
   const [feedback, setFeedback] = useState<{
@@ -1472,6 +1470,12 @@ export function AdminMilestoneNotificationsPanel({
         if (draft[bar.key] !== savedConfig[bar.key]) return true;
       }
       if (
+        item.toggleKey === 'imminentMilestonesEnabled' &&
+        draft.imminentOnlyTeamsPlayedThatNight !== savedConfig.imminentOnlyTeamsPlayedThatNight
+      ) {
+        return true;
+      }
+      if (
         item.toggleKey === 'streakMilestoneEnabled' &&
         draft.streakBrokenEnabled !== savedConfig.streakBrokenEnabled
       ) {
@@ -1502,6 +1506,9 @@ export function AdminMilestoneNotificationsPanel({
           if (savedManualSet.has(bar.key)) keptManual.push(bar.key);
         }
         next.nbaAvgManualOverrideKeys = keptManual;
+        if (item.toggleKey === 'imminentMilestonesEnabled') {
+          next.imminentOnlyTeamsPlayedThatNight = savedConfig.imminentOnlyTeamsPlayedThatNight;
+        }
         if (item.toggleKey === 'streakMilestoneEnabled') {
           next.streakBrokenEnabled = savedConfig.streakBrokenEnabled;
         }
@@ -1551,6 +1558,28 @@ export function AdminMilestoneNotificationsPanel({
           : [...curr, triggerKey],
       };
     });
+    setFeedback(null);
+  };
+
+  const moveGroupingPriorityItem = (triggerKey: string, delta: -1 | 1) => {
+    setDraft((prev) => {
+      const ordered = sanitizeGroupingPriorityOrder(prev.groupingPriorityOrder);
+      const idx = ordered.indexOf(triggerKey);
+      const targetIdx = idx + delta;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= ordered.length) return prev;
+      const next = [...ordered];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return { ...prev, groupingPriorityOrder: next };
+    });
+    setFeedback(null);
+  };
+
+  const resetGroupingPriorityOrder = () => {
+    setDraft((prev) => ({
+      ...prev,
+      groupingPriorityOrder: [...DEFAULT_GROUPING_PRIORITY_ORDER],
+    }));
     setFeedback(null);
   };
 
@@ -1644,6 +1673,7 @@ export function AdminMilestoneNotificationsPanel({
         lookbackDays: prev.lookbackDays,
         noGroupTriggerKeys: prev.noGroupTriggerKeys,
         priorityTriggerKeys: prev.priorityTriggerKeys,
+        groupingPriorityOrder: prev.groupingPriorityOrder,
         nbaAvgAutoEnabled: true,
         nbaAvgMinGamesPct: 60,
         nbaAvgManualOverrideKeys: [],
@@ -1660,6 +1690,7 @@ export function AdminMilestoneNotificationsPanel({
         lookbackDays: prev.lookbackDays,
         noGroupTriggerKeys: prev.noGroupTriggerKeys,
         priorityTriggerKeys: prev.priorityTriggerKeys,
+        groupingPriorityOrder: prev.groupingPriorityOrder,
         nbaAvgAutoEnabled: false,
         nbaAvgManualOverrideKeys: [],
         enabled: true,
@@ -1713,6 +1744,7 @@ export function AdminMilestoneNotificationsPanel({
           lookbackDays: prev.lookbackDays,
           noGroupTriggerKeys: prev.noGroupTriggerKeys,
           priorityTriggerKeys: prev.priorityTriggerKeys,
+          groupingPriorityOrder: prev.groupingPriorityOrder,
           nbaAvgAutoEnabled: false,
           nbaAvgManualOverrideKeys: [],
           enabled: true,
@@ -2460,6 +2492,130 @@ export function AdminMilestoneNotificationsPanel({
               </div>
             </div>
           </div>
+
+          {/* Grouping Priority Order Editor */}
+          {(() => {
+            const orderedKeys = sanitizeGroupingPriorityOrder(draft.groupingPriorityOrder);
+            const noGroupSet = new Set(draft.noGroupTriggerKeys || []);
+            const isDefaultOrder =
+              orderedKeys.length === DEFAULT_GROUPING_PRIORITY_ORDER.length &&
+              orderedKeys.every((k, idx) => k === DEFAULT_GROUPING_PRIORITY_ORDER[idx]);
+            const topSummary = orderedKeys
+              .slice(0, 4)
+              .map((k, idx) => `${idx + 1}. ${TRIGGER_TITLE_BY_KEY.get(k) || k}`)
+              .join(' · ');
+
+            return (
+              <div className="bg-[#0B1120] border border-[#1E293B] rounded-md px-3 py-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-medium text-slate-200">
+                        Jerarquía al agrupar (qué hito manda como fila principal)
+                      </span>
+                      <MetricInfoTooltip
+                        customHelp={makeHelp(
+                          'Orden de prioridad al agrupar por jugador y partido',
+                          'Cuando un mismo jugador activa varias métricas en un mismo partido (ej. Career High + 54 PTS + 42 GmSc), la que aparezca primero en este orden queda como fila principal y absorbe el resto por debajo. Heroicas y rachas siempre salen aparte.',
+                          'Usa las flechas ↑ / ↓ para decidir qué estadística domina.'
+                        )}
+                        align="left"
+                        iconClassName="w-3.5 h-3.5"
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {draft.dedupePlayerGame
+                        ? topSummary
+                        : 'Agrupación desactivada: actualmente cada estadística aparece en su propia fila.'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {showGroupingOrder && !isDefaultOrder && (
+                      <button
+                        type="button"
+                        onClick={resetGroupingPriorityOrder}
+                        className="h-7 px-2.5 rounded border border-[#1E293B] bg-[#131C2E] text-[11px] font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                      >
+                        Orden recomendado
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowGroupingOrder((v) => !v)}
+                      className="h-7 px-2.5 rounded border border-[#283548] bg-[#131C2E] text-[11px] font-medium text-orange-300 hover:text-orange-200 hover:border-orange-500/40 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {showGroupingOrder ? 'Ocultar orden' : `Ajustar orden (${orderedKeys.length})`}
+                    </button>
+                  </div>
+                </div>
+
+                {showGroupingOrder && (
+                  <div className="pt-2 border-t border-[#1E293B] grid grid-cols-1 md:grid-cols-2 gap-1.5">
+                    {orderedKeys.map((key, idx) => {
+                      const title = TRIGGER_TITLE_BY_KEY.get(key) || key;
+                      const isOn = Boolean(
+                        (draft as unknown as Record<string, unknown>)[key]
+                      );
+                      const isIndependent = noGroupSet.has(key);
+                      const statusLabel = !isOn
+                        ? 'Apagada'
+                        : isIndependent
+                        ? 'Independiente (No agrupar)'
+                        : 'Agrupable';
+                      const statusColor = !isOn
+                        ? 'text-slate-500'
+                        : isIndependent
+                        ? 'text-sky-400'
+                        : 'text-emerald-400';
+
+                      return (
+                        <div
+                          key={key}
+                          className="flex items-center justify-between gap-2 bg-[#131C2E]/80 border border-[#1E293B] rounded px-2.5 py-1.5 min-w-0"
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <span className="font-mono tabular-nums text-[11px] font-bold text-orange-400 w-6 shrink-0">
+                              #{idx + 1}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-medium text-slate-200 truncate">
+                                {title}
+                              </div>
+                              <div className={`text-[10px] ${statusColor} truncate`}>
+                                {statusLabel}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => moveGroupingPriorityItem(key, -1)}
+                              disabled={idx === 0}
+                              aria-label={`Subir prioridad de ${title}`}
+                              className="w-7 h-7 inline-flex items-center justify-center rounded border border-[#1E293B] bg-[#0B1120] text-slate-300 hover:text-white hover:border-[#283548] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveGroupingPriorityItem(key, 1)}
+                              disabled={idx === orderedKeys.length - 1}
+                              aria-label={`Bajar prioridad de ${title}`}
+                              className="w-7 h-7 inline-flex items-center justify-center rounded border border-[#1E293B] bg-[#0B1120] text-slate-300 hover:text-white hover:border-[#283548] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Feedback Banner */}
@@ -3195,6 +3351,47 @@ export function AdminMilestoneNotificationsPanel({
 
                 {item.baremos.map((bar) =>
                   renderNumericControl(bar.key, bar.label, bar.help)
+                )}
+
+                {item.toggleKey === 'imminentMilestonesEnabled' && (
+                  <div className="pt-1">
+                    <div className="flex items-center justify-between gap-2 bg-[#0B1120] border border-[#1E293B] rounded-md px-2.5 py-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[11px] text-slate-300">
+                          Solo jugadores de equipos que jugaron esa noche
+                        </span>
+                        <MetricInfoTooltip
+                          customHelp={makeHelp(
+                            'Filtro de jornada en Hitos Inminentes',
+                            'Cuando está activado, únicamente muestra hitos inminentes de jugadores (y franquicias) cuyo equipo haya disputado partido en esa jornada.',
+                            'Desactívalo si quieres ver todos los jugadores de la liga a las puertas de una barrera aunque su equipo descansara esa noche.'
+                          )}
+                          align="left"
+                          iconClassName="w-3 h-3"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.imminentOnlyTeamsPlayedThatNight}
+                        aria-label="Solo jugadores de equipos que jugaron esa noche"
+                        onClick={() => toggleBool('imminentOnlyTeamsPlayedThatNight')}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none ${
+                          draft.imminentOnlyTeamsPlayedThatNight
+                            ? 'bg-orange-500'
+                            : 'bg-[#131C2E] border-[#283548]'
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            draft.imminentOnlyTeamsPlayedThatNight
+                              ? 'translate-x-4'
+                              : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
                 )}
 
                 {item.toggleKey === 'streakMilestoneEnabled' && (

@@ -8,6 +8,9 @@ import {
   Check,
   ChevronDown,
   Database,
+  Eye,
+  EyeOff,
+  KeyRound,
   Lock,
   Minus,
   Plus,
@@ -15,6 +18,8 @@ import {
   Palette,
   RefreshCw,
   RotateCcw,
+  Rows3,
+  Rows4,
   Save,
   Search,
   Server,
@@ -27,6 +32,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { useThemeStyle, type ThemeStyle } from '../context/ThemeStyleContext';
+import {
+  useVisualDensity,
+  type VisualDensity,
+} from '../context/VisualDensityContext';
 import type {
   AdminSecurityConfig,
   AdminSecurityConfigValues,
@@ -39,6 +48,7 @@ import {
   CLIENT_DEFAULT_INSPECTOR_KPI_CONFIG,
   CLIENT_DEFAULT_SECURITY_VALUES,
   CLIENT_SECURITY_BOUNDS,
+  changeAdminPasscodeClient,
   fetchAdminInspectorKpiDefaults,
   fetchAdminSecurityConfig,
   fetchAdminTelemetry,
@@ -50,6 +60,7 @@ import {
   updateAdminInspectorKpiDefaults,
   updateAdminSecurityConfig,
   updateAdminWebFeatureFlags,
+  type AdminPasscodeSourceInfo,
   type CircuitMetricsClient,
   type RateLimitBackendKind,
   type TelemetrySummaryClient,
@@ -131,6 +142,8 @@ export function AdminSecurityConfigPanel({
   onInspectorDefaultKpisChange,
 }: AdminSecurityConfigPanelProps) {
   const { themeStyle, setThemeStyle } = useThemeStyle();
+  const { serverDefaultDensity, setDensity, applyServerDefaultDensity } =
+    useVisualDensity();
   const [expanded, setExpanded] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -146,6 +159,7 @@ export function AdminSecurityConfigPanel({
 
   const [savedWebConfig, setSavedWebConfig] = useState<{
     themeStyle: ThemeStyle;
+    defaultVisualDensity: VisualDensity;
     showHeroicBadges: boolean;
     defaultSeasonMode: '2027' | '2026' | '2025' | '2024';
     defaultPlayerMatchWindow: number;
@@ -155,6 +169,7 @@ export function AdminSecurityConfigPanel({
     updatedAt: number;
   }>(() => ({
     themeStyle,
+    defaultVisualDensity: serverDefaultDensity,
     showHeroicBadges: Boolean(showHeroicBadges),
     defaultSeasonMode: normalizeSingleSeason(seasonMode),
     defaultPlayerMatchWindow: settings?.defaultPlayerMatchWindow ?? 18,
@@ -165,6 +180,8 @@ export function AdminSecurityConfigPanel({
   }));
 
   const [draftThemeStyle, setDraftThemeStyle] = useState<ThemeStyle>(themeStyle);
+  const [draftVisualDensity, setDraftVisualDensity] =
+    useState<VisualDensity>(serverDefaultDensity);
   const [draftShowHeroicBadges, setDraftShowHeroicBadges] = useState<boolean>(
     Boolean(showHeroicBadges)
   );
@@ -184,6 +201,20 @@ export function AdminSecurityConfigPanel({
     settings?.minMinutes ?? 22
   );
   const [webConfigFeedback, setWebConfigFeedback] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Admin Passcode Rotation State
+  const [passcodeInfo, setPasscodeInfo] =
+    useState<AdminPasscodeSourceInfo | null>(null);
+  const [currentPasscode, setCurrentPasscode] = useState('');
+  const [newPasscode, setNewPasscode] = useState('');
+  const [confirmPasscode, setConfirmPasscode] = useState('');
+  const [showCurrentPasscode, setShowCurrentPasscode] = useState(false);
+  const [showNewPasscode, setShowNewPasscode] = useState(false);
+  const [changingPasscode, setChangingPasscode] = useState(false);
+  const [passcodeFeedback, setPasscodeFeedback] = useState<{
     kind: 'success' | 'error';
     text: string;
   } | null>(null);
@@ -260,6 +291,7 @@ export function AdminSecurityConfigPanel({
       if (res.defaults) setDefaults(res.defaults);
       if (res.rateLimitBackend) setRateLimitBackend(res.rateLimitBackend);
       if (res.circuits) setCircuits(res.circuits);
+      if (res.passcodeInfo) setPasscodeInfo(res.passcodeInfo);
       setDraft(valuesToDraft(extractValues(res.config)));
     } else if (res.error) {
       setFeedback({ kind: 'error', text: res.error });
@@ -280,6 +312,8 @@ export function AdminSecurityConfigPanel({
         f.themeStyle === 'v3_broadcast'
           ? f.themeStyle
           : 'v3_broadcast';
+      const resolvedDensity: VisualDensity =
+        f.defaultVisualDensity === 'compact' ? 'compact' : 'editorial';
       const resolvedBadges = Boolean(f.showHeroicBadges);
       const resolvedSeason = normalizeSingleSeason(f.defaultSeasonMode ?? seasonMode);
       const resolvedMatchWindow =
@@ -295,6 +329,7 @@ export function AdminSecurityConfigPanel({
 
       setSavedWebConfig({
         themeStyle: resolvedTheme,
+        defaultVisualDensity: resolvedDensity,
         showHeroicBadges: resolvedBadges,
         defaultSeasonMode: resolvedSeason,
         defaultPlayerMatchWindow: resolvedMatchWindow,
@@ -304,6 +339,7 @@ export function AdminSecurityConfigPanel({
         updatedAt: f.updatedAt ?? 0,
       });
       setDraftThemeStyle(resolvedTheme);
+      setDraftVisualDensity(resolvedDensity);
       setDraftShowHeroicBadges(resolvedBadges);
       setDraftSeasonMode(resolvedSeason);
       setDraftPlayerMatchWindow(resolvedMatchWindow);
@@ -313,6 +349,7 @@ export function AdminSecurityConfigPanel({
 
       onHeroicBadgesChange?.(resolvedBadges);
       setThemeStyle(resolvedTheme);
+      applyServerDefaultDensity(resolvedDensity);
     }
     if (kpisRes.ok && kpisRes.config) {
       setSavedKpisConfig(kpisRes.config);
@@ -321,7 +358,14 @@ export function AdminSecurityConfigPanel({
       onInspectorDefaultKpisChange?.(kpisRes.config);
     }
     void loadTelemetry();
-  }, [onLockSession, loadTelemetry, onHeroicBadgesChange, onInspectorDefaultKpisChange, setThemeStyle]);
+  }, [
+    onLockSession,
+    loadTelemetry,
+    onHeroicBadgesChange,
+    onInspectorDefaultKpisChange,
+    setThemeStyle,
+    applyServerDefaultDensity,
+  ]);
 
   useEffect(() => {
     void loadConfig();
@@ -482,6 +526,7 @@ export function AdminSecurityConfigPanel({
   const webConfigDirty = useMemo(() => {
     return (
       draftThemeStyle !== savedWebConfig.themeStyle ||
+      draftVisualDensity !== savedWebConfig.defaultVisualDensity ||
       draftShowHeroicBadges !== savedWebConfig.showHeroicBadges ||
       draftSeasonMode !== savedWebConfig.defaultSeasonMode ||
       draftPlayerMatchWindow !== savedWebConfig.defaultPlayerMatchWindow ||
@@ -491,6 +536,7 @@ export function AdminSecurityConfigPanel({
     );
   }, [
     draftThemeStyle,
+    draftVisualDensity,
     draftShowHeroicBadges,
     draftSeasonMode,
     draftPlayerMatchWindow,
@@ -502,6 +548,7 @@ export function AdminSecurityConfigPanel({
 
   const handleDiscardWebConfig = () => {
     setDraftThemeStyle(savedWebConfig.themeStyle);
+    setDraftVisualDensity(savedWebConfig.defaultVisualDensity);
     setDraftShowHeroicBadges(savedWebConfig.showHeroicBadges);
     setDraftSeasonMode(savedWebConfig.defaultSeasonMode);
     setDraftPlayerMatchWindow(savedWebConfig.defaultPlayerMatchWindow);
@@ -518,6 +565,7 @@ export function AdminSecurityConfigPanel({
 
     const payload = {
       themeStyle: draftThemeStyle,
+      defaultVisualDensity: draftVisualDensity,
       showHeroicBadges: draftShowHeroicBadges,
       defaultSeasonMode: draftSeasonMode,
       defaultPlayerMatchWindow: draftPlayerMatchWindow,
@@ -542,6 +590,8 @@ export function AdminSecurityConfigPanel({
         f.themeStyle === 'v3_broadcast'
           ? f.themeStyle
           : draftThemeStyle;
+      const savedDensity: VisualDensity =
+        f.defaultVisualDensity === 'compact' ? 'compact' : 'editorial';
       const savedBadges = Boolean(f.showHeroicBadges);
       const savedSeason = normalizeSingleSeason(f.defaultSeasonMode ?? draftSeasonMode);
       const savedWindow = f.defaultPlayerMatchWindow ?? draftPlayerMatchWindow;
@@ -551,6 +601,7 @@ export function AdminSecurityConfigPanel({
 
       setSavedWebConfig({
         themeStyle: savedTheme,
+        defaultVisualDensity: savedDensity,
         showHeroicBadges: savedBadges,
         defaultSeasonMode: savedSeason,
         defaultPlayerMatchWindow: savedWindow,
@@ -560,6 +611,7 @@ export function AdminSecurityConfigPanel({
         updatedAt: f.updatedAt ?? Date.now(),
       });
       setDraftThemeStyle(savedTheme);
+      setDraftVisualDensity(savedDensity);
       setDraftShowHeroicBadges(savedBadges);
       setDraftSeasonMode(savedSeason);
       setDraftPlayerMatchWindow(savedWindow);
@@ -569,6 +621,8 @@ export function AdminSecurityConfigPanel({
 
       // Apply live across the entire web immediately
       setThemeStyle(savedTheme);
+      applyServerDefaultDensity(savedDensity);
+      setDensity(savedDensity);
       onHeroicBadgesChange?.(savedBadges);
       onSeasonModeChange?.(savedSeason);
       onSettingsChange?.((prev) => ({
@@ -585,15 +639,91 @@ export function AdminSecurityConfigPanel({
           : savedTheme === 'v2_editorial'
           ? 'Modo Pro 2.0'
           : 'Modo Clásico v1';
+      const densityName =
+        savedDensity === 'compact' ? 'Compacta Pro' : 'Editorial';
 
       setWebConfigFeedback({
         kind: 'success',
-        text: `Configuración guardada y aplicada en toda la web (${styleName} · Temp. ${savedSeason} · ${savedWindow} PJ · Z ${savedZ}σ · Δ ${savedPct}% · ${savedMins} min).`,
+        text: `Configuración guardada y aplicada en toda la web (${styleName} · ${densityName} · Temp. ${savedSeason} · ${savedWindow} PJ · Z ${savedZ}σ · Δ ${savedPct}% · ${savedMins} min).`,
       });
     } else {
       setWebConfigFeedback({
         kind: 'error',
         text: res.error || 'No se pudo guardar la configuración de la web en el servidor.',
+      });
+    }
+  };
+
+  const handleChangeAdminPasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (changingPasscode) return;
+    setPasscodeFeedback(null);
+
+    const curr = currentPasscode.trim();
+    const next = newPasscode.trim();
+    const conf = confirmPasscode.trim();
+
+    if (!curr) {
+      setPasscodeFeedback({
+        kind: 'error',
+        text: 'Introduce tu contraseña actual para autorizar el cambio.',
+      });
+      return;
+    }
+    if (next.length < 8) {
+      setPasscodeFeedback({
+        kind: 'error',
+        text: 'La nueva contraseña debe tener al menos 8 caracteres.',
+      });
+      return;
+    }
+    if (next !== conf) {
+      setPasscodeFeedback({
+        kind: 'error',
+        text: 'La nueva contraseña y su confirmación no coinciden.',
+      });
+      return;
+    }
+    if (curr === next) {
+      setPasscodeFeedback({
+        kind: 'error',
+        text: 'La nueva contraseña debe ser diferente de la actual.',
+      });
+      return;
+    }
+
+    setChangingPasscode(true);
+    const res = await changeAdminPasscodeClient(curr, next);
+    setChangingPasscode(false);
+
+    if (res.unauthorized) {
+      onLockSession();
+      return;
+    }
+
+    if (res.ok) {
+      if (res.passcodeInfo) {
+        setPasscodeInfo(res.passcodeInfo);
+      }
+      setCurrentPasscode('');
+      setNewPasscode('');
+      setConfirmPasscode('');
+      setShowCurrentPasscode(false);
+      setShowNewPasscode(false);
+      const storageLabel =
+        res.passcodeInfo?.storage === 'upstash-redis'
+          ? 'guardada cifrada (scrypt) en Upstash Redis'
+          : res.passcodeInfo?.storage === 'disk'
+          ? 'guardada cifrada (scrypt) en el servidor'
+          : 'activa cifrada (scrypt) en memoria del servidor';
+      setPasscodeFeedback({
+        kind: 'success',
+        text: `Contraseña de zona Admin actualizada y ${storageLabel}. Tu sesión actual sigue activa y cualquier sesión anterior ha sido revocada.`,
+      });
+    } else {
+      setPasscodeFeedback({
+        kind: 'error',
+        text: res.error || 'No se pudo actualizar la contraseña de zona Admin.',
       });
     }
   };
@@ -1052,6 +1182,96 @@ export function AdminSecurityConfigPanel({
                   </div>
                 </div>
 
+                {/* Default Visual Density Switcher: Editorial vs Compacta Pro */}
+                <div className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {draftVisualDensity === 'compact' ? (
+                        <Rows4 className="w-4 h-4 text-amber-400 shrink-0" />
+                      ) : (
+                        <Rows3 className="w-4 h-4 text-sky-400 shrink-0" />
+                      )}
+                      <div>
+                        <p className="text-xs font-semibold text-slate-100">
+                          Densidad Visual por Defecto (Editorial vs Compacta Pro)
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Define la densidad inicial de tablas y bloques para todos los visitantes. Cada usuario puede cambiarla al vuelo desde el botón rápido en la cabecera superior.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-mono text-amber-300 font-medium">
+                      {draftVisualDensity !== savedWebConfig.defaultVisualDensity
+                        ? `Seleccionada (sin guardar): ${
+                            draftVisualDensity === 'compact' ? 'Compacta Pro' : 'Editorial'
+                          }`
+                        : savedWebConfig.defaultVisualDensity === 'compact'
+                        ? 'Compacta Pro guardada por defecto'
+                        : 'Editorial guardada por defecto'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      disabled={savingWebConfig}
+                      onClick={() => {
+                        setDraftVisualDensity('editorial');
+                        setWebConfigFeedback(null);
+                      }}
+                      className={`text-left p-3 rounded-lg border transition-all flex items-start justify-between gap-3 disabled:opacity-60 ${
+                        draftVisualDensity === 'editorial'
+                          ? 'bg-[#0D1A2F] border-sky-400/75 shadow-md ring-1 ring-sky-400/30'
+                          : 'bg-[#131C2E]/60 hover:bg-[#131C2E] border-[#1E293B]'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <Rows3 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                          <span className="text-xs font-bold text-slate-100">
+                            Editorial / Broadcast (Por defecto)
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-relaxed">
+                          Espaciado aireado, lectura cómoda para crónicas y tarjetas con respiro vertical estándar.
+                        </p>
+                      </div>
+                      {draftVisualDensity === 'editorial' && (
+                        <Check className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={savingWebConfig}
+                      onClick={() => {
+                        setDraftVisualDensity('compact');
+                        setWebConfigFeedback(null);
+                      }}
+                      className={`text-left p-3 rounded-lg border transition-all flex items-start justify-between gap-3 disabled:opacity-60 ${
+                        draftVisualDensity === 'compact'
+                          ? 'bg-[#142138] border-amber-400/75 shadow-md ring-1 ring-amber-400/30'
+                          : 'bg-[#131C2E]/60 hover:bg-[#131C2E] border-[#1E293B]'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <Rows4 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span className="text-xs font-bold text-slate-100">
+                            Compacta Pro (Alta densidad analítica)
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-relaxed">
+                          Reduce el alto de fila en tablas y compacta márgenes para mostrar ~30% más datos por pantalla.
+                        </p>
+                      </div>
+                      {draftVisualDensity === 'compact' && (
+                        <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {/* Default Season Selector */}
                   <div className="space-y-2 bg-[#0B1120] border border-[#1E293B] rounded-lg p-3.5">
@@ -1325,6 +1545,198 @@ export function AdminSecurityConfigPanel({
                     </button>
                   </div>
                 </div>
+
+                {/* Admin Passcode Change Card */}
+                <form
+                  onSubmit={(e) => void handleChangeAdminPasscode(e)}
+                  className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-3.5 sm:p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <KeyRound className="w-4 h-4 text-orange-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-100">
+                          Contraseña de Zona Privada Admin
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Actualiza la clave maestra de acceso a Admin. Se almacena cifrada con scrypt + sal aleatoria y revoca sesiones antiguas al instante.
+                        </p>
+                      </div>
+                    </div>
+                    {passcodeInfo && (
+                      <span className="text-[11px] font-mono text-slate-400 whitespace-nowrap shrink-0">
+                        {passcodeInfo.source === 'rotated'
+                          ? `Personalizada · ${
+                              passcodeInfo.storage === 'upstash-redis'
+                                ? 'Upstash Redis'
+                                : passcodeInfo.storage === 'disk'
+                                ? 'Servidor'
+                                : 'Memoria'
+                            }`
+                          : passcodeInfo.source === 'env'
+                          ? 'Origen · Variable ADMIN_PASSCODE'
+                          : passcodeInfo.source === 'claimed'
+                          ? 'Origen · Clave inicial'
+                          : 'Sin configurar'}
+                      </span>
+                    )}
+                  </div>
+
+                  {passcodeFeedback && (
+                    <div
+                      role="status"
+                      className={`rounded-lg px-3 py-2 text-xs border flex items-center justify-between gap-2 ${
+                        passcodeFeedback.kind === 'success'
+                          ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
+                          : 'bg-rose-500/10 border-rose-500/35 text-rose-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {passcodeFeedback.kind === 'success' ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        )}
+                        <span className="font-medium">{passcodeFeedback.text}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPasscodeFeedback(null)}
+                        aria-label="Cerrar mensaje de contraseña"
+                        className="text-slate-400 hover:text-slate-200 p-1 shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="admin-current-passcode"
+                        className="block text-[11px] font-medium text-slate-300"
+                      >
+                        Contraseña actual
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="admin-current-passcode"
+                          type={showCurrentPasscode ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          value={currentPasscode}
+                          onChange={(e) => {
+                            setCurrentPasscode(e.target.value);
+                            if (passcodeFeedback) setPasscodeFeedback(null);
+                          }}
+                          placeholder="Introduce tu clave actual"
+                          disabled={changingPasscode}
+                          className="w-full min-h-[38px] bg-[#131C2E] border border-[#1E293B] focus:border-orange-500/70 rounded-lg pl-3 pr-9 py-1.5 text-xs text-slate-100 placeholder-slate-500 outline-none transition-colors"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowCurrentPasscode((prev) => !prev)}
+                          aria-label={
+                            showCurrentPasscode
+                              ? 'Ocultar contraseña actual'
+                              : 'Mostrar contraseña actual'
+                          }
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200"
+                        >
+                          {showCurrentPasscode ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="admin-new-passcode"
+                        className="block text-[11px] font-medium text-slate-300"
+                      >
+                        Nueva contraseña (mín. 8 caracteres)
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="admin-new-passcode"
+                          type={showNewPasscode ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          value={newPasscode}
+                          onChange={(e) => {
+                            setNewPasscode(e.target.value);
+                            if (passcodeFeedback) setPasscodeFeedback(null);
+                          }}
+                          placeholder="Mínimo 8 caracteres"
+                          disabled={changingPasscode}
+                          className="w-full min-h-[38px] bg-[#131C2E] border border-[#1E293B] focus:border-orange-500/70 rounded-lg pl-3 pr-9 py-1.5 text-xs text-slate-100 placeholder-slate-500 outline-none transition-colors"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowNewPasscode((prev) => !prev)}
+                          aria-label={
+                            showNewPasscode
+                              ? 'Ocultar nueva contraseña'
+                              : 'Mostrar nueva contraseña'
+                          }
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200"
+                        >
+                          {showNewPasscode ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="admin-confirm-passcode"
+                        className="block text-[11px] font-medium text-slate-300"
+                      >
+                        Confirmar nueva contraseña
+                      </label>
+                      <input
+                        id="admin-confirm-passcode"
+                        type={showNewPasscode ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        value={confirmPasscode}
+                        onChange={(e) => {
+                          setConfirmPasscode(e.target.value);
+                          if (passcodeFeedback) setPasscodeFeedback(null);
+                        }}
+                        placeholder="Repite la nueva contraseña"
+                        disabled={changingPasscode}
+                        className="w-full min-h-[38px] bg-[#131C2E] border border-[#1E293B] focus:border-orange-500/70 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 outline-none transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <p className="text-[11px] text-slate-400">
+                      Usa una clave personal robusta de entre 8 y 128 caracteres.
+                    </p>
+                    <button
+                      type="submit"
+                      disabled={
+                        changingPasscode ||
+                        !currentPasscode.trim() ||
+                        newPasscode.trim().length < 8 ||
+                        confirmPasscode.trim() !== newPasscode.trim()
+                      }
+                      className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-orange-500 hover:bg-orange-400 text-slate-950 transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>
+                        {changingPasscode
+                          ? 'Actualizando contraseña...'
+                          : 'Actualizar contraseña Admin'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
 
                 {/* Public Feature: Default Inspector KPIs & Order (Jugador / Equipo) */}
                 <div className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-3.5 sm:p-4 space-y-3">

@@ -8,6 +8,12 @@ import {
   readNbaBiosSnapshotFromDisk,
   readNbaSeasonSnapshotFromDisk,
 } from "./nbaSnapshotStore.ts";
+import {
+  CAREER_PACE_AVG_METRICS,
+  CAREER_PACE_GAME_METRICS,
+  DEFAULT_CAREER_HIGH_PACE_CONFIG,
+  normalizeCareerHighPaceConfig,
+} from "../utils/careerHighPaceConfig.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -874,6 +880,529 @@ export function getCareerLeadersResponse(scope = "regular", activeDataset2027 = 
     leaders,
     imminentMilestones: imminentMilestones.slice(0, 30),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Phase 28: Career High Pace Engine (Season Averages + Single-Game Highs)
+// ---------------------------------------------------------------------------
+
+let careerPaceMemoryCache = null;
+
+function extractAvgMetricValue(line, metricKey) {
+  if (!line) return 0;
+  switch (metricKey) {
+    case "pts":
+      return Number(line.ptsPg) || 0;
+    case "reb":
+      return Number(line.rebPg) || 0;
+    case "ast":
+      return Number(line.astPg) || 0;
+    case "fg3m":
+      return line.gp > 0 ? round1((Number(line.fg3m) || 0) / line.gp) : 0;
+    case "stl":
+      return Number(line.stlPg) || 0;
+    case "blk":
+      return Number(line.blkPg) || 0;
+    case "tsPct":
+      return Number(line.tsPct) || 0;
+    case "min":
+      return Number(line.minPg) || 0;
+    case "pra":
+      return round1((Number(line.ptsPg) || 0) + (Number(line.rebPg) || 0) + (Number(line.astPg) || 0));
+    case "gmSc":
+      return Number(line.gmScPg) || 0;
+    case "fgPct":
+      return Number(line.fgPct) || 0;
+    case "fg3Pct":
+      return Number(line.fg3Pct) || 0;
+    case "ftPct":
+      return Number(line.ftPct) || 0;
+    default:
+      return 0;
+  }
+}
+
+function passesAvgCurrentSanity(line, metricKey, val) {
+  if (!line || val <= 0) return false;
+  switch (metricKey) {
+    case "pts":
+      return val >= 4.0;
+    case "reb":
+      return val >= 2.0;
+    case "ast":
+      return val >= 1.5;
+    case "fg3m":
+      return val >= 0.5;
+    case "stl":
+      return val >= 0.5;
+    case "blk":
+      return val >= 0.4;
+    case "min":
+      return val >= 10.0;
+    case "pra":
+      return val >= 8.0;
+    case "gmSc":
+      return val >= 4.0;
+    case "fgPct":
+      return (line.fga || 0) >= 30;
+    case "fg3Pct":
+      return (line.fg3a || 0) >= 15;
+    case "ftPct":
+      return (line.fta || 0) >= 15;
+    case "tsPct":
+      return (line.fga || 0) + (line.fta || 0) >= 35;
+    default:
+      return true;
+  }
+}
+
+function passesAvgPriorQualification(line, metricKey) {
+  if (!line) return false;
+  switch (metricKey) {
+    case "fgPct":
+      return (line.fga || 0) >= 30;
+    case "fg3Pct":
+      return (line.fg3a || 0) >= 15;
+    case "ftPct":
+      return (line.fta || 0) >= 15;
+    case "tsPct":
+      return (line.fga || 0) + (line.fta || 0) >= 35;
+    default:
+      return true;
+  }
+}
+
+function passesGameSanity(metricKey, val) {
+  if (val <= 0) return false;
+  switch (metricKey) {
+    case "pts":
+      return val >= 10;
+    case "reb":
+      return val >= 5;
+    case "ast":
+      return val >= 4;
+    case "fg3m":
+      return val >= 2;
+    case "stl":
+      return val >= 2;
+    case "blk":
+      return val >= 2;
+    case "pra":
+      return val >= 15;
+    case "gameScore":
+      return val >= 12;
+    default:
+      return true;
+  }
+}
+
+function computeDaysBetweenIso(latestIso, targetIso) {
+  if (!latestIso || !targetIso) return null;
+  const a = Date.parse(`${latestIso.slice(0, 10)}T00:00:00Z`);
+  const b = Date.parse(`${targetIso.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return Math.max(0, Math.round((a - b) / 86400000));
+}
+
+export function getCareerHighPaceResponse(
+  activeDataset2027 = null,
+  biosById = null,
+  rawConfig = DEFAULT_CAREER_HIGH_PACE_CONFIG,
+  options = {}
+) {
+  const cfg = normalizeCareerHighPaceConfig(rawConfig);
+  const snap = readCareerHistorySnapshotFromDisk();
+  const snapStamp = snap?.generatedAt || "none";
+  const activeCount = activeDataset2027?.playersById?.size || 0;
+  const datasetStamp = activeDataset2027?.lastUpdated || activeDataset2027?.generatedAt || String(activeCount);
+  const configSig = JSON.stringify({
+    v: cfg.nearAvgVolumePct,
+    p: cfg.nearAvgPctPoints,
+    g: cfg.nearSingleGameMargins,
+    cgp: cfg.minCurrentSeasonGp,
+    pgp: cfg.minPriorSeasonGp,
+    minS: cfg.minSeasonsPlayed,
+    tie: cfg.treatTieAsBeating,
+  });
+  const cacheKey = `${snapStamp}|${datasetStamp}|${activeCount}|${configSig}`;
+
+  if (!options?.skipCache && careerPaceMemoryCache && careerPaceMemoryCache.key === cacheKey) {
+    return careerPaceMemoryCache.payload;
+  }
+
+  let latestGameDate = null;
+  if (activeDataset2027?.playersById) {
+    for (const activePlayer of activeDataset2027.playersById.values()) {
+      const games = activePlayer?.games || [];
+      for (let i = games.length - 1; i >= 0; i--) {
+        const d = String(games[i]?.date || "").slice(0, 10);
+        if (d && (!latestGameDate || d > latestGameDate)) {
+          latestGameDate = d;
+        }
+        break;
+      }
+    }
+  }
+
+  const playersOut = [];
+  let totalEvaluatedPlayers = 0;
+  let veteranEvaluatedPlayers = 0;
+  let rookieEvaluatedPlayers = 0;
+  let excludedByExperienceCount = 0;
+  let veteransTotalMatching = 0;
+  let veteransBeatingAvg = 0;
+  let veteransNearAvgOnly = 0;
+  let veteransBeatingGame = 0;
+  let veteransNearGameOnly = 0;
+  let rookiesCount = 0;
+  let topMultiCategoryPlayer = null;
+
+  if (activeDataset2027?.playersById) {
+    for (const [pid, activePlayer] of activeDataset2027.playersById.entries()) {
+      const overlay = buildActive2027OverlayForPlayer(activePlayer);
+      const currentLine = overlay.seasonLine;
+      if (!currentLine || currentLine.gp < cfg.minCurrentSeasonGp) continue;
+
+      totalEvaluatedPlayers += 1;
+      const stored = snap?.players?.[pid] || null;
+      const bio = biosById?.get(pid) || null;
+      const priorSeasons = (stored?.regular?.seasons || []).filter(
+        (s) => s.season !== "2026-27" && (s.gp || 0) > 0
+      );
+      const priorSeasonsCount = priorSeasons.length;
+      const seasonsPlayed = priorSeasonsCount + 1;
+      const isRookie = priorSeasonsCount === 0;
+
+      if (isRookie) {
+        rookieEvaluatedPlayers += 1;
+      } else if (seasonsPlayed < cfg.minSeasonsPlayed) {
+        excludedByExperienceCount += 1;
+        continue;
+      } else {
+        veteranEvaluatedPlayers += 1;
+      }
+
+      const avgItems = [];
+      const singleGameItems = [];
+
+      // Find prior Peak Season (highest gmScPg among >= 25 GP seasons, fallback to all prior)
+      let priorPeakSeason = null;
+      if (!isRookie) {
+        const peakQual = priorSeasons.filter((s) => (s.gp || 0) >= 25);
+        const peakPool = peakQual.length > 0 ? peakQual : priorSeasons;
+        for (const s of peakPool) {
+          if (
+            !priorPeakSeason ||
+            (s.gmScPg || 0) > (priorPeakSeason.gmScPg || 0) ||
+            ((s.gmScPg || 0) === (priorPeakSeason.gmScPg || 0) && (s.ptsPg || 0) > (priorPeakSeason.ptsPg || 0))
+          ) {
+            priorPeakSeason = s;
+          }
+        }
+      }
+
+      const isSeasonPeakPace = Boolean(
+        !isRookie &&
+          priorPeakSeason &&
+          currentLine.gmScPg > (priorPeakSeason.gmScPg || 0) + 0.05
+      );
+
+      if (!isRookie) {
+        const priorQualified = priorSeasons.filter((s) => (s.gp || 0) >= cfg.minPriorSeasonGp);
+        const priorBase = priorQualified.length > 0 ? priorQualified : priorSeasons;
+
+        for (const spec of CAREER_PACE_AVG_METRICS) {
+          const curVal = extractAvgMetricValue(currentLine, spec.key);
+          if (!passesAvgCurrentSanity(currentLine, spec.key, curVal)) continue;
+
+          const pool = priorBase.filter((s) => passesAvgPriorQualification(s, spec.key));
+          if (pool.length === 0) continue;
+
+          let bestPrior = null;
+          let bestVal = -Infinity;
+          for (const s of pool) {
+            const v = extractAvgMetricValue(s, spec.key);
+            if (v > bestVal) {
+              bestVal = v;
+              bestPrior = s;
+            }
+          }
+          if (!bestPrior || bestVal <= 0) continue;
+
+          const curRounded = round1(curVal);
+          const prevRounded = round1(bestVal);
+          const delta = round1(curRounded - prevRounded);
+          const deltaPct = prevRounded > 0 ? round1(((curRounded - prevRounded) / prevRounded) * 100) : 0;
+
+          let status = null;
+          let gapToRecord = 0;
+
+          if (curRounded > prevRounded + 1e-6) {
+            status = "beating";
+          } else if (Math.abs(curRounded - prevRounded) <= 1e-6) {
+            status = cfg.treatTieAsBeating ? "tied" : "near";
+          } else {
+            gapToRecord = round1(prevRounded - curRounded);
+            if (spec.isPercentage) {
+              if (gapToRecord <= cfg.nearAvgPctPoints + 1e-6) {
+                status = "near";
+              }
+            } else {
+              const pctBelow = prevRounded > 0 ? (gapToRecord / prevRounded) * 100 : 999;
+              if (pctBelow <= cfg.nearAvgVolumePct + 1e-6) {
+                status = "near";
+              }
+            }
+          }
+
+          if (status) {
+            avgItems.push({
+              metricKey: spec.key,
+              label: spec.label,
+              shortLabel: spec.shortLabel,
+              isPercentage: spec.isPercentage,
+              status,
+              currentValue: curRounded,
+              prevBestValue: prevRounded,
+              prevBestSeason: bestPrior.season,
+              prevBestGp: bestPrior.gp || 0,
+              delta,
+              deltaPct,
+              gapToRecord,
+            });
+          }
+        }
+
+        // Single-Game Career Highs (2026-27 best game vs prior career high)
+        const priorHighs = stored?.regular?.careerHighs || {};
+        const seasonHighs = overlay.highs || {};
+        for (const spec of CAREER_PACE_GAME_METRICS) {
+          const prevEntry = priorHighs[spec.key] || null;
+          const curEntry = seasonHighs[spec.key] || null;
+          if (!prevEntry || !curEntry) continue;
+          const prevVal = Number(prevEntry.value) || 0;
+          const curVal = Number(curEntry.value) || 0;
+          if (prevVal <= 0 || !passesGameSanity(spec.key, curVal)) continue;
+
+          const curFmtVal = spec.decimals === 0 ? Math.round(curVal) : round1(curVal);
+          const prevFmtVal = spec.decimals === 0 ? Math.round(prevVal) : round1(prevVal);
+          const delta = spec.decimals === 0 ? curFmtVal - prevFmtVal : round1(curFmtVal - prevFmtVal);
+          const marginLimit = Number(cfg.nearSingleGameMargins?.[spec.key]) || 1;
+
+          let status = null;
+          let gapToRecord = 0;
+
+          if (curFmtVal > prevFmtVal + 1e-6) {
+            status = "beating";
+          } else if (Math.abs(curFmtVal - prevFmtVal) <= 1e-6) {
+            status = cfg.treatTieAsBeating ? "tied" : "near";
+          } else {
+            gapToRecord = spec.decimals === 0 ? prevFmtVal - curFmtVal : round1(prevFmtVal - curFmtVal);
+            if (gapToRecord <= marginLimit + 1e-6) {
+              status = "near";
+            }
+          }
+
+          if (status) {
+            singleGameItems.push({
+              metricKey: spec.key,
+              label: spec.label,
+              shortLabel: spec.shortLabel,
+              status,
+              seasonBestValue: curFmtVal,
+              prevCareerHigh: prevFmtVal,
+              prevSeason: String(prevEntry.season || ""),
+              prevDate: String(prevEntry.date || ""),
+              prevOpponentAbbr: String(prevEntry.opponentAbbr || ""),
+              delta,
+              gapToRecord,
+              gameDate: String(curEntry.date || ""),
+              opponentAbbr: String(curEntry.opponentAbbr || ""),
+              result: curEntry.result === "W" || curEntry.result === "L" ? curEntry.result : "",
+              daysAgo: computeDaysBetweenIso(latestGameDate, curEntry.date),
+            });
+          }
+        }
+      } else {
+        // Rookie: include clean baseline items only when user opts to show rookies
+        for (const spec of CAREER_PACE_AVG_METRICS.filter((m) => m.primary)) {
+          const curVal = round1(extractAvgMetricValue(currentLine, spec.key));
+          if (!passesAvgCurrentSanity(currentLine, spec.key, curVal)) continue;
+          avgItems.push({
+            metricKey: spec.key,
+            label: spec.label,
+            shortLabel: spec.shortLabel,
+            isPercentage: spec.isPercentage,
+            status: "beating",
+            currentValue: curVal,
+            prevBestValue: 0,
+            prevBestSeason: "Rookie",
+            prevBestGp: 0,
+            delta: curVal,
+            deltaPct: 100,
+            gapToRecord: 0,
+          });
+        }
+        const seasonHighs = overlay.highs || {};
+        for (const spec of CAREER_PACE_GAME_METRICS) {
+          const curEntry = seasonHighs[spec.key] || null;
+          if (!curEntry) continue;
+          const curVal = Number(curEntry.value) || 0;
+          if (!passesGameSanity(spec.key, curVal)) continue;
+          const curFmtVal = spec.decimals === 0 ? Math.round(curVal) : round1(curVal);
+          singleGameItems.push({
+            metricKey: spec.key,
+            label: spec.label,
+            shortLabel: spec.shortLabel,
+            status: "beating",
+            seasonBestValue: curFmtVal,
+            prevCareerHigh: 0,
+            prevSeason: "Rookie",
+            prevDate: "",
+            prevOpponentAbbr: "",
+            delta: curFmtVal,
+            gapToRecord: 0,
+            gameDate: String(curEntry.date || ""),
+            opponentAbbr: String(curEntry.opponentAbbr || ""),
+            result: curEntry.result === "W" || curEntry.result === "L" ? curEntry.result : "",
+            daysAgo: computeDaysBetweenIso(latestGameDate, curEntry.date),
+          });
+        }
+      }
+
+      if (avgItems.length === 0 && singleGameItems.length === 0) continue;
+
+      const beatingAvgCount = avgItems.filter((i) => i.status === "beating" || i.status === "tied").length;
+      const nearAvgCount = avgItems.filter((i) => i.status === "near").length;
+      const beatingGameCount = singleGameItems.filter((i) => i.status === "beating" || i.status === "tied").length;
+      const nearGameCount = singleGameItems.filter((i) => i.status === "near").length;
+
+      if (isRookie) {
+        rookiesCount += 1;
+      } else {
+        if (
+          beatingAvgCount > 0 ||
+          nearAvgCount > 0 ||
+          beatingGameCount > 0 ||
+          nearGameCount > 0
+        ) {
+          veteransTotalMatching += 1;
+        }
+
+        if (beatingAvgCount > 0) veteransBeatingAvg += 1;
+        else if (nearAvgCount > 0) veteransNearAvgOnly += 1;
+
+        if (beatingGameCount > 0) veteransBeatingGame += 1;
+        else if (nearGameCount > 0) veteransNearGameOnly += 1;
+
+        if (
+          beatingAvgCount > 0 &&
+          (!topMultiCategoryPlayer ||
+            beatingAvgCount > topMultiCategoryPlayer.count ||
+            (beatingAvgCount === topMultiCategoryPlayer.count &&
+              currentLine.ptsPg > (topMultiCategoryPlayer._ptsPg || 0)))
+        ) {
+          topMultiCategoryPlayer = {
+            playerId: pid,
+            name: activePlayer?.name || stored?.name || bio?.name || `Jugador #${pid}`,
+            teamAbbr: activePlayer?.teamAbbr || stored?.currentTeamAbbr || bio?.teamAbbr || "NBA",
+            count: beatingAvgCount,
+            _ptsPg: currentLine.ptsPg,
+          };
+        }
+      }
+
+      const headlineAvg =
+        avgItems.find((i) => i.status === "beating" && i.metricKey === "pts") ||
+        avgItems.find((i) => i.status === "beating" || i.status === "tied") ||
+        avgItems[0] ||
+        null;
+      const headlineGame =
+        singleGameItems.find((i) => i.status === "beating" && i.metricKey === "pts") ||
+        singleGameItems.find((i) => i.status === "beating" || i.status === "tied") ||
+        singleGameItems[0] ||
+        null;
+
+      playersOut.push({
+        playerId: pid,
+        name: activePlayer?.name || stored?.name || bio?.name || `Jugador #${pid}`,
+        teamAbbr: activePlayer?.teamAbbr || stored?.currentTeamAbbr || bio?.teamAbbr || "NBA",
+        position: activePlayer?.position || stored?.position || bio?.position || "—",
+        headshotUrl:
+          activePlayer?.headshotUrl ||
+          bio?.headshotUrl ||
+          `https://cdn.nba.com/headshots/nba/latest/260x190/${pid}.png`,
+        rookieSeason: priorSeasons[0]?.season || stored?.rookieSeason || "2026-27",
+        seasonsPlayed: priorSeasonsCount + 1,
+        priorSeasonsCount,
+        isRookie,
+        currentGp: currentLine.gp,
+        currentMinPg: currentLine.minPg,
+        currentPtsPg: currentLine.ptsPg,
+        currentRebPg: currentLine.rebPg,
+        currentAstPg: currentLine.astPg,
+        currentGmScPg: currentLine.gmScPg,
+        peakSeasonLabel: priorPeakSeason?.season || null,
+        peakGmScPg: priorPeakSeason ? priorPeakSeason.gmScPg : null,
+        peakPtsPg: priorPeakSeason ? priorPeakSeason.ptsPg : null,
+        isSeasonPeakPace,
+        avgItems,
+        singleGameItems,
+        beatingAvgCount,
+        nearAvgCount,
+        beatingGameCount,
+        nearGameCount,
+        headlineAvgMetric: headlineAvg?.metricKey || null,
+        headlineGameMetric: headlineGame?.metricKey || null,
+      });
+    }
+  }
+
+  playersOut.sort((a, b) => {
+    if (a.isRookie !== b.isRookie) return a.isRookie ? 1 : -1;
+    if (b.beatingAvgCount !== a.beatingAvgCount) return b.beatingAvgCount - a.beatingAvgCount;
+    if (b.beatingGameCount !== a.beatingGameCount) return b.beatingGameCount - a.beatingGameCount;
+    return b.currentPtsPg - a.currentPtsPg;
+  });
+
+  const payload = {
+    season: "2026-27",
+    generatedAt: new Date().toISOString(),
+    latestGameDate,
+    config: cfg,
+    totalEvaluatedPlayers,
+    veteranEvaluatedPlayers,
+    rookieEvaluatedPlayers,
+    summary: {
+      veteransTotalMatching,
+      veteransAvgTotalMatching: veteransBeatingAvg + veteransNearAvgOnly,
+      veteransGameTotalMatching: veteransBeatingGame + veteransNearGameOnly,
+      excludedByExperienceCount,
+      veteransBeatingAvg,
+      veteransNearAvgOnly,
+      veteransBeatingGame,
+      veteransNearGameOnly,
+      rookiesCount,
+      topMultiCategoryPlayer: topMultiCategoryPlayer
+        ? {
+            playerId: topMultiCategoryPlayer.playerId,
+            name: topMultiCategoryPlayer.name,
+            teamAbbr: topMultiCategoryPlayer.teamAbbr,
+            count: topMultiCategoryPlayer.count,
+          }
+        : null,
+    },
+    players: playersOut,
+  };
+
+  if (!options?.skipCache) {
+    careerPaceMemoryCache = { key: cacheKey, payload };
+  }
+  return payload;
+}
+
+export function invalidateCareerPaceServerCache() {
+  careerPaceMemoryCache = null;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,208 @@
+import "dotenv/config";
+import fs from "node:fs";
+import {
+  recordArchiveRunLog,
+  verifyArchiveHealth,
+} from "../src/server/gamedayArchiveService.ts";
+import { getAvailableGameDayDates } from "../src/server/nbaDataService.ts";
+
+function parseArgs(argv: string[]) {
+  let requireLatest = false;
+  let recordRun = false;
+  let stepOutcome = "";
+
+  for (const arg of argv) {
+    if (arg === "--require-latest") {
+      requireLatest = true;
+    } else if (arg === "--record-run") {
+      recordRun = true;
+    } else if (arg.startsWith("--fail-if-step-failed=")) {
+      stepOutcome = arg.slice("--fail-if-step-failed=".length).trim().toLowerCase();
+    }
+  }
+  return { requireLatest, recordRun, stepOutcome };
+}
+
+function appendGitHubSummary(markdown: string): void {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+  try {
+    fs.appendFileSync(summaryPath, `${markdown}\n`, "utf8");
+  } catch {
+    // Ignore summary write errors outside CI
+  }
+}
+
+async function sendOptionalResendAlert(subject: string, lines: string[]): Promise<void> {
+  const apiKey = String(process.env.RESEND_API_KEY || "").trim();
+  const toEmail = String(process.env.ALERT_EMAIL_TO || "").trim();
+  const fromEmail =
+    String(process.env.ALERT_EMAIL_FROM || "").trim() ||
+    "RadarNBA Monitor <onboarding@resend.dev>";
+  if (!apiKey || !toEmail) return;
+
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: [toEmail],
+        subject,
+        text: lines.join("\n"),
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.ok) {
+      console.log("[RadarNBA Archive Guard] Reporte enviado por correo vía Resend.");
+    } else {
+      console.warn(
+        `[RadarNBA Archive Guard] Aviso: Resend devolvió HTTP ${res.status} (GitHub Actions enviará igualmente la notificación de fallo).`
+      );
+    }
+  } catch (err: any) {
+    console.warn(
+      `[RadarNBA Archive Guard] No se pudo enviar alerta vía Resend: ${err?.message || err}`
+    );
+  }
+}
+
+async function main() {
+  const startedAt = Date.now();
+  const args = parseArgs(process.argv.slice(2));
+  const { availableDates } = await getAvailableGameDayDates(false);
+
+  console.log(
+    `[RadarNBA Archive Guard] Comprobando integridad del archivo histórico permanente (fechas NBA=${availableDates.length})...`
+  );
+
+  const report = await verifyArchiveHealth(availableDates, {
+    checkRedisLive: true,
+    verifyDiskGzip: true,
+  });
+
+  const fatalFailures: string[] = [];
+
+  if (args.stepOutcome === "failure") {
+    fatalFailures.push(
+      "El paso previo de consolidación automática (archive:gameday) finalizó con error."
+    );
+  }
+
+  for (const issue of report.issues) {
+    if (issue.severity === "error") {
+      fatalFailures.push(`[${issue.code}] ${issue.message}`);
+    }
+  }
+
+  if (
+    args.requireLatest &&
+    report.archiveEnabled &&
+    report.latestCompletedDate &&
+    !report.latestDateArchived
+  ) {
+    const alreadyLogged = fatalFailures.some((f) => f.includes("LATEST_DATE_NOT_ARCHIVED"));
+    if (!alreadyLogged) {
+      fatalFailures.push(
+        `[LATEST_DATE_NOT_ARCHIVED] La última jornada NBA (${report.latestCompletedDate}) no se encuentra archivada en disco ni en Redis.`
+      );
+    }
+  }
+
+  const summaryLines = [
+    `### RadarNBA · Verificación de Archivo Histórico Permanente (${report.todayIso})`,
+    "",
+    `- **Estado general**: ${fatalFailures.length > 0 ? "ERROR" : report.status === "warning" ? "AVISOS" : "SALUDABLE"}`,
+    `- **Última jornada NBA**: \`${report.latestCompletedDate || "N/A"}\` (${report.latestDateArchived ? `Archivada · ${report.latestDateStatus}` : "Sin archivar"})`,
+    `- **Disco GitHub (\`.json.gz\`)**: ${report.diskIntegrity.ok ? `OK (${report.diskIntegrity.filesChecked} archivos verificados)` : `DAÑADO (${report.diskIntegrity.corruptedFiles.join(", ")})`}`,
+    `- **Upstash Redis**: ${
+      !report.redisHealth.configured
+        ? "No configurado en secretos"
+        : report.redisHealth.reachable
+        ? `Conectado (${report.redisHealth.latencyMs ?? 0}ms) · Índice ${report.redisHealth.indexSynced ? "sincronizado" : "pendiente"}`
+        : `SIN CONEXIÓN (${report.redisHealth.error || "error"})`
+    }`,
+    `- **Gemini API Key**: ${report.geminiKeyConfigured ? "Configurada" : "Ausente"}`,
+    `- **Jornadas vencidas sin sellar**: ${report.overdueSealDates.length}`,
+  ];
+
+  if (fatalFailures.length > 0) {
+    summaryLines.push("", "#### Incidencias críticas detectadas");
+    for (const f of fatalFailures) {
+      summaryLines.push(`- ${f}`);
+    }
+  } else if (report.issues.length > 0) {
+    summaryLines.push("", "#### Avisos informativos");
+    for (const i of report.issues) {
+      summaryLines.push(`- [${i.code}] ${i.message}`);
+    }
+  }
+
+  appendGitHubSummary(summaryLines.join("\n"));
+
+  console.log(
+    `[RadarNBA Archive Guard] Última jornada=${report.latestCompletedDate || "N/A"} (${report.latestDateArchived ? report.latestDateStatus : "pendiente"}) · Disco=${report.diskIntegrity.ok ? "OK" : "ERROR"} (${report.diskIntegrity.filesChecked} archivos) · Redis=${report.redisHealth.configured ? (report.redisHealth.reachable ? `OK ${report.redisHealth.latencyMs}ms` : "ERROR") : "no-config"} · Vencidas=${report.overdueSealDates.length}`
+  );
+
+  if (args.recordRun || fatalFailures.length > 0) {
+    await recordArchiveRunLog({
+      source: "verify_cron",
+      status:
+        fatalFailures.length > 0
+          ? "error"
+          : report.status === "warning"
+          ? "warning"
+          : "ok",
+      summary:
+        fatalFailures.length > 0
+          ? `Comprobación periódica fallida (${fatalFailures.length} error(es)).`
+          : `Comprobación periódica OK: disco (${report.diskIntegrity.filesChecked} archivos) y cobertura verificados.`,
+      datesProcessed: report.latestCompletedDate ? [report.latestCompletedDate] : [],
+      errors: fatalFailures,
+      durationMs: Date.now() - startedAt,
+      markVerified: true,
+    });
+  }
+
+  if (fatalFailures.length > 0) {
+    console.error("[CRÍTICO - RadarNBA Archive Guard] Verificación FALLIDA:");
+    for (const err of fatalFailures) {
+      console.error(`  - ${err}`);
+    }
+    await sendOptionalResendAlert(
+      `[RadarNBA] Alerta: Fallo en el archivo histórico NBA (${report.todayIso})`,
+      [
+        "Se han detectado incidencias en la comprobación automática del Archivo Histórico de RadarNBA:",
+        "",
+        ...fatalFailures.map((f) => `- ${f}`),
+        "",
+        "Revisa la pestaña Archivo Histórico en Zona Privada Admin o el log del workflow en GitHub Actions.",
+      ]
+    );
+    process.exit(1);
+  }
+
+  console.log(
+    "[RadarNBA Archive Guard] ✅ Archivo histórico permanente verificado correctamente."
+  );
+  process.exit(0);
+}
+
+main().catch(async (err) => {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error("[CRÍTICO - RadarNBA Archive Guard] Error inesperado:", err);
+  try {
+    await recordArchiveRunLog({
+      source: "verify_cron",
+      status: "error",
+      summary: `Error inesperado en verificador periódico: ${message}`,
+      errors: [message],
+    });
+  } catch {
+    // Ignore secondary failure
+  }
+  process.exit(1);
+});

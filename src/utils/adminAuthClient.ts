@@ -8,6 +8,12 @@ import type {
   ExplosionCategoryId,
   GameDayAlertsPayload,
   GameDayAlertsReadStatePayload,
+  GameDayArchiveActionMode,
+  GameDayArchiveActionResult,
+  GameDayArchiveConfig,
+  GameDayArchiveConfigValues,
+  GameDayArchiveHealthReport,
+  GameDayArchiveOverviewPayload,
   GamedayThresholdsConfig,
   GamedayThresholdsConfigValues,
   GamedayThresholdsNumericKey,
@@ -34,6 +40,10 @@ import {
   DEFAULT_PLAYER_NBA_KPI_KEYS,
   DEFAULT_TEAM_NBA_KPI_KEYS,
 } from './nbaInspectorAllKpis';
+import {
+  DEFAULT_GROUPING_PRIORITY_ORDER,
+  sanitizeGroupingPriorityOrder,
+} from './alertGrouping';
 import {
   DEFAULT_SIDEBAR_MENU_CONFIG,
   DEFAULT_SIDEBAR_MENU_CONFIG_VALUES,
@@ -70,6 +80,41 @@ import {
   type GamedayLayoutConfig,
   type GamedayLayoutConfigValues,
 } from './gamedayLayoutConfig';
+import {
+  DEFAULT_CAREER_HIGH_PACE_CONFIG,
+  DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
+  normalizeCareerHighPaceConfig,
+  readLocalCareerHighPaceConfig,
+  writeLocalCareerHighPaceConfig,
+  type CareerHighPaceConfig,
+  type CareerHighPaceConfigValues,
+  type CareerHighPaceResponse,
+} from './careerHighPaceConfig';
+import { invalidateCareerHighPaceClientCache } from './careerHighPaceClient';
+import {
+  invalidateSwrCache,
+  seedSwrCache,
+  swrFetchJson,
+} from './swrHttpClient';
+
+const PUBLIC_CONFIG_FRESH_TTL_MS = 2 * 60 * 1000;
+const PUBLIC_CONFIG_STALE_TTL_MS = 10 * 60 * 1000;
+const PUBLIC_ALERTS_FRESH_TTL_MS = 90 * 1000;
+const PUBLIC_ALERTS_STALE_TTL_MS = 5 * 60 * 1000;
+
+const SWR_PUBLIC_KEYS = {
+  webFeatureFlags: 'nba:public:web-feature-flags',
+  inspectorKpiDefaults: 'nba:public:inspector-kpi-defaults',
+  milestoneNotifications: 'nba:public:notifications',
+  gamedayAlertsPrefix: 'nba:public:gameday-alerts:',
+  autoStreaksConfig: 'nba:public:streaks-config',
+  experienceMetricsConfig: 'nba:public:experience-metrics-config',
+  sidebarMenuConfig: 'nba:public:sidebar-menu-config',
+  dailySummaryConfig: 'nba:public:daily-summary-config',
+  formIndexConfig: 'nba:public:form-index-config',
+  gamedayLayoutConfig: 'nba:public:gameday-layout',
+  careerHighPaceConfig: 'nba:public:career-pace-config',
+} as const;
 
 const LEGACY_TOKEN_V2_STORAGE_KEY = 'radarnba_admin_token_v2';
 const LEGACY_TOKEN_V1_STORAGE_KEY = 'radarnba_admin_token_v1';
@@ -112,6 +157,7 @@ export interface AdminLoginResult {
   error?: string;
   lockedOut?: boolean;
   notConfigured?: boolean;
+  needsSetup?: boolean;
   retryAfterSeconds?: number;
   expiresAt?: number;
 }
@@ -132,12 +178,19 @@ export interface CircuitMetricsClient {
   openRemainingMs: number;
 }
 
+export interface AdminPasscodeSourceInfo {
+  source: 'rotated' | 'env' | 'claimed' | 'unconfigured';
+  storage: 'upstash-redis' | 'disk' | 'env' | 'memory';
+  updatedAt: number;
+}
+
 export interface AdminSecurityConfigResponse {
   ok: boolean;
   config?: AdminSecurityConfig;
   defaults?: AdminSecurityConfigValues;
   rateLimitBackend?: RateLimitBackendKind;
   circuits?: Record<string, CircuitMetricsClient>;
+  passcodeInfo?: AdminPasscodeSourceInfo;
   error?: string;
   unauthorized?: boolean;
 }
@@ -153,6 +206,7 @@ export function purgeLegacyAdminBrowserStorage(): void {
     LEGACY_TOKEN_V2_STORAGE_KEY,
     LEGACY_TOKEN_V1_STORAGE_KEY,
     LEGACY_UNLOCKED_STORAGE_KEY,
+    'radarnba_admin_session_token_v3',
   ];
   for (const key of legacyKeys) {
     try {
@@ -168,37 +222,14 @@ export function purgeLegacyAdminBrowserStorage(): void {
   }
 }
 
-const ADMIN_SESSION_TOKEN_KEY = 'radarnba_admin_session_token_v3';
-
 let memoryAdminToken: string | null = null;
 
 export function setAdminSessionToken(token: string | null): void {
   memoryAdminToken = token;
-  if (typeof window === 'undefined') return;
-  try {
-    if (token) {
-      sessionStorage.setItem(ADMIN_SESSION_TOKEN_KEY, token);
-    } else {
-      sessionStorage.removeItem(ADMIN_SESSION_TOKEN_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
 }
 
 export function getAdminSessionToken(): string | null {
-  if (memoryAdminToken) return memoryAdminToken;
-  if (typeof window === 'undefined') return null;
-  try {
-    const stored = sessionStorage.getItem(ADMIN_SESSION_TOKEN_KEY);
-    if (stored) {
-      memoryAdminToken = stored;
-      return stored;
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return null;
+  return memoryAdminToken;
 }
 
 export function buildAdminAuthHeaders(
@@ -277,8 +308,20 @@ export async function loginAdminWithPasscode(
       expiresAt?: number;
       error?: string;
       code?: string;
+      needsSetup?: boolean;
       retryAfterSeconds?: number;
+      token?: string;
     };
+
+    if (res.status === 409 && (data.needsSetup || data.code === 'ADMIN_SETUP_REQUIRED')) {
+      return {
+        ok: false,
+        needsSetup: true,
+        error:
+          data.error ||
+          'Todavía no hay una clave inicial configurada. Configúrala ahora para activar la zona privada.',
+      };
+    }
 
     if (res.status === 503 || data.code === 'ADMIN_ENV_NOT_CONFIGURED') {
       return {
@@ -312,8 +355,8 @@ export async function loginAdminWithPasscode(
       };
     }
 
-    if ((data as any).token) {
-      setAdminSessionToken((data as any).token);
+    if (data.token) {
+      setAdminSessionToken(data.token);
     }
 
     return {
@@ -328,7 +371,54 @@ export async function loginAdminWithPasscode(
   }
 }
 
-export async function verifyStoredAdminSession(): Promise<boolean> {
+export async function setupInitialAdminPasscode(
+  passcode: string
+): Promise<AdminLoginResult> {
+  purgeLegacyAdminBrowserStorage();
+  try {
+    const res = await fetch('/api/admin/setup', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ passcode }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      expiresAt?: number;
+      error?: string;
+      code?: string;
+      token?: string;
+    };
+
+    if (!res.ok || !data.ok) {
+      setAdminSessionToken(null);
+      return {
+        ok: false,
+        error: data.error || 'No se pudo configurar la clave inicial de administración.',
+      };
+    }
+
+    if (data.token) {
+      setAdminSessionToken(data.token);
+    }
+
+    return {
+      ok: true,
+      expiresAt: data.expiresAt,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'No se pudo conectar con el servidor para guardar la clave inicial.',
+    };
+  }
+}
+
+export async function fetchAdminSessionStatus(): Promise<{
+  authenticated: boolean;
+  needsSetup: boolean;
+}> {
   purgeLegacyAdminBrowserStorage();
   try {
     const res = await fetch('/api/admin/session', {
@@ -337,14 +427,22 @@ export async function verifyStoredAdminSession(): Promise<boolean> {
       cache: 'no-store',
       headers: buildAdminAuthHeaders(),
     });
-    if (!res.ok) {
-      return false;
-    }
-    const data = (await res.json()) as { authenticated?: boolean };
-    return Boolean(data.authenticated);
+    const data = (await res.json().catch(() => ({}))) as {
+      authenticated?: boolean;
+      needsSetup?: boolean;
+    };
+    return {
+      authenticated: Boolean(res.ok && data.authenticated),
+      needsSetup: Boolean(data.needsSetup),
+    };
   } catch {
-    return false;
+    return { authenticated: false, needsSetup: false };
   }
+}
+
+export async function verifyStoredAdminSession(): Promise<boolean> {
+  const status = await fetchAdminSessionStatus();
+  return status.authenticated;
 }
 
 export async function logoutAdminSession(): Promise<void> {
@@ -380,6 +478,7 @@ export async function fetchAdminSecurityConfig(): Promise<AdminSecurityConfigRes
       defaults?: AdminSecurityConfigValues;
       rateLimitBackend?: RateLimitBackendKind;
       circuits?: Record<string, CircuitMetricsClient>;
+      passcodeInfo?: AdminPasscodeSourceInfo;
       error?: string;
     };
 
@@ -400,7 +499,7 @@ export async function fetchAdminSecurityConfig(): Promise<AdminSecurityConfigRes
       const { updatedAt: _u, ...valuesOnly } = localBackup;
       const synced = await updateAdminSecurityConfig(valuesOnly);
       if (synced.ok && synced.config) {
-        return synced;
+        return { ...synced, passcodeInfo: data.passcodeInfo };
       }
     }
 
@@ -411,11 +510,92 @@ export async function fetchAdminSecurityConfig(): Promise<AdminSecurityConfigRes
       defaults: data.defaults || CLIENT_DEFAULT_SECURITY_VALUES,
       rateLimitBackend: data.rateLimitBackend || 'memory',
       circuits: data.circuits,
+      passcodeInfo: data.passcodeInfo,
     };
   } catch {
     return {
       ok: false,
       error: 'Error de conexión al consultar los límites del servidor.',
+    };
+  }
+}
+
+export interface AdminChangePasscodeResult {
+  ok: boolean;
+  unauthorized?: boolean;
+  lockedOut?: boolean;
+  retryAfterSeconds?: number;
+  passcodeInfo?: AdminPasscodeSourceInfo;
+  error?: string;
+}
+
+export async function changeAdminPasscodeClient(
+  currentPasscode: string,
+  newPasscode: string
+): Promise<AdminChangePasscodeResult> {
+  try {
+    const res = await fetch('/api/admin/change-passcode', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ currentPasscode, newPasscode }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      token?: string;
+      code?: string;
+      error?: string;
+      retryAfterSeconds?: number;
+      passcodeInfo?: AdminPasscodeSourceInfo;
+    };
+
+    if (res.status === 429) {
+      return {
+        ok: false,
+        lockedOut: true,
+        retryAfterSeconds: data.retryAfterSeconds,
+        error:
+          data.error ||
+          'Demasiados intentos fallidos. Espera unos minutos antes de volver a intentarlo.',
+      };
+    }
+
+    if (res.status === 401 && data.code === 'ADMIN_AUTH_REQUIRED') {
+      return {
+        ok: false,
+        unauthorized: true,
+        error: data.error || 'Sesión expirada. Inicia sesión de nuevo.',
+      };
+    }
+
+    if (res.status === 403 || res.status === 503) {
+      return {
+        ok: false,
+        unauthorized: res.status === 503,
+        error: data.error || 'No se pudo verificar la autorización de la solicitud.',
+      };
+    }
+
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        error: data.error || 'No se pudo cambiar la contraseña de zona Admin.',
+      };
+    }
+
+    if (data.token) {
+      setAdminSessionToken(data.token);
+    }
+
+    return {
+      ok: true,
+      passcodeInfo: data.passcodeInfo,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al intentar actualizar la contraseña en el servidor.',
     };
   }
 }
@@ -1233,6 +1413,7 @@ const WEB_FEATURE_FLAGS_BACKUP_KEY = 'radarnba_web_feature_flags_v2';
 export const DEFAULT_WEB_FEATURE_FLAGS: WebFeatureFlags = {
   showHeroicBadges: false,
   themeStyle: 'v3_broadcast',
+  defaultVisualDensity: 'editorial',
   defaultSeasonMode: '2027',
   defaultPlayerMatchWindow: 18,
   minZScore: 1.5,
@@ -1249,6 +1430,8 @@ function normalizeWebFeatureFlags(raw: unknown): WebFeatureFlags | null {
     obj.themeStyle !== 'v2_editorial' &&
     obj.themeStyle !== 'classic' &&
     obj.themeStyle !== 'v3_broadcast' &&
+    obj.defaultVisualDensity !== 'editorial' &&
+    obj.defaultVisualDensity !== 'compact' &&
     obj.defaultSeasonMode === undefined
   ) {
     return null;
@@ -1270,6 +1453,11 @@ function normalizeWebFeatureFlags(raw: unknown): WebFeatureFlags | null {
       obj.themeStyle === 'v3_broadcast'
         ? obj.themeStyle
         : DEFAULT_WEB_FEATURE_FLAGS.themeStyle,
+    defaultVisualDensity:
+      obj.defaultVisualDensity === 'compact' ||
+      obj.defaultVisualDensity === 'editorial'
+        ? obj.defaultVisualDensity
+        : DEFAULT_WEB_FEATURE_FLAGS.defaultVisualDensity,
     defaultSeasonMode:
       obj.defaultSeasonMode === '2027' ||
       obj.defaultSeasonMode === '2026' ||
@@ -1332,16 +1520,23 @@ function writeLocalWebFeatureFlags(flags: WebFeatureFlags): void {
 
 export async function fetchPublicWebFeatureFlags(): Promise<WebFeatureFlags> {
   try {
-    const res = await fetch('/api/nba/web-feature-flags', {
-      method: 'GET',
-      cache: 'no-store',
+    return await swrFetchJson<WebFeatureFlags>({
+      key: SWR_PUBLIC_KEYS.webFeatureFlags,
+      url: '/api/nba/web-feature-flags',
+      freshTtlMs: PUBLIC_CONFIG_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_CONFIG_STALE_TTL_MS,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as { flags?: unknown };
+        const normalized = normalizeWebFeatureFlags(data?.flags);
+        if (!normalized) throw new Error('Invalid web feature flags');
+        return normalized;
+      },
+      onUpdate: (normalized) => {
+        writeLocalWebFeatureFlags(normalized);
+      },
     });
-    const data = await res.json().catch(() => ({}));
-    const normalized = res.ok ? normalizeWebFeatureFlags(data?.flags) : null;
-    if (normalized) {
-      writeLocalWebFeatureFlags(normalized);
-      return normalized;
-    }
   } catch {
     // Network fallback
   }
@@ -1384,6 +1579,7 @@ export async function fetchAdminWebFeatureFlags(): Promise<AdminWebFeatureFlagsR
 export async function updateAdminWebFeatureFlags(values: {
   showHeroicBadges?: boolean;
   themeStyle?: 'v3_broadcast' | 'v2_editorial' | 'classic';
+  defaultVisualDensity?: 'editorial' | 'compact';
   defaultSeasonMode?: '2027' | '2026' | '2025' | '2024';
   defaultPlayerMatchWindow?: number;
   minZScore?: number;
@@ -1404,6 +1600,12 @@ export async function updateAdminWebFeatureFlags(values: {
     const normalized = res.ok ? normalizeWebFeatureFlags(data?.flags) : null;
     if (normalized) {
       writeLocalWebFeatureFlags(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.webFeatureFlags,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return { ok: true, flags: normalized };
     }
     return {
@@ -1485,16 +1687,22 @@ function writeLocalInspectorKpiDefaults(cfg: InspectorDefaultKpisConfig): void {
 
 export async function fetchPublicInspectorKpiDefaults(): Promise<InspectorDefaultKpisConfig> {
   try {
-    const res = await fetch('/api/nba/inspector-kpi-defaults', {
-      method: 'GET',
-      cache: 'no-store',
+    return await swrFetchJson<InspectorDefaultKpisConfig>({
+      key: SWR_PUBLIC_KEYS.inspectorKpiDefaults,
+      url: '/api/nba/inspector-kpi-defaults',
+      freshTtlMs: PUBLIC_CONFIG_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_CONFIG_STALE_TTL_MS,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as { config?: unknown };
+        if (!data?.config) throw new Error('Invalid inspector KPI defaults');
+        return normalizeClientKpiConfig(data.config);
+      },
+      onUpdate: (normalized) => {
+        writeLocalInspectorKpiDefaults(normalized);
+      },
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.config) {
-      const normalized = normalizeClientKpiConfig(data.config);
-      writeLocalInspectorKpiDefaults(normalized);
-      return normalized;
-    }
   } catch {
     // Network fallback
   }
@@ -1565,6 +1773,12 @@ export async function updateAdminInspectorKpiDefaults(values: {
     if (res.ok && data?.config) {
       const normalized = normalizeClientKpiConfig(data.config);
       writeLocalInspectorKpiDefaults(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.inspectorKpiDefaults,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return { ok: true, config: normalized, defaults: data.defaults };
     }
     return {
@@ -1602,6 +1816,12 @@ export async function resetAdminInspectorKpiDefaults(): Promise<AdminInspectorKp
     if (res.ok && data?.config) {
       const normalized = normalizeClientKpiConfig(data.config);
       writeLocalInspectorKpiDefaults(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.inspectorKpiDefaults,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return { ok: true, config: normalized, defaults: data.defaults };
     }
     return {
@@ -1703,6 +1923,7 @@ export const DEFAULT_MILESTONE_NOTIFICATIONS_VALUES: MilestoneNotificationsConfi
   teamSeasonWinsStep: 15,
 
   imminentMilestonesEnabled: true,
+  imminentOnlyTeamsPlayedThatNight: true,
   imminentPtsWithin: 15,
   imminentOtherWithin: 3,
   streakMilestoneEnabled: true,
@@ -1738,6 +1959,7 @@ export const DEFAULT_MILESTONE_NOTIFICATIONS_VALUES: MilestoneNotificationsConfi
     'heroicGameWinnerEnabled',
     'heroicLongRangeEnabled',
   ],
+  groupingPriorityOrder: [...DEFAULT_GROUPING_PRIORITY_ORDER],
   nbaAvgAutoEnabled: true,
   nbaAvgMinGamesPct: 60,
   nbaAvgManualOverrideKeys: [],
@@ -1905,6 +2127,7 @@ function sanitizeClientMilestoneNotificationsConfig(
     teamSeasonWinsStep: clampInt(obj.teamSeasonWinsStep, d.teamSeasonWinsStep, 5, 25),
 
     imminentMilestonesEnabled: b(obj.imminentMilestonesEnabled, d.imminentMilestonesEnabled),
+    imminentOnlyTeamsPlayedThatNight: b(obj.imminentOnlyTeamsPlayedThatNight, d.imminentOnlyTeamsPlayedThatNight),
     imminentPtsWithin: clampInt(obj.imminentPtsWithin, d.imminentPtsWithin, 5, 60),
     imminentOtherWithin: clampInt(obj.imminentOtherWithin, d.imminentOtherWithin, 1, 15),
     streakMilestoneEnabled: b(obj.streakMilestoneEnabled, d.streakMilestoneEnabled),
@@ -1918,6 +2141,7 @@ function sanitizeClientMilestoneNotificationsConfig(
     priorityTriggerKeys: Array.isArray(obj.priorityTriggerKeys)
       ? Array.from(new Set(obj.priorityTriggerKeys.map((k) => String(k || '').trim()).filter(Boolean)))
       : [...d.priorityTriggerKeys],
+    groupingPriorityOrder: sanitizeGroupingPriorityOrder(obj.groupingPriorityOrder),
     nbaAvgAutoEnabled: b(obj.nbaAvgAutoEnabled, d.nbaAvgAutoEnabled),
     nbaAvgMinGamesPct: clampInt(obj.nbaAvgMinGamesPct, d.nbaAvgMinGamesPct, 10, 90),
     nbaAvgManualOverrideKeys: Array.isArray(obj.nbaAvgManualOverrideKeys)
@@ -1956,15 +2180,22 @@ export async function fetchPublicMilestoneNotifications(
 ): Promise<MilestoneNotificationsPayload | null> {
   try {
     const url = forceRefresh ? '/api/nba/notifications?refresh=1' : '/api/nba/notifications';
-    const res = await fetch(url, {
-      method: 'GET',
-      cache: 'no-store',
+    return await swrFetchJson<MilestoneNotificationsPayload>({
+      key: SWR_PUBLIC_KEYS.milestoneNotifications,
+      url,
+      freshTtlMs: PUBLIC_ALERTS_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_ALERTS_STALE_TTL_MS,
+      forceRefresh,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as Partial<MilestoneNotificationsPayload> | null;
+        if (data && typeof data.enabled === 'boolean' && Array.isArray(data.notifications)) {
+          return data as MilestoneNotificationsPayload;
+        }
+        throw new Error('Invalid milestone notifications payload');
+      },
     });
-    if (!res.ok) return null;
-    const data = await res.json().catch(() => null);
-    if (data && typeof data.enabled === 'boolean' && Array.isArray(data.notifications)) {
-      return data as MilestoneNotificationsPayload;
-    }
   } catch {
     // Non-blocking fallback
   }
@@ -1980,15 +2211,23 @@ export async function fetchGameDayAlerts(
     if (date) params.set('date', date);
     if (forceRefresh) params.set('refresh', '1');
     const qs = params.toString();
-    const res = await fetch(`/api/nba/gameday/alerts${qs ? `?${qs}` : ''}`, {
-      method: 'GET',
-      cache: 'no-store',
+    const cacheKey = `${SWR_PUBLIC_KEYS.gamedayAlertsPrefix}${date || 'latest'}`;
+    return await swrFetchJson<GameDayAlertsPayload>({
+      key: cacheKey,
+      url: `/api/nba/gameday/alerts${qs ? `?${qs}` : ''}`,
+      freshTtlMs: PUBLIC_ALERTS_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_ALERTS_STALE_TTL_MS,
+      forceRefresh,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as Partial<GameDayAlertsPayload> | null;
+        if (data && typeof data.enabled === 'boolean' && Array.isArray(data.alerts)) {
+          return data as GameDayAlertsPayload;
+        }
+        throw new Error('Invalid gameday alerts payload');
+      },
     });
-    if (!res.ok) return null;
-    const data = await res.json().catch(() => null);
-    if (data && typeof data.enabled === 'boolean' && Array.isArray(data.alerts)) {
-      return data as GameDayAlertsPayload;
-    }
   } catch {
     // Non-blocking fallback
   }
@@ -2111,6 +2350,8 @@ export async function updateAdminMilestoneNotificationsConfig(
     if (res.ok && data?.config) {
       const normalized = sanitizeClientMilestoneNotificationsConfig(data.config);
       writeLocalMilestoneNotificationsBackup(normalized);
+      invalidateSwrCache(SWR_PUBLIC_KEYS.milestoneNotifications);
+      invalidateSwrCache(SWR_PUBLIC_KEYS.gamedayAlertsPrefix, true);
       return {
         ok: true,
         config: normalized,
@@ -2150,6 +2391,8 @@ export async function resetAdminMilestoneNotificationsDefaults(): Promise<AdminM
     if (res.ok && data?.config) {
       const normalized = sanitizeClientMilestoneNotificationsConfig(data.config);
       writeLocalMilestoneNotificationsBackup(normalized);
+      invalidateSwrCache(SWR_PUBLIC_KEYS.milestoneNotifications);
+      invalidateSwrCache(SWR_PUBLIC_KEYS.gamedayAlertsPrefix, true);
       return {
         ok: true,
         config: normalized,
@@ -2521,16 +2764,22 @@ export interface AdminAutoStreaksConfigResponse {
 
 export async function fetchPublicAutoStreaksConfig(): Promise<AutoStreaksConfig> {
   try {
-    const res = await fetch('/api/nba/streaks-config', {
-      method: 'GET',
-      cache: 'no-store',
+    return await swrFetchJson<AutoStreaksConfig>({
+      key: SWR_PUBLIC_KEYS.autoStreaksConfig,
+      url: '/api/nba/streaks-config',
+      freshTtlMs: PUBLIC_CONFIG_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_CONFIG_STALE_TTL_MS,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as { config?: unknown };
+        if (!data?.config) throw new Error('Invalid auto streaks config');
+        return normalizeAutoStreaksConfig(data.config);
+      },
+      onUpdate: (normalized) => {
+        writeLocalAutoStreaksConfig(normalized);
+      },
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.config) {
-      const normalized = normalizeAutoStreaksConfig(data.config);
-      writeLocalAutoStreaksConfig(normalized);
-      return normalized;
-    }
   } catch {
     // Network fallback
   }
@@ -2585,6 +2834,12 @@ export async function updateAdminAutoStreaksConfig(
     if (res.ok && data?.config) {
       const normalized = normalizeAutoStreaksConfig(data.config);
       writeLocalAutoStreaksConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.autoStreaksConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -2623,6 +2878,12 @@ export async function resetAdminAutoStreaksConfigDefaults(): Promise<AdminAutoSt
     if (res.ok && data?.config) {
       const normalized = normalizeAutoStreaksConfig(data.config);
       writeLocalAutoStreaksConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.autoStreaksConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -2678,16 +2939,22 @@ export interface AdminExperienceMetricsConfigResponse {
 
 export async function fetchPublicExperienceMetricsConfig(): Promise<ExperienceMetricsConfig> {
   try {
-    const res = await fetch('/api/nba/experience-metrics-config', {
-      method: 'GET',
-      cache: 'no-store',
+    return await swrFetchJson<ExperienceMetricsConfig>({
+      key: SWR_PUBLIC_KEYS.experienceMetricsConfig,
+      url: '/api/nba/experience-metrics-config',
+      freshTtlMs: PUBLIC_CONFIG_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_CONFIG_STALE_TTL_MS,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as { config?: unknown };
+        if (!data?.config) throw new Error('Invalid experience metrics config');
+        return normalizeExperienceMetricsConfig(data.config);
+      },
+      onUpdate: (normalized) => {
+        writeLocalExperienceMetricsConfig(normalized);
+      },
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.config) {
-      const normalized = normalizeExperienceMetricsConfig(data.config);
-      writeLocalExperienceMetricsConfig(normalized);
-      return normalized;
-    }
   } catch {
     // Network fallback
   }
@@ -2747,6 +3014,12 @@ export async function updateAdminExperienceMetricsConfig(
     if (res.ok && data?.config) {
       const normalized = normalizeExperienceMetricsConfig(data.config);
       writeLocalExperienceMetricsConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.experienceMetricsConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -2787,6 +3060,12 @@ export async function resetAdminExperienceMetricsConfigDefaults(): Promise<Admin
     if (res.ok && data?.config) {
       const normalized = normalizeExperienceMetricsConfig(data.config);
       writeLocalExperienceMetricsConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.experienceMetricsConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -2818,16 +3097,22 @@ export interface AdminSidebarMenuConfigResponse {
 
 export async function fetchPublicSidebarMenuConfig(): Promise<SidebarMenuConfig> {
   try {
-    const res = await fetch('/api/nba/sidebar-menu-config', {
-      method: 'GET',
-      cache: 'no-store',
+    return await swrFetchJson<SidebarMenuConfig>({
+      key: SWR_PUBLIC_KEYS.sidebarMenuConfig,
+      url: '/api/nba/sidebar-menu-config',
+      freshTtlMs: PUBLIC_CONFIG_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_CONFIG_STALE_TTL_MS,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as { config?: unknown };
+        if (!data?.config) throw new Error('Invalid sidebar menu config');
+        return normalizeSidebarMenuConfig(data.config);
+      },
+      onUpdate: (normalized) => {
+        writeLocalSidebarMenuConfig(normalized);
+      },
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.config) {
-      const normalized = normalizeSidebarMenuConfig(data.config);
-      writeLocalSidebarMenuConfig(normalized);
-      return normalized;
-    }
   } catch {
     // Network fallback
   }
@@ -2887,6 +3172,12 @@ export async function updateAdminSidebarMenuConfig(
     if (res.ok && data?.config) {
       const normalized = normalizeSidebarMenuConfig(data.config);
       writeLocalSidebarMenuConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.sidebarMenuConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -2925,6 +3216,12 @@ export async function resetAdminSidebarMenuConfigDefaults(): Promise<AdminSideba
     if (res.ok && data?.config) {
       const normalized = normalizeSidebarMenuConfig(data.config);
       writeLocalSidebarMenuConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.sidebarMenuConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -2958,16 +3255,22 @@ export interface AdminDailySummaryConfigResponse {
 
 export async function fetchPublicDailySummaryConfig(): Promise<DailySummaryConfig> {
   try {
-    const res = await fetch('/api/nba/daily-summary-config', {
-      method: 'GET',
-      cache: 'no-store',
+    return await swrFetchJson<DailySummaryConfig>({
+      key: SWR_PUBLIC_KEYS.dailySummaryConfig,
+      url: '/api/nba/daily-summary-config',
+      freshTtlMs: PUBLIC_CONFIG_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_CONFIG_STALE_TTL_MS,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as { config?: unknown };
+        if (!data?.config) throw new Error('Invalid daily summary config');
+        return normalizeDailySummaryConfig(data.config);
+      },
+      onUpdate: (normalized) => {
+        writeLocalDailySummaryConfig(normalized);
+      },
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.config) {
-      const normalized = normalizeDailySummaryConfig(data.config);
-      writeLocalDailySummaryConfig(normalized);
-      return normalized;
-    }
   } catch {
     // Network fallback
   }
@@ -3027,6 +3330,12 @@ export async function updateAdminDailySummaryConfig(
     if (res.ok && data?.config) {
       const normalized = normalizeDailySummaryConfig(data.config);
       writeLocalDailySummaryConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.dailySummaryConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -3066,6 +3375,12 @@ export async function resetAdminDailySummaryConfigDefaults(): Promise<AdminDaily
     if (res.ok && data?.config) {
       const normalized = normalizeDailySummaryConfig(data.config);
       writeLocalDailySummaryConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.dailySummaryConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -3099,16 +3414,22 @@ export interface AdminFormIndexConfigResponse {
 
 export async function fetchPublicFormIndexConfig(): Promise<FormIndexConfig> {
   try {
-    const res = await fetch('/api/nba/form-index-config', {
-      method: 'GET',
-      cache: 'no-store',
+    return await swrFetchJson<FormIndexConfig>({
+      key: SWR_PUBLIC_KEYS.formIndexConfig,
+      url: '/api/nba/form-index-config',
+      freshTtlMs: PUBLIC_CONFIG_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_CONFIG_STALE_TTL_MS,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as { config?: unknown };
+        if (!data?.config) throw new Error('Invalid form index config');
+        return normalizeFormIndexConfig(data.config);
+      },
+      onUpdate: (normalized) => {
+        writeLocalFormIndexConfig(normalized);
+      },
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.config) {
-      const normalized = normalizeFormIndexConfig(data.config);
-      writeLocalFormIndexConfig(normalized);
-      return normalized;
-    }
   } catch {
     // Network fallback
   }
@@ -3168,6 +3489,12 @@ export async function updateAdminFormIndexConfig(
     if (res.ok && data?.config) {
       const normalized = normalizeFormIndexConfig(data.config);
       writeLocalFormIndexConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.formIndexConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -3207,6 +3534,12 @@ export async function resetAdminFormIndexConfigDefaults(): Promise<AdminFormInde
     if (res.ok && data?.config) {
       const normalized = normalizeFormIndexConfig(data.config);
       writeLocalFormIndexConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.formIndexConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -3240,16 +3573,22 @@ export interface AdminGamedayLayoutConfigResponse {
 
 export async function fetchPublicGamedayLayoutConfig(): Promise<GamedayLayoutConfig> {
   try {
-    const res = await fetch('/api/nba/gameday/layout', {
-      method: 'GET',
-      cache: 'no-store',
+    return await swrFetchJson<GamedayLayoutConfig>({
+      key: SWR_PUBLIC_KEYS.gamedayLayoutConfig,
+      url: '/api/nba/gameday/layout',
+      freshTtlMs: PUBLIC_CONFIG_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_CONFIG_STALE_TTL_MS,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as { config?: unknown };
+        if (!data?.config) throw new Error('Invalid gameday layout config');
+        return normalizeGamedayLayoutConfig(data.config);
+      },
+      onUpdate: (normalized) => {
+        writeLocalGamedayLayoutConfig(normalized);
+      },
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.config) {
-      const normalized = normalizeGamedayLayoutConfig(data.config);
-      writeLocalGamedayLayoutConfig(normalized);
-      return normalized;
-    }
   } catch {
     // Network fallback
   }
@@ -3313,6 +3652,12 @@ export async function updateAdminGamedayLayoutConfig(
     if (res.ok && data?.config) {
       const normalized = normalizeGamedayLayoutConfig(data.config);
       writeLocalGamedayLayoutConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.gamedayLayoutConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -3348,6 +3693,12 @@ export async function resetAdminGamedayLayoutConfigDefaults(): Promise<AdminGame
     if (res.ok && data?.config) {
       const normalized = normalizeGamedayLayoutConfig(data.config);
       writeLocalGamedayLayoutConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.gamedayLayoutConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
       return {
         ok: true,
         config: normalized,
@@ -3367,6 +3718,421 @@ export async function resetAdminGamedayLayoutConfigDefaults(): Promise<AdminGame
     };
   }
 }
+
+// ── Career High Pace Config (Fase 28: Radar "En Ritmo de Récord Personal") ──
+
+export interface AdminCareerHighPaceConfigResponse {
+  ok: boolean;
+  unauthorized?: boolean;
+  config?: CareerHighPaceConfig;
+  defaults?: CareerHighPaceConfigValues;
+  error?: string;
+}
+
+export interface AdminCareerHighPacePreviewResponse {
+  ok: boolean;
+  unauthorized?: boolean;
+  summary?: CareerHighPaceResponse['summary'];
+  totalEvaluatedPlayers?: number;
+  veteranEvaluatedPlayers?: number;
+  rookieEvaluatedPlayers?: number;
+  error?: string;
+}
+
+export async function fetchPublicCareerHighPaceConfig(): Promise<CareerHighPaceConfig> {
+  try {
+    return await swrFetchJson<CareerHighPaceConfig>({
+      key: SWR_PUBLIC_KEYS.careerHighPaceConfig,
+      url: '/api/nba/career-pace-config',
+      freshTtlMs: PUBLIC_CONFIG_FRESH_TTL_MS,
+      staleTtlMs: PUBLIC_CONFIG_STALE_TTL_MS,
+      retries: 1,
+      fetchInit: { method: 'GET', cache: 'no-store' },
+      transform: (raw) => {
+        const data = raw as { config?: unknown };
+        if (!data?.config) throw new Error('Invalid career pace config');
+        return normalizeCareerHighPaceConfig(data.config);
+      },
+      onUpdate: (normalized) => {
+        writeLocalCareerHighPaceConfig(normalized);
+      },
+    });
+  } catch {
+    // Network fallback
+  }
+  return (
+    readLocalCareerHighPaceConfig() ??
+    normalizeCareerHighPaceConfig(DEFAULT_CAREER_HIGH_PACE_CONFIG)
+  );
+}
+
+export async function fetchAdminCareerHighPaceConfig(): Promise<AdminCareerHighPaceConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/career-pace-config', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeCareerHighPaceConfig(data.config);
+      writeLocalCareerHighPaceConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
+      };
+    }
+  } catch {
+    // Network fallback
+  }
+  return {
+    ok: true,
+    config:
+      readLocalCareerHighPaceConfig() ??
+      normalizeCareerHighPaceConfig(DEFAULT_CAREER_HIGH_PACE_CONFIG),
+    defaults: DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
+  };
+}
+
+export async function updateAdminCareerHighPaceConfig(
+  values: CareerHighPaceConfigValues
+): Promise<AdminCareerHighPaceConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/career-pace-config', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(values),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeCareerHighPaceConfig(data.config);
+      writeLocalCareerHighPaceConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.careerHighPaceConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
+      invalidateCareerHighPaceClientCache();
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error:
+        data?.error || 'No se pudo guardar la configuración de Radar Career High.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al guardar la configuración en el servidor.',
+    };
+  }
+}
+
+export async function resetAdminCareerHighPaceConfigDefaults(): Promise<AdminCareerHighPaceConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/career-pace-config/reset-defaults', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeCareerHighPaceConfig(data.config);
+      writeLocalCareerHighPaceConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.careerHighPaceConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
+      invalidateCareerHighPaceClientCache();
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error:
+        data?.error || 'No se pudo restablecer la configuración de Radar Career High.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al restablecer la configuración en el servidor.',
+    };
+  }
+}
+
+export async function previewAdminCareerHighPaceConfig(
+  values: CareerHighPaceConfigValues
+): Promise<AdminCareerHighPacePreviewResponse> {
+  try {
+    const res = await fetch('/api/admin/career-pace-config/preview', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(values),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.summary) {
+      return {
+        ok: true,
+        summary: data.summary,
+        totalEvaluatedPlayers: data.totalEvaluatedPlayers,
+        veteranEvaluatedPlayers: data.veteranEvaluatedPlayers,
+        rookieEvaluatedPlayers: data.rookieEvaluatedPlayers,
+      };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudo calcular la vista previa.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al calcular la vista previa.',
+    };
+  }
+}
+
+// ============================================================================
+// Permanent GameDay Archive & Sealing (Fase 29)
+// ============================================================================
+
+export const DEFAULT_ARCHIVE_CONFIG_VALUES: GameDayArchiveConfigValues = {
+  enabled: true,
+  sealAfterDays: 3,
+  autoGenerateDailyChronicle: true,
+  autoGenerateGameChronicles: true,
+  preserveChroniclesOnSeal: true,
+};
+
+export interface AdminArchiveOverviewResponse {
+  ok: boolean;
+  overview?: GameDayArchiveOverviewPayload;
+  error?: string;
+  unauthorized?: boolean;
+}
+
+export interface AdminArchiveConfigResponse {
+  ok: boolean;
+  config?: GameDayArchiveConfig;
+  defaults?: GameDayArchiveConfigValues;
+  error?: string;
+  unauthorized?: boolean;
+}
+
+export interface AdminArchiveConsolidateResponse {
+  ok: boolean;
+  result?: GameDayArchiveActionResult;
+  error?: string;
+  unauthorized?: boolean;
+}
+
+export async function fetchAdminArchiveOverview(): Promise<AdminArchiveOverviewResponse> {
+  try {
+    const res = await fetch('/api/admin/archive/overview', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true, error: 'Sesión expirada o no disponible.' };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config && data?.summary && Array.isArray(data?.dates)) {
+      return {
+        ok: true,
+        overview: {
+          config: data.config,
+          defaults: data.defaults || DEFAULT_ARCHIVE_CONFIG_VALUES,
+          storage: data.storage,
+          todayIso: data.todayIso,
+          summary: data.summary,
+          dates: data.dates,
+          health: data.health,
+        },
+      };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudo cargar el inventario del archivo histórico.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al consultar el archivo histórico.',
+    };
+  }
+}
+
+export async function updateAdminArchiveConfig(
+  values: GameDayArchiveConfigValues
+): Promise<AdminArchiveConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/archive/config', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(values),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true, error: 'Sesión expirada o no disponible.' };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      return {
+        ok: true,
+        config: data.config,
+        defaults: data.defaults || DEFAULT_ARCHIVE_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudo guardar la configuración del archivo histórico.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al guardar la configuración del archivo.',
+    };
+  }
+}
+
+export async function resetAdminArchiveConfig(): Promise<AdminArchiveConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/archive/config/reset-defaults', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true, error: 'Sesión expirada o no disponible.' };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      return {
+        ok: true,
+        config: data.config,
+        defaults: data.defaults || DEFAULT_ARCHIVE_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudieron restablecer los valores base del archivo.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al restablecer la configuración del archivo.',
+    };
+  }
+}
+
+export async function runAdminArchiveDateAction(payload: {
+  date: string;
+  mode: GameDayArchiveActionMode;
+  includeDailyChronicle?: boolean;
+  includeGameChronicles?: boolean;
+  forceRegenerateChronicles?: boolean;
+  preserveChroniclesOnSeal?: boolean;
+  skipExternalRefresh?: boolean;
+}): Promise<AdminArchiveConsolidateResponse> {
+  try {
+    const res = await fetch('/api/admin/archive/consolidate', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true, error: 'Sesión expirada o no disponible.' };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.result) {
+      return {
+        ok: true,
+        result: data.result,
+      };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudo procesar la jornada solicitada.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión o tiempo de espera agotado al procesar la jornada.',
+    };
+  }
+}
+
+export interface AdminArchiveHealthResponse {
+  ok: boolean;
+  health?: GameDayArchiveHealthReport;
+  error?: string;
+  unauthorized?: boolean;
+}
+
+export async function fetchAdminArchiveHealth(): Promise<AdminArchiveHealthResponse> {
+  try {
+    const res = await fetch('/api/admin/archive/health', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true, error: 'Sesión expirada o no disponible.' };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.health) {
+      return {
+        ok: true,
+        health: data.health,
+      };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudo comprobar la salud del archivo histórico.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al verificar la salud del archivo histórico.',
+    };
+  }
+}
+
 
 
 
