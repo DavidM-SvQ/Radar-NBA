@@ -1,8 +1,22 @@
 {
   "version": 1,
-  "updatedAt": 1796975871667,
+  "updatedAt": 1796978722460,
   "lastVerifiedAt": null,
   "recentRuns": [
+    {
+      "id": "github_actions-1796978722460",
+      "timestamp": "2026-12-11T08:45:22.460Z",
+      "source": "github_actions",
+      "status": "warning",
+      "summary": "1 jornada(s) procesada(s): 2026-12-10.",
+      "datesProcessed": [
+        "2026-12-10"
+      ],
+      "errors": [
+        "2026-12-10: Crónica partido 0022601227: isQuotaExhaustedError is not defined"
+      ],
+      "durationMs": 87556
+    },
     {
       "id": "github_actions-1796975871667",
       "timestamp": "2026-12-11T07:57:51.667Z",
