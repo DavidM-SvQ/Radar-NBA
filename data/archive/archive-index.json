@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": 1796978722085,
+  "updatedAt": 1796981068313,
   "dates": {
     "2026-12-07": {
       "date": "2026-12-07",
@@ -52,7 +52,7 @@
       "archivedBoxscoresCount": 13,
       "archivedGameChroniclesCount": 12,
       "consolidatedAt": 1796975497962,
-      "statsRefreshedAt": 1796978647195,
+      "statsRefreshedAt": 1796980991778,
       "sealedAt": null,
       "statsRevision": 1,
       "archiveMonth": "2026-12"

@@ -1,8 +1,34 @@
 {
   "version": 1,
-  "updatedAt": 1796978722460,
-  "lastVerifiedAt": null,
+  "updatedAt": 1796981068701,
+  "lastVerifiedAt": "2026-12-11T08:46:37.112Z",
   "recentRuns": [
+    {
+      "id": "github_actions-1796981068701",
+      "timestamp": "2026-12-11T09:24:28.701Z",
+      "source": "github_actions",
+      "status": "warning",
+      "summary": "1 jornada(s) procesada(s): 2026-12-10.",
+      "datesProcessed": [
+        "2026-12-10"
+      ],
+      "errors": [
+        "2026-12-10: Crónica partido 0022601227: isQuotaExhaustedError is not defined"
+      ],
+      "durationMs": 89440
+    },
+    {
+      "id": "verify_cron-1796978797112",
+      "timestamp": "2026-12-11T08:46:37.112Z",
+      "source": "verify_cron",
+      "status": "warning",
+      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
+      "datesProcessed": [
+        "2026-12-10"
+      ],
+      "errors": [],
+      "durationMs": 11754
+    },
     {
       "id": "github_actions-1796978722460",
       "timestamp": "2026-12-11T08:45:22.460Z",
