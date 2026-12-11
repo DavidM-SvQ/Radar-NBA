@@ -8,7 +8,7 @@ import type {
   ThresholdSettings,
   WindowSize,
 } from '../types/nba';
-import { formatSigned, mean, round1, stdDev } from './analytics';
+import { formatSigned, mean, round1, stdDev } from './numberFormatters';
 
 export interface MetricBenchmark {
   mean: number;

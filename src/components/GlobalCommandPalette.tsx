@@ -5,6 +5,7 @@ import {
   Award,
   BookOpen,
   CalendarDays,
+  Clock,
   Compass,
   CornerDownLeft,
   Crown,
@@ -12,20 +13,25 @@ import {
   FlaskConical,
   Gamepad2,
   HeartPulse,
+  Keyboard,
   ListOrdered,
   Loader2,
   Lock,
+  Moon,
   Search,
   Shield,
   Sliders,
   Star,
+  Sun,
   Swords,
+  Trash2,
   TrendingUp,
   Trophy,
   Users,
   X,
   Zap,
 } from 'lucide-react';
+import { useColorMode } from '../context/ColorModeContext';
 import type {
   ActiveSection,
   AwardCategoryId,
@@ -35,6 +41,8 @@ import type {
   TeamSummary,
 } from '../types/nba';
 import { mean, normalizeSearchText, round1 } from '../utils/analytics';
+import type { RecentHistoryEntry } from '../utils/recentHistory';
+import type { PlayerQuickTradePayload } from './PlayerQuickActions';
 import { PlayerAvatar, TeamLogo } from './NbaVisuals';
 
 interface GlobalCommandPaletteProps {
@@ -43,6 +51,11 @@ interface GlobalCommandPaletteProps {
   players: PlayerSummary[];
   teams: TeamSummary[];
   watchlistIds: Set<string>;
+  recentHistory?: RecentHistoryEntry[];
+  onClearRecentHistory?: () => void;
+  onOpenRecentGame?: (eventId: string, date: string) => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
+  onOpenShortcutsHelp?: () => void;
   activeSection: ActiveSection;
   experienceMode: ExperienceMode;
   onNavigateSection: (section: ActiveSection) => void;
@@ -115,6 +128,25 @@ type PaletteEntry =
     }
   | {
       key: string;
+      kind: 'action_color_mode';
+      label: string;
+      subtitle: string;
+      keywords: string;
+    }
+  | {
+      key: string;
+      kind: 'action_shortcuts';
+      label: string;
+      subtitle: string;
+      keywords: string;
+    }
+  | {
+      key: string;
+      kind: 'recent';
+      item: RecentHistoryEntry;
+    }
+  | {
+      key: string;
       kind: 'team';
       team: TeamSummary;
       watched: boolean;
@@ -160,6 +192,20 @@ const SECTION_COMMANDS: Array<{
     subtitle: 'Marcadores NBA, quinteto ideal de la noche e informe de partido',
     keywords: 'partidos jornada calendario resultados marcadores anoche scouting',
     icon: CalendarDays,
+  },
+  {
+    sectionId: 'my_nba',
+    label: 'Mi NBA · Favoritos',
+    subtitle: 'Tu portada personal: pulso diario, equipos con bajas, jugadores con gráfica L5 y alertas',
+    keywords: 'mi nba favoritos estrella watchlist equipos jugadores seguimiento pulso diario',
+    icon: Star,
+  },
+  {
+    sectionId: 'standings',
+    label: 'Clasificación y Playoffs',
+    subtitle: 'Clasificación Este/Oeste, Este vs Oeste, Divisiones 6×6 y Simulador Play-In/Playoffs',
+    keywords: 'clasificacion standings playoffs play-in cuadro bracket simulador este oeste divisiones exportar 9:16 16:9',
+    icon: ListOrdered,
   },
   {
     sectionId: 'injuries',
@@ -341,6 +387,11 @@ export function GlobalCommandPalette({
   players,
   teams,
   watchlistIds,
+  recentHistory = [],
+  onClearRecentHistory,
+  onOpenRecentGame,
+  onOpenTradeMachine,
+  onOpenShortcutsHelp,
   activeSection,
   experienceMode,
   onNavigateSection,
@@ -355,6 +406,7 @@ export function GlobalCommandPalette({
   onOpenInDuel,
   onImportExternalPlayer,
 }: GlobalCommandPaletteProps) {
+  const { isLight, toggleColorMode } = useColorMode();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [duelFighterA, setDuelFighterA] = useState<CandidatePlayerRef | null>(
@@ -572,13 +624,32 @@ export function GlobalCommandPalette({
       }
     }
 
-    // 3. Empty query: show Starred Watchlist + Featured Players + Quick Sections
+    // 3. Empty query: show Recent History (up to 8) + Watchlist / Featured Players + Quick Sections
     if (!normQ) {
+      const recentPlayerIds = new Set<string>();
+      const recentTeamIds = new Set<string>();
+
+      for (const recentItem of recentHistory.slice(0, 8)) {
+        if (recentItem.kind === 'player') recentPlayerIds.add(recentItem.id);
+        if (recentItem.kind === 'team') recentTeamIds.add(recentItem.id);
+        result.push({
+          key: `recent:${recentItem.key}`,
+          kind: 'recent',
+          item: recentItem,
+        });
+      }
+
       const watchedPlayers = localCandidates
-        .filter((p) => watchlistIds.has(`player:${p.id}`))
+        .filter(
+          (p) =>
+            watchlistIds.has(`player:${p.id}`) && !recentPlayerIds.has(p.id)
+        )
         .slice(0, 5);
       const topScorers = [...localCandidates]
-        .filter((p) => !watchlistIds.has(`player:${p.id}`))
+        .filter(
+          (p) =>
+            !watchlistIds.has(`player:${p.id}`) && !recentPlayerIds.has(p.id)
+        )
         .sort((a, b) => (b.ptsAvg || 0) - (a.ptsAvg || 0))
         .slice(0, Math.max(0, 5 - watchedPlayers.length));
 
@@ -592,7 +663,9 @@ export function GlobalCommandPalette({
       }
 
       const watchedTeams = teams
-        .filter((t) => watchlistIds.has(`team:${t.id}`))
+        .filter(
+          (t) => watchlistIds.has(`team:${t.id}`) && !recentTeamIds.has(t.id)
+        )
         .slice(0, 3);
       for (const t of watchedTeams) {
         result.push({
@@ -625,6 +698,28 @@ export function GlobalCommandPalette({
             : 'Activa explicaciones humanas directas y lectura simplificada',
         keywords: 'modo sencillo avanzado nivel detalle',
       });
+
+      result.push({
+        key: 'action:toggle-color-mode',
+        kind: 'action_color_mode',
+        label: isLight
+          ? 'Cambiar a Modo Oscuro'
+          : 'Cambiar a Modo Claro (Editorial Paper)',
+        subtitle: isLight
+          ? 'Vuelve al lienzo nocturno de alto contraste'
+          : 'Activa fondo blanco puro y pizarra fría para lectura diurna',
+        keywords: 'modo claro oscuro tema luz noche sol luna editorial paper blanco',
+      });
+
+      if (onOpenShortcutsHelp) {
+        result.push({
+          key: 'action:shortcuts-help',
+          kind: 'action_shortcuts',
+          label: 'Guía de Atajos de Teclado (?)',
+          subtitle: 'Saltos G + tecla, flechas en Jornadas, pestañas de Ficha y Duelo/Trade',
+          keywords: 'atajos teclado shortcuts teclas ayuda guia ?',
+        });
+      }
 
       return result;
     }
@@ -731,6 +826,39 @@ export function GlobalCommandPalette({
       });
     }
 
+    if (
+      normalizeSearchText(
+        'modo claro oscuro tema luz noche sol luna editorial paper blanco dark light'
+      ).includes(normQ)
+    ) {
+      result.push({
+        key: 'action:toggle-color-mode',
+        kind: 'action_color_mode',
+        label: isLight
+          ? 'Cambiar a Modo Oscuro'
+          : 'Cambiar a Modo Claro (Editorial Paper)',
+        subtitle: isLight
+          ? 'Vuelve al tema oscuro original de RadarNBA'
+          : 'Activa lectura diurna de alto contraste sobre papel editorial',
+        keywords: 'modo claro oscuro tema luz noche sol luna editorial paper',
+      });
+    }
+
+    if (
+      onOpenShortcutsHelp &&
+      normalizeSearchText(
+        'atajos teclado shortcuts teclas ayuda guia interrogacion'
+      ).includes(normQ)
+    ) {
+      result.push({
+        key: 'action:shortcuts-help',
+        kind: 'action_shortcuts',
+        label: 'Guía de Atajos de Teclado (?)',
+        subtitle: 'Consulta todos los atajos globales, saltos G+tecla y controles de ficha',
+        keywords: 'atajos teclado shortcuts teclas ayuda guia',
+      });
+    }
+
     return result;
   }, [
     query,
@@ -740,8 +868,11 @@ export function GlobalCommandPalette({
     localCandidates,
     teams,
     watchlistIds,
+    recentHistory,
     activeSection,
     experienceMode,
+    isLight,
+    onOpenShortcutsHelp,
   ]);
 
   useEffect(() => {
@@ -772,7 +903,7 @@ export function GlobalCommandPalette({
 
   const executeEntryPrimary = async (
     entry: PaletteEntry,
-    modeOverride?: 'inspect' | 'duel' | 'comparator'
+    modeOverride?: 'inspect' | 'duel' | 'comparator' | 'trade'
   ) => {
     if (busyKey) return;
     setBusyKey(entry.key);
@@ -786,6 +917,43 @@ export function GlobalCommandPalette({
           onOpenInDuel(idA, idB);
           onClose();
         }
+        return;
+      }
+
+      if (entry.kind === 'recent') {
+        const item = entry.item;
+        if (item.kind === 'game') {
+          if (onOpenRecentGame) {
+            onOpenRecentGame(item.eventId, item.date);
+          } else {
+            onNavigateSection('gameday');
+          }
+          onClose();
+          return;
+        }
+        if (item.kind === 'team') {
+          if (modeOverride === 'comparator') {
+            onOpenInComparator('team', item.id);
+          } else {
+            onInspectEntity('team', item.id);
+          }
+          onClose();
+          return;
+        }
+        if (modeOverride === 'duel') {
+          onOpenInDuel(item.id);
+        } else if (modeOverride === 'trade' && onOpenTradeMachine && item.teamAbbr) {
+          onOpenTradeMachine({
+            teamAbbr: item.teamAbbr,
+            playerId: item.id,
+            playerName: item.name,
+          });
+        } else if (modeOverride === 'comparator') {
+          onOpenInComparator('player', item.id);
+        } else {
+          onInspectEntity('player', item.id);
+        }
+        onClose();
         return;
       }
 
@@ -825,6 +993,18 @@ export function GlobalCommandPalette({
         return;
       }
 
+      if (entry.kind === 'action_color_mode') {
+        toggleColorMode();
+        onClose();
+        return;
+      }
+
+      if (entry.kind === 'action_shortcuts') {
+        onClose();
+        onOpenShortcutsHelp?.();
+        return;
+      }
+
       if (entry.kind === 'team') {
         if (modeOverride === 'comparator') {
           onOpenInComparator('team', entry.team.id);
@@ -840,6 +1020,12 @@ export function GlobalCommandPalette({
         if (!resolvedId) return;
         if (modeOverride === 'duel') {
           onOpenInDuel(resolvedId);
+        } else if (modeOverride === 'trade' && onOpenTradeMachine && entry.player.teamAbbr) {
+          onOpenTradeMachine({
+            teamAbbr: entry.player.teamAbbr,
+            playerId: resolvedId,
+            playerName: entry.player.name,
+          });
         } else if (modeOverride === 'comparator') {
           onOpenInComparator('player', resolvedId);
         } else {
@@ -889,12 +1075,16 @@ export function GlobalCommandPalette({
     if (e.key === 'Enter' && entries[activeIndex]) {
       e.preventDefault();
       const target = entries[activeIndex];
-      if (e.shiftKey && target.kind === 'player') {
+      const isPlayerLike =
+        target.kind === 'player' ||
+        (target.kind === 'recent' && target.item.kind === 'player');
+      const isEntityLike =
+        isPlayerLike ||
+        target.kind === 'team' ||
+        (target.kind === 'recent' && target.item.kind === 'team');
+      if (e.shiftKey && isPlayerLike) {
         void executeEntryPrimary(target, 'duel');
-      } else if (
-        e.altKey &&
-        (target.kind === 'player' || target.kind === 'team')
-      ) {
+      } else if (e.altKey && isEntityLike) {
         void executeEntryPrimary(target, 'comparator');
       } else {
         void executeEntryPrimary(target);
@@ -1068,6 +1258,171 @@ export function GlobalCommandPalette({
                 );
               }
 
+              if (entry.kind === 'recent') {
+                const item = entry.item;
+                const isFirstRecent = idx === 0;
+                const isLastRecent =
+                  entries[idx + 1]?.kind !== 'recent' && idx + 1 < entries.length;
+                return (
+                  <div key={entry.key}>
+                    {isFirstRecent && (
+                      <div className="px-4 py-1.5 bg-[#0B1120]/90 border-b border-[#1E293B] flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-slate-400">
+                          <Clock className="w-3 h-3 text-orange-400" />
+                          <span>Historial reciente ({recentHistory.length})</span>
+                        </span>
+                        {onClearRecentHistory && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onClearRecentHistory();
+                            }}
+                            className="inline-flex items-center gap-1 text-slate-400 hover:text-rose-400 transition-colors"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Limpiar</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <div
+                      data-palette-idx={idx}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => void executeEntryPrimary(entry, 'inspect')}
+                      className={`px-3.5 sm:px-4 py-2.5 cursor-pointer transition-colors flex items-center justify-between gap-2.5 ${
+                        isSelected ? 'bg-[#182338]' : 'hover:bg-[#131C2E]'
+                      }`}
+                    >
+                      {item.kind === 'player' ? (
+                        <>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <PlayerAvatar
+                              playerId={item.id}
+                              name={item.name}
+                              teamAbbr={item.teamAbbr}
+                              showTeamBadge
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-sm font-semibold text-slate-100 truncate">
+                                  {item.name}
+                                </span>
+                                {watchlistIds.has(`player:${item.id}`) && (
+                                  <Star className="w-3.5 h-3.5 fill-orange-400 text-orange-400 shrink-0" />
+                                )}
+                              </div>
+                              <div className="text-xs text-slate-400 font-mono tabular-nums truncate">
+                                Jugador · {item.teamAbbr}
+                                {item.subtitle ? ` · ${item.subtitle}` : ''}
+                              </div>
+                            </div>
+                          </div>
+                          <div
+                            className="flex items-center gap-1.5 shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              title={`Enviar a ${item.name} al Duelo 1v1`}
+                              onClick={() =>
+                                void executeEntryPrimary(entry, 'duel')
+                              }
+                              className="px-2 py-1 text-[11px] font-medium rounded-md bg-[#0B1120] hover:bg-[#1E293B] border border-[#1E293B] hover:border-orange-500/50 text-orange-300 transition-colors whitespace-nowrap"
+                            >
+                              <span className="inline-flex items-center gap-1">
+                                <Swords className="w-3 h-3" />
+                                <span className="hidden sm:inline">1v1</span>
+                              </span>
+                            </button>
+                            {onOpenTradeMachine && item.teamAbbr && (
+                              <button
+                                type="button"
+                                title={`Abrir a ${item.name} en Trade Machine`}
+                                onClick={() =>
+                                  void executeEntryPrimary(entry, 'trade')
+                                }
+                                className="hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md bg-[#0B1120] hover:bg-[#1E293B] border border-[#1E293B] hover:border-sky-500/50 text-sky-300 transition-colors whitespace-nowrap"
+                              >
+                                <ArrowLeftRight className="w-3 h-3" />
+                                <span>Trade</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void executeEntryPrimary(entry, 'inspect')
+                              }
+                              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                                isSelected
+                                  ? 'bg-orange-500 text-slate-950'
+                                  : 'bg-[#131C2E] border border-[#1E293B] text-slate-200 hover:text-white'
+                              }`}
+                            >
+                              Ficha
+                            </button>
+                          </div>
+                        </>
+                      ) : item.kind === 'team' ? (
+                        <>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <TeamLogo abbr={item.abbr} size="sm" framed />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-sm font-semibold text-slate-100 truncate">
+                                  {item.name}
+                                </span>
+                                {watchlistIds.has(`team:${item.id}`) && (
+                                  <Star className="w-3.5 h-3.5 fill-orange-400 text-orange-400 shrink-0" />
+                                )}
+                              </div>
+                              <div className="text-xs text-slate-400 font-mono tabular-nums truncate">
+                                Equipo · {item.abbr}
+                                {item.subtitle ? ` · ${item.subtitle}` : ''}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="text-xs font-mono text-slate-400 whitespace-nowrap shrink-0">
+                            Ficha →
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#0B1120] border border-[#1E293B] shrink-0">
+                              <TeamLogo abbr={item.awayAbbr} size="xs" />
+                              <span className="text-[10px] font-mono text-slate-500">
+                                @
+                              </span>
+                              <TeamLogo abbr={item.homeAbbr} size="xs" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold text-slate-100 font-mono tabular-nums truncate">
+                                {item.label}
+                              </div>
+                              <div className="text-xs text-slate-400 font-mono tabular-nums truncate">
+                                Partido · Acta oficial{item.date ? ` · ${item.date}` : ''}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="text-xs font-mono text-orange-400 whitespace-nowrap shrink-0">
+                            Acta →
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    {isLastRecent && (
+                      <div className="px-4 py-1.5 bg-[#0B1120]/90 border-t border-[#1E293B] text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                        Destacados y navegación rápida
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
               if (entry.kind === 'player') {
                 const p = entry.player;
                 return (
@@ -1130,6 +1485,20 @@ export function GlobalCommandPalette({
                           <span className="sm:hidden">1v1</span>
                         </span>
                       </button>
+
+                      {onOpenTradeMachine && p.teamAbbr && (
+                        <button
+                          type="button"
+                          title={`Enviar a ${p.name} (${p.teamAbbr}) a la Trade Machine`}
+                          onClick={() =>
+                            void executeEntryPrimary(entry, 'trade')
+                          }
+                          className="hidden md:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md bg-[#0B1120] hover:bg-[#1E293B] border border-[#1E293B] hover:border-sky-500/50 text-sky-300 transition-colors whitespace-nowrap"
+                        >
+                          <ArrowLeftRight className="w-3 h-3" />
+                          <span>Trade</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -1330,7 +1699,17 @@ export function GlobalCommandPalette({
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-8 h-8 rounded-lg bg-[#0B1120] border border-[#1E293B] flex items-center justify-center shrink-0">
-                      <Sliders className="w-4 h-4 text-orange-400" />
+                      {entry.kind === 'action_color_mode' ? (
+                        isLight ? (
+                          <Moon className="w-4 h-4 text-sky-400" />
+                        ) : (
+                          <Sun className="w-4 h-4 text-amber-400" />
+                        )
+                      ) : entry.kind === 'action_shortcuts' ? (
+                        <Keyboard className="w-4 h-4 text-orange-400" />
+                      ) : (
+                        <Sliders className="w-4 h-4 text-orange-400" />
+                      )}
                     </div>
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-slate-100 truncate">
@@ -1342,7 +1721,7 @@ export function GlobalCommandPalette({
                     </div>
                   </div>
                   <span className="text-xs font-mono text-slate-400 whitespace-nowrap shrink-0">
-                    Aplicar
+                    {entry.kind === 'action_shortcuts' ? '?' : 'Aplicar'}
                   </span>
                 </div>
               );
@@ -1363,8 +1742,20 @@ export function GlobalCommandPalette({
               <strong className="text-slate-300">Shift+↵</strong> duelo 1v1
             </span>
             <span className="hidden md:inline">
-              <strong className="text-slate-300">Alt+↵</strong> comparar tramos
+              <strong className="text-slate-300">Alt+↵</strong> tramos
             </span>
+            {onOpenShortcutsHelp && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenShortcutsHelp();
+                }}
+                className="inline-flex items-center gap-1 text-slate-400 hover:text-orange-400 transition-colors"
+              >
+                <strong className="text-slate-300">?</strong> atajos
+              </button>
+            )}
           </div>
           <span className="font-mono text-slate-400">Ctrl+K / ⌘K</span>
         </div>

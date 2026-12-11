@@ -99,7 +99,7 @@ export function BroadcastScoreboardRibbon({
   return (
     <div
       aria-label="Cinta de marcadores NBA"
-      className="bg-[#080E1C]/90 backdrop-blur-md border-b border-slate-400/10 transition-colors"
+      className="bg-[#E3ECF6]/95 dark:bg-[#080E1C]/90 backdrop-blur-md border-b border-[#CBD8E8] dark:border-slate-400/10 transition-colors"
     >
       {/* Compact Toggle / Summary Strip */}
       <div className="px-3 sm:px-6 h-8 flex items-center justify-between gap-3 text-[11px]">
@@ -161,12 +161,12 @@ export function BroadcastScoreboardRibbon({
 
       {/* Expandable Horizontal Scoreboard Ticker */}
       {isOpen && (
-        <div className="relative border-t border-slate-400/10 bg-[#060A13]/75">
+        <div className="relative border-t border-[#CBD8E8] dark:border-slate-400/10 bg-[#DBE6F4]/85 dark:bg-[#060A13]/75">
           <button
             type="button"
             onClick={() => scrollByAmount(-1)}
             aria-label="Desplazar marcadores a la izquierda"
-            className="hidden md:flex items-center justify-center absolute left-1 top-1/2 -translate-y-1/2 z-10 w-7 h-11 rounded-md bg-[#0D1526]/95 border border-slate-400/15 text-slate-300 hover:text-white hover:border-sky-400/40 shadow-md transition-colors"
+            className="hidden md:flex items-center justify-center absolute left-1 top-1/2 -translate-y-1/2 z-10 w-7 h-11 rounded-md bg-white/95 dark:bg-[#0D1526]/95 border border-[#C6D4E6] dark:border-slate-400/15 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:border-sky-500/50 dark:hover:border-sky-400/40 shadow-sm dark:shadow-md transition-colors"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -188,8 +188,8 @@ export function BroadcastScoreboardRibbon({
                   title={`${g.awayAbbr} @ ${g.homeAbbr}${g.date ? ` · ${g.date}` : ''} — Abrir jornada`}
                   className={`group shrink-0 w-[142px] sm:w-[152px] rounded-lg px-2.5 py-1.5 border text-left transition-all flex flex-col justify-between gap-1 ${
                     g.isLive
-                      ? 'bg-[#0F1B33] border-emerald-400/35 hover:border-emerald-400/65'
-                      : 'bg-[#0D1526]/90 border-slate-400/15 hover:border-amber-400/45 hover:bg-[#131F36]'
+                      ? 'bg-emerald-50/90 dark:bg-[#0F1B33] border-emerald-500/45 dark:border-emerald-400/35 hover:border-emerald-500 dark:hover:border-emerald-400/65 shadow-xs'
+                      : 'bg-white dark:bg-[#0D1526]/90 border-[#CBD8E8] dark:border-slate-400/15 hover:border-amber-500/60 dark:hover:border-amber-400/45 hover:bg-slate-50 dark:hover:bg-[#131F36] shadow-xs'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1 text-[10px]">
@@ -284,7 +284,7 @@ export function BroadcastScoreboardRibbon({
             type="button"
             onClick={() => scrollByAmount(1)}
             aria-label="Desplazar marcadores a la derecha"
-            className="hidden md:flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 z-10 w-7 h-11 rounded-md bg-[#0D1526]/95 border border-slate-400/15 text-slate-300 hover:text-white hover:border-sky-400/40 shadow-md transition-colors"
+            className="hidden md:flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 z-10 w-7 h-11 rounded-md bg-white/95 dark:bg-[#0D1526]/95 border border-[#C6D4E6] dark:border-slate-400/15 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:border-sky-500/50 dark:hover:border-sky-400/40 shadow-sm dark:shadow-md transition-colors"
           >
             <ChevronRight className="w-4 h-4" />
           </button>

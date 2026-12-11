@@ -68,6 +68,11 @@ export const GameDayAnalyzerView = lazyWithPreload(() =>
     default: m.GameDayAnalyzerView,
   }))
 );
+export const StandingsPlayoffsHubView = lazyWithPreload(() =>
+  import('../standings/StandingsPlayoffsHubView').then((m) => ({
+    default: m.StandingsPlayoffsHubView,
+  }))
+);
 export const InjuriesRotationView = lazyWithPreload(() =>
   import('../InjuriesRotationView').then((m) => ({
     default: m.InjuriesRotationView,
@@ -153,6 +158,16 @@ export const GamesHubView = lazyWithPreload(() =>
     default: m.GamesHubView,
   }))
 );
+export const MyNbaHubView = lazyWithPreload(() =>
+  import('../mynba/MyNbaHubView').then((m) => ({
+    default: m.MyNbaHubView,
+  }))
+);
+export const AppAdminWorkspace = lazyWithPreload(() =>
+  import('./AppAdminWorkspace').then((m) => ({
+    default: m.AppAdminWorkspace,
+  }))
+);
 export const AdminSecurityConfigPanel = lazyWithPreload(() =>
   import('../AdminSecurityConfigPanel').then((m) => ({
     default: m.AdminSecurityConfigPanel,
@@ -236,6 +251,9 @@ export function preloadSectionChunk(section: ActiveSection): void {
     case 'gameday':
       void GameDayAnalyzerView.preload();
       break;
+    case 'standings':
+      void StandingsPlayoffsHubView.preload();
+      break;
     case 'injuries':
       void InjuriesRotationView.preload();
       break;
@@ -281,7 +299,11 @@ export function preloadSectionChunk(section: ActiveSection): void {
     case 'games':
       void GamesHubView.preload();
       break;
+    case 'my_nba':
+      void MyNbaHubView.preload();
+      break;
     case 'fantasy_espn':
+      void AppAdminWorkspace.preload();
       void FantasyEspnAssistantView.preload();
       void AdminSecurityConfigPanel.preload();
       void AdminMilestoneNotificationsPanel.preload();

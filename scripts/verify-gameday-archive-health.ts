@@ -73,15 +73,22 @@ async function sendOptionalResendAlert(subject: string, lines: string[]): Promis
 async function main() {
   const startedAt = Date.now();
   const args = parseArgs(process.argv.slice(2));
-  const { availableDates } = await getAvailableGameDayDates(false);
+  const { availableDates, latestCompletedDate, incompleteLiveDates } =
+    await getAvailableGameDayDates(false);
 
   console.log(
-    `[RadarNBA Archive Guard] Comprobando integridad del archivo histórico permanente (fechas NBA=${availableDates.length})...`
+    `[RadarNBA Archive Guard] Comprobando integridad del archivo histórico permanente (fechas NBA=${availableDates.length}${
+      incompleteLiveDates.length > 0
+        ? ` · en juego/pendiente de cierre: ${incompleteLiveDates.join(", ")}`
+        : ""
+    })...`
   );
 
   const report = await verifyArchiveHealth(availableDates, {
     checkRedisLive: true,
     verifyDiskGzip: true,
+    latestCompletedDateOverride: latestCompletedDate,
+    inProgressDates: incompleteLiveDates,
   });
 
   const fatalFailures: string[] = [];
@@ -122,7 +129,7 @@ async function main() {
       !report.redisHealth.configured
         ? "No configurado en secretos"
         : report.redisHealth.reachable
-        ? `Conectado (${report.redisHealth.latencyMs ?? 0}ms) · Índice ${report.redisHealth.indexSynced ? "sincronizado" : "pendiente"}`
+        ? `Conectado (${report.redisHealth.latencyMs ?? 0}ms · ${report.redisHealth.host || "host?"} · ${report.redisHealth.redisDatesCount ?? "?"} jornadas) · Índice ${report.redisHealth.indexSynced ? "sincronizado" : "pendiente"}`
         : `SIN CONEXIÓN (${report.redisHealth.error || "error"})`
     }`,
     `- **Gemini API Key**: ${report.geminiKeyConfigured ? "Configurada" : "Ausente"}`,
@@ -144,7 +151,7 @@ async function main() {
   appendGitHubSummary(summaryLines.join("\n"));
 
   console.log(
-    `[RadarNBA Archive Guard] Última jornada=${report.latestCompletedDate || "N/A"} (${report.latestDateArchived ? report.latestDateStatus : "pendiente"}) · Disco=${report.diskIntegrity.ok ? "OK" : "ERROR"} (${report.diskIntegrity.filesChecked} archivos) · Redis=${report.redisHealth.configured ? (report.redisHealth.reachable ? `OK ${report.redisHealth.latencyMs}ms` : "ERROR") : "no-config"} · Vencidas=${report.overdueSealDates.length}`
+    `[RadarNBA Archive Guard] Última jornada=${report.latestCompletedDate || "N/A"} (${report.latestDateArchived ? report.latestDateStatus : "pendiente"}) · Disco=${report.diskIntegrity.ok ? "OK" : "ERROR"} (${report.diskIntegrity.filesChecked} archivos) · Redis=${report.redisHealth.configured ? (report.redisHealth.reachable ? `OK ${report.redisHealth.latencyMs}ms (${report.redisHealth.host || "?"}, ${report.redisHealth.redisDatesCount ?? "?"}j)` : "ERROR") : "no-config"} · Vencidas=${report.overdueSealDates.length}`
   );
 
   if (args.recordRun || fatalFailures.length > 0) {

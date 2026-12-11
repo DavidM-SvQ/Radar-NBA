@@ -203,7 +203,7 @@ jobs:
 
           TODAY_UTC=$(date -u +"%Y-%m-%d")
           git commit -m "chore(data): actualizar snapshot diario y archivo histórico NBA (${TODAY_UTC} · ${GAMES27} PJ 26-27)"
-          git pull origin "${GITHUB_REF_NAME}" --rebase -X ours || true
+          git pull origin "${GITHUB_REF_NAME}" --rebase -X theirs || true
           git push origin "HEAD:${GITHUB_REF_NAME}"
           echo "[RadarNBA CI] Snapshots y archivo histórico permanente actualizados y enviados a ${GITHUB_REF_NAME}."
 

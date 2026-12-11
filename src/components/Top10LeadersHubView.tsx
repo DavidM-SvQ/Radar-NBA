@@ -49,6 +49,10 @@ import { buildInjuriesLookupIndex, findPlayerInjury } from '../utils/injuriesCli
 import { InjuryStatusBadge } from './InjuryStatusBadge';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { useHoverPreview } from '../context/HoverPreviewContext';
+import {
+  PlayerQuickActions,
+  type PlayerQuickTradePayload,
+} from './PlayerQuickActions';
 
 interface Top10LeadersHubViewProps {
   players: PlayerSummary[];
@@ -66,6 +70,8 @@ interface Top10LeadersHubViewProps {
   totalLeaguePlayersAvailable?: number;
   onLoadAllPlayers?: () => void;
   embeddedMode?: 'top10' | 'quintetos';
+  onOpenInDuel?: (playerId: string) => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
 }
 
 type HubPrimaryTab = 'top10' | 'quintetos';
@@ -97,6 +103,8 @@ export function Top10LeadersHubView({
   totalLeaguePlayersAvailable = 0,
   onLoadAllPlayers,
   embeddedMode,
+  onOpenInDuel,
+  onOpenTradeMachine,
 }: Top10LeadersHubViewProps) {
   const { showPreview, hidePreview } = useHoverPreview();
   const [primaryTab, setPrimaryTab] = useState<HubPrimaryTab>(embeddedMode ?? 'top10');
@@ -1349,6 +1357,14 @@ export function Top10LeadersHubView({
                                       {injury && (
                                         <InjuryStatusBadge injury={injury} compact />
                                       )}
+                                      <PlayerQuickActions
+                                        variant="table"
+                                        playerId={row.playerId}
+                                        playerName={row.playerName}
+                                        teamAbbr={row.teamAbbr}
+                                        onOpenInDuel={onOpenInDuel}
+                                        onOpenTradeMachine={onOpenTradeMachine}
+                                      />
                                     </div>
                                     <p className="text-[11px] text-slate-400 truncate">
                                       {row.teamAbbr} · {row.position} · {row.conference}

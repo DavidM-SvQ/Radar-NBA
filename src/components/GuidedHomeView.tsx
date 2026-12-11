@@ -23,7 +23,7 @@ import {
   type TrendBreakoutAxis,
   type WindowSize,
 } from '../types/nba';
-import { formatSigned, mean, round1 } from '../utils/analytics';
+import { formatSigned, mean, round1 } from '../utils/numberFormatters';
 import {
   describeZScoreHuman,
   evaluateVsLeague,
@@ -65,7 +65,6 @@ import {
 } from '../utils/tableSort';
 import { EntityBadge, MiniSparkline, PlayerAvatar, TeamLogo } from './NbaVisuals';
 import { ExportImageButton } from './ExportImageButton';
-import { buildTableSnapshotBlob } from '../utils/exportImageCard';
 import { UnifiedEntityFilterBar } from './UnifiedEntityFilterBar';
 import {
   DEFAULT_UNIFIED_FILTERS,
@@ -93,6 +92,7 @@ import {
 } from '../utils/formIndexConfig';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { useHoverPreview } from '../context/HoverPreviewContext';
+import type { PlayerQuickTradePayload } from './PlayerQuickActions';
 
 interface GuidedHomeViewProps {
   players: PlayerSummary[];
@@ -116,6 +116,8 @@ interface GuidedHomeViewProps {
   formIndexConfig?: FormIndexConfig;
   seasonAwardsData?: SeasonAwardsPayload | null;
   onOpenMvpAwards?: () => void;
+  onOpenInDuel?: (playerId: string) => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
 }
 
 interface FeaturedTeamRow {
@@ -151,6 +153,8 @@ export function GuidedHomeView({
   formIndexConfig = DEFAULT_FORM_INDEX_CONFIG,
   seasonAwardsData = null,
   onOpenMvpAwards,
+  onOpenInDuel,
+  onOpenTradeMachine,
 }: GuidedHomeViewProps) {
   const { showPreview, hidePreview } = useHoverPreview();
   const resolvedFormConfig = useMemo(
@@ -980,6 +984,7 @@ export function GuidedHomeView({
 
   // Context-aware PNG Export for Block 01
   const handleBuildBlock01Image = async () => {
+    const { buildTableSnapshotBlob } = await import('../utils/exportImageCard');
     const dateSlug = new Date().toISOString().slice(0, 10);
 
     if (deviationsMode === 'form') {
@@ -2087,6 +2092,8 @@ export function GuidedHomeView({
             watchlistIds={watchlistIds}
             onToggleWatchlist={onToggleWatchlist}
             onInspectEntity={onInspectEntity}
+            onOpenInDuel={onOpenInDuel}
+            onOpenTradeMachine={onOpenTradeMachine}
             onNavigateSection={onNavigateSection}
             onResetFilters={handleResetFilters}
             includeUnavailable={includeUnavailableForm}

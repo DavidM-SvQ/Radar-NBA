@@ -272,6 +272,7 @@ export const DEFAULT_WEB_FEATURE_FLAGS = {
   showHeroicBadges: false,
   themeStyle: "v3_broadcast",
   defaultVisualDensity: "editorial",
+  defaultColorMode: "dark",
   defaultSeasonMode: "2027",
   defaultPlayerMatchWindow: 18,
   minZScore: 1.5,
@@ -311,6 +312,11 @@ function sanitizeWebFeatureFlagsPayload(parsed, base) {
       parsed?.defaultVisualDensity === "editorial"
         ? parsed.defaultVisualDensity
         : base.defaultVisualDensity ?? "editorial",
+    defaultColorMode:
+      parsed?.defaultColorMode === "light" ||
+      parsed?.defaultColorMode === "dark"
+        ? parsed.defaultColorMode
+        : base.defaultColorMode ?? "dark",
     defaultSeasonMode: validSeason,
     defaultPlayerMatchWindow: clampNum(parsed?.defaultPlayerMatchWindow, 3, 82, base.defaultPlayerMatchWindow, 0),
     minZScore: clampNum(parsed?.minZScore, 0.5, 3.0, base.minZScore, 1),

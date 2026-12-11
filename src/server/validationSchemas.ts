@@ -76,6 +76,7 @@ const webFeatureFlagsBodySchema = z.strictObject({
   showHeroicBadges: z.boolean({ error: "El estado de insignias debe ser booleano." }).optional(),
   themeStyle: z.enum(["v3_broadcast", "v2_editorial", "classic"], { error: "Estilo visual no válido (permitidos: v3_broadcast, v2_editorial, classic)." }).optional(),
   defaultVisualDensity: z.enum(["editorial", "compact"], { error: "Densidad visual no válida (permitidos: editorial, compact)." }).optional(),
+  defaultColorMode: z.enum(["dark", "light"], { error: "Modo de color no válido (permitidos: dark, light)." }).optional(),
   defaultSeasonMode: z.enum(["2027", "2026", "2025", "2024"], { error: "Temporada por defecto no válida." }).optional(),
   defaultPlayerMatchWindow: z.coerce.number().int().min(3).max(82).optional(),
   minZScore: z.coerce.number().min(0.5).max(3.0).optional(),
@@ -86,6 +87,7 @@ const webFeatureFlagsBodySchema = z.strictObject({
     data.showHeroicBadges !== undefined ||
     data.themeStyle !== undefined ||
     data.defaultVisualDensity !== undefined ||
+    data.defaultColorMode !== undefined ||
     data.defaultSeasonMode !== undefined ||
     data.defaultPlayerMatchWindow !== undefined ||
     data.minZScore !== undefined ||

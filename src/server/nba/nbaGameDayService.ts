@@ -207,6 +207,11 @@ function buildIndividualMatchupKeys(params) {
   }
   return { simple: picked.map((p) => p.simple), advanced: picked.map((p) => p.advanced) };
 }
+function isPostponedOrCancelledStatus(statusText?: string): boolean {
+  return /\b(ppd|postponed|cancel|canceled|cancelled|suspend|suspended)\b/i.test(
+    String(statusText || "")
+  );
+}
 async function getAvailableGameDayDates(forceRefresh = false) {
   const full = await getFullLeagueMemory(forceRefresh);
   const dateEventMap = /* @__PURE__ */ new Map();
@@ -226,10 +231,10 @@ async function getAvailableGameDayDates(forceRefresh = false) {
     .map(([date, info]) => ({ date, seasonLabel: info.seasonLabel, gamesCount: info.eventIds.size }))
     .sort((a, b) => b.date.localeCompare(a.date));
   const liveOrScheduledToday = await fetchLiveScoreboardGames(void 0, forceRefresh);
-  const incompleteLiveDates = /* @__PURE__ */ new Set();
+  const incompleteLiveDates = /* @__PURE__ */ new Set<string>();
   for (const lg of liveOrScheduledToday || []) {
     const lgDate = String(lg?.date || "").slice(0, 10);
-    if (lgDate && !lg.isCompleted) {
+    if (lgDate && !lg.isCompleted && !isPostponedOrCancelledStatus(lg?.statusText)) {
       incompleteLiveDates.add(lgDate);
     }
   }
@@ -237,6 +242,7 @@ async function getAvailableGameDayDates(forceRefresh = false) {
   return {
     availableDates,
     liveOrScheduledToday,
+    incompleteLiveDates: [...incompleteLiveDates],
     latestCompletedDate: latestCompletedOpt?.date || null,
   };
 }
@@ -257,10 +263,10 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
   }
   const availableDates = [...dateEventMap.entries()].map(([date, info]) => ({ date, seasonLabel: info.seasonLabel, gamesCount: info.eventIds.size })).sort((a, b) => b.date.localeCompare(a.date));
   const liveOrScheduledToday = await fetchLiveScoreboardGames(void 0, forceRefresh);
-  const incompleteLiveDates = /* @__PURE__ */ new Set();
+  const incompleteLiveDates = /* @__PURE__ */ new Set<string>();
   for (const lg of liveOrScheduledToday || []) {
     const lgDate = String(lg?.date || "").slice(0, 10);
-    if (lgDate && !lg.isCompleted) {
+    if (lgDate && !lg.isCompleted && !isPostponedOrCancelledStatus(lg?.statusText)) {
       incompleteLiveDates.add(lgDate);
     }
   }

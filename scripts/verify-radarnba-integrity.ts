@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -130,5 +131,25 @@ if (!workflowContent.includes('verify-nba-snapshot-freshness.ts')) {
   process.exit(1);
 }
 
-console.log('[RadarNBA Guard] ✅ INTEGRIDAD VERIFICADA DE FORMA EXITOSA: RadarNBA está protegido e intacto (incluyendo paridad CI/Vercel de snapshots).');
+// 6. Anti-drift guard: CSP SHA-256 hash of index.html inline theme script must stay aligned with src/server/apiApp.ts
+const apiAppPath = path.join(ROOT_DIR, 'src/server/apiApp.ts');
+if (!fs.existsSync(apiAppPath)) {
+  console.error('[CRÍTICO - RadarNBA Guard] Falta src/server/apiApp.ts.');
+  process.exit(1);
+}
+const apiAppContent = fs.readFileSync(apiAppPath, 'utf-8');
+const inlineScriptMatch = indexContent.match(/<script>([\s\S]*?)<\/script>/);
+if (!inlineScriptMatch) {
+  console.error('[CRÍTICO - RadarNBA Guard] No se encontró el micro-script síncrono de tema en index.html.');
+  process.exit(1);
+}
+const expectedScriptHash = `'sha256-${crypto.createHash('sha256').update(inlineScriptMatch[1], 'utf8').digest('base64')}'`;
+if (!apiAppContent.includes(expectedScriptHash)) {
+  console.error(
+    `[CRÍTICO - RadarNBA Guard] Desfase CSP detectado: el hash SHA-256 del script de tema en index.html (${expectedScriptHash}) no coincide con THEME_BOOT_SCRIPT_CSP_HASH en src/server/apiApp.ts.`
+  );
+  process.exit(1);
+}
+
+console.log('[RadarNBA Guard] ✅ INTEGRIDAD VERIFICADA DE FORMA EXITOSA: RadarNBA está protegido e intacto (incluyendo paridad CI/Vercel de snapshots y hash CSP).');
 process.exit(0);

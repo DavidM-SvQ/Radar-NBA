@@ -13,6 +13,7 @@ import {
   KeyRound,
   Lock,
   Minus,
+  Moon,
   Plus,
   Radio,
   Palette,
@@ -27,11 +28,13 @@ import {
   Sliders,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   Terminal,
   X,
   Zap,
 } from 'lucide-react';
 import { useThemeStyle, type ThemeStyle } from '../context/ThemeStyleContext';
+import { useColorMode, type ColorMode } from '../context/ColorModeContext';
 import {
   useVisualDensity,
   type VisualDensity,
@@ -142,6 +145,8 @@ export function AdminSecurityConfigPanel({
   onInspectorDefaultKpisChange,
 }: AdminSecurityConfigPanelProps) {
   const { themeStyle, setThemeStyle } = useThemeStyle();
+  const { serverDefaultColorMode, setColorMode, applyServerDefaultColorMode } =
+    useColorMode();
   const { serverDefaultDensity, setDensity, applyServerDefaultDensity } =
     useVisualDensity();
   const [expanded, setExpanded] = useState<boolean>(true);
@@ -160,6 +165,7 @@ export function AdminSecurityConfigPanel({
   const [savedWebConfig, setSavedWebConfig] = useState<{
     themeStyle: ThemeStyle;
     defaultVisualDensity: VisualDensity;
+    defaultColorMode: ColorMode;
     showHeroicBadges: boolean;
     defaultSeasonMode: '2027' | '2026' | '2025' | '2024';
     defaultPlayerMatchWindow: number;
@@ -170,6 +176,7 @@ export function AdminSecurityConfigPanel({
   }>(() => ({
     themeStyle,
     defaultVisualDensity: serverDefaultDensity,
+    defaultColorMode: serverDefaultColorMode,
     showHeroicBadges: Boolean(showHeroicBadges),
     defaultSeasonMode: normalizeSingleSeason(seasonMode),
     defaultPlayerMatchWindow: settings?.defaultPlayerMatchWindow ?? 18,
@@ -182,6 +189,9 @@ export function AdminSecurityConfigPanel({
   const [draftThemeStyle, setDraftThemeStyle] = useState<ThemeStyle>(themeStyle);
   const [draftVisualDensity, setDraftVisualDensity] =
     useState<VisualDensity>(serverDefaultDensity);
+  const [draftColorMode, setDraftColorMode] = useState<ColorMode>(
+    serverDefaultColorMode
+  );
   const [draftShowHeroicBadges, setDraftShowHeroicBadges] = useState<boolean>(
     Boolean(showHeroicBadges)
   );
@@ -314,6 +324,8 @@ export function AdminSecurityConfigPanel({
           : 'v3_broadcast';
       const resolvedDensity: VisualDensity =
         f.defaultVisualDensity === 'compact' ? 'compact' : 'editorial';
+      const resolvedColorMode: ColorMode =
+        f.defaultColorMode === 'light' ? 'light' : 'dark';
       const resolvedBadges = Boolean(f.showHeroicBadges);
       const resolvedSeason = normalizeSingleSeason(f.defaultSeasonMode ?? seasonMode);
       const resolvedMatchWindow =
@@ -330,6 +342,7 @@ export function AdminSecurityConfigPanel({
       setSavedWebConfig({
         themeStyle: resolvedTheme,
         defaultVisualDensity: resolvedDensity,
+        defaultColorMode: resolvedColorMode,
         showHeroicBadges: resolvedBadges,
         defaultSeasonMode: resolvedSeason,
         defaultPlayerMatchWindow: resolvedMatchWindow,
@@ -340,6 +353,7 @@ export function AdminSecurityConfigPanel({
       });
       setDraftThemeStyle(resolvedTheme);
       setDraftVisualDensity(resolvedDensity);
+      setDraftColorMode(resolvedColorMode);
       setDraftShowHeroicBadges(resolvedBadges);
       setDraftSeasonMode(resolvedSeason);
       setDraftPlayerMatchWindow(resolvedMatchWindow);
@@ -350,6 +364,7 @@ export function AdminSecurityConfigPanel({
       onHeroicBadgesChange?.(resolvedBadges);
       setThemeStyle(resolvedTheme);
       applyServerDefaultDensity(resolvedDensity);
+      applyServerDefaultColorMode(resolvedColorMode);
     }
     if (kpisRes.ok && kpisRes.config) {
       setSavedKpisConfig(kpisRes.config);
@@ -365,6 +380,7 @@ export function AdminSecurityConfigPanel({
     onInspectorDefaultKpisChange,
     setThemeStyle,
     applyServerDefaultDensity,
+    applyServerDefaultColorMode,
   ]);
 
   useEffect(() => {
@@ -527,6 +543,7 @@ export function AdminSecurityConfigPanel({
     return (
       draftThemeStyle !== savedWebConfig.themeStyle ||
       draftVisualDensity !== savedWebConfig.defaultVisualDensity ||
+      draftColorMode !== savedWebConfig.defaultColorMode ||
       draftShowHeroicBadges !== savedWebConfig.showHeroicBadges ||
       draftSeasonMode !== savedWebConfig.defaultSeasonMode ||
       draftPlayerMatchWindow !== savedWebConfig.defaultPlayerMatchWindow ||
@@ -537,6 +554,7 @@ export function AdminSecurityConfigPanel({
   }, [
     draftThemeStyle,
     draftVisualDensity,
+    draftColorMode,
     draftShowHeroicBadges,
     draftSeasonMode,
     draftPlayerMatchWindow,
@@ -549,6 +567,7 @@ export function AdminSecurityConfigPanel({
   const handleDiscardWebConfig = () => {
     setDraftThemeStyle(savedWebConfig.themeStyle);
     setDraftVisualDensity(savedWebConfig.defaultVisualDensity);
+    setDraftColorMode(savedWebConfig.defaultColorMode);
     setDraftShowHeroicBadges(savedWebConfig.showHeroicBadges);
     setDraftSeasonMode(savedWebConfig.defaultSeasonMode);
     setDraftPlayerMatchWindow(savedWebConfig.defaultPlayerMatchWindow);
@@ -566,6 +585,7 @@ export function AdminSecurityConfigPanel({
     const payload = {
       themeStyle: draftThemeStyle,
       defaultVisualDensity: draftVisualDensity,
+      defaultColorMode: draftColorMode,
       showHeroicBadges: draftShowHeroicBadges,
       defaultSeasonMode: draftSeasonMode,
       defaultPlayerMatchWindow: draftPlayerMatchWindow,
@@ -592,6 +612,8 @@ export function AdminSecurityConfigPanel({
           : draftThemeStyle;
       const savedDensity: VisualDensity =
         f.defaultVisualDensity === 'compact' ? 'compact' : 'editorial';
+      const savedColorMode: ColorMode =
+        f.defaultColorMode === 'light' ? 'light' : 'dark';
       const savedBadges = Boolean(f.showHeroicBadges);
       const savedSeason = normalizeSingleSeason(f.defaultSeasonMode ?? draftSeasonMode);
       const savedWindow = f.defaultPlayerMatchWindow ?? draftPlayerMatchWindow;
@@ -602,6 +624,7 @@ export function AdminSecurityConfigPanel({
       setSavedWebConfig({
         themeStyle: savedTheme,
         defaultVisualDensity: savedDensity,
+        defaultColorMode: savedColorMode,
         showHeroicBadges: savedBadges,
         defaultSeasonMode: savedSeason,
         defaultPlayerMatchWindow: savedWindow,
@@ -612,6 +635,7 @@ export function AdminSecurityConfigPanel({
       });
       setDraftThemeStyle(savedTheme);
       setDraftVisualDensity(savedDensity);
+      setDraftColorMode(savedColorMode);
       setDraftShowHeroicBadges(savedBadges);
       setDraftSeasonMode(savedSeason);
       setDraftPlayerMatchWindow(savedWindow);
@@ -623,6 +647,8 @@ export function AdminSecurityConfigPanel({
       setThemeStyle(savedTheme);
       applyServerDefaultDensity(savedDensity);
       setDensity(savedDensity);
+      applyServerDefaultColorMode(savedColorMode);
+      setColorMode(savedColorMode);
       onHeroicBadgesChange?.(savedBadges);
       onSeasonModeChange?.(savedSeason);
       onSettingsChange?.((prev) => ({
@@ -641,10 +667,12 @@ export function AdminSecurityConfigPanel({
           : 'Modo Clásico v1';
       const densityName =
         savedDensity === 'compact' ? 'Compacta Pro' : 'Editorial';
+      const colorModeName =
+        savedColorMode === 'light' ? 'Claro · Editorial Paper' : 'Oscuro';
 
       setWebConfigFeedback({
         kind: 'success',
-        text: `Configuración guardada y aplicada en toda la web (${styleName} · ${densityName} · Temp. ${savedSeason} · ${savedWindow} PJ · Z ${savedZ}σ · Δ ${savedPct}% · ${savedMins} min).`,
+        text: `Configuración guardada y aplicada en toda la web (${styleName} · ${colorModeName} · ${densityName} · Temp. ${savedSeason} · ${savedWindow} PJ · Z ${savedZ}σ · Δ ${savedPct}% · ${savedMins} min).`,
       });
     } else {
       setWebConfigFeedback({
@@ -1266,6 +1294,98 @@ export function AdminSecurityConfigPanel({
                         </p>
                       </div>
                       {draftVisualDensity === 'compact' && (
+                        <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Default Color Mode Switcher: Oscuro vs Claro (Editorial Paper) */}
+                <div className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {draftColorMode === 'light' ? (
+                        <Sun className="w-4 h-4 text-amber-400 shrink-0" />
+                      ) : (
+                        <Moon className="w-4 h-4 text-sky-400 shrink-0" />
+                      )}
+                      <div>
+                        <p className="text-xs font-semibold text-slate-100">
+                          Modo de Color por Defecto (Oscuro vs Claro · Editorial Paper)
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Define el tema inicial para todos los visitantes nuevos. Cada usuario puede alternar al vuelo desde el icono Sol/Luna de la cabecera.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-mono text-amber-300 font-medium">
+                      {draftColorMode !== savedWebConfig.defaultColorMode
+                        ? `Seleccionado (sin guardar): ${
+                            draftColorMode === 'light'
+                              ? 'Claro · Editorial Paper'
+                              : 'Oscuro'
+                          }`
+                        : savedWebConfig.defaultColorMode === 'light'
+                        ? 'Claro · Editorial Paper guardado'
+                        : 'Oscuro guardado por defecto'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      disabled={savingWebConfig}
+                      onClick={() => {
+                        setDraftColorMode('dark');
+                        setWebConfigFeedback(null);
+                      }}
+                      className={`text-left p-3 rounded-lg border transition-all flex items-start justify-between gap-3 disabled:opacity-60 ${
+                        draftColorMode === 'dark'
+                          ? 'bg-[#0D1A2F] border-sky-400/75 shadow-md ring-1 ring-sky-400/30'
+                          : 'bg-[#131C2E]/60 hover:bg-[#131C2E] border-[#1E293B]'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <Moon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                          <span className="text-xs font-bold text-slate-100">
+                            Modo Oscuro (Por defecto)
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-relaxed">
+                          Lienzo nocturno profundo ideal para seguimiento de jornadas nocturnas NBA y baja fatiga ocular.
+                        </p>
+                      </div>
+                      {draftColorMode === 'dark' && (
+                        <Check className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={savingWebConfig}
+                      onClick={() => {
+                        setDraftColorMode('light');
+                        setWebConfigFeedback(null);
+                      }}
+                      className={`text-left p-3 rounded-lg border transition-all flex items-start justify-between gap-3 disabled:opacity-60 ${
+                        draftColorMode === 'light'
+                          ? 'bg-[#142138] border-amber-400/75 shadow-md ring-1 ring-amber-400/30'
+                          : 'bg-[#131C2E]/60 hover:bg-[#131C2E] border-[#1E293B]'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span className="text-xs font-bold text-slate-100">
+                            Modo Claro · Editorial Paper
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-relaxed">
+                          Blanco puro y pizarra fría de alto contraste optimizado para lectura diurna y exportación limpia sobre papel.
+                        </p>
+                      </div>
+                      {draftColorMode === 'light' && (
                         <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                       )}
                     </button>

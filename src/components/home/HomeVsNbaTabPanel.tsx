@@ -4,7 +4,7 @@ import type {
   ExperienceMode,
   WindowSize,
 } from '../../types/nba';
-import { formatSigned } from '../../utils/analytics';
+import { formatSigned } from '../../utils/numberFormatters';
 import {
   VS_NBA_METRIC_OPTIONS,
   type VsNbaMetricKey,

@@ -1,13 +1,27 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, ImageDown, Loader2, Sparkles } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  ImageDown,
+  Loader2,
+  Moon,
+  Sparkles,
+  Sun,
+  SunMoon,
+} from 'lucide-react';
 import {
   EDITORIAL_VERDICT_TOGGLE_EVENT,
+  EXPORT_COLOR_MODE_EVENT,
   canCopyImageToClipboard,
   copyPngPromiseToClipboard,
+  cycleExportColorMode,
   downloadPngBlob,
+  getExportColorMode,
   getExportEditorialVerdictEnabled,
+  setExportColorMode,
   setExportEditorialVerdictEnabled,
-} from '../utils/exportImageCard';
+  type ExportColorMode,
+} from '../utils/exportImagePreferences';
 
 interface ExportImageButtonProps {
   onBuildImage: () => Promise<{ blob: Blob; filename: string }>;
@@ -19,6 +33,8 @@ interface ExportImageButtonProps {
   title?: string;
   /** Permite ocultar el selector de pie editorial en contextos muy reducidos (por defecto: true) */
   showEditorialToggle?: boolean;
+  /** Permite ocultar el selector rápido de tema PNG Auto/Claro/Oscuro (por defecto: true) */
+  showThemeToggle?: boolean;
 }
 
 export function ExportImageButton({
@@ -30,6 +46,7 @@ export function ExportImageButton({
   disabled = false,
   title = 'Descargar imagen PNG de alta resolución lista para compartir',
   showEditorialToggle = true,
+  showThemeToggle = true,
 }: ExportImageButtonProps) {
   const [status, setStatus] = useState<
     'idle' | 'generating' | 'downloaded' | 'copied'
@@ -37,15 +54,21 @@ export function ExportImageButton({
   const [includeVerdict, setIncludeVerdict] = useState<boolean>(() =>
     getExportEditorialVerdictEnabled()
   );
+  const [exportTheme, setExportTheme] = useState<ExportColorMode>(() =>
+    getExportColorMode()
+  );
 
   useEffect(() => {
     const handleSync = () => {
       setIncludeVerdict(getExportEditorialVerdictEnabled());
+      setExportTheme(getExportColorMode());
     };
     window.addEventListener(EDITORIAL_VERDICT_TOGGLE_EVENT, handleSync);
+    window.addEventListener(EXPORT_COLOR_MODE_EVENT, handleSync);
     window.addEventListener('storage', handleSync);
     return () => {
       window.removeEventListener(EDITORIAL_VERDICT_TOGGLE_EVENT, handleSync);
+      window.removeEventListener(EXPORT_COLOR_MODE_EVENT, handleSync);
       window.removeEventListener('storage', handleSync);
     };
   }, []);
@@ -56,6 +79,12 @@ export function ExportImageButton({
     const next = !includeVerdict;
     setIncludeVerdict(next);
     setExportEditorialVerdictEnabled(next);
+  };
+
+  const handleCycleTheme = () => {
+    const next = cycleExportColorMode(exportTheme);
+    setExportTheme(next);
+    setExportColorMode(next);
   };
 
   const handleDownload = async () => {
@@ -93,6 +122,13 @@ export function ExportImageButton({
   };
 
   const isSuccess = status === 'downloaded' || status === 'copied';
+
+  const themeTooltip =
+    exportTheme === 'auto'
+      ? 'Tema PNG: Automático (sigue el tema activo en pantalla). Clic para forzar Modo Claro Editorial Paper.'
+      : exportTheme === 'light'
+      ? 'Tema PNG: Claro (Editorial Paper, fondo blanco). Clic para forzar Modo Oscuro.'
+      : 'Tema PNG: Oscuro. Clic para volver a Automático.';
 
   return (
     <div className="inline-flex items-center rounded-lg overflow-hidden border border-[#1E293B] bg-[#131C2E] shrink-0">
@@ -132,6 +168,38 @@ export function ExportImageButton({
           </span>
         )}
       </button>
+
+      {showThemeToggle && (
+        <button
+          type="button"
+          disabled={disabled || status === 'generating'}
+          onClick={handleCycleTheme}
+          title={themeTooltip}
+          aria-label={themeTooltip}
+          className={`min-h-[34px] px-2 py-1.5 border-l border-[#1E293B] text-[11px] font-medium transition-colors disabled:opacity-45 inline-flex items-center gap-1 shrink-0 ${
+            exportTheme === 'light'
+              ? 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/20'
+              : exportTheme === 'dark'
+              ? 'bg-sky-500/12 text-sky-300 hover:bg-sky-500/20'
+              : 'text-slate-400 hover:bg-[#182338] hover:text-slate-200'
+          }`}
+        >
+          {exportTheme === 'light' ? (
+            <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          ) : exportTheme === 'dark' ? (
+            <Moon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          ) : (
+            <SunMoon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          )}
+          <span className="hidden md:inline font-mono text-[10px]">
+            {exportTheme === 'light'
+              ? 'Claro'
+              : exportTheme === 'dark'
+              ? 'Osc.'
+              : 'Auto'}
+          </span>
+        </button>
+      )}
 
       {showEditorialToggle && (
         <button
@@ -187,4 +255,3 @@ export function ExportImageButton({
     </div>
   );
 }
-

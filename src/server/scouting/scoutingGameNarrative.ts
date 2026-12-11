@@ -24,7 +24,7 @@ import {
   stripInlineWrapper,
   stripUnverifiedMetaDisclaimers,
 } from "./scoutingTextAndSanitizers.ts";
-import { generateWithGeminiCascade, getGeminiClient } from "./geminiCascade.ts";
+import { generateWithGeminiCascade, getGeminiClient, isQuotaExhaustedError } from "./geminiCascade.ts";
 
 export function createScoutingGameNarrative(
   deps: any,
@@ -208,7 +208,11 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
 
     return basePayload;
   }
-  async function buildGameNarrativePayload(eventId, forceRefresh = false) {
+  async function buildGameNarrativePayload(
+    eventId,
+    forceRefresh = false,
+    opts: { preloadedReport?: any; batchMode?: boolean } = {}
+  ) {
     const editorialCfg = await loadEditorialConfig(forceRefresh);
     const gameVersion: "v1_classic" | "v2_tactical" =
       editorialCfg.gameChronicleVersion === "v1_classic" ? "v1_classic" : "v2_tactical";
@@ -227,12 +231,16 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       return existing;
     }
     const startTime = Date.now();
+    const isBatchMode = Boolean(opts?.batchMode);
     const promise = (async () => {
       const isServerless =
         Boolean(process.env.VERCEL) ||
         Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME) ||
         process.env.NBA_SNAPSHOT_ONLY === "1";
-      const report = await buildGameOfficialReportData(eventId, forceRefresh);
+      const report =
+        opts?.preloadedReport && opts.preloadedReport.eventId
+          ? opts.preloadedReport
+          : await buildGameOfficialReportData(eventId, forceRefresh);
       if (report.seasonLabel === "2026-27") {
         try {
           const fullMem = await deps.getFullLeagueMemory();
@@ -426,6 +434,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           const rawSpotlight = parseSpotlight(parsed.FOCO_ESPECIAL, fallback.dynamicSpotlight);
           const payload = {
             eventId: report.eventId,
+            date: report.date,
             generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
             engineMode: "gemini_search",
             chronicleVersion: "v1_classic" as const,
@@ -587,14 +596,17 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
       ].filter(Boolean).join("\n");
 
       try {
-        const cascadeBudgetMs = isServerless ? 48000 : 65000;
+        const hasVerifiedPressOrTracking = Boolean(espnRecap || officialTracking);
+        const enableSearchForRun = isBatchMode ? !hasVerifiedPressOrTracking : true;
+        const cascadeBudgetMs = isBatchMode ? 38000 : isServerless ? 48000 : 65000;
         const geminiCall = generateWithGeminiCascade({
           systemInstruction: v2SystemInstruction,
           contents: v2Dossier,
           seedSources,
           isServerless,
           budgetMs: cascadeBudgetMs,
-          enableGoogleSearch: true,
+          enableGoogleSearch: enableSearchForRun,
+          searchTimeoutMs: isBatchMode ? 7000 : undefined,
         });
         const cascadeTimer = new Promise((_, reject) =>
           setTimeout(() => reject(new Error(`Timeout ${cascadeBudgetMs}ms en cascada IA v2`)), cascadeBudgetMs + 500)
@@ -639,6 +651,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         }));
         const payload = {
           eventId: report.eventId,
+          date: report.date,
           generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
           engineMode: "gemini_search",
           chronicleVersion: "v2_tactical" as const,

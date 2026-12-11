@@ -23,7 +23,7 @@ import type {
 import { buildNextDaySlatePreview } from '../utils/matchupPreviewEngine';
 import { NextDayPreviewsSection } from './NextDayPreviewsSection';
 import { MatchupPreviewModal } from './MatchupPreviewModal';
-import { fetchGameDayAlerts } from '../utils/adminAuthClient';
+import { fetchGameDayAlerts } from '../utils/publicConfigClient';
 import {
   DEFAULT_GAMEDAY_LAYOUT_CONFIG,
   GAMEDAY_SECTION_META,
@@ -49,6 +49,9 @@ import { GameDayAlertsSection } from './gameday/GameDayAlertsSection';
 import { GameDayMatchupsSection } from './gameday/GameDayMatchupsSection';
 import { GameDayPerformanceSection } from './gameday/GameDayPerformanceSection';
 import { SmoothUpdateRegion } from './StickyTableScrollContainer';
+import { SectionErrorBoundary } from './SectionErrorBoundary';
+import { isEditableKeyboardTarget } from '../utils/keyboardShortcuts';
+import type { RecentHistoryEntry } from '../utils/recentHistory';
 
 const GameDayChronicleBody = lazy(
   () => import('./gameday/GameDayChronicleBody')
@@ -76,6 +79,10 @@ interface GameDayAnalyzerViewProps {
   onChangeReportEventId?: (eventId: string | null) => void;
   injuriesData?: InjuriesRotationPayload | null;
   layoutConfig?: GamedayLayoutConfig;
+  onRecordRecentGame?: (
+    entry: Omit<Extract<RecentHistoryEntry, { kind: 'game' }>, 'key' | 'visitedAt'>
+  ) => void;
+  shortcutsBlocked?: boolean;
 }
 
 export function GameDayAnalyzerView({
@@ -94,6 +101,8 @@ export function GameDayAnalyzerView({
   onChangeReportEventId,
   injuriesData = null,
   layoutConfig,
+  onRecordRecentGame,
+  shortcutsBlocked = false,
 }: GameDayAnalyzerViewProps) {
   const injuriesIndex = useMemo(
     () => buildInjuriesLookupIndex(injuriesData),
@@ -162,8 +171,23 @@ export function GameDayAnalyzerView({
     (nextEventId: string | null) => {
       setSelectedReportEventId(nextEventId);
       onChangeReportEventId?.(nextEventId);
+      if (nextEventId && onRecordRecentGame && data?.matchups?.length) {
+        const matched = data.matchups.find((g) => g.eventId === nextEventId);
+        if (matched) {
+          onRecordRecentGame({
+            kind: 'game',
+            eventId: matched.eventId,
+            date: data.selectedDate || selectedDate || '',
+            awayAbbr: matched.away.abbr,
+            homeAbbr: matched.home.abbr,
+            awayScore: matched.away.score,
+            homeScore: matched.home.score,
+            label: `${matched.away.abbr} ${matched.away.score} - ${matched.home.score} ${matched.home.abbr}`,
+          });
+        }
+      }
     },
-    [onChangeReportEventId]
+    [onChangeReportEventId, onRecordRecentGame, data, selectedDate]
   );
 
   const fetchGameDay = useCallback(
@@ -400,6 +424,72 @@ export function GameDayAnalyzerView({
     },
     [selectedDate, fetchGameDay, loadAlertsForDate, onChangeDateParam, nextDaySlate]
   );
+
+  // Atajos de teclado contextuales del Analizador de Jornadas (← / → / C / P / Esc)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || shortcutsBlocked) return;
+      if (activePreviewGameId) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setActivePreviewGameId(null);
+        }
+        return;
+      }
+      if (activeReportEventId) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableKeyboardTarget(e.target)) return;
+
+      if (e.key === 'ArrowLeft') {
+        if (viewingNextDayPreview) {
+          e.preventDefault();
+          setViewingNextDayPreview(false);
+          const fallbackDate = latestDateOption?.date || selectedDate || availableDates[0]?.date;
+          if (fallbackDate && fallbackDate !== selectedDate) {
+            handleSelectDate(fallbackDate);
+          }
+        } else if (prevOlderDate) {
+          e.preventDefault();
+          handleSelectDate(prevOlderDate.date);
+        }
+      } else if (e.key === 'ArrowRight') {
+        if (!viewingNextDayPreview) {
+          if (nextNewerDate) {
+            e.preventDefault();
+            handleSelectDate(nextNewerDate.date);
+          } else if (nextDaySlate && nextDaySlate.games.length > 0) {
+            e.preventDefault();
+            handleSelectDate('__NEXT_DAY__');
+          }
+        }
+      } else if (e.key === 'c' || e.key === 'C') {
+        if (!viewingNextDayPreview) {
+          e.preventDefault();
+          handleToggleChronicle();
+        }
+      } else if (e.key === 'p' || e.key === 'P') {
+        if (nextDaySlate && nextDaySlate.games.length > 0) {
+          e.preventDefault();
+          setViewingNextDayPreview((prev) => !prev);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    shortcutsBlocked,
+    activePreviewGameId,
+    activeReportEventId,
+    viewingNextDayPreview,
+    latestDateOption,
+    selectedDate,
+    availableDates,
+    prevOlderDate,
+    nextNewerDate,
+    nextDaySlate,
+    handleSelectDate,
+    handleToggleChronicle,
+  ]);
 
   // 7-date quick strip centered around selectedDate so user always sees adjacent days
   const quickStripDates = useMemo(() => {
@@ -1146,23 +1236,32 @@ export function GameDayAnalyzerView({
 
       {/* FULL PASO B + NBA.COM GAME BOOK SCOUTING REPORT MODAL (lazy-loaded on demand) */}
       {activeReportEventId && (
-        <Suspense
-          fallback={
-            <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl px-5 py-4 flex items-center gap-2.5 text-xs font-medium text-slate-200 shadow-2xl">
-                <RefreshCw className="w-4 h-4 text-orange-400 animate-spin shrink-0" />
-                <span>Cargando acta e informe del partido...</span>
-              </div>
-            </div>
-          }
+        <SectionErrorBoundary
+          variant="modal"
+          sectionLabel="el Informe del Partido"
+          resetKey={activeReportEventId}
+          onClose={() => handleSetReportEventId(null)}
         >
-          <GameScoutingReportModal
-            eventId={activeReportEventId}
-            experienceMode={experienceMode}
-            onClose={() => handleSetReportEventId(null)}
-            onInspectEntity={onInspectEntity}
-          />
-        </Suspense>
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+                <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl px-5 py-4 flex items-center gap-2.5 text-xs font-medium text-slate-200 shadow-2xl">
+                  <RefreshCw className="w-4 h-4 text-orange-400 animate-spin shrink-0" />
+                  <span>Cargando acta e informe del partido...</span>
+                </div>
+              </div>
+            }
+          >
+            <GameScoutingReportModal
+              eventId={activeReportEventId}
+              experienceMode={experienceMode}
+              onClose={() => handleSetReportEventId(null)}
+              onInspectEntity={onInspectEntity}
+              onRecordRecentGame={onRecordRecentGame}
+              shortcutsBlocked={shortcutsBlocked}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
       )}
     </div>
   );

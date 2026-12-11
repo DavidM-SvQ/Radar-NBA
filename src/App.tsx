@@ -21,10 +21,12 @@ import {
   GraduationCap,
   HeartPulse,
   LayoutGrid,
+  ListOrdered,
   Lock,
   RefreshCw,
   Shield,
   Sparkles,
+  Star,
   Swords,
   Trophy,
   Users,
@@ -70,10 +72,52 @@ import { LiveGamedayBanner } from './components/LiveGamedayBanner';
 import { BroadcastScoreboardRibbon } from './components/BroadcastScoreboardRibbon';
 import { GuidedHomeView } from './components/GuidedHomeView';
 import { useThemeStyle } from './context/ThemeStyleContext';
+import { useColorMode } from './context/ColorModeContext';
 import { useVisualDensity } from './context/VisualDensityContext';
 import { HoverPreviewProvider } from './context/HoverPreviewContext';
+import {
+  KeyboardChordToast,
+  KeyboardShortcutsModal,
+} from './components/KeyboardShortcutsModal';
+import type { PlayerQuickTradePayload } from './components/PlayerQuickActions';
+import {
+  GLOBAL_CHORD_BY_KEY,
+  isEditableKeyboardTarget,
+} from './utils/keyboardShortcuts';
+import {
+  clearRecentHistoryStorage,
+  loadRecentHistory,
+  pushRecentHistoryEntry,
+  saveRecentHistory,
+  type RecentHistoryEntry,
+  type RecentHistoryInput,
+} from './utils/recentHistory';
 import { SmoothUpdateRegion } from './components/StickyTableScrollContainer';
+import { SectionErrorBoundary } from './components/SectionErrorBoundary';
 import { ExperienceMetricsProvider } from './context/ExperienceMetricsContext';
+
+const SECTION_ERROR_LABELS: Partial<Record<ActiveSection, string>> = {
+  home: 'Resumen del Día',
+  gameday: 'Analizador de Jornadas',
+  standings: 'Clasificación y Playoffs',
+  my_nba: 'Mi NBA',
+  players: 'Explorador de Jugadores',
+  teams: 'Explorador de Equipos',
+  duel: 'Duelo 1v1',
+  comparator: 'Comparador de Tramos',
+  anomalies: 'Radar de Anomalías',
+  streaks: 'Rachas y Consistencia',
+  awards: 'Carrera por los Premios',
+  milestones: 'Hitos y Récords',
+  heroic: 'Buzzer Beaters y Clutch',
+  injuries: 'Lesiones y Rotaciones',
+  contracts: 'Contratos y Trade Machine',
+  draft: 'Draft NBA',
+  lineups: 'Quintetos y Alineaciones',
+  games: 'Juegos y Retos',
+  glossary: 'Guía y Glosario',
+  fantasy_espn: 'Zona Privada Admin',
+};
 import { DEFAULT_EXPERIENCE_METRICS_CONFIG } from './utils/experienceMetricsCatalog';
 import {
   DEFAULT_SIDEBAR_MENU_CONFIG,
@@ -96,20 +140,9 @@ import {
 } from './utils/bootstrapWireCodec';
 import {
   CLIENT_DEFAULT_INSPECTOR_KPI_CONFIG,
-  fetchPublicAutoStreaksConfig,
-  fetchPublicCareerHighPaceConfig,
-  fetchPublicDailySummaryConfig,
-  fetchPublicExperienceMetricsConfig,
-  fetchPublicFormIndexConfig,
-  fetchPublicGamedayLayoutConfig,
-  fetchPublicGamesConfig,
-  fetchPublicInspectorKpiDefaults,
-  fetchPublicSidebarMenuConfig,
-  fetchPublicWebFeatureFlags,
-  logoutAdminSession,
+  fetchPublicConfigBundle,
   readLocalAutoStreaksConfig,
-  verifyStoredAdminSession,
-} from './utils/adminAuthClient';
+} from './utils/publicConfigClient';
 import { DEFAULT_AUTO_STREAKS_CONFIG } from './utils/autoStreaksConfig';
 import {
   DEFAULT_CAREER_HIGH_PACE_CONFIG,
@@ -153,6 +186,7 @@ import {
 import {
   ALL_AVAILABLE_SEASONS,
   AnomalyRadarView,
+  AppAdminWorkspace,
   ContractsHubView,
   DEFAULT_THRESHOLDS,
   DraftHubView,
@@ -171,8 +205,10 @@ import {
   HeroicShotsView,
   InjuriesRotationView,
   LineupsExplorerView,
+  MyNbaHubView,
   PlayersExplorerView,
   RangeComparatorView,
+  StandingsPlayoffsHubView,
   STORAGE_EXP_MODE_KEY,
   STORAGE_SEASON_KEY,
   STORAGE_THRESHOLDS_KEY,
@@ -197,12 +233,12 @@ import {
   AppTopHeader,
 } from './components/app/AppNavigationChrome';
 import { AppTemporalControlsBar } from './components/app/AppTemporalControlsBar';
-import { AppAdminWorkspace } from './components/app/AppAdminWorkspace';
 
 export { ALL_AVAILABLE_SEASONS };
 
 export default function App() {
   const { isV2, isV3, setThemeStyle } = useThemeStyle();
+  const { applyServerDefaultColorMode } = useColorMode();
   const { applyServerDefaultDensity } = useVisualDensity();
   const [isWorkerUpdating, setIsWorkerUpdating] = useState(false);
   const hasLoadedPlayersRef = useRef(false);
@@ -423,7 +459,6 @@ export default function App() {
   const homeAwardsPrefetchRef = useRef<Set<AwardSeasonScope>>(new Set());
   const [gamedayRefreshCounter, setGamedayRefreshCounter] = useState(0);
   const [heroicRefreshCounter, setHeroicRefreshCounter] = useState(0);
-  const [copiedLink, setCopiedLink] = useState(false);
   const [isPrivateUnlocked, setIsPrivateUnlocked] = useState<boolean>(false);
   const [checkingAdminSession, setCheckingAdminSession] = useState<boolean>(
     () => initialRoute.section === 'fantasy_espn'
@@ -570,17 +605,7 @@ export default function App() {
     });
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    void fetchPublicAutoStreaksConfig().then((cfg) => {
-      if (active && cfg) {
-        setAutoStreaksConfig(cfg);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+  // Auto-streaks config is hydrated as part of the unified public-config-bundle below.
 
   useEffect(() => {
     const timers = new Map<Element, number>();
@@ -655,7 +680,9 @@ export default function App() {
     skipNextAdminSessionCheckRef.current = true;
     setIsPrivateUnlocked(false);
     setCheckingAdminSession(false);
-    void logoutAdminSession();
+    void import('./utils/adminAuthClient').then(({ logoutAdminSession }) =>
+      logoutAdminSession()
+    );
   }, []);
 
   // Verify HttpOnly admin session cookie against server when opening /admin
@@ -672,6 +699,7 @@ export default function App() {
     let cancelled = false;
     setCheckingAdminSession(true);
     void (async () => {
+      const { verifyStoredAdminSession } = await import('./utils/adminAuthClient');
       const valid = await verifyStoredAdminSession();
       if (!cancelled) {
         setIsPrivateUnlocked(valid);
@@ -1009,96 +1037,74 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    void fetchPublicWebFeatureFlags().then((flags) => {
-      if (!cancelled) {
-        setShowHeroicBadges(Boolean(flags.showHeroicBadges));
+    void fetchPublicConfigBundle().then((bundle) => {
+      if (cancelled) return;
+      const flags = bundle.webFeatureFlags;
+      setShowHeroicBadges(Boolean(flags.showHeroicBadges));
+      if (
+        flags.themeStyle === 'classic' ||
+        flags.themeStyle === 'v2_editorial' ||
+        flags.themeStyle === 'v3_broadcast'
+      ) {
+        setThemeStyle(flags.themeStyle);
+      }
+      if (
+        flags.defaultVisualDensity === 'compact' ||
+        flags.defaultVisualDensity === 'editorial'
+      ) {
+        applyServerDefaultDensity(flags.defaultVisualDensity);
+      }
+      if (
+        flags.defaultColorMode === 'light' ||
+        flags.defaultColorMode === 'dark'
+      ) {
+        applyServerDefaultColorMode(flags.defaultColorMode);
+      }
+      if (flags.updatedAt > 0) {
         if (
-          flags.themeStyle === 'classic' ||
-          flags.themeStyle === 'v2_editorial' ||
-          flags.themeStyle === 'v3_broadcast'
+          flags.defaultSeasonMode === '2027' ||
+          flags.defaultSeasonMode === '2026' ||
+          flags.defaultSeasonMode === '2025' ||
+          flags.defaultSeasonMode === '2024'
         ) {
-          setThemeStyle(flags.themeStyle);
+          setSeasonMode(flags.defaultSeasonMode);
         }
-        if (
-          flags.defaultVisualDensity === 'compact' ||
-          flags.defaultVisualDensity === 'editorial'
-        ) {
-          applyServerDefaultDensity(flags.defaultVisualDensity);
-        }
-        if (flags.updatedAt > 0) {
-          if (
-            flags.defaultSeasonMode === '2027' ||
-            flags.defaultSeasonMode === '2026' ||
-            flags.defaultSeasonMode === '2025' ||
-            flags.defaultSeasonMode === '2024'
-          ) {
-            setSeasonMode(flags.defaultSeasonMode);
-          }
-          setSettings((prev) => ({
-            ...prev,
-            defaultPlayerMatchWindow:
-              typeof flags.defaultPlayerMatchWindow === 'number'
-                ? flags.defaultPlayerMatchWindow
-                : prev.defaultPlayerMatchWindow,
-            minZScore:
-              typeof flags.minZScore === 'number' ? flags.minZScore : prev.minZScore,
-            minPctDelta:
-              typeof flags.minPctDelta === 'number'
-                ? flags.minPctDelta
-                : prev.minPctDelta,
-            minMinutes:
-              typeof flags.minMinutes === 'number'
-                ? flags.minMinutes
-                : prev.minMinutes,
-          }));
-        }
+        setSettings((prev) => ({
+          ...prev,
+          defaultPlayerMatchWindow:
+            typeof flags.defaultPlayerMatchWindow === 'number'
+              ? flags.defaultPlayerMatchWindow
+              : prev.defaultPlayerMatchWindow,
+          minZScore:
+            typeof flags.minZScore === 'number' ? flags.minZScore : prev.minZScore,
+          minPctDelta:
+            typeof flags.minPctDelta === 'number'
+              ? flags.minPctDelta
+              : prev.minPctDelta,
+          minMinutes:
+            typeof flags.minMinutes === 'number'
+              ? flags.minMinutes
+              : prev.minMinutes,
+        }));
       }
-    });
-    void fetchPublicExperienceMetricsConfig().then((cfg) => {
-      if (!cancelled) {
-        setExperienceMetricsConfig(cfg);
+
+      if (bundle.autoStreaksConfig) {
+        setAutoStreaksConfig(bundle.autoStreaksConfig);
       }
-    });
-    void fetchPublicSidebarMenuConfig().then((cfg) => {
-      if (!cancelled) {
-        setSidebarMenuConfig(cfg);
+      setExperienceMetricsConfig(bundle.experienceMetricsConfig);
+      setSidebarMenuConfig(bundle.sidebarMenuConfig);
+      setDailySummaryConfig(bundle.dailySummaryConfig);
+      if (bundle.dailySummaryConfig.updatedAt > 0) {
+        setSettings((prev) => ({
+          ...prev,
+          windowSize: bundle.dailySummaryConfig.defaultWindowSize,
+        }));
       }
-    });
-    void fetchPublicDailySummaryConfig().then((cfg) => {
-      if (!cancelled) {
-        setDailySummaryConfig(cfg);
-        if (cfg.updatedAt > 0) {
-          setSettings((prev) => ({
-            ...prev,
-            windowSize: cfg.defaultWindowSize,
-          }));
-        }
-      }
-    });
-    void fetchPublicFormIndexConfig().then((cfg) => {
-      if (!cancelled) {
-        setFormIndexConfig(cfg);
-      }
-    });
-    void fetchPublicCareerHighPaceConfig().then((cfg) => {
-      if (!cancelled) {
-        setCareerPaceConfig(cfg);
-      }
-    });
-    void fetchPublicGamedayLayoutConfig().then((cfg) => {
-      if (!cancelled) {
-        setGamedayLayoutConfig(cfg);
-      }
-    });
-    void fetchPublicGamesConfig().then((cfg) => {
-      if (!cancelled) {
-        setGamesConfig(cfg);
-      }
-    });
-    void fetchPublicInspectorKpiDefaults().then((cfg) => {
-      if (!cancelled) {
-        setInspectorDefaultKpis(cfg);
-      }
+      setFormIndexConfig(bundle.formIndexConfig);
+      setCareerPaceConfig(bundle.careerHighPaceConfig);
+      setGamedayLayoutConfig(bundle.gamedayLayoutConfig);
+      setGamesConfig(bundle.gamesConfig);
+      setInspectorDefaultKpis(bundle.inspectorKpiDefaults);
     });
     void fetchInjuriesReport(false);
     void fetchContractsReport(false);
@@ -1301,7 +1307,7 @@ export default function App() {
     [players]
   );
 
-  // Hydrate any external player IDs referenced in deep-linked URLs after initial bootstrap
+  // Hydrate any external player IDs referenced in deep-linked URLs or Mi NBA watchlist after initial bootstrap
   useEffect(() => {
     if (loading || players.length === 0) return;
     const candidateIds = [
@@ -1311,6 +1317,15 @@ export default function App() {
       comparatorTarget.type === 'player' ? comparatorTarget.id : null,
     ].filter((x): x is string => Boolean(x));
 
+    if (activeSection === 'my_nba') {
+      for (const key of watchlistIds) {
+        if (key.startsWith('player:')) {
+          const pid = key.slice('player:'.length).trim();
+          if (pid) candidateIds.push(pid);
+        }
+      }
+    }
+
     for (const pid of candidateIds) {
       if (!players.some((p) => p.id === pid)) {
         void ensurePlayerInMemory(pid);
@@ -1319,6 +1334,8 @@ export default function App() {
   }, [
     loading,
     players,
+    activeSection,
+    watchlistIds,
     inspected.type,
     inspected.id,
     duelTarget.playerAId,
@@ -1627,18 +1644,220 @@ export default function App() {
   );
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
+  const [chordPending, setChordPending] = useState(false);
+  const chordTimerRef = useRef<number | null>(null);
+
+  const [recentHistory, setRecentHistory] = useState<RecentHistoryEntry[]>(() =>
+    loadRecentHistory()
+  );
+  const lastRecordedInspectRef = useRef<string | null>(null);
+
+  const recordRecentEntry = useCallback((entry: RecentHistoryInput) => {
+    setRecentHistory((prev) => {
+      const next = pushRecentHistoryEntry(prev, entry);
+      saveRecentHistory(next);
+      return next;
+    });
+  }, []);
+
+  const handleClearRecentHistory = useCallback(() => {
+    clearRecentHistoryStorage();
+    setRecentHistory([]);
+  }, []);
+
+  const handleRecordRecentGame = useCallback(
+    (entry: Omit<Extract<RecentHistoryEntry, { kind: 'game' }>, 'key' | 'visitedAt'>) => {
+      recordRecentEntry(entry);
+    },
+    [recordRecentEntry]
+  );
+
+  const handleOpenRecentGame = useCallback(
+    (eventId: string, date?: string) => {
+      setMobileMenuOpen(false);
+      void GameDayAnalyzerView.preload();
+      commitRoute(
+        (prev) => ({
+          ...prev,
+          section: 'gameday',
+          gamedayDate: date || prev.gamedayDate,
+          gamedayReportId: eventId,
+          inspectedType: null,
+          inspectedId: null,
+        }),
+        'push',
+        null
+      );
+    },
+    [commitRoute]
+  );
+
+  const handleOpenPlayerTradeMachine = useCallback(
+    (payload: PlayerQuickTradePayload) => {
+      setMobileMenuOpen(false);
+      setPreselectContractTarget({
+        mode: 'trademachine',
+        teamAbbr: payload.teamAbbr,
+        contractRecordId: payload.contractRecordId,
+        playerId: payload.playerId,
+        playerName: payload.playerName,
+      });
+      if (!contractsData) {
+        void fetchContractsReport(false);
+      }
+      handleNavigateSection('contracts');
+    },
+    [contractsData, fetchContractsReport, handleNavigateSection]
+  );
+
+  // Record inspected player or team automatically in Recent History (last 8)
+  useEffect(() => {
+    if (!inspected.type || !inspected.id) {
+      lastRecordedInspectRef.current = null;
+      return;
+    }
+    const inspectKey = `${inspected.type}:${inspected.id}`;
+    if (lastRecordedInspectRef.current === inspectKey) return;
+
+    if (inspected.type === 'player') {
+      const p = players.find((item) => item.id === inspected.id);
+      if (!p) return;
+      lastRecordedInspectRef.current = inspectKey;
+      recordRecentEntry({
+        kind: 'player',
+        id: p.id,
+        name: p.name,
+        teamAbbr: p.teamAbbr,
+        subtitle: p.position || undefined,
+      });
+    } else if (inspected.type === 'team') {
+      const t = teams.find(
+        (item) =>
+          item.id === inspected.id ||
+          item.abbreviation.toUpperCase() === inspected.id!.toUpperCase()
+      );
+      if (!t) return;
+      lastRecordedInspectRef.current = inspectKey;
+      recordRecentEntry({
+        kind: 'team',
+        id: t.id,
+        abbr: t.abbreviation,
+        name: t.name,
+        subtitle: `${t.wins}-${t.losses}`,
+      });
+    }
+  }, [inspected.type, inspected.id, players, teams, recordRecentEntry]);
+
+  const clearChord = useCallback(() => {
+    if (chordTimerRef.current !== null) {
+      window.clearTimeout(chordTimerRef.current);
+      chordTimerRef.current = null;
+    }
+    setChordPending(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (chordTimerRef.current !== null) {
+        window.clearTimeout(chordTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        clearChord();
+        setShortcutsHelpOpen(false);
         void GlobalCommandPalette.preload();
         setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      if (e.defaultPrevented) return;
+
+      if (e.key === 'Escape') {
+        if (chordPending) {
+          e.preventDefault();
+          clearChord();
+          return;
+        }
+        if (commandPaletteOpen) {
+          e.preventDefault();
+          setCommandPaletteOpen(false);
+          return;
+        }
+        if (mobileMenuOpen) {
+          e.preventDefault();
+          setMobileMenuOpen(false);
+          return;
+        }
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableKeyboardTarget(e.target)) return;
+
+      if (e.key === '?') {
+        if (!commandPaletteOpen) {
+          e.preventDefault();
+          clearChord();
+          setShortcutsHelpOpen((prev) => !prev);
+        }
+        return;
+      }
+
+      if (shortcutsHelpOpen || commandPaletteOpen) return;
+
+      const hasActiveModal = Boolean(
+        (inspected.type && inspected.id) || gamedayReportId
+      );
+
+      if (e.key === '/' && !hasActiveModal) {
+        e.preventDefault();
+        clearChord();
+        void GlobalCommandPalette.preload();
+        setCommandPaletteOpen(true);
+        return;
+      }
+
+      if (chordPending) {
+        const dest = GLOBAL_CHORD_BY_KEY[e.key.toLowerCase()];
+        clearChord();
+        if (dest) {
+          e.preventDefault();
+          handleNavigateSection(dest.section);
+        }
+        return;
+      }
+
+      if ((e.key === 'g' || e.key === 'G') && !e.shiftKey && !hasActiveModal) {
+        e.preventDefault();
+        if (chordTimerRef.current !== null) {
+          window.clearTimeout(chordTimerRef.current);
+        }
+        setChordPending(true);
+        chordTimerRef.current = window.setTimeout(() => {
+          setChordPending(false);
+          chordTimerRef.current = null;
+        }, 1250);
       }
     };
     window.addEventListener('keydown', onGlobalKeyDown);
     return () => window.removeEventListener('keydown', onGlobalKeyDown);
-  }, []);
+  }, [
+    chordPending,
+    clearChord,
+    commandPaletteOpen,
+    shortcutsHelpOpen,
+    mobileMenuOpen,
+    inspected.type,
+    inspected.id,
+    gamedayReportId,
+    handleNavigateSection,
+  ]);
 
   const handleAwardCategoryChange = useCallback(
     (category: AwardCategoryId) => {
@@ -1653,23 +1872,6 @@ export default function App() {
     },
     [commitRoute]
   );
-
-  const handleCopyShareUrl = useCallback(async () => {
-    if (typeof window === 'undefined') return;
-    const url = window.location.href;
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = url;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
-    setCopiedLink(true);
-    window.setTimeout(() => setCopiedLink(false), 2000);
-  }, []);
 
   const importExternalPlayer = useCallback(
     async (
@@ -1743,6 +1945,7 @@ export default function App() {
     !loading &&
     players.length > 0 &&
     (activeSection === 'home' ||
+      activeSection === 'my_nba' ||
       activeSection === 'anomalies' ||
       activeSection === 'streaks' ||
       isFantasyRosterActive);
@@ -1750,7 +1953,9 @@ export default function App() {
   const needsAnomalies =
     !loading &&
     players.length > 0 &&
-    (activeSection === 'home' || activeSection === 'anomalies');
+    (activeSection === 'home' ||
+      activeSection === 'my_nba' ||
+      activeSection === 'anomalies');
 
   const needsTrendBreakouts =
     !loading &&
@@ -1769,6 +1974,7 @@ export default function App() {
     (players.length > 0 || teams.length > 0) &&
     (isInspectorOpen ||
       activeSection === 'home' ||
+      activeSection === 'my_nba' ||
       activeSection === 'anomalies' ||
       activeSection === 'duel' ||
       activeSection === 'comparator' ||
@@ -1990,6 +2196,11 @@ export default function App() {
       icon: CalendarDays,
     },
     {
+      id: 'standings',
+      label: 'Clasificación y Playoffs',
+      icon: ListOrdered,
+    },
+    {
       id: 'injuries',
       label: 'Parte de Lesiones',
       count: injuriesData?.summary.outOrIrCount,
@@ -2083,6 +2294,8 @@ export default function App() {
       ? { id: 'fantasy_espn' as const, label: 'Zona Privada · Admin', icon: Shield }
       : activeSection === 'games'
       ? { id: 'games' as const, label: 'Juegos NBA', icon: Gamepad2 }
+      : activeSection === 'my_nba'
+      ? { id: 'my_nba' as const, label: 'Mi NBA', icon: Star }
       : navItems.find((n) => n.id === activeSection) || navItems[0];
 
   const v3NavGroups = useMemo(() => {
@@ -2108,6 +2321,7 @@ export default function App() {
   const activeGroupLabel = useMemo(() => {
     if (activeSection === 'fantasy_espn') return 'Sistema';
     if (activeSection === 'games') return 'Entretenimiento';
+    if (activeSection === 'my_nba') return 'Personal';
     const found = v3NavGroups.find((g) =>
       g.items.some((item) => item.id === activeSection)
     );
@@ -2129,6 +2343,8 @@ export default function App() {
         teams={teams}
         injuriesData={injuriesData}
         onInspectEntity={handleInspectEntity}
+        onOpenInDuel={handleOpenInDuel}
+        onOpenTradeMachine={handleOpenPlayerTradeMachine}
       >
       <div className="min-h-screen bg-[#0B1120] text-slate-100 flex">
       <AppSidebarAndMobileDrawer
@@ -2143,6 +2359,7 @@ export default function App() {
         recentCompletedScoreboard={recentCompletedScoreboard}
         mobileMenuOpen={mobileMenuOpen}
         gamesEnabled={gamesConfig.enabled}
+        watchlistCount={watchlistIds.size}
         setMobileMenuOpen={setMobileMenuOpen}
         handleToggleV3Sidebar={handleToggleV3Sidebar}
         handleChangeExperienceMode={handleChangeExperienceMode}
@@ -2169,17 +2386,16 @@ export default function App() {
           isRefreshIrrelevantView={isRefreshIrrelevantView}
           refreshCooldownActive={refreshCooldownActive}
           lastManualSyncAt={lastManualSyncAt}
-          copiedLink={copiedLink}
           activeSection={activeSection}
           activeNavMeta={activeNavMeta}
           experienceMode={experienceMode}
           activeGroupLabel={activeGroupLabel}
           gamesEnabled={gamesConfig.enabled}
+          watchlistCount={watchlistIds.size}
           setMobileMenuOpen={setMobileMenuOpen}
           setCommandPaletteOpen={setCommandPaletteOpen}
           handleChangeExperienceMode={handleChangeExperienceMode}
           handleNavigateSection={handleNavigateSection}
-          handleCopyShareUrl={handleCopyShareUrl}
           handleManualRefresh={handleManualRefresh}
         />
 
@@ -2313,6 +2529,16 @@ export default function App() {
             isUpdating={refreshing || isWorkerUpdating || settings !== deferredSettings}
             label="Actualizando datos y filtros NBA…"
           >
+          <SectionErrorBoundary
+            variant="section"
+            sectionLabel={SECTION_ERROR_LABELS[activeSection] || 'esta sección'}
+            resetKey={`${activeSection}:${seasonMode}`}
+            onNavigateHome={
+              activeSection !== 'home'
+                ? () => handleNavigateSection('home')
+                : undefined
+            }
+          >
           <Suspense fallback={<SectionViewSkeleton />}>
             {activeSection === 'glossary' ? (
               <GlossaryView
@@ -2395,6 +2621,54 @@ export default function App() {
                 onChangeReportEventId={handleGamedayReportChange}
                 injuriesData={injuriesData}
                 layoutConfig={gamedayLayoutConfig}
+                onRecordRecentGame={handleRecordRecentGame}
+                shortcutsBlocked={
+                  commandPaletteOpen || shortcutsHelpOpen || isInspectorOpen
+                }
+              />
+            ) : activeSection === 'my_nba' ? (
+              <MyNbaHubView
+                teams={teams}
+                players={players}
+                scoreboard={scoreboard}
+                injuriesData={injuriesData}
+                streaks={streaks}
+                anomalies={anomalies}
+                seasonLabel={
+                  selectedSeasonTokens.length === 1
+                    ? selectedSeasonTokens[0] === '2027'
+                      ? '2026-27'
+                      : selectedSeasonTokens[0] === '2026'
+                        ? '2025-26'
+                        : selectedSeasonTokens[0] === '2025'
+                          ? '2024-25'
+                          : '2023-24'
+                    : 'Multi-Temp.'
+                }
+                experienceMode={experienceMode}
+                watchlistIds={watchlistIds}
+                onToggleWatchlist={handleToggleWatchlist}
+                onInspectEntity={handleInspectEntity}
+                onOpenGamedayDate={handleOpenGamedayDate}
+              />
+            ) : activeSection === 'standings' ? (
+              <StandingsPlayoffsHubView
+                teams={teams}
+                seasonLabel={
+                  selectedSeasonTokens.length === 1
+                    ? selectedSeasonTokens[0] === '2027'
+                      ? '2026-27'
+                      : selectedSeasonTokens[0] === '2026'
+                        ? '2025-26'
+                        : selectedSeasonTokens[0] === '2025'
+                          ? '2024-25'
+                          : '2023-24'
+                    : 'Multi-Temp.'
+                }
+                experienceMode={experienceMode}
+                watchlistIds={watchlistIds}
+                onToggleWatchlist={handleToggleWatchlist}
+                onInspectEntity={handleInspectEntity}
               />
             ) : activeSection === 'injuries' ? (
               <InjuriesRotationView
@@ -2482,6 +2756,8 @@ export default function App() {
                 onSwitchToAdvanced={() => handleChangeExperienceMode('advanced')}
                 onRetry={() => void fetchMilestones(false)}
                 onInspectEntity={handleInspectEntity}
+                onOpenInDuel={handleOpenInDuel}
+                onOpenTradeMachine={handleOpenPlayerTradeMachine}
                 careerPaceConfig={careerPaceConfig}
               />
             ) : activeSection === 'heroic' ? (
@@ -2518,6 +2794,8 @@ export default function App() {
                     onlyWatchlist={onlyWatchlist}
                     onToggleWatchlist={handleToggleWatchlist}
                     onInspectEntity={handleInspectEntity}
+                    onOpenInDuel={handleOpenInDuel}
+                    onOpenTradeMachine={handleOpenPlayerTradeMachine}
                     onNavigateSection={handleNavigateSection}
                     injuriesData={injuriesData}
                     dailySummaryConfig={dailySummaryConfig}
@@ -2543,6 +2821,8 @@ export default function App() {
                     onlyWatchlist={onlyWatchlist}
                     onToggleWatchlist={handleToggleWatchlist}
                     onInspectEntity={handleInspectEntity}
+                    onOpenInDuel={handleOpenInDuel}
+                    onOpenTradeMachine={handleOpenPlayerTradeMachine}
                     onResetThresholds={() => {
                       setSettings(DEFAULT_THRESHOLDS);
                       setOnlyWatchlist(false);
@@ -2675,6 +2955,8 @@ export default function App() {
                     onlyWatchlist={onlyWatchlist}
                     onToggleWatchlist={handleToggleWatchlist}
                     onInspectEntity={handleInspectEntity}
+                    onOpenInDuel={handleOpenInDuel}
+                    onOpenTradeMachine={handleOpenPlayerTradeMachine}
                     onAddExternalPlayer={handleAddExternalPlayer}
                     addingPlayerId={addingPlayerId}
                     showHeroicBadges={showHeroicBadges}
@@ -2708,20 +2990,34 @@ export default function App() {
               </>
             )}
           </Suspense>
+          </SectionErrorBoundary>
           </SmoothUpdateRegion>
 
           {/* Discreet Workspace Page Footer (accessible on mobile & desktop) */}
           <footer className="pt-4 mt-6 border-t border-[#1E293B]/70 flex items-center justify-between text-xs text-slate-500">
             <span>RadarNBA · Analítica y Scouting</span>
-            <button
-              type="button"
-              onClick={() => handleNavigateSection('fantasy_espn')}
-              className="min-h-[40px] px-2.5 -mr-2 inline-flex items-center gap-1.5 text-slate-500 hover:text-orange-400 active:text-orange-300 font-mono text-xs transition-colors"
-              title="Zona Privada Admin"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span>Admin</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShortcutsHelpOpen(true)}
+                className="min-h-[40px] px-2.5 inline-flex items-center gap-1.5 text-slate-500 hover:text-orange-400 active:text-orange-300 font-mono text-xs transition-colors"
+                title="Guía de atajos de teclado (?)"
+              >
+                <span className="px-1.5 py-0.5 rounded bg-[#1E293B]/80 border border-slate-700/70 text-[10px] font-bold text-slate-400">
+                  ?
+                </span>
+                <span className="hidden sm:inline">Atajos</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigateSection('fantasy_espn')}
+                className="min-h-[40px] px-2.5 -mr-2 inline-flex items-center gap-1.5 text-slate-500 hover:text-orange-400 active:text-orange-300 font-mono text-xs transition-colors"
+                title="Zona Privada Admin"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Admin</span>
+              </button>
+            </div>
           </footer>
         </main>
       </div>
@@ -2735,102 +3031,120 @@ export default function App() {
 
       {/* Unified Side Inspector Drawer / Mobile Bottom Sheet (lazy-loaded on demand) */}
       {isInspectorOpen && (
-        <Suspense
-          fallback={
-            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-end">
-              <div className="w-full max-w-2xl h-full bg-[#0F172A] border-l border-[#1E293B] p-6 flex items-center justify-center gap-2.5 text-xs font-medium text-slate-300">
-                <RefreshCw className="w-4 h-4 text-orange-400 animate-spin shrink-0" />
-                <span>Cargando ficha completa...</span>
-              </div>
-            </div>
-          }
+        <SectionErrorBoundary
+          variant="drawer"
+          sectionLabel="la Ficha Inspectora"
+          resetKey={`${inspected.type}:${inspected.id}`}
+          onClose={handleCloseInspector}
         >
-          <EntityInspectorDrawer
-            entityType={inspected.type}
-            entityId={inspected.id}
-            players={players}
-            teams={teams}
-            experienceMode={experienceMode}
-            benchmarks={benchmarks}
-            onSwitchToAdvanced={() => handleChangeExperienceMode('advanced')}
-            windowSize={settings.windowSize}
-            defaultPlayerMatchWindow={settings.defaultPlayerMatchWindow}
-            watchlistIds={watchlistIds}
-            onToggleWatchlist={handleToggleWatchlist}
-            onClose={handleCloseInspector}
-            onOpenInComparator={handleOpenInComparator}
-            onSelectRosterPlayer={handleAddExternalPlayer}
-            showHeroicBadges={showHeroicBadges}
-            defaultPlayerKpiKeys={inspectorDefaultKpis.playerDefaultKpiKeys}
-            defaultTeamKpiKeys={inspectorDefaultKpis.teamDefaultKpiKeys}
-            injuriesData={injuriesData}
-            contractsData={contractsData}
-            draftData={draftData}
-            contractsLoading={contractsLoading}
-            draftLoading={draftLoading}
-            contractsError={contractsError}
-            draftError={draftError}
-            onEnsureContractsLoaded={() => void fetchContractsReport(false)}
-            onEnsureDraftLoaded={() => void fetchDraftHistory(false)}
-            onOpenTradeMachine={(payload) => {
-              setPreselectContractTarget({
-                mode: 'trademachine',
-                teamAbbr: payload.teamAbbr,
-                contractRecordId: payload.contractRecordId,
-                playerId: payload.playerId,
-                playerName: payload.playerName,
-              });
-              handleCloseInspector();
-              handleNavigateSection('contracts');
-            }}
-            onOpenTeamCapSheet={(teamAbbr) => {
-              setPreselectContractTarget({
-                mode: 'sheets',
-                teamAbbr,
-              });
-              handleCloseInspector();
-              handleNavigateSection('contracts');
-            }}
-            onOpenDraftClass={(year) => {
-              setPreselectDraftTarget({ year, tab: 'class' });
-              handleCloseInspector();
-              handleNavigateSection('draft');
-            }}
-            onOpenLineupLab={handleOpenLineupLab}
-            careerPaceConfig={careerPaceConfig}
-          />
-        </Suspense>
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-end">
+                <div className="w-full max-w-2xl h-full bg-[#0F172A] border-l border-[#1E293B] p-6 flex items-center justify-center gap-2.5 text-xs font-medium text-slate-300">
+                  <RefreshCw className="w-4 h-4 text-orange-400 animate-spin shrink-0" />
+                  <span>Cargando ficha completa...</span>
+                </div>
+              </div>
+            }
+          >
+            <EntityInspectorDrawer
+              entityType={inspected.type}
+              entityId={inspected.id}
+              players={players}
+              teams={teams}
+              experienceMode={experienceMode}
+              benchmarks={benchmarks}
+              onSwitchToAdvanced={() => handleChangeExperienceMode('advanced')}
+              windowSize={settings.windowSize}
+              defaultPlayerMatchWindow={settings.defaultPlayerMatchWindow}
+              watchlistIds={watchlistIds}
+              onToggleWatchlist={handleToggleWatchlist}
+              onClose={handleCloseInspector}
+              onOpenInComparator={handleOpenInComparator}
+              onSelectRosterPlayer={handleAddExternalPlayer}
+              showHeroicBadges={showHeroicBadges}
+              defaultPlayerKpiKeys={inspectorDefaultKpis.playerDefaultKpiKeys}
+              defaultTeamKpiKeys={inspectorDefaultKpis.teamDefaultKpiKeys}
+              injuriesData={injuriesData}
+              contractsData={contractsData}
+              draftData={draftData}
+              contractsLoading={contractsLoading}
+              draftLoading={draftLoading}
+              contractsError={contractsError}
+              draftError={draftError}
+              onEnsureContractsLoaded={() => void fetchContractsReport(false)}
+              onEnsureDraftLoaded={() => void fetchDraftHistory(false)}
+              onOpenTradeMachine={handleOpenPlayerTradeMachine}
+              onOpenInDuel={handleOpenInDuel}
+              onOpenTeamCapSheet={(teamAbbr) => {
+                setPreselectContractTarget({
+                  mode: 'sheets',
+                  teamAbbr,
+                });
+                handleCloseInspector();
+                handleNavigateSection('contracts');
+              }}
+              onOpenDraftClass={(year) => {
+                setPreselectDraftTarget({ year, tab: 'class' });
+                handleCloseInspector();
+                handleNavigateSection('draft');
+              }}
+              onOpenLineupLab={handleOpenLineupLab}
+              careerPaceConfig={careerPaceConfig}
+              shortcutsBlocked={commandPaletteOpen || shortcutsHelpOpen}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
       )}
 
       {/* Global Command Palette (Ctrl+K / Cmd+K) */}
       {commandPaletteOpen && (
-        <Suspense fallback={null}>
-          <GlobalCommandPalette
-            open={commandPaletteOpen}
-            onClose={() => setCommandPaletteOpen(false)}
-            players={players}
-            teams={teams}
-            watchlistIds={watchlistIds}
-            activeSection={activeSection}
-            experienceMode={experienceMode}
-            onNavigateSection={handleNavigateSection}
-            onNavigateAward={handleNavigateAwardFromPalette}
-            onNavigateTop10={handleNavigateTop10FromPalette}
-            onNavigateCareerPace={handleNavigateCareerPaceFromPalette}
-            onNavigateIdealLineups={handleNavigateIdealLineupsFromPalette}
-            onNavigateLineupLab={handleOpenLineupLab}
-            onToggleExperienceMode={() =>
-              handleChangeExperienceMode(
-                experienceMode === 'simple' ? 'advanced' : 'simple'
-              )
-            }
-            onInspectEntity={handleInspectEntity}
-            onOpenInComparator={handleOpenInComparator}
-            onOpenInDuel={handleOpenInDuel}
-            onImportExternalPlayer={handleAddPlayerForComparator}
-          />
-        </Suspense>
+        <SectionErrorBoundary
+          variant="modal"
+          sectionLabel="el Buscador Rápido"
+          resetKey={commandPaletteOpen ? 'open' : 'closed'}
+          onClose={() => setCommandPaletteOpen(false)}
+        >
+          <Suspense fallback={null}>
+            <GlobalCommandPalette
+              open={commandPaletteOpen}
+              onClose={() => setCommandPaletteOpen(false)}
+              players={players}
+              teams={teams}
+              watchlistIds={watchlistIds}
+              activeSection={activeSection}
+              experienceMode={experienceMode}
+              recentHistory={recentHistory}
+              onClearRecentHistory={handleClearRecentHistory}
+              onOpenRecentGame={handleOpenRecentGame}
+              onNavigateSection={handleNavigateSection}
+              onNavigateAward={handleNavigateAwardFromPalette}
+              onNavigateTop10={handleNavigateTop10FromPalette}
+              onNavigateCareerPace={handleNavigateCareerPaceFromPalette}
+              onNavigateIdealLineups={handleNavigateIdealLineupsFromPalette}
+              onNavigateLineupLab={handleOpenLineupLab}
+              onToggleExperienceMode={() =>
+                handleChangeExperienceMode(
+                  experienceMode === 'simple' ? 'advanced' : 'simple'
+                )
+              }
+              onInspectEntity={handleInspectEntity}
+              onOpenInComparator={handleOpenInComparator}
+              onOpenInDuel={handleOpenInDuel}
+              onOpenTradeMachine={handleOpenPlayerTradeMachine}
+              onOpenShortcutsHelp={() => setShortcutsHelpOpen(true)}
+              onImportExternalPlayer={handleAddPlayerForComparator}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
       )}
+
+      {/* Keyboard Shortcuts Guide Modal (?) & Floating G-Chord HUD */}
+      <KeyboardShortcutsModal
+        open={shortcutsHelpOpen}
+        onClose={() => setShortcutsHelpOpen(false)}
+      />
+      <KeyboardChordToast visible={chordPending} />
       </div>
       </HoverPreviewProvider>
     </ExperienceMetricsProvider>

@@ -51,41 +51,49 @@ export interface EditorialVerdictOptions {
   editorialVerdictTone?: SnapshotCellTone;
   /** Si se define, fuerza mostrar u ocultar el pie editorial; por defecto lee la preferencia del usuario */
   includeEditorialVerdict?: boolean;
+  /** Tema cromático de la exportación PNG (por defecto: preferencia del selector rápido Auto/Claro/Oscuro) */
+  colorMode?: ExportColorMode;
 }
 
-export const EDITORIAL_VERDICT_STORAGE_KEY =
-  'radarnba_export_editorial_verdict_v1';
-export const EDITORIAL_VERDICT_TOGGLE_EVENT =
-  'radarnba:editorial-verdict-toggle';
-export const RADARNBA_SIGNATURE_DOMAIN = 'radar-nba.vercel.app';
+import {
+  EDITORIAL_VERDICT_STORAGE_KEY,
+  EDITORIAL_VERDICT_TOGGLE_EVENT,
+  EXPORT_COLOR_MODE_EVENT,
+  EXPORT_COLOR_MODE_STORAGE_KEY,
+  RADARNBA_SIGNATURE_DOMAIN,
+  canCopyImageToClipboard,
+  copyPngBlobToClipboard,
+  copyPngPromiseToClipboard,
+  cycleExportColorMode,
+  downloadPngBlob,
+  getExportColorMode,
+  getExportEditorialVerdictEnabled,
+  resolveEffectiveExportColorMode,
+  sanitizeExportFilename,
+  setExportColorMode,
+  setExportEditorialVerdictEnabled,
+  type ExportColorMode,
+} from './exportImagePreferences';
 
-export function getExportEditorialVerdictEnabled(): boolean {
-  if (typeof window === 'undefined') return true;
-  try {
-    const raw = window.localStorage.getItem(EDITORIAL_VERDICT_STORAGE_KEY);
-    if (raw === null) return true;
-    return raw !== 'false' && raw !== '0';
-  } catch {
-    return true;
-  }
-}
-
-export function setExportEditorialVerdictEnabled(enabled: boolean): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(
-      EDITORIAL_VERDICT_STORAGE_KEY,
-      enabled ? 'true' : 'false'
-    );
-    window.dispatchEvent(
-      new CustomEvent(EDITORIAL_VERDICT_TOGGLE_EVENT, {
-        detail: { enabled },
-      })
-    );
-  } catch {
-    // Ignore storage quota or private mode restrictions
-  }
-}
+export {
+  EDITORIAL_VERDICT_STORAGE_KEY,
+  EDITORIAL_VERDICT_TOGGLE_EVENT,
+  EXPORT_COLOR_MODE_EVENT,
+  EXPORT_COLOR_MODE_STORAGE_KEY,
+  RADARNBA_SIGNATURE_DOMAIN,
+  canCopyImageToClipboard,
+  copyPngBlobToClipboard,
+  copyPngPromiseToClipboard,
+  cycleExportColorMode,
+  downloadPngBlob,
+  getExportColorMode,
+  getExportEditorialVerdictEnabled,
+  resolveEffectiveExportColorMode,
+  sanitizeExportFilename,
+  setExportColorMode,
+  setExportEditorialVerdictEnabled,
+  type ExportColorMode,
+};
 
 export interface TableSnapshotConfig extends EditorialVerdictOptions {
   filename: string;
@@ -173,12 +181,44 @@ const FONT_SANS =
 const FONT_MONO =
   '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
 
-const PALETTE = {
+interface SnapshotPalette {
+  bgCanvas: string;
+  bgHeader: string;
+  bgSurface: string;
+  bgSurfaceAlt: string;
+  bgElevated: string;
+  bgVerdict: string;
+  bgPill: string;
+  bgChartCard: string;
+  chipText: string;
+  border: string;
+  borderStrong: string;
+  textPrimary: string;
+  textSecondary: string;
+  textMuted: string;
+  textDim: string;
+  orange: string;
+  orangeText: string;
+  emerald: string;
+  emeraldText: string;
+  rose: string;
+  roseText: string;
+  amberText: string;
+  sky: string;
+  skyText: string;
+  isLight: boolean;
+}
+
+const DARK_PALETTE: SnapshotPalette = {
   bgCanvas: '#0B1120',
   bgHeader: '#0F172A',
   bgSurface: '#131C2E',
   bgSurfaceAlt: '#101829',
   bgElevated: '#182338',
+  bgVerdict: '#0E1729',
+  bgPill: '#131F36',
+  bgChartCard: '#0E1626',
+  chipText: '#F8FAFC',
   border: '#1E293B',
   borderStrong: '#283548',
   textPrimary: '#F8FAFC',
@@ -194,7 +234,44 @@ const PALETTE = {
   amberText: '#FBBF24',
   sky: '#0EA5E9',
   skyText: '#38BDF8',
-} as const;
+  isLight: false,
+};
+
+const LIGHT_PALETTE: SnapshotPalette = {
+  bgCanvas: '#F8FAFC',
+  bgHeader: '#F1F5F9',
+  bgSurface: '#FFFFFF',
+  bgSurfaceAlt: '#F8FAFC',
+  bgElevated: '#F1F5F9',
+  bgVerdict: '#FFFFFF',
+  bgPill: '#FFF7ED',
+  bgChartCard: '#FFFFFF',
+  chipText: '#0F172A',
+  border: '#E2E8F0',
+  borderStrong: '#CBD5E1',
+  textPrimary: '#0F172A',
+  textSecondary: '#334155',
+  textMuted: '#64748B',
+  textDim: '#64748B',
+  orange: '#EA580C',
+  orangeText: '#C2410C',
+  emerald: '#059669',
+  emeraldText: '#047857',
+  rose: '#E11D48',
+  roseText: '#BE123C',
+  amberText: '#B45309',
+  sky: '#0284C7',
+  skyText: '#0369A1',
+  isLight: true,
+};
+
+let PALETTE: SnapshotPalette = DARK_PALETTE;
+
+function applyActiveSnapshotPalette(override?: ExportColorMode): 'dark' | 'light' {
+  const effective = resolveEffectiveExportColorMode(override);
+  PALETTE = effective === 'light' ? LIGHT_PALETTE : DARK_PALETTE;
+  return effective;
+}
 
 function resolveToneColor(tone: SnapshotCellTone = 'neutral'): string {
   switch (tone) {
@@ -281,14 +358,14 @@ function drawTeamChip(
   const clean = (abbr || 'NBA').toUpperCase().trim().slice(0, 4);
   const pal = getTeamDarkUiPalette(clean);
   drawRoundedRect(ctx, x, y, w, h, 5);
-  ctx.fillStyle = hexToRgba(pal.primary, 0.28);
+  ctx.fillStyle = hexToRgba(pal.primary, PALETTE.isLight ? 0.14 : 0.28);
   ctx.fill();
   ctx.lineWidth = 1;
-  ctx.strokeStyle = hexToRgba(pal.primary, 0.78);
+  ctx.strokeStyle = hexToRgba(pal.primary, PALETTE.isLight ? 0.55 : 0.78);
   ctx.stroke();
 
   ctx.font = `700 11px ${FONT_MONO}`;
-  ctx.fillStyle = '#F8FAFC';
+  ctx.fillStyle = PALETTE.chipText;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(clean, x + w / 2, y + h / 2 + 0.5);
@@ -306,17 +383,7 @@ function formatExportTimestamp(): string {
   }
 }
 
-export function sanitizeExportFilename(raw: string): string {
-  const base = (raw || 'radarnba-export')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\.png$/i, '')
-    .replace(/[^a-z0-9-_]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
-  return `${base || 'radarnba-export'}.png`;
-}
+// sanitizeExportFilename is re-exported from ./exportImagePreferences
 
 function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
@@ -625,7 +692,7 @@ function drawCommonFooter(
   );
 
   drawRoundedRect(ctx, padX, cardY, innerW, cardH, 10);
-  ctx.fillStyle = '#0E1729';
+  ctx.fillStyle = PALETTE.bgVerdict;
   ctx.fill();
   ctx.lineWidth = 1;
   ctx.strokeStyle = PALETTE.borderStrong;
@@ -661,7 +728,7 @@ function drawCommonFooter(
   const pillY = cardY + 7;
 
   drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 5);
-  ctx.fillStyle = '#131F36';
+  ctx.fillStyle = PALETTE.bgPill;
   ctx.fill();
   ctx.lineWidth = 1;
   ctx.strokeStyle = hexToRgba(PALETTE.orange, 0.45);
@@ -731,6 +798,7 @@ export async function buildTableSnapshotBlob(
     throw new Error('Contexto 2D no disponible en este navegador.');
   }
   ctx.scale(scale, scale);
+  applyActiveSnapshotPalette(config.colorMode);
 
   // Canvas Background + Outer Frame
   ctx.fillStyle = PALETTE.bgCanvas;
@@ -1186,6 +1254,9 @@ export async function buildSvgChartSnapshotBlob(
     footerH +
     20;
 
+  const effectiveColorMode = resolveEffectiveExportColorMode(config.colorMode);
+  const isLightExport = effectiveColorMode === 'light';
+
   // Clone and sanitize SVG so it renders faithfully offscreen without external network dependencies
   const svgClone = svgEl.cloneNode(true) as SVGSVGElement;
   svgClone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
@@ -1200,6 +1271,92 @@ export async function buildSvgChartSnapshotBlob(
   svgClone.style.maxHeight = 'none';
   svgClone.style.overflow = 'visible';
 
+  // Remap dark-mode SVG inks, dark panel rects, and grid strokes for Editorial Paper light export
+  if (isLightExport) {
+    const remapLightTextColor = (raw: string | null): string | null => {
+      if (!raw) return null;
+      const v = raw.trim().toLowerCase();
+      if (
+        v === '#ffffff' ||
+        v === '#fff' ||
+        v === 'white' ||
+        v === '#f8fafc' ||
+        v === '#f1f5f9' ||
+        v === '#e2e8f0' ||
+        v === '#cbd5e1' ||
+        v === 'rgb(255, 255, 255)' ||
+        v === 'rgb(248, 250, 252)' ||
+        v === 'rgb(241, 245, 249)' ||
+        v === 'rgb(226, 232, 240)' ||
+        v === 'rgb(203, 213, 225)'
+      ) {
+        return '#0F172A';
+      }
+      if (v === '#94a3b8' || v === 'rgb(148, 163, 184)') return '#475569';
+      if (v === '#34d399') return '#047857';
+      if (v === '#fbbf24') return '#B45309';
+      if (v === '#fb923c') return '#C2410C';
+      if (v === '#38bdf8') return '#0369A1';
+      if (v === '#fb7185') return '#BE123C';
+      return null;
+    };
+
+    const remapDarkSurfaceColor = (raw: string | null): string | null => {
+      if (!raw) return null;
+      const v = raw.trim().toLowerCase();
+      if (
+        v === '#0b1120' ||
+        v === '#0f172a' ||
+        v === '#131c2e' ||
+        v === '#0e1626' ||
+        v === '#060a13' ||
+        v === '#080e1c' ||
+        v === '#0d1526' ||
+        v === '#111827'
+      ) {
+        return '#F8FAFC';
+      }
+      if (v === '#1e293b' || v === '#182338' || v === '#283548') {
+        return '#E2E8F0';
+      }
+      return null;
+    };
+
+    const remapDarkStrokeColor = (raw: string | null): string | null => {
+      if (!raw) return null;
+      const v = raw.trim().toLowerCase();
+      if (
+        v === '#1e293b' ||
+        v === '#334155' ||
+        v === '#283548' ||
+        v === '#1f2937' ||
+        v === '#0f172a'
+      ) {
+        return '#CBD5E1';
+      }
+      if (v === '#475569') return '#94A3B8';
+      return null;
+    };
+
+    svgClone.querySelectorAll('text, tspan').forEach((node) => {
+      const el = node as SVGElement;
+      const mapped = remapLightTextColor(el.getAttribute('fill'));
+      if (mapped) el.setAttribute('fill', mapped);
+      if (el.style.fill) {
+        const mappedStyle = remapLightTextColor(el.style.fill);
+        if (mappedStyle) el.style.fill = mappedStyle;
+      }
+    });
+
+    svgClone.querySelectorAll('rect, path, line, circle, polygon, polyline').forEach((node) => {
+      const el = node as SVGElement;
+      const fillMapped = remapDarkSurfaceColor(el.getAttribute('fill'));
+      if (fillMapped) el.setAttribute('fill', fillMapped);
+      const strokeMapped = remapDarkStrokeColor(el.getAttribute('stroke'));
+      if (strokeMapped) el.setAttribute('stroke', strokeMapped);
+    });
+  }
+
   // Inject font CSS rules so Tailwind classNames (.font-mono / .font-sans) render properly in standalone SVG
   const styleNode = svgClone.ownerDocument.createElementNS(
     'http://www.w3.org/2000/svg',
@@ -1211,6 +1368,13 @@ export async function buildSvgChartSnapshotBlob(
     .font-mono { font-family: ${FONT_MONO}; }
     .font-bold { font-weight: 700; }
     .font-semibold { font-weight: 600; }
+    ${
+      isLightExport
+        ? `.recharts-cartesian-grid line { stroke: #E2E8F0; }
+    .recharts-cartesian-axis-line, .recharts-cartesian-axis-tick-line { stroke: #CBD5E1; }
+    .recharts-text, .recharts-cartesian-axis-tick-value { fill: #475569; }`
+        : ''
+    }
   `;
   svgClone.insertBefore(styleNode, svgClone.firstChild);
 
@@ -1264,6 +1428,7 @@ export async function buildSvgChartSnapshotBlob(
     throw new Error('Contexto 2D no disponible en este navegador.');
   }
   ctx.scale(scale, scale);
+  applyActiveSnapshotPalette(config.colorMode);
 
   ctx.fillStyle = PALETTE.bgCanvas;
   ctx.fillRect(0, 0, W, H);
@@ -1283,7 +1448,7 @@ export async function buildSvgChartSnapshotBlob(
 
   // Chart Surface Card
   drawRoundedRect(ctx, PAD_X, cursorY, innerW, chartCardH, 10);
-  ctx.fillStyle = '#0E1626';
+  ctx.fillStyle = PALETTE.bgChartCard;
   ctx.fill();
   ctx.lineWidth = 1;
   ctx.strokeStyle = PALETTE.border;
@@ -1532,6 +1697,7 @@ export async function buildComparisonSnapshotBlob(
     throw new Error('Contexto 2D no disponible en este navegador.');
   }
   ctx.scale(scale, scale);
+  applyActiveSnapshotPalette(config.colorMode);
 
   // Canvas Background + Border
   ctx.fillStyle = PALETTE.bgCanvas;
@@ -2048,6 +2214,7 @@ export async function buildTradeMachineSnapshotBlob(
     throw new Error('Contexto 2D no disponible en este navegador.');
   }
   ctx.scale(scale, scale);
+  applyActiveSnapshotPalette(config.colorMode);
 
   // Base Canvas Background + Subtle Frame
   ctx.fillStyle = PALETTE.bgCanvas;
@@ -2173,7 +2340,7 @@ export async function buildTradeMachineSnapshotBlob(
       const logoY = cy + 15;
       if (logoImg) {
         drawRoundedRect(ctx, logoX, logoY, logoSize, logoSize, 7);
-        ctx.fillStyle = '#0B1120';
+        ctx.fillStyle = PALETTE.bgCanvas;
         ctx.fill();
         ctx.strokeStyle = PALETTE.borderStrong;
         ctx.lineWidth = 1;
@@ -2416,57 +2583,5 @@ export async function buildTradeMachineSnapshotBlob(
   };
 }
 
-export function downloadPngBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = sanitizeExportFilename(filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-}
-
-export function canCopyImageToClipboard(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof ClipboardItem !== 'undefined' &&
-    Boolean(navigator.clipboard?.write)
-  );
-}
-
-export async function copyPngBlobToClipboard(blob: Blob): Promise<boolean> {
-  if (!canCopyImageToClipboard()) return false;
-  try {
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        'image/png': blob,
-      }),
-    ]);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function copyPngPromiseToClipboard(
-  blobPromise: Promise<Blob>
-): Promise<boolean> {
-  if (!canCopyImageToClipboard()) return false;
-  // Pass Promise<Blob> directly to preserve user activation gesture on Safari/Chromium
-  try {
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        'image/png': blobPromise,
-      }),
-    ]);
-    return true;
-  } catch {
-    try {
-      const blob = await blobPromise;
-      return await copyPngBlobToClipboard(blob);
-    } catch {
-      return false;
-    }
-  }
-}
+// downloadPngBlob, canCopyImageToClipboard, copyPngBlobToClipboard, copyPngPromiseToClipboard
+// are re-exported from ./exportImagePreferences

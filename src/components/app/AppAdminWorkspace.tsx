@@ -598,9 +598,21 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                                 ? `Alerta de Archivo Histórico (${archiveHealth.issues.filter((i) => i.severity === 'error').length} error${archiveHealth.issues.filter((i) => i.severity === 'error').length === 1 ? '' : 'es'})`
                                 : `Aviso de Archivo Histórico (${archiveHealth.issues.length} ${archiveHealth.issues.length === 1 ? 'aviso' : 'avisos'})`}
                             </div>
-                            <p className="text-[11px] opacity-90 leading-relaxed">
-                              {archiveHealth.issues[0]?.message}
-                            </p>
+                            <div className="space-y-0.5">
+                              {(archiveHealth.status === 'error'
+                                ? archiveHealth.issues.filter((i) => i.severity === 'error')
+                                : archiveHealth.issues
+                              )
+                                .slice(0, 3)
+                                .map((issue) => (
+                                  <p
+                                    key={`${issue.code}-${issue.message}`}
+                                    className="text-[11px] opacity-90 leading-relaxed"
+                                  >
+                                    {issue.message}
+                                  </p>
+                                ))}
+                            </div>
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">

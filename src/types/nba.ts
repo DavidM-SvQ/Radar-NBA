@@ -1,6 +1,7 @@
 export type ActiveSection =
   | 'home'
   | 'gameday'
+  | 'standings'
   | 'anomalies'
   | 'streaks'
   | 'duel'
@@ -17,6 +18,7 @@ export type ActiveSection =
   | 'scatter'
   | 'fantasy_espn'
   | 'games'
+  | 'my_nba'
   | 'glossary';
 
 export type ExperienceMode = 'simple' | 'advanced';
@@ -138,10 +140,13 @@ export type WebThemeStyle = 'v3_broadcast' | 'v2_editorial' | 'classic';
 
 export type VisualDensity = 'editorial' | 'compact';
 
+export type ColorMode = 'dark' | 'light';
+
 export interface WebFeatureFlags {
   showHeroicBadges: boolean;
   themeStyle?: WebThemeStyle;
   defaultVisualDensity?: VisualDensity;
+  defaultColorMode?: ColorMode;
   defaultSeasonMode?: '2027' | '2026' | '2025' | '2024';
   defaultPlayerMatchWindow?: number;
   minZScore?: number;
@@ -3269,6 +3274,9 @@ export interface GameDayArchiveHealthReport {
     reachable: boolean | null;
     latencyMs: number | null;
     indexSynced: boolean | null;
+    host?: string | null;
+    envSource?: string | null;
+    redisDatesCount?: number | null;
     error?: string;
   };
   geminiKeyConfigured: boolean;

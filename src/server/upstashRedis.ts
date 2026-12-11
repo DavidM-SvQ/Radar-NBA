@@ -1,35 +1,48 @@
 // @ts-nocheck
 const __name = (fn, _n) => fn;
 
+function stripEnvQuotes(raw) {
+  if (typeof raw !== "string") return "";
+  let clean = raw.trim();
+  if ((clean.startsWith('"') && clean.endsWith('"')) || (clean.startsWith("'") && clean.endsWith("'"))) {
+    clean = clean.slice(1, -1).trim();
+  }
+  return clean;
+}
+
 function getRedisRestConfig() {
   const explicitPairs = [
-    [process.env.UPSTASH_REDIS_REST_URL, process.env.UPSTASH_REDIS_REST_TOKEN],
-    [process.env.KV_REST_API_URL, process.env.KV_REST_API_TOKEN],
-    [process.env.REDIS_REST_URL, process.env.REDIS_REST_TOKEN],
-    [process.env.FANTASY_REDIS_REST_URL, process.env.FANTASY_REDIS_REST_TOKEN]
+    ["UPSTASH_REDIS_REST_URL", process.env.UPSTASH_REDIS_REST_URL, process.env.UPSTASH_REDIS_REST_TOKEN],
+    ["KV_REST_API_URL", process.env.KV_REST_API_URL, process.env.KV_REST_API_TOKEN],
+    ["REDIS_REST_URL", process.env.REDIS_REST_URL, process.env.REDIS_REST_TOKEN],
+    ["FANTASY_REDIS_REST_URL", process.env.FANTASY_REDIS_REST_URL, process.env.FANTASY_REDIS_REST_TOKEN]
   ];
-  for (const [rawUrl, rawToken] of explicitPairs) {
-    if (typeof rawUrl === "string" && rawUrl.trim().startsWith("https://") && typeof rawToken === "string" && rawToken.trim()) {
+  for (const [sourceKey, rawUrl, rawToken] of explicitPairs) {
+    const cleanUrl = stripEnvQuotes(rawUrl);
+    const cleanToken = stripEnvQuotes(rawToken);
+    if (cleanUrl.startsWith("https://") && cleanToken) {
       return {
-        url: rawUrl.trim().replace(/\/+$/, ""),
-        token: rawToken.trim()
+        url: cleanUrl.replace(/\/+$/, ""),
+        token: cleanToken,
+        source: sourceKey
       };
     }
   }
   for (const [key, val] of Object.entries(process.env)) {
-    if (typeof val !== "string" || !val.trim().startsWith("https://")) continue;
+    const cleanUrl = stripEnvQuotes(val);
+    if (!cleanUrl.startsWith("https://")) continue;
     if (key.endsWith("_REDIS_REST_URL")) {
       const prefix = key.slice(0, -"_REDIS_REST_URL".length);
-      const tok = process.env[`${prefix}_REDIS_REST_TOKEN`];
-      if (typeof tok === "string" && tok.trim()) {
-        return { url: val.trim().replace(/\/+$/, ""), token: tok.trim() };
+      const tok = stripEnvQuotes(process.env[`${prefix}_REDIS_REST_TOKEN`]);
+      if (tok) {
+        return { url: cleanUrl.replace(/\/+$/, ""), token: tok, source: key };
       }
     }
     if (key.endsWith("_KV_REST_API_URL")) {
       const prefix = key.slice(0, -"_KV_REST_API_URL".length);
-      const tok = process.env[`${prefix}_KV_REST_API_TOKEN`];
-      if (typeof tok === "string" && tok.trim()) {
-        return { url: val.trim().replace(/\/+$/, ""), token: tok.trim() };
+      const tok = stripEnvQuotes(process.env[`${prefix}_KV_REST_API_TOKEN`]);
+      if (tok) {
+        return { url: cleanUrl.replace(/\/+$/, ""), token: tok, source: key };
       }
     }
   }

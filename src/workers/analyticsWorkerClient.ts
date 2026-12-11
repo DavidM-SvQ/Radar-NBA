@@ -5,17 +5,10 @@ import type {
   ThresholdSettings,
 } from '../types/nba';
 import type { StreakSeasonReferenceSlices } from '../utils/autoStreaksEngine';
-import {
-  computeConsistencyTable,
-  detectActiveStreaks,
-  detectAnomalies,
-  detectTrendBreakouts,
-} from '../utils/analytics';
-import {
-  computeCorrelationMatrixPayload,
-  type CorrelationEntityStatsRow,
-  type CorrelationMatrixOutput,
-  type CorrelationMetricDescriptor,
+import type {
+  CorrelationEntityStatsRow,
+  CorrelationMatrixOutput,
+  CorrelationMetricDescriptor,
 } from '../utils/correlationMatrixEngine';
 import type {
   AnalyticsBundleResponsePayload,
@@ -123,9 +116,15 @@ function getOrCreateWorker(): Worker | null {
   }
 }
 
-function runAnalyticsBundleFallback(
+async function runAnalyticsBundleFallback(
   params: RunAnalyticsBundleParams,
-): AnalyticsBundleResponsePayload {
+): Promise<AnalyticsBundleResponsePayload> {
+  const {
+    computeConsistencyTable,
+    detectActiveStreaks,
+    detectAnomalies,
+    detectTrendBreakouts,
+  } = await import('../utils/analytics');
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const out: AnalyticsBundleResponsePayload = { durationMs: 0 };
 
@@ -172,6 +171,15 @@ function runAnalyticsBundleFallback(
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   out.durationMs = Math.round((now - t0) * 10) / 10;
   return out;
+}
+
+async function runCorrelationMatrixFallback(
+  params: RunCorrelationMatrixParams,
+): Promise<CorrelationMatrixOutput> {
+  const { computeCorrelationMatrixPayload } = await import(
+    '../utils/correlationMatrixEngine'
+  );
+  return computeCorrelationMatrixPayload(params);
 }
 
 /**
@@ -259,7 +267,7 @@ export async function runCorrelationMatrixInWorker(
 ): Promise<CorrelationMatrixOutput> {
   const worker = getOrCreateWorker();
   if (!worker) {
-    return computeCorrelationMatrixPayload(params);
+    return runCorrelationMatrixFallback(params);
   }
 
   try {
@@ -297,6 +305,6 @@ export async function runCorrelationMatrixInWorker(
     );
     return response.result;
   } catch {
-    return computeCorrelationMatrixPayload(params);
+    return runCorrelationMatrixFallback(params);
   }
 }

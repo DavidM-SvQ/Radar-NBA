@@ -193,6 +193,12 @@ export function logTelemetry(
  * Express middleware to record telemetry for all incoming requests.
  */
 export function expressTelemetryMiddleware(req: any, res: any, next: any) {
+  const reqPath = String(req.path || req.url || "");
+  if (!reqPath.startsWith("/api/") && reqPath !== "/api") {
+    next();
+    return;
+  }
+
   const startTime = Date.now();
   const ipHash = hashClientIp(req.headers["x-forwarded-for"] || req.socket?.remoteAddress);
 

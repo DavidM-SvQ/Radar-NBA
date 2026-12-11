@@ -372,39 +372,44 @@ export function getAbsenceStatusMeta(item: GameInactiveOrDnpItem): {
       label:
         item.statusLabel ||
         (st === 'gleague' ? 'Decisión técnica · G-League' : 'Decisión técnica'),
-      textClass: 'text-slate-400',
-      cardClass: 'bg-[#131C2E]/80 border-[#1E293B] text-slate-200',
+      textClass: 'text-slate-600 dark:text-slate-400',
+      cardClass:
+        'bg-white dark:bg-[#131C2E]/80 border-[#D5E0EC] dark:border-[#1E293B] text-slate-800 dark:text-slate-200',
       isTechnical: true,
     };
   }
   if (st === 'foul_out') {
     return {
       label: item.statusLabel || 'Expulsado (6 faltas)',
-      textClass: 'text-orange-400',
-      cardClass: 'bg-orange-950/20 border-orange-500/35 text-slate-100',
+      textClass: 'text-orange-700 dark:text-orange-400',
+      cardClass:
+        'bg-orange-50 dark:bg-orange-950/20 border-orange-300/80 dark:border-orange-500/35 text-slate-900 dark:text-slate-100',
       isTechnical: false,
     };
   }
   if (st === 'in_game_setback') {
     return {
       label: item.statusLabel || 'Percance en pista',
-      textClass: 'text-amber-300',
-      cardClass: 'bg-amber-950/20 border-amber-500/35 text-slate-100',
+      textClass: 'text-amber-700 dark:text-amber-300',
+      cardClass:
+        'bg-amber-50 dark:bg-amber-950/20 border-amber-300/80 dark:border-amber-500/35 text-slate-900 dark:text-slate-100',
       isTechnical: false,
     };
   }
   if (st === 'rest' || st === 'suspension_personal') {
     return {
       label: item.statusLabel || (st === 'rest' ? 'Descanso' : 'Baja oficial'),
-      textClass: 'text-amber-300',
-      cardClass: 'bg-[#131C2E] border-amber-500/30 text-slate-100',
+      textClass: 'text-amber-700 dark:text-amber-300',
+      cardClass:
+        'bg-amber-50/75 dark:bg-[#131C2E] border-amber-300/75 dark:border-amber-500/30 text-slate-900 dark:text-slate-100',
       isTechnical: false,
     };
   }
   return {
     label: item.statusLabel || 'Lesionado',
-    textClass: 'text-rose-400',
-    cardClass: 'bg-rose-950/15 border-rose-500/30 text-slate-100',
+    textClass: 'text-rose-700 dark:text-rose-400',
+    cardClass:
+      'bg-rose-50 dark:bg-rose-950/15 border-rose-300/80 dark:border-rose-500/30 text-slate-900 dark:text-slate-100',
     isTechnical: false,
   };
 }

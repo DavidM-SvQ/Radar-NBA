@@ -867,14 +867,24 @@ export function AdminArchivePanel({
                   ? 'Sin conexión'
                   : 'Pendiente ping'}
               </div>
-              <div className="text-[11px] text-slate-400">
-                {!liveHealth.redisHealth.configured
-                  ? 'Añade secretos UPSTASH_REDIS_REST_*'
-                  : liveHealth.redisHealth.indexSynced === false
-                  ? 'Índice pendiente de sincronizar'
-                  : liveHealth.redisHealth.error
-                  ? liveHealth.redisHealth.error
-                  : 'Paridad Redis ↔ GitHub verificada'}
+              <div className="text-[11px] text-slate-400 space-y-0.5">
+                <div>
+                  {!liveHealth.redisHealth.configured
+                    ? 'Añade secretos UPSTASH_REDIS_REST_*'
+                    : liveHealth.redisHealth.indexSynced === false
+                    ? 'Índice pendiente de sincronizar'
+                    : liveHealth.redisHealth.error
+                    ? liveHealth.redisHealth.error
+                    : 'Paridad Redis ↔ GitHub verificada'}
+                </div>
+                {liveHealth.redisHealth.host && (
+                  <div className="font-mono text-[10px] text-slate-500 truncate" title={liveHealth.redisHealth.host}>
+                    {liveHealth.redisHealth.host}
+                    {typeof liveHealth.redisHealth.redisDatesCount === 'number'
+                      ? ` · ${liveHealth.redisHealth.redisDatesCount} j.`
+                      : ''}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1158,10 +1168,10 @@ export function AdminArchivePanel({
               />
               <span className="space-y-0.5">
                 <span className="block text-xs font-semibold text-slate-100">
-                  Generar todas las crónicas individuales de partido
+                  Pre-generar todas las crónicas individuales de partido en el cierre diario
                 </span>
                 <span className="block text-[11px] text-slate-400">
-                  Procesa acta oficial y crónica individual de cada partido de la fecha con cadencia segura para la cuota IA.
+                  Opcional (desactivado por defecto para que el cierre diario tarde &lt;30 s): las actas oficiales se guardan siempre y, si alguien consulta un partido, su crónica se elabora bajo demanda desde el acta archivada y queda guardada permanentemente.
                 </span>
               </span>
             </label>

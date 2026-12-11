@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { ArrowRight, Eye, EyeOff, Star } from 'lucide-react';
 import { useTableVirtualizer } from '../../hooks/useTableVirtualizer';
 import type { ActiveSection, ExperienceMode } from '../../types/nba';
-import { formatSigned } from '../../utils/analytics';
+import { formatSigned } from '../../utils/numberFormatters';
 import type { PlayerFormIndexRow } from '../../utils/formIndex';
 import {
   DEFAULT_FORM_INDEX_CONFIG,
@@ -19,6 +19,10 @@ import {
 } from '../anomaly/MobileCardPaginator';
 import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
 import { useHoverPreview } from '../../context/HoverPreviewContext';
+import {
+  PlayerQuickActions,
+  type PlayerQuickTradePayload,
+} from '../PlayerQuickActions';
 
 type FormSortField =
   | 'watched'
@@ -44,6 +48,8 @@ interface PlayerFormIndexTableProps {
   includeUnavailable?: boolean;
   onToggleIncludeUnavailable?: (next: boolean) => void;
   excludedUnavailableCount?: number;
+  onOpenInDuel?: (playerId: string) => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
 }
 
 function getTierColorClass(tierId: PlayerFormIndexRow['tierId']): string {
@@ -92,6 +98,8 @@ export function PlayerFormIndexTable({
   includeUnavailable = false,
   onToggleIncludeUnavailable,
   excludedUnavailableCount = 0,
+  onOpenInDuel,
+  onOpenTradeMachine,
 }: PlayerFormIndexTableProps) {
   const { showPreview, hidePreview } = useHoverPreview();
   const cfg = useMemo(
@@ -467,7 +475,7 @@ export function PlayerFormIndexTable({
                         key={r.playerId}
                         data-virtual-row="true"
                         onClick={() => onInspectEntity('player', r.playerId)}
-                        className="hover:bg-[#182338] cursor-pointer transition-colors"
+                        className="group hover:bg-[#182338] cursor-pointer transition-colors"
                       >
                         <td
                           className="py-2.5 pl-4 pr-2"
@@ -517,19 +525,29 @@ export function PlayerFormIndexTable({
                               size="sm"
                             />
                             <div className="min-w-0">
-                              <div className="font-medium text-slate-100 whitespace-nowrap">
-                                {r.playerName}{' '}
-                                <span className="text-xs font-normal text-slate-400">
-                                  · {r.teamAbbr}
-                                  {r.position ? ` · ${r.position}` : ''} ·{' '}
-                                  {r.windowMinutes.toFixed(0)}m ({r.sampleGames} PJ)
-                                </span>
-                                {!r.isUnavailable && r.injuryTag ? (
-                                  <span className="text-[11px] font-mono text-amber-300">
-                                    {' '}
-                                    · {r.injuryTag}
+                              <div className="font-medium text-slate-100 whitespace-nowrap flex items-center gap-1.5">
+                                <span>
+                                  {r.playerName}{' '}
+                                  <span className="text-xs font-normal text-slate-400">
+                                    · {r.teamAbbr}
+                                    {r.position ? ` · ${r.position}` : ''} ·{' '}
+                                    {r.windowMinutes.toFixed(0)}m ({r.sampleGames} PJ)
                                   </span>
-                                ) : null}
+                                  {!r.isUnavailable && r.injuryTag ? (
+                                    <span className="text-[11px] font-mono text-amber-300">
+                                      {' '}
+                                      · {r.injuryTag}
+                                    </span>
+                                  ) : null}
+                                </span>
+                                <PlayerQuickActions
+                                  variant="table"
+                                  playerId={r.playerId}
+                                  playerName={r.playerName}
+                                  teamAbbr={r.teamAbbr}
+                                  onOpenInDuel={onOpenInDuel}
+                                  onOpenTradeMachine={onOpenTradeMachine}
+                                />
                               </div>
                               <div className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
                                 {r.statLineSummary}

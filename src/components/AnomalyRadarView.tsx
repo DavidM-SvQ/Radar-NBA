@@ -78,6 +78,10 @@ import {
   normalizeFormIndexConfig,
   type FormIndexConfig,
 } from '../utils/formIndexConfig';
+import {
+  PlayerQuickActions,
+  type PlayerQuickTradePayload,
+} from './PlayerQuickActions';
 
 interface AnomalyRadarViewProps {
   signals: AnomalySignal[];
@@ -100,6 +104,8 @@ interface AnomalyRadarViewProps {
   onNavigateStreaks?: () => void;
   injuriesData?: InjuriesRotationPayload | null;
   formIndexConfig?: FormIndexConfig;
+  onOpenInDuel?: (playerId: string) => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
 }
 
 type PlayerAnomalyFilterId =
@@ -250,6 +256,8 @@ interface AnomalyBlockTableProps {
   emptyTitle: string;
   emptySubtitle: string;
   onResetThresholds?: () => void;
+  onOpenInDuel?: (playerId: string) => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
 }
 
 function AnomalyBlockTable({
@@ -264,6 +272,8 @@ function AnomalyBlockTable({
   emptyTitle,
   emptySubtitle,
   onResetThresholds,
+  onOpenInDuel,
+  onOpenTradeMachine,
 }: AnomalyBlockTableProps) {
   const [sortField, setSortField] = useState<SortField>('zScore');
   const [sortAsc, setSortAsc] = useState(false);
@@ -707,7 +717,7 @@ function AnomalyBlockTable({
                   key={sig.id}
                   data-virtual-row="true"
                   onClick={() => onInspectEntity(sig.entityType, sig.entityId)}
-                  className="hover:bg-[#182338] cursor-pointer transition-colors"
+                  className="group hover:bg-[#182338] cursor-pointer transition-colors"
                 >
                   <td
                     className="py-2.5 pl-4 pr-2"
@@ -739,8 +749,18 @@ function AnomalyBlockTable({
                         size="sm"
                       />
                       <div>
-                        <div className="font-medium text-slate-100 whitespace-nowrap">
-                          {sig.entityName}
+                        <div className="font-medium text-slate-100 whitespace-nowrap flex items-center gap-1.5">
+                          <span>{sig.entityName}</span>
+                          {sig.entityType === 'player' && (
+                            <PlayerQuickActions
+                              variant="table"
+                              playerId={sig.entityId}
+                              playerName={sig.entityName}
+                              teamAbbr={sig.teamAbbr}
+                              onOpenInDuel={onOpenInDuel}
+                              onOpenTradeMachine={onOpenTradeMachine}
+                            />
+                          )}
                         </div>
                         <div className="text-xs text-slate-400 whitespace-nowrap">
                           {sig.subtitle}
@@ -991,6 +1011,8 @@ export function AnomalyRadarView({
   onNavigateStreaks,
   injuriesData = null,
   formIndexConfig = DEFAULT_FORM_INDEX_CONFIG,
+  onOpenInDuel,
+  onOpenTradeMachine,
 }: AnomalyRadarViewProps) {
   const resolvedFormConfig = useMemo(
     () => normalizeFormIndexConfig(formIndexConfig),
@@ -3052,6 +3074,8 @@ export function AnomalyRadarView({
             activeStreaksByPlayerId={activeStreaksByPlayerId}
             onToggleWatchlist={onToggleWatchlist}
             onInspectEntity={onInspectEntity}
+            onOpenInDuel={onOpenInDuel}
+            onOpenTradeMachine={onOpenTradeMachine}
             includeUnavailable={includeUnavailableForm}
             onToggleIncludeUnavailable={setIncludeUnavailableForm}
             excludedUnavailableCount={playerFormExcludedCount}
@@ -3075,6 +3099,8 @@ export function AnomalyRadarView({
                 watchlistIds={watchlistIds}
                 onToggleWatchlist={onToggleWatchlist}
                 onInspectEntity={onInspectEntity}
+                onOpenInDuel={onOpenInDuel}
+                onOpenTradeMachine={onOpenTradeMachine}
                 subjectColumnLabel="Jugador"
                 emptyTitle="Sin cambios llamativos en jugadores para el filtro actual."
                 emptySubtitle='Elige el modo rápido "Amplio (Ver más)" en la barra superior para detectar tendencias más suaves.'

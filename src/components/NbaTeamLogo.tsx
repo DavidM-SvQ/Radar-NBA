@@ -78,6 +78,7 @@ export const NbaTeamLogo: React.FC<NbaTeamLogoProps> = ({
         alt={teamName || `Escudo ${teamAbbr}`}
         referrerPolicy="no-referrer"
         loading="lazy"
+        decoding="async"
         onError={handleError}
         className="w-full h-full object-contain drop-shadow-sm transition-opacity duration-150"
       />
@@ -153,6 +154,7 @@ export const NbaPlayerHeadshot: React.FC<NbaPlayerHeadshotProps> = ({
         alt={name}
         referrerPolicy="no-referrer"
         loading="lazy"
+        decoding="async"
         onError={() => setFailed(true)}
         className="w-full h-full object-cover object-top scale-110 transition-opacity duration-150"
       />

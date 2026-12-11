@@ -41,6 +41,8 @@ import {
   type ModalTabId,
 } from './scouting/scoutingHelpers';
 import { ScoutingChronicleTab } from './scouting/ScoutingChronicleTab';
+import { isEditableKeyboardTarget } from '../utils/keyboardShortcuts';
+import type { RecentHistoryEntry } from '../utils/recentHistory';
 
 // Re-export para compatibilidad 100% con importadores existentes
 export { renderEditorialParagraphs, renderHighlightedInline };
@@ -58,6 +60,10 @@ interface GameScoutingReportModalProps {
   experienceMode: ExperienceMode;
   onClose: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
+  onRecordRecentGame?: (
+    entry: Omit<Extract<RecentHistoryEntry, { kind: 'game' }>, 'key' | 'visitedAt'>
+  ) => void;
+  shortcutsBlocked?: boolean;
 }
 
 export function GameScoutingReportModal({
@@ -65,6 +71,8 @@ export function GameScoutingReportModal({
   experienceMode,
   onClose,
   onInspectEntity,
+  onRecordRecentGame,
+  shortcutsBlocked = false,
 }: GameScoutingReportModalProps) {
   const { isV3 } = useThemeStyle();
   const [activeTab, setActiveTab] = useState<ModalTabId>('scouting');
@@ -213,13 +221,44 @@ export function GameScoutingReportModal({
   }, [eventId, loadFullGameReport, setQuarterSortKey]);
 
   useEffect(() => {
+    if (!eventId || !report || !onRecordRecentGame) return;
+    onRecordRecentGame({
+      kind: 'game',
+      eventId,
+      date: report.gameDate || '',
+      awayAbbr: report.away.abbr,
+      homeAbbr: report.home.abbr,
+      awayScore: report.away.score,
+      homeScore: report.home.score,
+      label: `${report.away.abbr} ${report.away.score} - ${report.home.score} ${report.home.abbr}`,
+    });
+  }, [eventId, report, onRecordRecentGame]);
+
+  useEffect(() => {
     if (!eventId) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.defaultPrevented || shortcutsBlocked) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableKeyboardTarget(e.target)) return;
+      if (e.key === '1') {
+        e.preventDefault();
+        setActiveTab('scouting');
+      } else if (e.key === '2') {
+        e.preventDefault();
+        setActiveTab('headToHead');
+      } else if (e.key === '3') {
+        e.preventDefault();
+        setActiveTab('boxscore');
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [eventId, onClose]);
+  }, [eventId, onClose, shortcutsBlocked]);
 
   const handleCopyPasoB = useCallback(async () => {
     if (!report) return;

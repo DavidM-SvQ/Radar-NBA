@@ -22,7 +22,9 @@ const isVercelDeployment = Boolean(process.env.VERCEL);
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
-app.use(helmet({ contentSecurityPolicy: { useDefaults: true, directives: { defaultSrc: ["'self'"], scriptSrc: isProduction ? ["'self'", "'unsafe-inline'"] : ["'self'", "'unsafe-inline'", "'unsafe-eval'"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"], imgSrc: ["'self'", "data:", "blob:", "https://cdn.nba.com", "https://ak-static.cms.nba.com", "https://a.espncdn.com", "https:"], connectSrc: isProduction ? ["'self'"] : ["'self'", "ws:", "wss:"], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"], frameAncestors: isVercelDeployment ? ["'self'"] : ["'self'", "https://aistudio.google.com", "https://*.google.com", "https://*.googleusercontent.com", "https://*.run.app"], upgradeInsecureRequests: isProduction ? [] : null } }, frameguard: isVercelDeployment ? { action: "sameorigin" } : false, crossOriginEmbedderPolicy: false, crossOriginOpenerPolicy: isVercelDeployment ? { policy: "same-origin" } : false, crossOriginResourcePolicy: { policy: "cross-origin" }, dnsPrefetchControl: { allow: true }, referrerPolicy: { policy: "same-origin" }, strictTransportSecurity: { maxAge: 31536e3, includeSubDomains: true, preload: false } }));
+// Exact SHA-256 digest of the synchronous theme pre-paint <script> in index.html (verified by scripts/verify-radarnba-integrity.ts)
+const THEME_BOOT_SCRIPT_CSP_HASH = "'sha256-p0lmcPtjXuSSkLSbVxtAof4NkxGYcatdORIB9gXQKT0='";
+app.use(helmet({ contentSecurityPolicy: { useDefaults: true, directives: { defaultSrc: ["'self'"], scriptSrc: isProduction ? ["'self'", THEME_BOOT_SCRIPT_CSP_HASH] : ["'self'", "'unsafe-inline'", "'unsafe-eval'"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"], imgSrc: ["'self'", "data:", "blob:", "https://cdn.nba.com", "https://ak-static.cms.nba.com", "https://a.espncdn.com", "https://s.espncdn.com"], connectSrc: isProduction ? ["'self'"] : ["'self'", "ws:", "wss:"], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"], frameAncestors: isVercelDeployment ? ["'self'"] : ["'self'", "https://aistudio.google.com", "https://*.google.com", "https://*.googleusercontent.com", "https://*.run.app"], upgradeInsecureRequests: isProduction ? [] : null } }, frameguard: isVercelDeployment ? { action: "sameorigin" } : false, crossOriginEmbedderPolicy: false, crossOriginOpenerPolicy: isVercelDeployment ? { policy: "same-origin" } : false, crossOriginResourcePolicy: { policy: "cross-origin" }, dnsPrefetchControl: { allow: true }, referrerPolicy: { policy: "same-origin" }, strictTransportSecurity: { maxAge: 31536e3, includeSubDomains: true, preload: false } }));
 app.use((req, _res, next) => {
   const desc = Object.getOwnPropertyDescriptor(req, "body");
   if (desc && "value" in desc && desc.value !== void 0 && typeof desc.value === "object" && desc.value !== null && !req._body) {
@@ -400,6 +402,38 @@ app.put("/api/admin/web-feature-flags", requireAdminCsrfProtection, requireAdmin
 app.get("/api/nba/web-feature-flags", validateRequest({ query: emptyQuerySchema }), (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json({ ok: true, flags: getWebFeatureFlags() });
+});
+app.get("/api/nba/public-config-bundle", validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const [careerHighPaceConfig, gamedayLayoutConfig, gamesConfig] = await Promise.all([
+      loadCareerHighPaceConfig(false).catch(() => getCareerHighPaceConfig()),
+      loadGamedayLayoutConfig(false).catch(() => getGamedayLayoutConfig()),
+      loadGamesConfig(false).catch(() => getGamesConfig()),
+    ]);
+    res.setHeader(
+      "Cache-Control",
+      "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+    );
+    res.json({
+      ok: true,
+      webFeatureFlags: getWebFeatureFlags(),
+      inspectorKpiDefaults: getInspectorKpiDefaultsConfig(),
+      autoStreaksConfig: getAutoStreaksConfig(),
+      experienceMetricsConfig: getExperienceMetricsConfig(),
+      sidebarMenuConfig: getSidebarMenuConfig(),
+      dailySummaryConfig: getDailySummaryConfig(),
+      formIndexConfig: getFormIndexConfig(),
+      careerHighPaceConfig,
+      gamedayLayoutConfig,
+      gamesConfig,
+    });
+  } catch (err) {
+    console.error("Error in GET /api/nba/public-config-bundle:", err);
+    res.status(500).json({
+      ok: false,
+      error: "No se pudo cargar el paquete de configuración pública.",
+    });
+  }
 });
 app.get("/api/admin/inspector-kpi-defaults", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -815,8 +849,11 @@ app.post("/api/admin/editorial-config/reset-defaults", requireAdminCsrfProtectio
 });
 app.get("/api/admin/archive/overview", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
   try {
-    const { availableDates } = await getAvailableGameDayDates(false);
-    const overview = await buildArchiveOverviewPayload(availableDates);
+    const { availableDates, latestCompletedDate, incompleteLiveDates } = await getAvailableGameDayDates(false);
+    const overview = await buildArchiveOverviewPayload(availableDates, {
+      latestCompletedDateOverride: latestCompletedDate,
+      inProgressDates: incompleteLiveDates,
+    });
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, ...overview });
   } catch (err) {
@@ -826,10 +863,12 @@ app.get("/api/admin/archive/overview", requireAdminAuth, validateRequest({ query
 });
 app.get("/api/admin/archive/health", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
   try {
-    const { availableDates } = await getAvailableGameDayDates(false);
+    const { availableDates, latestCompletedDate, incompleteLiveDates } = await getAvailableGameDayDates(false);
     const health = await verifyArchiveHealth(availableDates, {
       checkRedisLive: true,
       verifyDiskGzip: true,
+      latestCompletedDateOverride: latestCompletedDate,
+      inProgressDates: incompleteLiveDates,
     });
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, health });
@@ -879,7 +918,7 @@ app.post("/api/admin/archive/consolidate", requireAdminCsrfProtection, requireAd
         getGameDayPayload,
         getGameDayAlertsPayload,
         buildGameOfficialReportData: (eventId, force) => scoutingEngine.buildGameOfficialReportData(eventId, force),
-        buildGameNarrativePayload: (eventId, force) => scoutingEngine.buildGameNarrativePayload(eventId, force),
+        buildGameNarrativePayload: (eventId, force, opts) => scoutingEngine.buildGameNarrativePayload(eventId, force, opts),
         buildGameDayChroniclePayload: (targetDate, force) => scoutingEngine.buildGameDayChroniclePayload(targetDate, force),
       },
       {
@@ -915,7 +954,7 @@ app.post("/api/admin/archive/consolidate", requireAdminCsrfProtection, requireAd
       durationMs: Date.now() - startedAt,
     }).catch(() => {});
     console.error("Error in POST /api/admin/archive/consolidate:", err);
-    res.status(500).json({ ok: false, error: msg });
+    res.status(500).json({ ok: false, error: "No se pudo consolidar o sellar la jornada solicitada." });
   }
 });
 app.post("/api/admin/chronicles/purge-cache", requireAdminCsrfProtection, requireAdminAuth, validateRequest({ query: emptyQuerySchema, body: purgeChronicleCacheBodySchema }), async (req, res) => {
@@ -972,7 +1011,7 @@ app.get("/api/nba/bootstrap", validateRequest({ query: bootstrapQuerySchema }), 
     sendPreserializedJsonBuffers(req, res, buffers, cacheControl);
   } catch (err) {
     console.error("Error in /api/nba/bootstrap:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar datos NBA." });
+    res.status(500).json({ error: "Error al cargar datos NBA." });
   }
 });
 app.get("/api/nba/search", validateRequest({ query: searchQuerySchema }), async (req, res) => {
@@ -983,7 +1022,7 @@ app.get("/api/nba/search", validateRequest({ query: searchQuerySchema }), async 
     res.json({ results });
   } catch (err) {
     console.error("Error in /api/nba/search:", err);
-    res.status(500).json({ error: err?.message || "Error en búsqueda NBA." });
+    res.status(500).json({ error: "Error en búsqueda NBA." });
   }
 });
 app.get("/api/nba/player/:playerId", validateRequest({ params: playerParamsSchema, query: playerSummaryQuerySchema }), async (req, res) => {
@@ -1004,7 +1043,7 @@ app.get("/api/nba/player/:playerId", validateRequest({ params: playerParamsSchem
     res.json({ player });
   } catch (err) {
     console.error("Error in /api/nba/player/:playerId:", err);
-    res.status(500).json({ error: err?.message || "Error al consultar jugador." });
+    res.status(500).json({ error: "Error al consultar jugador." });
   }
 });
 app.get("/api/nba/player/:playerId/inspector", validateRequest({ params: playerParamsSchema, query: emptyQuerySchema }), async (req, res) => {
@@ -1019,7 +1058,7 @@ app.get("/api/nba/player/:playerId/inspector", validateRequest({ params: playerP
     res.json(dossier);
   } catch (err) {
     console.error("Error in /api/nba/player/:playerId/inspector:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar ficha completa del jugador." });
+    res.status(500).json({ error: "Error al cargar ficha completa del jugador." });
   }
 });
 app.get("/api/nba/team/:teamId/roster", validateRequest({ params: teamParamsSchema, query: emptyQuerySchema }), async (req, res) => {
@@ -1030,7 +1069,7 @@ app.get("/api/nba/team/:teamId/roster", validateRequest({ params: teamParamsSche
     res.json({ roster });
   } catch (err) {
     console.error("Error in /api/nba/team/:teamId/roster:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar plantilla." });
+    res.status(500).json({ error: "Error al cargar plantilla." });
   }
 });
 app.get("/api/nba/milestones", validateRequest({ query: refreshOnlyQuerySchema }), async (req, res) => {
@@ -1041,7 +1080,7 @@ app.get("/api/nba/milestones", validateRequest({ query: refreshOnlyQuerySchema }
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/milestones:", err);
-    res.status(500).json({ error: err?.message || "Error al calcular hitos." });
+    res.status(500).json({ error: "Error al calcular hitos." });
   }
 });
 app.get("/api/nba/awards", validateRequest({ query: awardsQuerySchema }), async (req, res) => {
@@ -1060,7 +1099,7 @@ app.get("/api/nba/awards", validateRequest({ query: awardsQuerySchema }), async 
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/awards:", err);
-    res.status(500).json({ error: err?.message || "Error al calcular carreras a los premios NBA." });
+    res.status(500).json({ error: "Error al calcular carreras a los premios NBA." });
   }
 });
 app.get("/api/nba/gameday", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
@@ -1092,7 +1131,7 @@ app.get("/api/nba/gameday", validateRequest({ query: gamedayQuerySchema }), asyn
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/gameday:", err);
-    res.status(500).json({ error: err?.message || "Error al analizar la jornada NBA." });
+    res.status(500).json({ error: "Error al analizar la jornada NBA." });
   }
 });
 app.get("/api/nba/gameday/alerts", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
@@ -1128,7 +1167,7 @@ app.get("/api/nba/gameday/alerts", validateRequest({ query: gamedayQuerySchema }
     res.status(500).json({ error: "No se pudieron cargar las alertas e hitos de la jornada." });
   }
 });
-app.get("/api/nba/gameday/alerts-state", validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+app.get("/api/nba/gameday/alerts-state", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
   try {
     res.setHeader("Cache-Control", "no-store");
     const state = await loadReadAlertsState(true);
@@ -1138,7 +1177,7 @@ app.get("/api/nba/gameday/alerts-state", validateRequest({ query: emptyQuerySche
     res.status(500).json({ ok: false, error: "No se pudo consultar el estado de alertas revisadas." });
   }
 });
-app.put("/api/nba/gameday/alerts-state", validateRequest({ query: emptyQuerySchema, body: gamedayAlertsReadStateBodySchema }), async (req, res) => {
+app.put("/api/nba/gameday/alerts-state", requireAdminAuth, requireAdminCsrfProtection, validateRequest({ query: emptyQuerySchema, body: gamedayAlertsReadStateBodySchema }), async (req, res) => {
   try {
     const { body } = getValidated(req);
     res.setHeader("Cache-Control", "no-store");
@@ -1196,7 +1235,7 @@ app.get("/api/nba/gameday/chronicle", validateRequest({ query: gamedayQuerySchem
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/gameday/chronicle:", err);
-    res.status(500).json({ error: err?.message || "Error al generar crónica de la jornada." });
+    res.status(500).json({ error: "Error al generar crónica de la jornada." });
   }
 });
 app.get("/api/nba/scoreboard", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
@@ -1218,7 +1257,7 @@ app.get("/api/nba/scoreboard", validateRequest({ query: gamedayQuerySchema }), a
     }
   } catch (err) {
     console.error("Error in /api/nba/scoreboard:", err);
-    res.status(500).json({ error: err?.message || "Error al obtener marcador delta." });
+    res.status(500).json({ error: "Error al obtener marcador delta." });
   }
 });
 app.get("/api/nba/game/:eventId/boxscore", validateRequest({ params: gameEventParamsSchema, query: refreshOnlyQuerySchema }), async (req, res) => {
@@ -1254,7 +1293,7 @@ app.get("/api/nba/game/:eventId/boxscore", validateRequest({ params: gameEventPa
     res.json(report);
   } catch (err) {
     console.error("Error in /api/nba/game/:eventId/boxscore:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar acta oficial del partido." });
+    res.status(500).json({ error: "Error al cargar acta oficial del partido." });
   }
 });
 app.get("/api/nba/game/:eventId/narrative", validateRequest({ params: gameEventParamsSchema, query: refreshOnlyQuerySchema }), async (req, res) => {
@@ -1277,11 +1316,23 @@ app.get("/api/nba/game/:eventId/narrative", validateRequest({ params: gameEventP
         return;
       }
     }
-    const narrative = await scoutingEngine.buildGameNarrativePayload(params.eventId, forceRefresh);
-    const isFinal = narrative?.isFinal || Boolean(narrative?.report?.isFinal);
+    const archivedBox = !forceRefresh
+      ? await readArchivedGameBoxscore(params.eventId)
+      : null;
+    const preloadedBoxscore = archivedBox?.boxscore || undefined;
+    const narrative = await scoutingEngine.buildGameNarrativePayload(
+      params.eventId,
+      forceRefresh,
+      { preloadedReport: preloadedBoxscore }
+    );
+    const isFinal = narrative?.isFinal || Boolean(narrative?.report?.isFinal) || Boolean(preloadedBoxscore?.isFinal);
     const isAi = narrative?.engineMode === "gemini_search";
     if (isAi) {
-      void saveOpportunisticGameNarrative(params.eventId, narrative).catch(() => {});
+      void saveOpportunisticGameNarrative(
+        params.eventId,
+        narrative,
+        preloadedBoxscore?.date || undefined
+      ).catch(() => {});
     }
     res.setHeader(
       "Cache-Control",
@@ -1299,7 +1350,10 @@ app.get("/api/nba/game/:eventId/narrative", validateRequest({ params: gameEventP
     console.info(`[RadarNBA API] Respuesta determinista para crónica -> ${cleanErr}`);
     try {
       const { params } = getValidated(req);
-      const report = await scoutingEngine.buildGameOfficialReportData(params.eventId, false);
+      const archivedFallbackBox = await readArchivedGameBoxscore(params.eventId).catch(() => null);
+      const report =
+        archivedFallbackBox?.boxscore ||
+        (await scoutingEngine.buildGameOfficialReportData(params.eventId, false));
       const fallback = scoutingEngine.buildDeterministicGameNarrative(report);
       res.setHeader("Cache-Control", "public, max-age=15, s-maxage=30, must-revalidate");
       res.json(fallback);
@@ -1318,10 +1372,10 @@ app.get(["/api/nba/fantasy/context", "/api/nba/fantasy/espn"], validateRequest({
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/fantasy/context:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar calendario y partes NBA para Fantasy." });
+    res.status(500).json({ error: "Error al cargar calendario y partes NBA para Fantasy." });
   }
 });
-app.get("/api/nba/fantasy/manual-state", validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+app.get("/api/nba/fantasy/manual-state", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
   try {
     res.setHeader("Cache-Control", "no-store");
     const state = await readManualFantasyState();
@@ -1332,7 +1386,7 @@ app.get("/api/nba/fantasy/manual-state", validateRequest({ query: emptyQuerySche
     res.status(500).json({ error: "Error al leer estado guardado de la liga Fantasy." });
   }
 });
-app.put("/api/nba/fantasy/manual-state", validateRequest({ query: emptyQuerySchema, body: manualFantasyStateBodySchema }), async (req, res) => {
+app.put("/api/nba/fantasy/manual-state", requireAdminAuth, requireAdminCsrfProtection, validateRequest({ query: emptyQuerySchema, body: manualFantasyStateBodySchema }), async (req, res) => {
   try {
     res.setHeader("Cache-Control", "no-store");
     const { body } = getValidated(req);
@@ -1345,14 +1399,17 @@ app.put("/api/nba/fantasy/manual-state", validateRequest({ query: emptyQuerySche
     res.json({ ok: true, state: saved, ...backendInfo });
   } catch (err) {
     console.error("Error saving manual fantasy state:", err);
-    res.status(500).json({ error: err?.message || "Error al guardar permanentemente la liga Fantasy." });
+    res.status(500).json({ error: "Error al guardar permanentemente la liga Fantasy." });
   }
 });
 
 app.get("/api/nba/advanced/teams", validateRequest({ query: advancedLeagueQuerySchema }), async (req, res) => {
   try {
     const { query } = getValidated(req);
-    res.setHeader("Cache-Control", query.refresh ? "no-store" : "no-cache");
+    res.setHeader(
+      "Cache-Control",
+      query.refresh ? "no-store" : "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400"
+    );
     let payload;
     if (query.category === "zones") payload = await getLeagueShotZonesAdvanced(query.season, "team", Boolean(query.refresh));
     else if (query.category === "clutch") payload = await getLeagueClutchAdvanced(query.season, "team", Boolean(query.refresh));
@@ -1366,14 +1423,17 @@ app.get("/api/nba/advanced/teams", validateRequest({ query: advancedLeagueQueryS
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/advanced/teams:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar estadísticas avanzadas de equipos." });
+    res.status(500).json({ error: "Error al cargar estadísticas avanzadas de equipos." });
   }
 });
 
 app.get("/api/nba/advanced/players", validateRequest({ query: advancedLeagueQuerySchema }), async (req, res) => {
   try {
     const { query } = getValidated(req);
-    res.setHeader("Cache-Control", query.refresh ? "no-store" : "no-cache");
+    res.setHeader(
+      "Cache-Control",
+      query.refresh ? "no-store" : "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400"
+    );
     let payload;
     if (query.category === "zones") payload = await getLeagueShotZonesAdvanced(query.season, "player", Boolean(query.refresh));
     else if (query.category === "clutch") payload = await getLeagueClutchAdvanced(query.season, "player", Boolean(query.refresh));
@@ -1387,43 +1447,52 @@ app.get("/api/nba/advanced/players", validateRequest({ query: advancedLeagueQuer
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/advanced/players:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar estadísticas avanzadas de jugadores." });
+    res.status(500).json({ error: "Error al cargar estadísticas avanzadas de jugadores." });
   }
 });
 
 app.get("/api/nba/advanced/lineups", validateRequest({ query: advancedLineupsQuerySchema }), async (req, res) => {
   try {
     const { query } = getValidated(req);
-    res.setHeader("Cache-Control", query.refresh ? "no-store" : "no-cache");
+    res.setHeader(
+      "Cache-Control",
+      query.refresh ? "no-store" : "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400"
+    );
     const payload = await getLeagueLineups(query.season, query.group as any, query.teamId, Boolean(query.refresh));
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/advanced/lineups:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar quintetos y alineaciones." });
+    res.status(500).json({ error: "Error al cargar quintetos y alineaciones." });
   }
 });
 
 app.get("/api/nba/advanced/team/:teamId", validateRequest({ params: teamParamsSchema, query: advancedEntityQuerySchema }), async (req, res) => {
   try {
     const { params, query } = getValidated(req);
-    res.setHeader("Cache-Control", query.refresh ? "no-store" : "no-cache");
+    res.setHeader(
+      "Cache-Control",
+      query.refresh ? "no-store" : "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400"
+    );
     const dossier = await getTeamAdvancedDossier(params.teamId, query.season, Boolean(query.refresh));
     res.json(dossier);
   } catch (err) {
     console.error("Error in /api/nba/advanced/team/:teamId:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar dossier avanzado de equipo." });
+    res.status(500).json({ error: "Error al cargar dossier avanzado de equipo." });
   }
 });
 
 app.get("/api/nba/advanced/player/:playerId", validateRequest({ params: playerParamsSchema, query: advancedEntityQuerySchema }), async (req, res) => {
   try {
     const { params, query } = getValidated(req);
-    res.setHeader("Cache-Control", query.refresh ? "no-store" : "no-cache");
+    res.setHeader(
+      "Cache-Control",
+      query.refresh ? "no-store" : "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400"
+    );
     const dossier = await getPlayerAdvancedDossier(params.playerId, query.teamId, query.season, Boolean(query.refresh));
     res.json(dossier);
   } catch (err) {
     console.error("Error in /api/nba/advanced/player/:playerId:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar dossier avanzado de jugador." });
+    res.status(500).json({ error: "Error al cargar dossier avanzado de jugador." });
   }
 });
 
@@ -1438,7 +1507,7 @@ app.get("/api/nba/advanced/heroic-shots", validateRequest({ query: advancedHeroi
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/advanced/heroic-shots:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar buzzer beaters y game winners." });
+    res.status(500).json({ error: "Error al cargar buzzer beaters y game winners." });
   }
 });
 
@@ -1454,7 +1523,7 @@ app.get("/api/nba/history/player/:playerId", validateRequest({ params: playerPar
     res.json(profile);
   } catch (err) {
     console.error("Error in /api/nba/history/player/:playerId:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar trayectoria histórica del jugador." });
+    res.status(500).json({ error: "Error al cargar trayectoria histórica del jugador." });
   }
 });
 
@@ -1470,7 +1539,7 @@ app.get("/api/nba/history/team/:teamId", validateRequest({ params: teamParamsSch
     res.json(history);
   } catch (err) {
     console.error("Error in /api/nba/history/team/:teamId:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar historial de franquicia NBA." });
+    res.status(500).json({ error: "Error al cargar historial de franquicia NBA." });
   }
 });
 
@@ -1482,7 +1551,7 @@ app.get("/api/nba/history/leaders", validateRequest({ query: historyLeadersQuery
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/history/leaders:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar líderes históricos de carrera." });
+    res.status(500).json({ error: "Error al cargar líderes históricos de carrera." });
   }
 });
 
@@ -1493,7 +1562,7 @@ app.get("/api/nba/history/career-pace", validateRequest({ query: emptyQuerySchem
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/history/career-pace:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar radar de ritmo de Career High." });
+    res.status(500).json({ error: "Error al cargar radar de ritmo de Career High." });
   }
 });
 
@@ -1508,7 +1577,7 @@ app.get("/api/nba/injuries", validateRequest({ query: refreshOnlyQuerySchema }),
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/injuries:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar el parte oficial de lesiones y rotaciones." });
+    res.status(500).json({ error: "Error al cargar el parte oficial de lesiones y rotaciones." });
   }
 });
 
@@ -1523,7 +1592,7 @@ app.get("/api/nba/contracts", validateRequest({ query: refreshOnlyQuerySchema })
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/contracts:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar las nóminas y contratos NBA." });
+    res.status(500).json({ error: "Error al cargar las nóminas y contratos NBA." });
   }
 });
 
@@ -1538,7 +1607,7 @@ app.get("/api/nba/draft/history", nbaApiRateLimiter, validateRequest({ query: re
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/draft/history:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar el archivo histórico del Draft NBA." });
+    res.status(500).json({ error: "Error al cargar el archivo histórico del Draft NBA." });
   }
 });
 
@@ -1553,7 +1622,7 @@ app.get("/api/nba/draft/future-picks", nbaApiRateLimiter, validateRequest({ quer
     res.json(payload);
   } catch (err) {
     console.error("Error in /api/nba/draft/future-picks:", err);
-    res.status(500).json({ error: err?.message || "Error al cargar el inventario de rondas futuras del Draft NBA." });
+    res.status(500).json({ error: "Error al cargar el inventario de rondas futuras del Draft NBA." });
   }
 });
 
@@ -1567,7 +1636,7 @@ app.use((err, req, res, next) => {
   }
   if (String(req.url || "").startsWith("/api")) {
     console.error("[RadarNBA API Unhandled Error]:", err);
-    res.status(500).json({ error: err?.message || "Error interno del servidor de estad\xEDsticas.", code: "INTERNAL_API_ERROR" });
+    res.status(500).json({ error: "Error interno del servidor de estadísticas.", code: "INTERNAL_API_ERROR" });
     return;
   }
   next(err);

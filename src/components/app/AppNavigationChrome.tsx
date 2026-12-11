@@ -2,13 +2,12 @@ import type { ComponentType, Dispatch, SetStateAction } from "react";
 import {
   Activity,
   CalendarDays,
-  Check,
   Compass,
   Gamepad2,
   LayoutGrid,
-  Link2,
   Lock,
   Menu,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -16,9 +15,12 @@ import {
   Rows4,
   Search,
   Shield,
+  Star,
+  Sun,
   Users,
   X,
 } from "lucide-react";
+import { useColorMode } from "../../context/ColorModeContext";
 import { useVisualDensity } from "../../context/VisualDensityContext";
 import type {
   ActiveSection,
@@ -61,6 +63,7 @@ export interface AppSidebarAndMobileDrawerProps {
   recentCompletedScoreboard: RecentCompletedScoreboard;
   mobileMenuOpen: boolean;
   gamesEnabled: boolean;
+  watchlistCount: number;
   setMobileMenuOpen: Dispatch<SetStateAction<boolean>>;
   handleToggleV3Sidebar: () => void;
   handleChangeExperienceMode: (mode: ExperienceMode) => void;
@@ -81,6 +84,7 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
     recentCompletedScoreboard,
     mobileMenuOpen,
     gamesEnabled,
+    watchlistCount,
     setMobileMenuOpen,
     handleToggleV3Sidebar,
     handleChangeExperienceMode,
@@ -88,6 +92,7 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
     handleOpenGamedayDate,
   } = props;
   const { density, setDensity } = useVisualDensity();
+  const { colorMode, setColorMode } = useColorMode();
 
   return (
     <>
@@ -155,14 +160,14 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#060A13] border border-slate-400/10 rounded-lg">
+              <div className="grid grid-cols-2 gap-1 p-1 bg-[#E2EAF4] dark:bg-[#060A13] border border-[#CBD8E8] dark:border-slate-400/10 rounded-lg">
                 <button
                   type="button"
                   onClick={() => handleChangeExperienceMode('simple')}
                   className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                     experienceMode === 'simple'
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'bg-orange-500 text-white dark:text-slate-950 font-semibold'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                   }`}
                 >
                   Sencillo
@@ -172,8 +177,8 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                   onClick={() => handleChangeExperienceMode('advanced')}
                   className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                     experienceMode === 'advanced'
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'bg-orange-500 text-white dark:text-slate-950 font-semibold'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                   }`}
                 >
                   Avanzado
@@ -567,10 +572,68 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                   <span>Compacta Pro</span>
                 </button>
               </div>
+              <p className="px-1 mt-2.5 mb-1.5 text-[11px] font-medium text-slate-400">
+                Modo de color
+              </p>
+              <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setColorMode('dark')}
+                  aria-pressed={colorMode === 'dark'}
+                  className={`min-h-[36px] px-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    colorMode === 'dark'
+                      ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40 font-semibold'
+                      : 'text-slate-300 hover:text-white border border-transparent'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5 shrink-0" />
+                  <span>Oscuro</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setColorMode('light')}
+                  aria-pressed={colorMode === 'light'}
+                  className={`min-h-[36px] px-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    colorMode === 'light'
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40 font-semibold'
+                      : 'text-slate-300 hover:text-white border border-transparent'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5 shrink-0" />
+                  <span>Claro</span>
+                </button>
+              </div>
             </div>
             <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {gamesEnabled && (
-                <div className="mb-2.5 pb-2.5 border-b border-[#1E293B]">
+              <div className="mb-2.5 pb-2.5 border-b border-[#1E293B] space-y-1.5">
+                <button
+                  type="button"
+                  onMouseEnter={() => preloadSectionChunk('my_nba')}
+                  onFocus={() => preloadSectionChunk('my_nba')}
+                  onClick={() => handleNavigateSection('my_nba')}
+                  className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                    activeSection === 'my_nba'
+                      ? 'bg-amber-500 text-slate-950 font-semibold'
+                      : 'bg-[#131C2E] border border-amber-500/25 text-amber-300 hover:bg-[#182338]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Star
+                      className={`w-4 h-4 shrink-0 ${
+                        activeSection === 'my_nba' ? 'fill-slate-950 text-slate-950' : 'fill-amber-400/25 text-amber-400'
+                      }`}
+                    />
+                    <span className="truncate">Mi NBA</span>
+                  </span>
+                  <span
+                    className={`font-mono tabular-nums text-[11px] ${
+                      activeSection === 'my_nba' ? 'text-slate-950/80' : 'text-amber-300/90'
+                    }`}
+                  >
+                    {watchlistCount}
+                  </span>
+                </button>
+                {gamesEnabled && (
                   <button
                     type="button"
                     onMouseEnter={() => preloadSectionChunk('games')}
@@ -594,8 +657,8 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                       3 retos
                     </span>
                   </button>
-                </div>
-              )}
+                )}
+              </div>
               {isV3 ? (
                 <div className="space-y-3.5">
                   {v3NavGroups.map((group) => (
@@ -757,17 +820,16 @@ export interface AppTopHeaderProps {
   isRefreshIrrelevantView: boolean;
   refreshCooldownActive: boolean;
   lastManualSyncAt: number | null;
-  copiedLink: boolean;
   activeSection: ActiveSection;
   activeNavMeta: NavItemMeta;
   activeGroupLabel: string | null;
   experienceMode: ExperienceMode;
   gamesEnabled: boolean;
+  watchlistCount: number;
   setMobileMenuOpen: Dispatch<SetStateAction<boolean>>;
   setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>;
   handleChangeExperienceMode: (mode: ExperienceMode) => void;
   handleNavigateSection: (section: ActiveSection, opts?: { replace?: boolean }) => void;
-  handleCopyShareUrl: () => Promise<void>;
   handleManualRefresh: () => void;
 }
 
@@ -781,20 +843,20 @@ export function AppTopHeader(props: AppTopHeaderProps) {
     isRefreshIrrelevantView,
     refreshCooldownActive,
     lastManualSyncAt,
-    copiedLink,
     activeSection,
     activeNavMeta,
     activeGroupLabel,
     experienceMode,
     gamesEnabled,
+    watchlistCount,
     setMobileMenuOpen,
     setCommandPaletteOpen,
     handleChangeExperienceMode,
     handleNavigateSection,
-    handleCopyShareUrl,
     handleManualRefresh,
   } = props;
   const { isCompact, toggleDensity } = useVisualDensity();
+  const { isLight, toggleColorMode } = useColorMode();
 
   return (
     // Strict Single-Row Contextual Top Header (48px on mobile + 56px bottom nav <= 13% viewport cap)
@@ -929,26 +991,58 @@ export function AppTopHeader(props: AppTopHeaderProps) {
               )}
             </button>
 
+            {/* Quick Color Mode Switcher (Dark ↔ Editorial Paper Light) */}
             <button
               type="button"
-              onClick={() => void handleCopyShareUrl()}
+              onClick={toggleColorMode}
+              aria-pressed={isLight}
               aria-label={
-                copiedLink ? 'Enlace copiado' : 'Copiar enlace directo de esta vista'
+                isLight
+                  ? 'Modo Claro Editorial Paper activo. Pulsar para cambiar a Modo Oscuro.'
+                  : 'Modo Oscuro activo. Pulsar para cambiar a Modo Claro Editorial Paper.'
               }
               title={
-                copiedLink ? 'Enlace copiado' : 'Copiar enlace directo de esta vista'
+                isLight
+                  ? 'Tema: Modo Claro (Editorial Paper). Pulsa para volver a Modo Oscuro.'
+                  : 'Tema: Modo Oscuro. Pulsa para activar Modo Claro (Editorial Paper).'
               }
               className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors shrink-0 ${
-                copiedLink
-                  ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-                  : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] text-slate-300 hover:text-white'
+                isLight
+                  ? 'bg-sky-500/10 border-sky-500/35 text-sky-700 hover:bg-sky-500/15'
+                  : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] hover:border-amber-400/45 text-slate-300 hover:text-white'
               }`}
             >
-              {copiedLink ? (
-                <Check className="w-4 h-4 text-emerald-400" />
+              {isLight ? (
+                <Moon className="w-4 h-4 text-sky-600 shrink-0" />
               ) : (
-                <Link2 className="w-4 h-4 text-orange-400" />
+                <Sun className="w-4 h-4 text-amber-400 shrink-0" />
               )}
+            </button>
+
+            {/* Mi NBA Personalizada (Favorites Star Icon Button) */}
+            <button
+              type="button"
+              onMouseEnter={() => preloadSectionChunk('my_nba')}
+              onFocus={() => preloadSectionChunk('my_nba')}
+              onClick={() => handleNavigateSection('my_nba')}
+              aria-label={`Abrir Mi NBA (${watchlistCount} favoritos)`}
+              aria-current={activeSection === 'my_nba' ? 'page' : undefined}
+              title={`Mi NBA · Tus equipos y jugadores favoritos (${watchlistCount})`}
+              className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors shrink-0 ${
+                activeSection === 'my_nba'
+                  ? 'bg-amber-500 border-amber-400 text-slate-950 shadow-sm'
+                  : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] hover:border-amber-400/50 text-slate-300 hover:text-white'
+              }`}
+            >
+              <Star
+                className={`w-4 h-4 shrink-0 ${
+                  activeSection === 'my_nba'
+                    ? 'fill-slate-950 text-slate-950'
+                    : watchlistCount > 0
+                    ? 'fill-amber-400/25 text-amber-400'
+                    : 'text-amber-400'
+                }`}
+              />
             </button>
 
             {(() => {
@@ -1047,6 +1141,7 @@ export function AppMobileBottomBar(props: AppMobileBottomBarProps) {
           {(() => {
             const isSecondaryActive =
               mobileMenuOpen ||
+              activeSection === 'standings' ||
               activeSection === 'injuries' ||
               activeSection === 'streaks' ||
               activeSection === 'duel' ||
@@ -1059,6 +1154,7 @@ export function AppMobileBottomBar(props: AppMobileBottomBarProps) {
               activeSection === 'scatter' ||
               activeSection === 'fantasy_espn' ||
               activeSection === 'games' ||
+              activeSection === 'my_nba' ||
               activeSection === 'glossary';
             return (
               <button

@@ -18,11 +18,30 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('radarnba_color_mode_v1');
+          var fallback = localStorage.getItem('radarnba_server_default_color_mode_v1');
+          var mode =
+            stored === 'light' || stored === 'dark'
+              ? stored
+              : fallback === 'light' || fallback === 'dark'
+                ? fallback
+                : 'dark';
+          var root = document.documentElement;
+          root.classList.remove('light', 'dark');
+          root.classList.add(mode);
+          root.setAttribute('data-color-mode', mode);
+          root.style.colorScheme = mode;
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-[#0B1120] text-slate-100 antialiased font-['Plus_Jakarta_Sans',sans-serif] selection:bg-orange-500/30 selection:text-orange-200 overflow-x-hidden">
+  <body class="bg-[#EEF2F7] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 antialiased font-['Plus_Jakarta_Sans',sans-serif] selection:bg-orange-500/20 dark:selection:bg-orange-500/30 selection:text-orange-900 dark:selection:text-orange-200 overflow-x-hidden">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

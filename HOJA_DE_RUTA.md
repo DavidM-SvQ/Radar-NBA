@@ -6,46 +6,85 @@ Plan maestro permanente de arquitectura, analítica avanzada, rendimiento, dise�
 
 ## Índice Rápido por Estado
 
-- **A) En desarrollo**: *(Ninguna fase activa — Fases 18, 25, 26 y 29 completadas al 100 % ✅)*
-- **B) Pendiente prioritario**: *(Todas las fases prioritarias completadas — próximas candidatas en `C) Pendiente`: Fases **11**, **27**, **7** y **19**)*
-- **C) Pendiente**:
-  - **Nuevas funcionalidades y módulos**: Fase **11** (Mi NBA Personalizada, Clasificación en Vivo, Cuadro Play-In/Playoffs y Exportación Avanzada).
-  - **Diseño Visual/UX y Flujos de Interacción**: Fases **7** (Modo Claro / Tema Dual Completo), **27** (Atajos Globales de Teclado, Acciones Rápidas hacia Duelo 1v1 / Trade Machine e Historial Reciente en `Cmd+K`) y **19** (Modo Sin Spoilers Integral + Índice de Emoción del Partido — *al final de la lista*).
-- **D) Ya finalizado**: Fases 1, 2, 3, 4, 5, 6, 8, 9, **10 (10A + 10B + 10C)**, 12, 13, 14, 15, 16, **17 (17A + 17B + 17C)**, **Crónicas Tácticas Híbridas v2**, **18 (Densidad Visual, Hover Preview Cards, Tablas Sticky y Transiciones Suaves)**, **20**, **21**, **22**, **23**, **24**, **25 (Plataforma de Juegos NBA: Jugador Misterioso, Rejilla 3×3 y Quiniela)**, **28**, **Fase 26 completa (`26A`–`26F`)** y **Fase 29 (Consolidación Permanente e Inmutabilidad de Jornadas)**
+- **A) En desarrollo**: Ninguna actualmente (**Fase 30 (`30A` + `30B`) completada al 100 % ✅** — lista para iniciar la **Fase 31**).
+- **B) Pendiente prioritario (Ordenado por impacto global, estabilidad y valor estratégico)**:
+  1. **Prioridad 1 — Fase 31**: **Pulido Visual *Editorial Paper* v2, Contraste, Accesibilidad (`a11y`) y Ergonomía Móvil** (eliminar "islas oscuras" en Modo Claro, tokens semánticos puros, focos accesibles y gestos táctiles).
+  2. **Prioridad 2 — Fase 32**: **Evaluador de Dificultad de Calendario (*SOS* Pasado y Futuro) + Matriz de Densidad y Fatiga** (*Schedule Strength & Rest Advantage Hub*).
+  3. **Prioridad 3 — Fase 33**: **Puente Directo *Trade Machine* → *Simulador de Playoffs Bo7*** (Impacto real en probabilidades de anillo).
+  4. **Prioridad 4 — Fase 34**: **Constructor Táctico de Quintetos *"What-If"*** (*Cross-Team Lineup Builder* con sinergia y alerta de uso).
+  5. **Prioridad 5 — Fase 35**: **Tarjetas Sociales `9:16` / `16:9` en *Duelo 1v1* y *Trade Machine***.
+  6. **Prioridad 6 — Fase 36**: **Comparador Histórico *"A la Misma Edad / Temporada N"*** (*Career Trajectory Overlay*).
+  7. **Prioridad 7 — Fase 37**: **Arquitectura Limpia, Suite de Tests (`Vitest`) y Auditoría Admin** (tests unitarios de motores críticos, fragmentación `React.lazy` de vistas >2.800 líneas, hooks en `App.tsx`, eliminación de `as any` y log de auditoría Admin).
+- **C) Pendiente (En reserva para el futuro)**:
+  - **Flujos de Interacción y Modos Especiales**: Fase **19** (Modo Sin Spoilers Integral + Índice de Emoción del Partido — *en reserva para el futuro bajo demanda*).
+- **D) Ya finalizado**: Fases 1, 2, 3, 4, 5, 6, **7 (Modo Claro Editorial Paper / Tema Dual Completo y Exportación PNG Dual)**, 8, 9, **10 (10A + 10B + 10C)**, **11 (Clasificación en Vivo, Este vs Oeste y Divisiones 6×6, Play-In/Playoffs, Mi NBA y Exportación 9:16/16:9)**, 12, 13, 14, 15, 16, **17 (17A + 17B + 17C)**, **Crónicas Tácticas Híbridas v2**, **18 (Densidad Visual, Hover Preview Cards, Tablas Sticky y Transiciones Suaves)**, **20**, **21**, **22**, **23**, **24**, **25 (Plataforma de Juegos NBA: Jugador Misterioso, Rejilla 3×3 y Quiniela)**, **Fase 26 completa (`26A`–`26F`)**, **27 (Atajos Globales de Teclado, Acciones Rápidas Cruzadas e Historial Reciente en `Cmd/Ctrl + K`)**, **28**, **29 (Consolidación Permanente e Inmutabilidad de Jornadas)**, **Auditoría Integral (Refuerzo Seguridad Admin/CSRF, Caché HTTP Avanzada, Chunk `vendor-charts` y Botón `? Atajos`)** y **Fase 30 completa (`30A` + `30B`: Bundle Público Unificado, Adelgazamiento JS, `SectionErrorBoundary` Modular, CSP Estricta con SHA-256, Saneamiento `500` y 0 Vulnerabilidades en Dependencias)**.
 
 ---
 
 ## A) En desarrollo 🎨
 
-*(Sin fases activas en este momento tras completar al 100 % las Fases 26 y 29.)*
+- *(Ninguna fase activa en este momento — **Fase 30 (`30A` + `30B`)** cerrada y verificada. Siguiente objetivo recomendado: **Fase 31**.)*
 
 ---
 
 ## B) Pendiente prioritario 🚀
 
-*(Todas las fases prioritarias actuales se han completado. Selecciona la siguiente iniciativa desde `C) Pendiente`.)*
+*(Ordenado priorizando primero el pulido visual y la accesibilidad de toda la plataforma antes de sumar los nuevos módulos analíticos y cerrar con el blindaje de arquitectura y tests.)*
+
+### 1. Prioridad 1 — Fase 31: Pulido Visual *Editorial Paper* v2, Contraste, Accesibilidad (`a11y`) y Ergonomía Móvil
+- **Eliminación de las Últimas «Islas Oscuras» en Modo Claro**:
+  - Adaptar de forma nativa al lienzo claro la **cinta superior de marcadores (`BroadcastScoreboardRibbon`)**, el **conmutador `Sencillo | Avanzado`** del menú lateral y los **fondos/aros oscuros de escudos y rostros** en tarjetas KPI y listados.
+- **Migración a Tokens Semánticos Puros y Simplificación del CSS**:
+  - Sustituir progresivamente las ~2.585 clases oscuras literales (`bg-[#0F172A]`, `bg-[#131C2E]`, `bg-slate-900`, `bg-black`) por tokens semánticos (`bg-surface-card`, `bg-surface-elevated`, `border-subtle`), reduciendo drásticamente el volumen de sobreescrituras en `src/index.css` (1.111 líneas) y blindando la consistencia en la matriz de 3 estilos × 2 modos.
+- **Accesibilidad (`a11y`) y Ergonomía Táctil en Móvil**:
+  - Incorporar anillos de foco visibles (`:focus-visible`), `aria-label` homogéneos en botones icono y revisión WCAG AA de etiquetas micro (`10px`) en tablas densas.
+  - Añadir degradado lateral sutil y señal discreta *"Desliza →"* en `StickyTableScrollContainer` para tablas anchas en móvil, más accesos táctiles compactos a *Duelo 1v1* y *Trade Machine* en tarjetas móviles de jugadores sin depender del `:hover` de escritorio.
+
+### 2. Prioridad 2 — Fase 32: Evaluador de Dificultad de Calendario (*SOS* Pasado y Futuro) + Matriz de Densidad y Fatiga (*Schedule & Rest Advantage Hub*)
+- **Evaluador de Dificultad del Calendario (*Strength of Schedule — SOS*) Pasado y Futuro**:
+  - **SOS Jugado (Pasado)**: Cálculo real sobre los partidos ya disputados de `%V` medio y *Net Rating* medio de los rivales enfrentados, proporción Casa/Fuera jugado, número de choques ante rivales `>.500` y **Balance / Rating Ajustado por Dificultad (*SRS*)**, permitiendo detectar qué rachas nacen de calendario blando y qué equipos han sobrevivido al tramo más duro de la liga.
+  - **SOS Restante (Futuro)**: Ranking exacto de dificultad del calendario pendiente para las 30 franquicias (del calendario más exigente al más favorable), configurable por horizonte (**Próximos 7 días · 14 días · 30 días · Resto de temporada**), desglosando `%V` y *Net Rating* medio de los futuros rivales, partidos restantes frente a equipos en zona Playoffs/Top-10 y reparto Casa vs Fuera.
+  - **Radar Visual «Pasado vs Futuro» (`Δ SOS`)**: Gráfico de 4 cuadrantes que cruza lo ya jugado frente a lo que viene (*Calendario duro superado → cuesta abajo*, *Inicio amable → se avecina tormenta*, etc.) junto con la proyección de balance final esperado.
+- **Matriz de Densidad de Calendario y Fatiga (*Schedule Density & Rest Advantage Matrix*)**:
+  - **Mapa de Calor Rodante (14 días / Mes)** para las 30 franquicias marcando automáticamente ***Back-to-Backs (`B2B`)***, tramos de **3 partidos en 4 noches (`3-in-4`)**, **4 en 6 (`4-in-6`)**, giras largas fuera de casa (*Road Trips*) y **Ventaja de Descanso** (`+2 días de descanso vs rival en B2B`).
+  - **Splits Reales de Fatiga**: Rendimiento histórico del curso de cada franquicia según sus días de descanso (`0 días / B2B`, `1 día`, `2+ días`) y diferencial de descanso frente al rival.
+- **Integración Nativa**: Integrado dentro de **Clasificación y Playoffs** (nueva pestaña *Calendario, SOS y Fatiga*) y conectado con el **Analizador de Jornadas / Previas del Próximo Día**, la **Ficha Inspectora de Equipo** y la **Quiniela**.
+
+### 3. Prioridad 3 — Fase 33: Puente Directo *Trade Machine* → *Simulador de Playoffs Bo7*
+- **Botón «Simular Playoffs con este traspaso»**: Dentro de la *Trade Machine* (una vez validado el encaje salarial CBA), permite aplicar el traspaso en memoria sin alterar los datos oficiales.
+- **Recálculo de Impacto Deportivo Post-Traspaso**: Reestima el *OffRtg / DefRtg / NetRtg* de las franquicias implicadas según la producción e impacto de los jugadores entrantes y salientes.
+- **Comparativa de Probabilidades `Antes → Después`**: Abre el cuadro de *Play-In / Playoffs Bo7* mostrando en vivo el cambio de opciones (`Δ% Playoffs`, `Δ% Finales de Conferencia`, `Δ% Campeón NBA`) y si el traspaso mueve realmente la aguja competitiva.
+
+### 4. Prioridad 4 — Fase 34: Constructor Táctico de Quintetos *"What-If"* (*Cross-Team Lineup Builder*)
+- **Evolución Libre del Laboratorio de Quintetos**: Permite combinar **cualquier grupo de 5 jugadores de toda la NBA** (no solo de una misma franquicia), ideal para simular fichajes, quintetos de ensueño o escenarios previos a un traspaso.
+- **Motor de Sinergia y Alertas Tácticas**:
+  - **Equilibrio de Uso (`Σ USG%`)**: Suma ponderada de posesión con alerta automática si el quinteto supera el `115%` (*exceso de balón / falta de perfiles sin balón*).
+  - **Mapa de *Spacing* y Roles**: Volumen y acierto exterior por zonas de triple, creación de juego (`AST%`), protección de aro, rebote proyectado y versatilidad defensiva.
+  - **Proyección de *Net Rating* y Veredicto Editorial** con exportación PNG dedicada.
+
+### 5. Prioridad 5 — Fase 35: Tarjetas Sociales `9:16` / `16:9` en *Duelo 1v1* y *Trade Machine*
+- **Extensión de `SocialExportToolbar` (`1080×1920` Stories/WhatsApp y `1920×1080` X/YouTube)** con soporte dual *Claro / Oscuro*:
+  - **Tarjeta «Cara a Cara 1v1»**: Avatares y colores de franquicia, gráfico radar de 6 ejes superpuesto, marcador de categorías ganadas y veredicto editorial de scouting.
+  - **Tarjeta «Veredicto de Traspaso»**: Resumen visual limpio de las franquicias implicadas, jugadores y rondas del Draft intercambiadas, transición de escalón CBA (`Pre → Post`) e impacto deportivo.
+
+### 6. Prioridad 6 — Fase 36: Comparador Histórico *"A la Misma Edad / Temporada N"* (*Career Trajectory Overlay*)
+- **Superposición de Curvas Evolutivas (`nba-career-history.json.gz`)**: Nuevo modo en **Duelo 1v1** y en la pestaña **Trayectoria & Highs** de la Ficha Inspectora para comparar de 2 a 4 jugadores alineados por **Edad exacta** (`19, 20, 21…`) o por **Año de carrera NBA** (`Temporada 1, 2, 3…`).
+- **Métricas Seleccionables**: Curvas comparativas de `PTS`, `REB`, `AST`, `TS%`, `PRA`, `GmSc` y totales acumulados a la misma edad (ej. *Wembanyama a los 22 años vs Durant / Duncan / Jokić a los 22 años*), exportables a PNG.
+
+### 7. Prioridad 7 — Fase 37: Arquitectura Limpia, Suite de Tests (`Vitest`) y Auditoría Admin
+- **Suite de Tests Automatizados (`Vitest`)**: Pruebas unitarias de regresión sobre los motores críticos de la plataforma (*Trade Machine CBA*, *Clasificación y Playoffs Bo7*, *Detección de Anomalías*, *Rachas*, *Quiniela* y *Middleware de Seguridad/Autenticación*).
+- **Descomposición de `App.tsx` y Vistas >2.800 líneas**:
+  - Extraer hooks dedicados de `src/App.tsx` (3.150 líneas: `useBootstrapData`, `useAppShortcuts`, `useWatchlistAndPreferences`) reduciendo re-renderizados globales.
+  - Fragmentar en sub-módulos con `React.lazy` las pestañas secundarias de `HeadToHeadBattleView.tsx` (3.591 líneas), `StreaksConsistencyView.tsx` (3.526 líneas), `AnomalyRadarView.tsx` (3.430 líneas), `PlayersExplorerView.tsx` (2.822 líneas) y `ContractsHubView.tsx` (2.781 líneas), bajando un **50–65%** el peso de sus chunks.
+  - Limpieza de tipado estricto eliminando los **31 `as any`** existentes.
+- **Registro de Auditoría en Zona Privada Admin**: Historial persistente de acciones sensibles (cambios de configuración, rotaciones de contraseña y regeneraciones de crónicas) visible en el panel de Seguridad.
 
 ---
 
-## C) Pendiente ⏳
+## C) Pendiente (En reserva para el futuro) ⏳
 
-### 1. Nuevas Funcionalidades, Módulos Analíticos y Gamificación
-- **Fase 11: Mi NBA Personalizada, Clasificación en Vivo, Cuadro Play-In/Playoffs y Exportación Avanzada (💡)**:
-  - Portada personalizada de favoritos (`Watchlist Hub`), tabla de **Clasificación Este/Oeste en vivo** (con rachas `L10`, balance casa/fuera, contra rivales `>.500`, distancia en partidos `GB`), emparejamientos actuales de **Play-In (7º vs 8º, 9º vs 10º)**, cuadro interactivo y simulador de **Playoffs** al mejor de 7 con comparativa estadística de cada serie, y generador de tarjetas exportables en formato vertical móvil (9:16) y panorámico (16:9).
-
-### 2. Mejoras Técnicas y de Arquitectura de Código
-*(Fases 26 y 29 completadas al 100 % — ver secciones `25` a `31` en `D) Ya finalizado`.)*
-
-### 4. Mejoras Visuales, Diseño Editorial y UX
-- **Fase 7: Modo Claro / Tema Dual de Alto Contraste (`Editorial Paper / Hardwood Light`) (⏳)**:
-  - Migración completa a Tokens Semánticos CSS (`--bg-surface`, `--text-primary`, etc.) y conmutador **Modo Oscuro ↔ Modo Claro** inspirado en prensa deportiva impresa / parqué claro, optimizado para lectura diurna de crónicas largas y exportación de gráficos PNG sobre fondo blanco para informes.
-
-### 5. Mejoras de Funcionamiento y Flujos de Interacción
-- **Fase 27: Atajos Globales de Teclado, Acciones Rápidas Cruzadas e Historial en `Cmd+K` (⏳)**:
-  - **Navegación Rápida con Teclado**: En el *Analizador de Jornadas* (`←` y `→` para cambiar al día anterior/siguiente, `C` para desplegar/plegar la crónica global, `Esc` para cerrar modales/actas) y teclas rápidas para alternar pestañas dentro de la Ficha Inspectora.
-  - **Acciones Rápidas Cruzadas ("Añadir al Duelo 1v1" / "Enviar a Trade Machine")**: Botón de acción directa en las filas de las tablas de jugadores y en la cabecera de la Ficha Inspectora para enviar un jugador directamente al comparador **Duelo 1v1** o abrir la **Trade Machine** con ese jugador y su franquicia ya preseleccionados.
-  - **Historial Reciente en el Buscador Global (`Cmd/Ctrl + K`)**: Persistir en `localStorage` los últimos 8 jugadores, equipos o partidos inspeccionados para mostrarlos inmediatamente al abrir la paleta de comandos con acceso en 1 clic.
-- **Fase 19: Modo Sin Spoilers Integral + Índice de Emoción del Partido (💡 Al final de la hoja de ruta)**:
+### Flujos de Interacción y Modos Especiales
+- **Fase 19: Modo Sin Spoilers Integral + Índice de Emoción del Partido (💡 En reserva para el futuro / bajo demanda)**:
   - Conmutador global rápido en cabecera (persistente por usuario/sesión) para ocultar marcadores, ganadores, rachas, alertas de hitos y titulares reveladores de jornadas recientes, permitiendo desvelar partido a partido bajo demanda sin arruinar encuentros pendientes de ver en diferido.
   - **Sello "Índice de Interés / Emoción del Partido (0–100)"**: Cálculo automático sin spoilers basado en cambios de liderato, empates, minutos de *clutch*, prórrogas y picos de valoración individual para recomendar qué partido de la noche merece la pena ver en diferido sin revelar quién ganó.
 
@@ -210,4 +249,42 @@ Plan maestro permanente de arquitectura, analítica avanzada, rendimiento, dise�
 - **Juego 2 — «Rejilla NBA 3×3» (`nbaGridEngine.ts`, `NbaGridGame.tsx`)**: Tablero 3×3 diario + Práctica ilimitado con cruces mixtos de equipos/conferencia/división, estadísticas `2026-27`, salario, draft, edad y posición; solvencia exacta de 9 jugadores distintos garantizada matemáticamente mediante algoritmo de emparejamiento bipartito de Kuhn, 9 vidas, índice de rareza, explicaciones concretas en caso de fallo y explorador de soluciones válidas al finalizar con enlace a la Ficha Inspectora.
 - **Juego 3 — «Quiniela de la Jornada» (`quinielaEngine.ts`, `QuinielaGame.tsx`)**: Pronósticos en 1 clic sobre la próxima jornada NBA (`buildNextDaySlatePreview`), **Partido Clave** destacado con bonificación configurable, pista analítica opcional del favorito, liquidación automática e idempotente al completarse los marcadores `2026-27`, historial de boletos y racha local de aciertos.
 - **Gestión Completa en Zona Privada Admin (`AdminGamesConfigPanel.tsx`, `/api/nba/games-config`, `/api/admin/games-config`)**: Nuevo apartado **Juegos y Retos** con persistencia híbrida Redis/disco y validación Zod para activar/desactivar la plataforma o cada juego individualmente, elegir la dificultad del pool de jugadores (*Estrellas*, *Rotación habitual ≥18 MIN*, *Rotación profunda*, *Toda la liga* o *Personalizado*) con vista previa en vivo del número de jugadores elegibles, fijar el modo de pista inicial del Jugador Misterioso y ajustar el bono del Partido Clave en la Quiniela.
+
+### 34. Fase 11: Clasificación en Vivo, Este vs Oeste y Divisiones 6×6, Simulador Play-In/Playoffs, Mi NBA y Exportación 9:16 / 16:9 — ✅ COMPLETADA
+- **Motor Determinista de Clasificación, Cruces Interconferencia, Divisiones y Playoffs (`src/utils/standingsPlayoffsEngine.ts`)**: Calcula en vivo los balances completos de las 30 franquicias con criterios oficiales NBA de desempate (H2H directo, división, conferencia y diferencial), splits `Casa`, `Fuera`, `Conf.`, `Div.`, `vs >.500`, `L10`, `Últ. 5`, `GB` y racha activa; agrega sin duplicar cada enfrentamiento directo **Este vs Oeste** y la matriz cruzada completa **6×6 entre las 6 divisiones NBA** (*Atlántico, Central, Sureste, Noroeste, Pacífico y Suroeste*); y calcula probabilidades exactas de **Play-In** y series de **Playoffs al mejor de 7 (formato 2-2-1-1-1)** mediante programación dinámica con ventaja de campo, Net Rating, forma `L10` y precedentes H2H.
+- **Hub «Clasificación y Playoffs» en 3 Pestañas (`src/components/standings/StandingsPlayoffsHubView.tsx`, `?view=standings`)**:
+  - **Clasificación Este / Oeste / Liga Global (`StandingsConferenceTab.tsx`)**: Tablas en vivo con líneas de corte explícitas de Playoffs directos (`1º–6º`), Play-In (`7º–10º`) y Lotería (`11º–15º`), filtros por conferencia/división, favoritos y columna fija con `StickyTableScrollContainer`.
+  - **Este vs Oeste y Divisiones (`EastWestDivisionsTab.tsx`)**: Marcador global exacto de duelos interconferencia con barra apilada de dominio, splits local/visitante, Top 5 dominadores por conferencia, tabla completa de las 30 franquicias frente a la otra conferencia, ranking de las 6 divisiones, **matriz interactiva 6×6 División vs División** y mini-tablas de cada división.
+  - **Cuadro Play-In y Simulador Playoffs Bo7 (`PlayoffsBracketSimulatorTab.tsx`)**: Torneo Play-In interactivo (`7º vs 8º`, `9º vs 10º` y partido por el `#8`) encadenado al cuadro completo hasta las Finales NBA, selección de ganador y resultado de serie (`4-0` a `4-3`), barras bicolores de probabilidad analítica, simulación automática en 1 clic, reinicio y persistencia local (`radarnba_playoff_bracket_v1`).
+- **Portada Independiente «Mi NBA» con Acceso Directo por Estrella en Cabecera (`src/components/mynba/MyNbaHubView.tsx`, `MyNbaFavoritePicker.tsx`, `MyNbaL5Sparkline.tsx`, `?view=my_nba`)**: Accesible en 1 clic desde el icono de estrella de la cabecera (sustituyendo el botón de copiar enlace), en el menú móvil y en `Cmd+K`, con diseño editorial en bloques: banda ejecutiva de 4 KPIs, selector visual integrado de las 30 franquicias (Este/Oeste) y estrellas NBA (abierto automáticamente si la lista está vacía), **Pulso Diario** (últimos resultados y próximos cruces con hora en España y barra de probabilidad analítica), tarjetas ricas de franquicias (tira `L5`, splits y parte médico detallado) y tarjetas de jugadores con **minigráfica SVG `L5` frente a media de temporada** y radar unificado de bajas, rachas y anomalías.
+- **Exportación Social Avanzada `9:16` y `16:9` (`src/utils/exportSocialCard.ts`, `SocialExportToolbar.tsx`)**: Generador de tarjetas PNG en alta resolución (`1080×1920` vertical móvil/Stories y `1920×1080` panorámica X/YouTube) con escudos oficiales embebidos, tabla/resumen estructurado, pie editorial opcional con veredicto y firma `radar-nba.vercel.app`, disponible en *Clasificación y Playoffs* y en *Mi NBA*.
+
+### 35. Fase 7: Modo Claro (*Editorial Paper*) y Tema Dual Completo con Exportación PNG Dual — ✅ COMPLETADA
+- **Motor de Tema Dual sin Parpadeos (`ColorModeContext.tsx`, `index.html`, `WebFeatureFlags`, `nbaConfigStore.ts`, `validationSchemas.ts`)**: Gestión reactiva de `Oscuro` ↔ `Claro (Editorial Paper)` con script síncrono pre-pintado en `<head>` (cero destello al recargar), preferencia personal persistida en `localStorage` (`radarnba_color_mode_v1`) y valor global por defecto configurable desde **Zona Privada Admin → `00. Configuración de la Web`**.
+- **Sistema Visual *Editorial Paper* de Alto Contraste (`src/index.css`)**: Declaración nativa `@custom-variant dark` en Tailwind v4, tokens semánticos completos (lienzo `#F8FAFC`, tarjetas `#FFFFFF`, filetes `#E2E8F0`, tinta `#0F172A` / `#334155` / `#64748B`), acentos semánticos calibrados a WCAG AA ($\ge 4.5:1$), protección automática de contraste en botones sólidos saturados y cabeceras de franquicia, compatibilidad con las 3 variantes visuales (*Broadcast 3.0*, *Editorial Pro 2.0* y *Clásico v1*), columnas fijas *sticky*, modales, barras de scroll y adaptación de gráficas Recharts.
+- **Accesos Rápidos en Toda la Navegación (`AppNavigationChrome.tsx`, `GlobalCommandPalette.tsx`, `AdminSecurityConfigPanel.tsx`)**: Nuevo botón icono **Sol / Luna** en la cabecera superior (junto a densidad visual), selector `Oscuro | Claro` en el menú móvil, comando directo en `Ctrl+K` y tarjeta de ajuste global por defecto en el panel de Administración.
+- **Exportación PNG Dual (*Auto · Claro · Oscuro*) (`exportImageCard.ts`, `exportSocialCard.ts`, `ExportImageButton.tsx`, `SocialExportToolbar.tsx`)**: Paleta completa *Editorial Paper* para tablas, comparadores, Trade Machine, gráficos SVG (con recoloreado automático de textos, ejes y cuadrículas oscuras al exportar sobre fondo blanco) y tarjetas sociales `9:16` / `16:9`; incluye selector rápido en 1 clic (`Auto` / `Claro` / `Oscuro`) sincronizado globalmente entre todos los botones de exportación.
+
+### 36. Fase 27: Atajos Globales de Teclado, Acciones Rápidas Cruzadas e Historial Reciente en `Cmd/Ctrl + K` — ✅ COMPLETADA
+- **Sistema Completo de Atajos Globales y Contextuales (`keyboardShortcuts.ts`, `KeyboardShortcutsModal.tsx`, `App.tsx`, `GameDayAnalyzerView.tsx`, `GameScoutingReportModal.tsx`, `EntityInspectorDrawer.tsx`)**:
+  - **Saltos Directos `G + tecla`** con aviso flotante efímero (`KeyboardChordToast`) hacia las 10 secciones principales (*Resumen `G H`*, *Jornadas `G J`*, *Clasificación `G C`*, *Jugadores `G P`*, *Equipos `G E`*, *Duelo 1v1 `G D`*, *Trade Machine `G T`*, *Mi NBA `G M`*, *Lesiones `G L`* y *Anomalías `G A`*), más buscador rápido (`/` y `Cmd/Ctrl + K`), **Guía de Atajos (`?`)** en modal dual Claro/Oscuro y cierre en cascada con `Esc`.
+  - **Navegación Contextual**: En *Analizador de Jornadas* (`←` / `→` entre fechas y previas, `C` crónica global, `P` próximas previas); en *Acta Oficial de Partido* (`1` Crónica, `2` Cara a Cara, `3` Boxscore); y en la *Ficha Inspectora* (`1`–`7` por pestaña, `[` / `]` anterior/siguiente, `S` favorito, `D` Duelo 1v1, `T` Trade Machine).
+- **Acciones Rápidas Cruzadas (*Duelo 1v1* y *Trade Machine*) (`PlayerQuickActions.tsx`, `EntityInspectorDrawer.tsx`, `HoverPreviewContext.tsx`, `PlayersExplorerView.tsx`, `PlayerFormIndexTable.tsx`, `Top10LeadersHubView.tsx`, `AnomalyRadarView.tsx`, `GlobalCommandPalette.tsx`)**: Lanzadores directos en 1 clic —con precarga automática del jugador y su franquicia en el Duelo 1v1 o la Trade Machine— presentes en filas de tablas de jugadores (revelados al pasar el ratón o enfocar), en la cabecera de la Ficha Inspectora, en las tarjetas flotantes de previsualización (*Hover Preview Cards*) y en el buscador global `Cmd/Ctrl + K`.
+- **Historial Reciente Persistente en `Cmd/Ctrl + K` (`recentHistory.ts`, `GlobalCommandPalette.tsx`, `App.tsx`)**: Registro automático en `localStorage` (`radarnba_recent_history_v1`) de los últimos **8 jugadores, equipos y actas de partido** inspeccionados, mostrados al instante en la parte superior al abrir `Cmd/Ctrl + K` sin consulta, con reapertura directa del acta, acceso rápido a *Duelo* / *Trade* y botón *Limpiar*.
+
+### 37. Auditoría Integral: Refuerzo de Seguridad Admin/CSRF, Caché HTTP Avanzada y Empaquetado — ✅ COMPLETADA
+- **Control de Acceso y CSRF en Persistencia Privada (`src/server/apiApp.ts`, `src/utils/adminAuthClient.ts`)**: Aplicados los middlewares `requireAdminAuth` y `requireAdminCsrfProtection` sobre `GET/PUT /api/nba/fantasy/manual-state` y `GET/PUT /api/nba/gameday/alerts-state`, saneando también las respuestas HTTP `500` para evitar exposición de mensajes internos de excepciones.
+- **Caché HTTP Inteligente en Analítica Avanzada (`src/server/apiApp.ts`)**: Actualizadas las cabeceras de `/api/nba/advanced/teams`, `/players`, `/lineups`, `/team/:teamId` y `/player/:playerId` de `no-cache` a `public, max-age=300, s-maxage=1800, stale-while-revalidate=86400` en lecturas estándar (manteniendo `no-store` cuando se solicita `?refresh=1`).
+- **Optimización de Empaquetado y Descubribilidad (`vite.config.ts`, `src/App.tsx`)**: Aisladas las librerías gráficas (`recharts`, `d3-*`, `victory-vendor`) en un chunk dedicado `vendor-charts` y añadido el acceso directo `? Atajos` en el pie de página junto al botón `Admin`.
+
+### 38. Fase 30A: Rendimiento de Arranque, Bundle Público Unificado y Poda de Recursos — ✅ COMPLETADA
+- **Endpoint Unificado `/api/nba/public-config-bundle` (`src/server/apiApp.ts`, `src/utils/publicConfigClient.ts`, `src/App.tsx`)**: Consolida las 10 peticiones públicas de configuración del arranque en 1 sola llamada JSON con caché HTTP (`max-age=60, s-maxage=300, stale-while-revalidate=600`), compresión `Brotli`/`Gzip`, `ETag`/`304`, sembrado automático de la caché SWR por clave individual e invalidación automática al guardar o restablecer ajustes en Admin.
+- **Adelgazamiento Real del Arranque JS (−31 % raw / −29 % gzip en carga inicial)**: Separado `publicConfigClient.ts` del monolito `adminAuthClient.ts` (4.300 líneas), movidos `AppAdminWorkspace`, `adminAuthClient`, `exportImageCard` (vía `exportImagePreferences.ts`), `analytics.ts` (vía `numberFormatters.ts` y fallback diferido en `analyticsWorkerClient.ts`) y el catálogo completo de KPIs (`defaultKpiKeys.ts`) fuera del chunk principal inicial (`index.js` + arranque pasan de ~926 kB / 216 kB gzip a ~640 kB / 152 kB gzip).
+- **Poda de Fuentes y Decodificación Asíncrona de Imágenes (`index.html`, `NbaTeamLogo.tsx`, `NbaVisuals.tsx`)**: Eliminada la fuente sin uso `Fredoka` y el peso sobrante `Outfit 500` en Google Fonts, completado `loading="lazy"` + `decoding="async"` + `referrerPolicy="no-referrer"` en todos los avatares y escudos NBA.
+
+### 39. Fase 30B: Estabilidad Modular (`SectionErrorBoundary`), CSP Estricta, Saneamiento `500` y Auditoría de Dependencias — ✅ COMPLETADA
+- **Aislamiento de Fallos con `SectionErrorBoundary` (`src/components/SectionErrorBoundary.tsx`, `src/App.tsx`, `src/components/GameDayAnalyzerView.tsx`, `src/main.tsx`)**: Envoltorio modular en vistas principales, Ficha Inspectora, Buscador Rápido (`Cmd+K`), Informe Oficial de Partido y raíz global con recuperación automática al cambiar de sección/entidad, tarjeta dual Claro/Oscuro, botón *"Reintentar sección"* y detalle técnico plegable.
+- **CSP Estricta en Producción y Guardia Anti-Desfase (`src/server/apiApp.ts`, `scripts/verify-radarnba-integrity.ts`)**: Sustituido `'unsafe-inline'` en `script-src` de producción por el hash SHA-256 exacto del micro-script de tema en `index.html`, acotado `img-src` a los CDNs oficiales de NBA/ESPN (`cdn.nba.com`, `ak-static.cms.nba.com`, `a.espncdn.com`, `s.espncdn.com`) eliminando el comodín `https:`, y añadida verificación automática de paridad de hash en `verify-radarnba-integrity.ts`.
+- **Saneamiento Integral de Errores HTTP `500` (`src/server/apiApp.ts`)**: Eliminada la exposición de mensajes crudos de excepciones (`err?.message`) en los 23 endpoints restantes y en el manejador global de errores `/api`, manteniendo el registro completo únicamente en consola del servidor.
+- **Limpieza y Auditoría de Dependencias (`package.json`)**: Retirada la dependencia de desarrollo sin uso `@vercel/node` y actualizado `ws` a `^8.23.0` vía `overrides`, reduciendo el informe de `bun audit` de **51 vulnerabilidades a 0**.
 

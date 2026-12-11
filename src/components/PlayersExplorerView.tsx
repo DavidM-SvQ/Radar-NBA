@@ -75,6 +75,10 @@ import {
   fetchCareerHighPaceCached,
   getCachedCareerHighPace,
 } from '../utils/careerHighPaceClient';
+import {
+  PlayerQuickActions,
+  type PlayerQuickTradePayload,
+} from './PlayerQuickActions';
 
 interface PlayersExplorerViewProps {
   players: PlayerSummary[];
@@ -98,6 +102,8 @@ interface PlayersExplorerViewProps {
   addingPlayerId: string | null;
   showHeroicBadges?: boolean;
   injuriesData?: InjuriesRotationPayload | null;
+  onOpenInDuel?: (playerId: string) => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
 }
 
 type TableViewMode =
@@ -631,6 +637,8 @@ export function PlayersExplorerView({
   addingPlayerId,
   showHeroicBadges = false,
   injuriesData = null,
+  onOpenInDuel,
+  onOpenTradeMachine,
 }: PlayersExplorerViewProps) {
   const resolvedFormConfig = useMemo(
     () => (formConfig ? normalizeFormIndexConfig(formConfig) : DEFAULT_FORM_INDEX_CONFIG),
@@ -2487,7 +2495,7 @@ export function PlayersExplorerView({
                         key={p.id}
                         data-virtual-row="true"
                         onClick={() => onInspectEntity('player', p.id)}
-                        className="hover:bg-[#182338] cursor-pointer transition-colors"
+                        className="group hover:bg-[#182338] cursor-pointer transition-colors"
                       >
                         <td
                           className="py-2.5 pl-4 pr-2"
@@ -2548,6 +2556,14 @@ export function PlayersExplorerView({
                                     🎯 {p.gameWinners} GW
                                   </span>
                                 )}
+                                <PlayerQuickActions
+                                  variant="table"
+                                  playerId={p.id}
+                                  playerName={p.name}
+                                  teamAbbr={p.teamAbbr}
+                                  onOpenInDuel={onOpenInDuel}
+                                  onOpenTradeMachine={onOpenTradeMachine}
+                                />
                               </div>
                               <div className="text-xs text-slate-400 whitespace-nowrap">
                                 <span>

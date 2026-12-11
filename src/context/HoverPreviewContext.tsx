@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, HeartPulse } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpRight, HeartPulse } from 'lucide-react';
 import type {
   InjuriesRotationPayload,
   PlayerSummary,
@@ -28,6 +28,10 @@ import {
   getInjuryStatusVisualMeta,
   type InjuriesLookupIndex,
 } from '../utils/injuriesClient';
+import {
+  PlayerQuickActions,
+  type PlayerQuickTradePayload,
+} from '../components/PlayerQuickActions';
 
 export interface HoverPreviewEntity {
   type: 'player' | 'team' | 'auto';
@@ -221,12 +225,16 @@ export function HoverPreviewProvider({
   teams = [],
   injuriesData = null,
   onInspectEntity,
+  onOpenInDuel,
+  onOpenTradeMachine,
 }: {
   children: ReactNode;
   players?: PlayerSummary[];
   teams?: TeamSummary[];
   injuriesData?: InjuriesRotationPayload | null;
   onInspectEntity?: (type: 'player' | 'team', id: string) => void;
+  onOpenInDuel?: (playerId: string) => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
 }) {
   const [activePayload, setActivePayload] = useState<{
     resolved: NonNullable<ResolvedHoverEntity>;
@@ -396,6 +404,22 @@ export function HoverPreviewProvider({
     [dismissPreviewNow, onInspectEntity]
   );
 
+  const openInDuelFromPreview = useCallback(
+    (playerId: string) => {
+      dismissPreviewNow();
+      onOpenInDuel?.(playerId);
+    },
+    [dismissPreviewNow, onOpenInDuel]
+  );
+
+  const openTradeFromPreview = useCallback(
+    (payload: PlayerQuickTradePayload) => {
+      dismissPreviewNow();
+      onOpenTradeMachine?.(payload);
+    },
+    [dismissPreviewNow, onOpenTradeMachine]
+  );
+
   // Dismiss cleanly on Escape or scrolling
   useEffect(() => {
     if (!activePayload) return;
@@ -441,6 +465,8 @@ export function HoverPreviewProvider({
           onMouseEnter={clearTimers}
           onMouseLeave={hidePreview}
           onSelect={inspectEntity}
+          onOpenInDuel={onOpenInDuel ? openInDuelFromPreview : undefined}
+          onOpenTradeMachine={onOpenTradeMachine ? openTradeFromPreview : undefined}
         />
       )}
     </HoverPreviewContext.Provider>
@@ -454,6 +480,8 @@ function HoverPreviewPortal({
   onMouseEnter,
   onMouseLeave,
   onSelect,
+  onOpenInDuel,
+  onOpenTradeMachine,
 }: {
   rect: DOMRect;
   resolved: NonNullable<ResolvedHoverEntity>;
@@ -461,9 +489,11 @@ function HoverPreviewPortal({
   onMouseEnter: () => void;
   onMouseLeave: () => void;
   onSelect: (type: 'player' | 'team', id: string) => void;
+  onOpenInDuel?: (playerId: string) => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
 }) {
   const cardWidth = 316;
-  const estimatedHeight = 204;
+  const estimatedHeight = 244;
   const margin = 12;
 
   const leftPos = Math.min(
@@ -515,12 +545,15 @@ function HoverPreviewPortal({
             player={resolved.player}
             injuriesIndex={injuriesIndex}
             onInspect={() => onSelect('player', resolved.player.id)}
+            onOpenInDuel={onOpenInDuel}
+            onOpenTradeMachine={onOpenTradeMachine}
           />
         ) : (
           <TeamPreviewContent
             team={resolved.team}
             injuriesIndex={injuriesIndex}
             onInspect={() => onSelect('team', resolved.team.id)}
+            onOpenTradeMachine={onOpenTradeMachine}
           />
         )}
       </div>
@@ -533,10 +566,14 @@ function PlayerPreviewContent({
   player,
   injuriesIndex,
   onInspect,
+  onOpenInDuel,
+  onOpenTradeMachine,
 }: {
   player: PlayerSummary;
   injuriesIndex: InjuriesLookupIndex;
   onInspect: () => void;
+  onOpenInDuel?: (playerId: string) => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
 }) {
   const m = computePlayerPreviewMetrics(player);
   const injury = findPlayerInjury(injuriesIndex, player.id, player.name);
@@ -676,6 +713,23 @@ function PlayerPreviewContent({
           )}
         </div>
       )}
+
+      {/* Quick Cross-View Actions (Duelo 1v1 & Trade Machine) */}
+      {(onOpenInDuel || onOpenTradeMachine) && (
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-400/15">
+          <span className="text-[10px] uppercase tracking-wider text-slate-400 whitespace-nowrap">
+            Acciones
+          </span>
+          <PlayerQuickActions
+            variant="compact"
+            playerId={player.id}
+            playerName={player.name}
+            teamAbbr={player.teamAbbr}
+            onOpenInDuel={onOpenInDuel}
+            onOpenTradeMachine={onOpenTradeMachine}
+          />
+        </div>
+      )}
     </>
   );
 }
@@ -684,10 +738,12 @@ function TeamPreviewContent({
   team,
   injuriesIndex,
   onInspect,
+  onOpenTradeMachine,
 }: {
   team: TeamSummary;
   injuriesIndex: InjuriesLookupIndex;
   onInspect: () => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
 }) {
   const m = computeTeamPreviewMetrics(team);
   const teamInjuryImpact = injuriesIndex.byTeamAbbr.get(
@@ -813,6 +869,29 @@ function TeamPreviewContent({
                 .join(', ')}
             </span>
           )}
+        </div>
+      )}
+
+      {onOpenTradeMachine && (
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-400/15">
+          <span className="text-[10px] uppercase tracking-wider text-slate-400 whitespace-nowrap">
+            Franquicia
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenTradeMachine({
+                teamAbbr: team.abbreviation,
+                playerId: '',
+                playerName: '',
+              });
+            }}
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md bg-[#EEF3F9] dark:bg-[#0B1120] hover:bg-sky-500/15 border border-[#CBD5E1] dark:border-[#1E293B] hover:border-sky-500/50 text-sky-700 dark:text-sky-300 transition-colors whitespace-nowrap shrink-0"
+          >
+            <ArrowLeftRight className="w-3 h-3 shrink-0" />
+            <span>Trade Machine</span>
+          </button>
         </div>
       )}
     </>

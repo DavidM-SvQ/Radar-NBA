@@ -6,7 +6,7 @@ import type {
   TeamSummary,
   WindowSize,
 } from '../types/nba';
-import { formatSigned, mean, round1, stdDev } from './analytics';
+import { formatSigned, mean, round1, stdDev } from './numberFormatters';
 import {
   evaluateVsLeague,
   type LeagueBenchmarks,

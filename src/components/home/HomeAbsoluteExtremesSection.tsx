@@ -1,6 +1,6 @@
 import { Star, TrendingDown, TrendingUp } from 'lucide-react';
 import type { WindowSize } from '../../types/nba';
-import { formatSigned } from '../../utils/analytics';
+import { formatSigned } from '../../utils/numberFormatters';
 import {
   ABSOLUTE_METRIC_OPTIONS,
   type AbsoluteMetricKey,

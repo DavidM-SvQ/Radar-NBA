@@ -38,6 +38,12 @@ export const SIDEBAR_SECTION_CATALOG: SidebarSectionCatalogItem[] = [
     defaultGroupId: 'today',
   },
   {
+    id: 'standings',
+    defaultLabel: 'Clasificación y Playoffs',
+    descriptionEs: 'Clasificación Este/Oeste, Este vs Oeste, Divisiones 6×6 y Simulador Play-In/Playoffs',
+    defaultGroupId: 'today',
+  },
+  {
     id: 'injuries',
     defaultLabel: 'Parte de Lesiones',
     descriptionEs: 'Enfermería oficial e impacto en rotaciones',
@@ -138,7 +144,7 @@ export const DEFAULT_SIDEBAR_MENU_GROUPS: SidebarMenuGroupConfig[] = [
   {
     id: 'today',
     label: 'Hoy en la NBA',
-    itemIds: ['home', 'gameday', 'injuries'],
+    itemIds: ['home', 'gameday', 'standings', 'injuries'],
   },
   {
     id: 'radar',

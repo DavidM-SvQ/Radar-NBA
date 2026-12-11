@@ -29,6 +29,7 @@ import {
 import { CareerLeadersSubView } from './CareerLeadersSubView';
 import { CareerHighPaceSubView } from './CareerHighPaceSubView';
 import { Top10LeadersHubView } from './Top10LeadersHubView';
+import type { PlayerQuickTradePayload } from './PlayerQuickActions';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
 import type { CareerHighPaceConfig } from '../utils/careerHighPaceConfig';
 
@@ -61,6 +62,8 @@ interface SeasonMilestonesViewProps {
   onSwitchToAdvanced: () => void;
   onRetry: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
+  onOpenInDuel?: (playerId: string) => void;
+  onOpenTradeMachine?: (payload: PlayerQuickTradePayload) => void;
 }
 
 export function SeasonMilestonesView({
@@ -86,6 +89,8 @@ export function SeasonMilestonesView({
   onSwitchToAdvanced,
   onRetry,
   onInspectEntity,
+  onOpenInDuel,
+  onOpenTradeMachine,
 }: SeasonMilestonesViewProps) {
   const { isMetricAllowed } = useExperienceMetrics();
   const [sectionMode, setSectionMode] = useState<MilestonesSectionTab>(
@@ -390,6 +395,8 @@ export function SeasonMilestonesView({
           onToggleOnlyWatchlist={onToggleOnlyWatchlist ?? NOOP}
           onToggleWatchlist={onToggleWatchlist ?? NOOP_STR}
           onInspectEntity={onInspectEntity}
+          onOpenInDuel={onOpenInDuel}
+          onOpenTradeMachine={onOpenTradeMachine}
           injuriesData={injuriesData}
           allPlayersLoaded={allPlayersLoaded}
           loadingAllPlayers={loadingAllPlayers}

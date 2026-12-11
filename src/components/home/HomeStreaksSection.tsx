@@ -4,7 +4,7 @@ import type {
   PlayerSummary,
   StreakEntry,
 } from '../../types/nba';
-import { formatSigned } from '../../utils/analytics';
+import { formatSigned } from '../../utils/numberFormatters';
 import {
   evaluateVsLeague,
   resolveStreakBenchmark,
@@ -28,7 +28,6 @@ import {
 } from '../MetricUiHelpers';
 import { EntityBadge, MiniSparkline } from '../NbaVisuals';
 import { ExportImageButton } from '../ExportImageButton';
-import { buildTableSnapshotBlob } from '../../utils/exportImageCard';
 import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
 import { useHoverPreview } from '../../context/HoverPreviewContext';
 
@@ -101,6 +100,7 @@ export function HomeStreaksSection({
   );
 
   const handleBuildStreaksImage = async () => {
+    const { buildTableSnapshotBlob } = await import('../../utils/exportImageCard');
     const dateSlug = new Date().toISOString().slice(0, 10);
     const activeCatLabel =
       STREAK_CATEGORY_FILTERS.find((c) => c.id === streakCategory)?.label ||

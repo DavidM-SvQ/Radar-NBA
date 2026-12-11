@@ -54,7 +54,7 @@ const MODEL_DISCOVERY_TTL_MS = 6 * 60 * 60 * 1000;
 let discoveredModelsCache: { models: string[]; expiresAt: number } = { models: [], expiresAt: 0 };
 let discoveryInflight: Promise<string[]> | null = null;
 
-function isQuotaExhaustedError(err: unknown): boolean {
+export function isQuotaExhaustedError(err: unknown): boolean {
   const msg = String(err instanceof Error ? err.message : err || "");
   return (
     msg.includes("429") ||
@@ -200,6 +200,7 @@ export async function generateWithGeminiCascade(params: {
   isServerless?: boolean;
   budgetMs?: number;
   enableGoogleSearch?: boolean;
+  searchTimeoutMs?: number;
 }) {
   const totalBudgetMs = Math.max(10000, params.budgetMs ?? 54000);
   const deadlineAt = Date.now() + totalBudgetMs;
@@ -271,9 +272,13 @@ export async function generateWithGeminiCascade(params: {
     ).filter((m) => (searchGroundingCooldownMap.get(m.name) || 0) < nowForSearch);
     const primarySearchModel = searchCandidates[0]?.name || "";
     const remainingForSearch = deadlineAt - Date.now();
-    if (primarySearchModel && remainingForSearch >= 22000) {
-      // Cap search grounding to <=32% of total budget (max 16s) so Pass 1 non-search models always retain >=34s
-      const searchTimeoutMs = Math.min(16000, Math.floor(remainingForSearch * 0.32));
+    if (primarySearchModel && remainingForSearch >= 16000) {
+      // Cap search grounding to <=32% of total budget (max 16s, or custom searchTimeoutMs in batch mode)
+      const defaultCap = Math.min(16000, Math.floor(remainingForSearch * 0.32));
+      const searchTimeoutMs =
+        typeof params.searchTimeoutMs === "number" && params.searchTimeoutMs > 0
+          ? Math.min(defaultCap, Math.max(4000, params.searchTimeoutMs))
+          : defaultCap;
       const searchController = new AbortController();
       let searchTimer: ReturnType<typeof setTimeout> | null = null;
       try {

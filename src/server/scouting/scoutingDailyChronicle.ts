@@ -34,7 +34,7 @@ import {
   sanitizeUnverifiedCoachClaims,
   stripInlineWrapper,
 } from "./scoutingTextAndSanitizers.ts";
-import { generateWithGeminiCascade, getGeminiClient } from "./geminiCascade.ts";
+import { generateWithGeminiCascade, getGeminiClient, isQuotaExhaustedError } from "./geminiCascade.ts";
 import {
   buildRichDeterministicPizarrasSection,
   computeSlateTacticalCollective,

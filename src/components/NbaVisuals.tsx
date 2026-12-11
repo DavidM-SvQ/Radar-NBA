@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useThemeStyle } from '../context/ThemeStyleContext';
+import { useColorMode } from '../context/ColorModeContext';
 
 export type VisualSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 export type VisualAccentTone = 'default' | 'orange' | 'sky' | 'emerald';
@@ -132,11 +133,76 @@ const UNFRAMED_LOGO_CLASSES: Record<VisualSize, string> = {
 };
 
 const TONE_BORDER_CLASSES: Record<VisualAccentTone, string> = {
-  default: 'border-[#1E293B] bg-[#0B1120]',
-  orange: 'border-orange-500/40 bg-[#0B1120]',
-  sky: 'border-sky-500/40 bg-[#0B1120]',
-  emerald: 'border-emerald-500/40 bg-[#0B1120]',
+  default: 'border-[#CBD5E1] dark:border-slate-500/50',
+  orange: 'border-orange-500/55 dark:border-orange-400/60',
+  sky: 'border-sky-500/55 dark:border-sky-400/60',
+  emerald: 'border-emerald-500/55 dark:border-emerald-400/60',
 };
+
+function buildStudioVisualStyle(
+  meta: NbaTeamVisualMeta | null,
+  options: {
+    isLight: boolean;
+    isStyled: boolean;
+    isV3: boolean;
+    accentTone: VisualAccentTone;
+    kind: 'logo' | 'avatar';
+  }
+): React.CSSProperties {
+  const { isLight, isStyled, isV3, accentTone, kind } = options;
+
+  if (isLight) {
+    const baseGradient =
+      kind === 'logo'
+        ? 'radial-gradient(circle at 32% 22%, #FFFFFF 0%, #F4F7FB 64%, #E6EEF8 100%)'
+        : 'radial-gradient(circle at 50% 20%, #FFFFFF 0%, #F1F6FC 58%, #E1EAF5 100%)';
+
+    if (meta) {
+      const tintTop = kind === 'logo' ? `${meta.primaryHex}18` : `${meta.primaryHex}22`;
+      const tintBottom = kind === 'logo' ? `${meta.primaryHex}0A` : `${meta.primaryHex}0F`;
+      return {
+        borderColor: accentTone === 'default' ? `${meta.primaryHex}58` : undefined,
+        background: `linear-gradient(150deg, ${tintTop} 0%, ${tintBottom} 100%), ${baseGradient}`,
+        boxShadow: isV3
+          ? `inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 1px 2px rgba(15, 23, 42, 0.06)`
+          : 'inset 0 1px 0 rgba(255, 255, 255, 0.85)',
+      };
+    }
+
+    return {
+      background: baseGradient,
+      boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.85)',
+    };
+  }
+
+  // Dark Mode: luminous cool studio pearl-slate backdrop so dark crests (BKN, SAS, HOU, MIA, POR)
+  // and dark hair/jerseys separate crisply instead of melting into pitch-black #070C17.
+  const darkStudioBase =
+    kind === 'logo'
+      ? 'radial-gradient(circle at 34% 22%, #F8FAFC 0%, #DCE4EF 64%, #C2CEE0 100%)'
+      : 'radial-gradient(circle at 50% 20%, #ECF2F9 0%, #CED9E8 60%, #B2C2D6 100%)';
+
+  if (meta) {
+    const tintTop = isStyled
+      ? kind === 'logo'
+        ? `${meta.primaryHex}28`
+        : `${meta.primaryHex}30`
+      : `${meta.primaryHex}1E`;
+    const tintBottom = kind === 'logo' ? `${meta.primaryHex}0E` : `${meta.primaryHex}14`;
+    return {
+      borderColor: accentTone === 'default' ? `${meta.primaryHex}${isV3 ? '99' : '80'}` : undefined,
+      background: `linear-gradient(155deg, ${tintTop} 0%, ${tintBottom} 100%), ${darkStudioBase}`,
+      boxShadow: isV3
+        ? `inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 0 0 1px ${meta.primaryHex}22`
+        : 'inset 0 1px 0 rgba(255, 255, 255, 0.45)',
+    };
+  }
+
+  return {
+    background: darkStudioBase,
+    boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.45)',
+  };
+}
 
 const CORNER_BADGE_CLASSES: Record<VisualSize, string> = {
   xs: 'w-3.5 h-3.5 -bottom-0.5 -right-0.5',
@@ -168,6 +234,7 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({
   title,
 }) => {
   const { isV2, isV3 } = useThemeStyle();
+  const { isLight } = useColorMode();
   const meta = useMemo(() => resolveTeamMeta(abbr, teamId), [abbr, teamId]);
 
   const candidates = useMemo(() => {
@@ -193,22 +260,25 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({
   const activeSrc = srcIndex < candidates.length ? candidates[srcIndex] : null;
   const fallbackLabel = (meta?.canonical || abbr || 'NBA').trim().slice(0, 3).toUpperCase();
 
-  const v2FramedStyle =
-    (isV2 || isV3) && framed && meta && accentTone === 'default'
-      ? {
-          borderColor: `${meta.primaryHex}${isV3 ? '80' : '66'}`,
-          background: `radial-gradient(circle at 30% 25%, ${meta.primaryHex}${
-            isV3 ? '30' : '26'
-          }, #070C17 75%)`,
-          boxShadow: isV3 ? `0 0 0 1px ${meta.primaryHex}18` : undefined,
-        }
-      : undefined;
+  const framedStyle = useMemo(
+    () =>
+      framed
+        ? buildStudioVisualStyle(meta, {
+            isLight,
+            isStyled: isV2 || isV3,
+            isV3,
+            accentTone,
+            kind: 'logo',
+          })
+        : undefined,
+    [framed, meta, isLight, isV2, isV3, accentTone]
+  );
 
   if (framed) {
     return (
       <span
         title={title || meta?.canonical || abbr || undefined}
-        style={v2FramedStyle}
+        style={framedStyle}
         className={`inline-flex items-center justify-center shrink-0 border overflow-hidden select-none ${FRAMED_SIZE_CLASSES[size]} ${FRAMED_LOGO_PADDING[size]} ${TONE_BORDER_CLASSES[accentTone]} ${className}`}
       >
         {activeSrc ? (
@@ -224,10 +294,10 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({
                 setSrcIndex((prev) => prev + 1);
               }
             }}
-            className="w-full h-full object-contain select-none pointer-events-none"
+            className="w-full h-full object-contain select-none pointer-events-none drop-shadow-[0_1px_1.5px_rgba(15,23,42,0.22)]"
           />
         ) : (
-          <span className="font-mono font-bold tracking-tight text-slate-300 leading-none">
+          <span className="font-mono font-bold tracking-tight text-slate-800 leading-none">
             {fallbackLabel}
           </span>
         )}
@@ -244,6 +314,7 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({
         <img
           src={activeSrc}
           alt={fallbackLabel}
+          referrerPolicy="no-referrer"
           loading="lazy"
           decoding="async"
           onError={() => setSrcIndex((prev) => prev + 1)}
@@ -252,10 +323,10 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({
               setSrcIndex((prev) => prev + 1);
             }
           }}
-          className="w-full h-full object-contain select-none pointer-events-none"
+          className="w-full h-full object-contain select-none pointer-events-none dark:drop-shadow-[0_0_2px_rgba(248,250,252,0.28)]"
         />
       ) : (
-        <span className="w-full h-full rounded border border-[#1E293B] bg-[#0B1120] inline-flex items-center justify-center font-mono font-bold tracking-tighter text-slate-300 leading-none">
+        <span className="w-full h-full rounded border border-slate-300 dark:border-slate-500/60 bg-slate-100 dark:bg-slate-200 inline-flex items-center justify-center font-mono font-bold tracking-tighter text-slate-800 leading-none">
           {fallbackLabel}
         </span>
       )}
@@ -285,6 +356,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   className = '',
 }) => {
   const { isV2, isV3 } = useThemeStyle();
+  const { isLight } = useColorMode();
   const teamMeta = useMemo(() => resolveTeamMeta(teamAbbr, null), [teamAbbr]);
 
   const candidates = useMemo(() => {
@@ -313,16 +385,17 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   const activeSrc = srcIndex < candidates.length ? candidates[srcIndex] : null;
   const initials = useMemo(() => getInitials(name), [name]);
 
-  const v2AvatarStyle =
-    (isV2 || isV3) && teamMeta && accentTone === 'default'
-      ? {
-          borderColor: `${teamMeta.primaryHex}${isV3 ? '80' : '66'}`,
-          background: `radial-gradient(circle at 50% 20%, ${teamMeta.primaryHex}${
-            isV3 ? '3D' : '33'
-          }, #070C17 78%)`,
-          boxShadow: isV3 ? `0 0 0 1px ${teamMeta.primaryHex}1A` : undefined,
-        }
-      : undefined;
+  const avatarStyle = useMemo(
+    () =>
+      buildStudioVisualStyle(teamMeta, {
+        isLight,
+        isStyled: isV2 || isV3,
+        isV3,
+        accentTone,
+        kind: 'avatar',
+      }),
+    [teamMeta, isLight, isV2, isV3, accentTone]
+  );
 
   return (
     <span
@@ -330,7 +403,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
       className={`relative inline-flex shrink-0 select-none ${className}`}
     >
       <span
-        style={v2AvatarStyle}
+        style={avatarStyle}
         className={`inline-flex items-center justify-center overflow-hidden border ${FRAMED_SIZE_CLASSES[size]} ${TONE_BORDER_CLASSES[accentTone]}`}
       >
         {activeSrc ? (
@@ -346,17 +419,17 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
                 setSrcIndex((prev) => prev + 1);
               }
             }}
-            className="w-full h-full object-cover object-top scale-[1.12] translate-y-[2px] select-none pointer-events-none"
+            className="w-full h-full object-cover object-top scale-[1.12] translate-y-[2px] select-none pointer-events-none drop-shadow-[0_1px_1.5px_rgba(15,23,42,0.18)]"
           />
         ) : (
-          <span className="font-mono font-bold tracking-tight text-slate-400 leading-none">
+          <span className="font-mono font-bold tracking-tight text-slate-800 leading-none">
             {initials}
           </span>
         )}
       </span>
       {showTeamBadge && teamAbbr && (
         <span
-          className={`absolute rounded-full bg-[#0F172A] border border-[#1E293B] flex items-center justify-center p-[1px] shadow-sm pointer-events-none ${CORNER_BADGE_CLASSES[size]}`}
+          className={`absolute rounded-full bg-white dark:bg-[#E8EEF6] border border-[#CBD5E1] dark:border-slate-500/80 flex items-center justify-center p-[1px] shadow-sm pointer-events-none ${CORNER_BADGE_CLASSES[size]}`}
         >
           <TeamLogo abbr={teamAbbr} size="xs" className="w-full h-full" />
         </span>
@@ -440,6 +513,8 @@ export const MiniSparkline: React.FC<MiniSparklineProps> = ({
   title,
   className = '',
 }) => {
+  const { isLight } = useColorMode();
+
   if (!values || values.length < 2) {
     return (
       <span
@@ -476,8 +551,21 @@ export const MiniSparkline: React.FC<MiniSparklineProps> = ({
   const points = values.map((v, i) => `${toX(i).toFixed(1)},${toY(v).toFixed(1)}`);
   const lastVal = values[values.length - 1];
   const isFavorable = positiveIsGood ? lastVal >= ref : lastVal <= ref;
-  const strokeColor = isFavorable ? '#34D399' : '#FB7185';
-  const fillColor = isFavorable ? 'rgba(52, 211, 153, 0.14)' : 'rgba(251, 113, 133, 0.14)';
+  const strokeColor = isFavorable
+    ? isLight
+      ? '#059669'
+      : '#34D399'
+    : isLight
+    ? '#E11D48'
+    : '#FB7185';
+  const fillColor = isFavorable
+    ? isLight
+      ? 'rgba(5, 150, 105, 0.14)'
+      : 'rgba(52, 211, 153, 0.14)'
+    : isLight
+    ? 'rgba(225, 29, 72, 0.14)'
+    : 'rgba(251, 113, 133, 0.14)';
+  const refStrokeColor = isLight ? '#94A3B8' : '#475569';
   const refY = toY(ref);
 
   const areaPoints = `${toX(0).toFixed(1)},${refY.toFixed(1)} ${points.join(' ')} ${toX(
@@ -499,7 +587,7 @@ export const MiniSparkline: React.FC<MiniSparklineProps> = ({
         y1={refY}
         x2={width - padX}
         y2={refY}
-        stroke="#475569"
+        stroke={refStrokeColor}
         strokeWidth="1"
         strokeDasharray="2 2"
       />

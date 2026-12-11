@@ -32,6 +32,7 @@ export interface RadarHistoryMeta {
 const VALID_SECTIONS = new Set<ActiveSection>([
   'home',
   'gameday',
+  'standings',
   'anomalies',
   'streaks',
   'duel',
@@ -48,6 +49,7 @@ const VALID_SECTIONS = new Set<ActiveSection>([
   'scatter',
   'fantasy_espn',
   'games',
+  'my_nba',
   'glossary',
 ]);
 
@@ -116,6 +118,8 @@ export function parseRouteFromSearch(
     section = 'milestones';
   } else if (rawView === 'lineup_lab') {
     section = 'lineups';
+  } else if (rawView === 'playoffs' || rawView === 'clasificacion') {
+    section = 'standings';
   } else if (VALID_SECTIONS.has(rawView as ActiveSection)) {
     section = rawView as ActiveSection;
   } else if (isCleanAdminPathname(pathname)) {

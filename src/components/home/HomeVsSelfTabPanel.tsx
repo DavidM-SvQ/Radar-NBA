@@ -9,7 +9,7 @@ import type {
   TrendBreakoutAxis,
   WindowSize,
 } from '../../types/nba';
-import { formatSigned } from '../../utils/analytics';
+import { formatSigned } from '../../utils/numberFormatters';
 import {
   describeZScoreHuman,
   evaluateVsLeague,

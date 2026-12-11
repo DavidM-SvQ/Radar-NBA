@@ -5,7 +5,7 @@ import type {
   PlayerSummary,
   TeamSummary,
 } from '../types/nba';
-import { mean, round1, stdDev } from './analytics';
+import { mean, round1, stdDev } from './numberFormatters';
 import { evaluateVsLeague, type LeagueBenchmarks } from './humanize';
 import {
   buildInjuriesLookupIndex,

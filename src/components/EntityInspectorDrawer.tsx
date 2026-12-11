@@ -12,6 +12,7 @@ import {
   PanelRight,
   Sliders,
   Star,
+  Swords,
   Target,
   TrendingUp,
   Trophy,
@@ -84,6 +85,7 @@ import {
 } from './inspector/inspectorHelpers';
 import { PlayerOverviewTab } from './inspector/PlayerOverviewTab';
 import { TeamOverviewTab } from './inspector/TeamOverviewTab';
+import { isEditableKeyboardTarget } from '../utils/keyboardShortcuts';
 
 // Re-export para compatibilidad 100% con importadores existentes
 export {
@@ -135,10 +137,12 @@ interface EntityInspectorDrawerProps {
     playerId: string;
     playerName: string;
   }) => void;
+  onOpenInDuel?: (playerId: string) => void;
   onOpenTeamCapSheet?: (teamAbbr: string) => void;
   onOpenDraftClass?: (year: number) => void;
   onOpenLineupLab?: (teamId: string) => void;
   careerPaceConfig?: CareerHighPaceConfig;
+  shortcutsBlocked?: boolean;
 }
 
 export function EntityInspectorDrawer({
@@ -168,10 +172,12 @@ export function EntityInspectorDrawer({
   onEnsureContractsLoaded,
   onEnsureDraftLoaded,
   onOpenTradeMachine,
+  onOpenInDuel,
   onOpenTeamCapSheet,
   onOpenDraftClass,
   onOpenLineupLab,
   careerPaceConfig,
+  shortcutsBlocked = false,
 }: EntityInspectorDrawerProps) {
   const { isV2, isV3 } = useThemeStyle();
   const [displayMode, setDisplayMode] =
@@ -203,14 +209,6 @@ export function EntityInspectorDrawer({
       setActiveInspectorTab('overview');
     }
   }, [experienceMode, activeInspectorTab]);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
 
   // Player sample & KPI reference state (shared between Overview, Charts and GameLog)
   const [samplePreset, setSamplePreset] =
@@ -712,6 +710,93 @@ export function EntityInspectorDrawer({
     teamAdvancedDossier?.leagueBenchmarks,
   ]);
 
+  // Atajos de teclado de la Ficha Inspectora (1-7, [/], S, D, T, Esc)
+  useEffect(() => {
+    if (!entityType || !entityId || (!player && !team)) return;
+    const visibleTabs: Array<
+      'overview' | 'charts' | 'gamelog' | 'career' | 'contract_draft' | 'roster' | 'nba_lab'
+    > = [
+      'overview',
+      'charts',
+      'gamelog',
+      'career',
+      ...(player ? (['contract_draft'] as const) : []),
+      'roster',
+      ...(experienceMode === 'advanced' ? (['nba_lab'] as const) : []),
+    ];
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || shortcutsBlocked) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableKeyboardTarget(e.target)) return;
+
+      if (e.key >= '1' && e.key <= '7') {
+        const idx = Number(e.key) - 1;
+        if (idx >= 0 && idx < visibleTabs.length) {
+          e.preventDefault();
+          setActiveInspectorTab(visibleTabs[idx]);
+        }
+        return;
+      }
+
+      if (e.key === '[' || e.key === ']') {
+        e.preventDefault();
+        const curIdx = visibleTabs.indexOf(activeInspectorTab);
+        const safeIdx = curIdx >= 0 ? curIdx : 0;
+        const nextIdx =
+          e.key === ']'
+            ? (safeIdx + 1) % visibleTabs.length
+            : (safeIdx - 1 + visibleTabs.length) % visibleTabs.length;
+        setActiveInspectorTab(visibleTabs[nextIdx]);
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (lower === 's') {
+        e.preventDefault();
+        onToggleWatchlist(`${entityType}:${entityId}`);
+      } else if (lower === 'd' && player && onOpenInDuel) {
+        e.preventDefault();
+        onOpenInDuel(player.id);
+      } else if (lower === 't' && onOpenTradeMachine) {
+        e.preventDefault();
+        if (player) {
+          onOpenTradeMachine({
+            teamAbbr: player.teamAbbr,
+            playerId: player.id,
+            playerName: player.name,
+          });
+        } else if (team) {
+          onOpenTradeMachine({
+            teamAbbr: team.abbreviation,
+            playerId: '',
+            playerName: '',
+          });
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    entityType,
+    entityId,
+    player,
+    team,
+    experienceMode,
+    activeInspectorTab,
+    shortcutsBlocked,
+    onClose,
+    onToggleWatchlist,
+    onOpenInDuel,
+    onOpenTradeMachine,
+  ]);
+
   if (!entityType || !entityId || (!player && !team)) {
     return null;
   }
@@ -969,7 +1054,8 @@ export function EntityInspectorDrawer({
               <button
                 type="button"
                 onClick={() => onToggleWatchlist(wKey)}
-                className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                title="Añadir o quitar de favoritos (tecla S)"
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                   isWatched
                     ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
                     : 'bg-[#131C2E] border-[#1E293B] text-slate-300 hover:text-white'
@@ -983,13 +1069,52 @@ export function EntityInspectorDrawer({
                 <span>{isWatched ? 'En seguimiento' : 'Seguir'}</span>
               </button>
 
+              {entityType === 'player' && player && onOpenInDuel && (
+                <button
+                  type="button"
+                  onClick={() => onOpenInDuel(player.id)}
+                  title="Enviar a Duelo 1v1 (tecla D)"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-[#131C2E] border border-orange-500/40 text-orange-300 rounded-lg hover:bg-orange-500/15 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Swords className="w-3.5 h-3.5" />
+                  <span>Duelo 1v1</span>
+                </button>
+              )}
+
+              {onOpenTradeMachine && (player || team) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (player) {
+                      onOpenTradeMachine({
+                        teamAbbr: player.teamAbbr,
+                        playerId: player.id,
+                        playerName: player.name,
+                      });
+                    } else if (team) {
+                      onOpenTradeMachine({
+                        teamAbbr: team.abbreviation,
+                        playerId: '',
+                        playerName: '',
+                      });
+                    }
+                  }}
+                  title="Abrir en Trade Machine (tecla T)"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-[#131C2E] border border-sky-500/40 text-sky-300 rounded-lg hover:bg-sky-500/15 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline">Trade Machine</span>
+                  <span className="xl:hidden">Trade</span>
+                </button>
+              )}
+
               {entityType === 'team' && onOpenLineupLab && (
                 <button
                   type="button"
                   onClick={() => {
                     onOpenLineupLab(entityId);
                   }}
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#131C2E] border border-orange-500/40 text-orange-300 rounded-lg hover:bg-orange-500/15 transition-colors whitespace-nowrap shrink-0"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-[#131C2E] border border-orange-500/40 text-orange-300 rounded-lg hover:bg-orange-500/15 transition-colors whitespace-nowrap shrink-0"
                   title="Abrir Laboratorio de Quintetos y Sinergias On/Off con esta franquicia"
                 >
                   <FlaskConical className="w-3.5 h-3.5" />
@@ -1003,10 +1128,11 @@ export function EntityInspectorDrawer({
                   onOpenInComparator(entityType, entityId);
                   onClose();
                 }}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-orange-500 text-slate-950 rounded-lg hover:bg-orange-400 transition-colors whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-orange-500 text-slate-950 rounded-lg hover:bg-orange-400 transition-colors whitespace-nowrap shrink-0"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5" />
-                <span>Comparar tramos</span>
+                <span className="hidden xl:inline">Comparar tramos</span>
+                <span className="xl:hidden">Tramos</span>
               </button>
 
             </div>
@@ -1014,15 +1140,11 @@ export function EntityInspectorDrawer({
 
 
           {/* Mobile Action Row (< sm) */}
-          <div
-            className={`grid gap-1.5 sm:hidden pt-1 ${
-              entityType === 'team' && onOpenLineupLab ? 'grid-cols-3' : 'grid-cols-2'
-            }`}
-          >
+          <div className="grid grid-cols-2 gap-1.5 sm:hidden pt-1">
             <button
               type="button"
               onClick={() => onToggleWatchlist(wKey)}
-              className={`min-h-[40px] inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+              className={`min-h-[38px] inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
                 isWatched
                   ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
                   : 'bg-[#131C2E] border-[#1E293B] text-slate-200'
@@ -1036,13 +1158,49 @@ export function EntityInspectorDrawer({
               <span>{isWatched ? 'Favorito' : 'Seguir'}</span>
             </button>
 
+            {entityType === 'player' && player && onOpenInDuel && (
+              <button
+                type="button"
+                onClick={() => onOpenInDuel(player.id)}
+                className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-semibold bg-[#131C2E] border border-orange-500/40 text-orange-300 rounded-lg active:scale-[0.98] transition-all whitespace-nowrap"
+              >
+                <Swords className="w-3.5 h-3.5 shrink-0" />
+                <span>Duelo 1v1</span>
+              </button>
+            )}
+
+            {onOpenTradeMachine && (player || team) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (player) {
+                    onOpenTradeMachine({
+                      teamAbbr: player.teamAbbr,
+                      playerId: player.id,
+                      playerName: player.name,
+                    });
+                  } else if (team) {
+                    onOpenTradeMachine({
+                      teamAbbr: team.abbreviation,
+                      playerId: '',
+                      playerName: '',
+                    });
+                  }
+                }}
+                className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-semibold bg-[#131C2E] border border-sky-500/40 text-sky-300 rounded-lg active:scale-[0.98] transition-all whitespace-nowrap"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                <span>Trade</span>
+              </button>
+            )}
+
             {entityType === 'team' && onOpenLineupLab && (
               <button
                 type="button"
                 onClick={() => {
                   onOpenLineupLab(entityId);
                 }}
-                className="min-h-[40px] inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-semibold bg-[#131C2E] border border-orange-500/40 text-orange-300 rounded-lg active:scale-[0.98] transition-all whitespace-nowrap"
+                className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-semibold bg-[#131C2E] border border-orange-500/40 text-orange-300 rounded-lg active:scale-[0.98] transition-all whitespace-nowrap"
               >
                 <FlaskConical className="w-3.5 h-3.5 shrink-0" />
                 <span>Lab On/Off</span>
@@ -1055,7 +1213,7 @@ export function EntityInspectorDrawer({
                 onOpenInComparator(entityType, entityId);
                 onClose();
               }}
-              className="min-h-[40px] inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-semibold bg-orange-500 text-slate-950 rounded-lg active:scale-[0.98] transition-all whitespace-nowrap"
+              className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-semibold bg-orange-500 text-slate-950 rounded-lg active:scale-[0.98] transition-all whitespace-nowrap"
             >
               <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
               <span>Tramos</span>
