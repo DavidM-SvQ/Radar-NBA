@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "updatedAt": 1796733919430,
+  "updatedAt": 1796958080955,
   "dates": {
     "2026-12-07": {
       "date": "2026-12-07",
       "seasonLabel": "2026-27",
-      "status": "consolidated",
+      "status": "sealed",
       "gamesCount": 4,
       "eventIds": [
         "0022601215",
@@ -20,9 +20,9 @@
       "archivedBoxscoresCount": 4,
       "archivedGameChroniclesCount": 4,
       "consolidatedAt": 1796725333117,
-      "statsRefreshedAt": 1796733525853,
-      "sealedAt": null,
-      "statsRevision": 1,
+      "statsRefreshedAt": 1796958080141,
+      "sealedAt": 1796958080141,
+      "statsRevision": 2,
       "archiveMonth": "2026-12"
     }
   }
