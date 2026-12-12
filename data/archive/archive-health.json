@@ -1,83 +1,149 @@
 {
   "version": 1,
-  "updatedAt": 1796981068701,
-  "lastVerifiedAt": "2026-12-11T08:46:37.112Z",
+  "updatedAt": 1797044507321,
+  "lastVerifiedAt": "2026-12-11T10:00:02.233Z",
   "recentRuns": [
     {
-      "id": "github_actions-1796981068701",
-      "timestamp": "2026-12-11T09:24:28.701Z",
-      "source": "github_actions",
-      "status": "warning",
-      "summary": "1 jornada(s) procesada(s): 2026-12-10.",
-      "datesProcessed": [
-        "2026-12-10"
-      ],
-      "errors": [
-        "2026-12-10: Crónica partido 0022601227: isQuotaExhaustedError is not defined"
-      ],
-      "durationMs": 89440
-    },
-    {
-      "id": "verify_cron-1796978797112",
-      "timestamp": "2026-12-11T08:46:37.112Z",
-      "source": "verify_cron",
-      "status": "warning",
-      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
-      "datesProcessed": [
-        "2026-12-10"
-      ],
-      "errors": [],
-      "durationMs": 11754
-    },
-    {
-      "id": "github_actions-1796978722460",
-      "timestamp": "2026-12-11T08:45:22.460Z",
-      "source": "github_actions",
-      "status": "warning",
-      "summary": "1 jornada(s) procesada(s): 2026-12-10.",
-      "datesProcessed": [
-        "2026-12-10"
-      ],
-      "errors": [
-        "2026-12-10: Crónica partido 0022601227: isQuotaExhaustedError is not defined"
-      ],
-      "durationMs": 87556
-    },
-    {
-      "id": "github_actions-1796975871667",
-      "timestamp": "2026-12-11T07:57:51.667Z",
-      "source": "github_actions",
-      "status": "warning",
-      "summary": "1 jornada(s) procesada(s): 2026-12-10.",
-      "datesProcessed": [
-        "2026-12-10"
-      ],
-      "errors": [
-        "2026-12-10: Crónica partido 0022601227: isQuotaExhaustedError is not defined"
-      ],
-      "durationMs": 385319
-    },
-    {
-      "id": "github_actions-1796958080956",
-      "timestamp": "2026-12-11T03:01:20.956Z",
+      "id": "github_actions-1797044507321",
+      "timestamp": "2026-12-12T03:01:47.321Z",
       "source": "github_actions",
       "status": "ok",
-      "summary": "1 jornada(s) procesada(s): 2026-12-07.",
-      "datesProcessed": [
-        "2026-12-07"
-      ],
-      "errors": [],
-      "durationMs": 17782
-    },
-    {
-      "id": "github_actions-1796862926283",
-      "timestamp": "2026-12-10T00:35:26.283Z",
-      "source": "github_actions",
-      "status": "ok",
-      "summary": "Revisión diaria sin jornadas pendientes (última: 2026-12-07).",
+      "summary": "Revisión diaria sin jornadas pendientes (última: 2026-12-10).",
       "datesProcessed": [],
       "errors": [],
-      "durationMs": 11591
+      "durationMs": 13293
+    },
+    {
+      "id": "admin_manual-1796995017627",
+      "timestamp": "2026-12-11T13:16:57.627Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (seal) 2026-04-05: 11/11 actas, 0/11 crónicas.",
+      "datesProcessed": [
+        "2026-04-05"
+      ],
+      "errors": [],
+      "durationMs": 1819
+    },
+    {
+      "id": "admin_manual-1796995015754",
+      "timestamp": "2026-12-11T13:16:55.754Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (seal) 2026-04-06: 5/5 actas, 0/5 crónicas.",
+      "datesProcessed": [
+        "2026-04-06"
+      ],
+      "errors": [],
+      "durationMs": 1339
+    },
+    {
+      "id": "admin_manual-1796995014359",
+      "timestamp": "2026-12-11T13:16:54.359Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (seal) 2026-04-07: 10/10 actas, 0/10 crónicas.",
+      "datesProcessed": [
+        "2026-04-07"
+      ],
+      "errors": [],
+      "durationMs": 1841
+    },
+    {
+      "id": "admin_manual-1796995012465",
+      "timestamp": "2026-12-11T13:16:52.465Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (seal) 2026-04-08: 7/7 actas, 0/7 crónicas.",
+      "datesProcessed": [
+        "2026-04-08"
+      ],
+      "errors": [],
+      "durationMs": 1353
+    },
+    {
+      "id": "admin_manual-1796995010866",
+      "timestamp": "2026-12-11T13:16:50.866Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (seal) 2026-04-09: 6/6 actas, 0/6 crónicas.",
+      "datesProcessed": [
+        "2026-04-09"
+      ],
+      "errors": [],
+      "durationMs": 1276
+    },
+    {
+      "id": "admin_manual-1796995009520",
+      "timestamp": "2026-12-11T13:16:49.520Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (seal) 2026-04-10: 15/15 actas, 0/15 crónicas.",
+      "datesProcessed": [
+        "2026-04-10"
+      ],
+      "errors": [],
+      "durationMs": 2182
+    },
+    {
+      "id": "admin_manual-1796995007276",
+      "timestamp": "2026-12-11T13:16:47.276Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (seal) 2026-04-12: 15/15 actas, 0/15 crónicas.",
+      "datesProcessed": [
+        "2026-04-12"
+      ],
+      "errors": [],
+      "durationMs": 3439
+    },
+    {
+      "id": "admin_manual-1796994984996",
+      "timestamp": "2026-12-11T13:16:24.996Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (consolidate) 2026-12-10: 13/13 actas, 12/13 crónicas.",
+      "datesProcessed": [
+        "2026-12-10"
+      ],
+      "errors": [],
+      "durationMs": 1220
+    },
+    {
+      "id": "admin_manual-1796994900808",
+      "timestamp": "2026-12-11T13:15:00.808Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (seal · solo stats) 2026-10-20: 3/3 actas, 0/3 crónicas.",
+      "datesProcessed": [
+        "2026-10-20"
+      ],
+      "errors": [],
+      "durationMs": 852
+    },
+    {
+      "id": "admin_manual-1796994899902",
+      "timestamp": "2026-12-11T13:14:59.902Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (seal · solo stats) 2026-10-21: 11/11 actas, 0/11 crónicas.",
+      "datesProcessed": [
+        "2026-10-21"
+      ],
+      "errors": [],
+      "durationMs": 1501
+    },
+    {
+      "id": "admin_manual-1796994898345",
+      "timestamp": "2026-12-11T13:14:58.345Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (seal · solo stats) 2026-10-22: 2/2 actas, 0/2 crónicas.",
+      "datesProcessed": [
+        "2026-10-22"
+      ],
+      "errors": [],
+      "durationMs": 1153
     }
   ]
 }
