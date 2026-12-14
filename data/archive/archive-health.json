@@ -1,8 +1,58 @@
 {
   "version": 1,
-  "updatedAt": 1797126466005,
-  "lastVerifiedAt": "2026-12-12T10:27:19.313Z",
+  "updatedAt": 1797212046118,
+  "lastVerifiedAt": "2026-12-13T08:25:10.144Z",
   "recentRuns": [
+    {
+      "id": "github_actions-1797212046118",
+      "timestamp": "2026-12-14T01:34:06.118Z",
+      "source": "github_actions",
+      "status": "ok",
+      "summary": "1 jornada(s) procesada(s): 2026-12-10.",
+      "datesProcessed": [
+        "2026-12-10"
+      ],
+      "errors": [],
+      "durationMs": 22683
+    },
+    {
+      "id": "admin_manual-1797157420534",
+      "timestamp": "2026-12-13T10:23:40.534Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (consolidate) 2026-12-12: 8/8 actas, 0/8 crónicas.",
+      "datesProcessed": [
+        "2026-12-12"
+      ],
+      "errors": [],
+      "durationMs": 1712
+    },
+    {
+      "id": "verify_cron-1797150310144",
+      "timestamp": "2026-12-13T08:25:10.144Z",
+      "source": "verify_cron",
+      "status": "error",
+      "summary": "Comprobación periódica fallida (1 error(es)).",
+      "datesProcessed": [
+        "2026-12-12"
+      ],
+      "errors": [
+        "[LATEST_DATE_NOT_ARCHIVED] La última jornada NBA (2026-12-12, 8 PJ) aún no está consolidada en el archivo permanente."
+      ],
+      "durationMs": 12695
+    },
+    {
+      "id": "verify_cron-1797131373792",
+      "timestamp": "2026-12-13T03:09:33.792Z",
+      "source": "verify_cron",
+      "status": "ok",
+      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
+      "datesProcessed": [
+        "2026-12-10"
+      ],
+      "errors": [],
+      "durationMs": 12250
+    },
     {
       "id": "github_actions-1797126466005",
       "timestamp": "2026-12-13T01:47:46.005Z",
@@ -94,54 +144,6 @@
       ],
       "errors": [],
       "durationMs": 1353
-    },
-    {
-      "id": "admin_manual-1796995010866",
-      "timestamp": "2026-12-11T13:16:50.866Z",
-      "source": "admin_manual",
-      "status": "ok",
-      "summary": "Admin (seal) 2026-04-09: 6/6 actas, 0/6 crónicas.",
-      "datesProcessed": [
-        "2026-04-09"
-      ],
-      "errors": [],
-      "durationMs": 1276
-    },
-    {
-      "id": "admin_manual-1796995009520",
-      "timestamp": "2026-12-11T13:16:49.520Z",
-      "source": "admin_manual",
-      "status": "ok",
-      "summary": "Admin (seal) 2026-04-10: 15/15 actas, 0/15 crónicas.",
-      "datesProcessed": [
-        "2026-04-10"
-      ],
-      "errors": [],
-      "durationMs": 2182
-    },
-    {
-      "id": "admin_manual-1796995007276",
-      "timestamp": "2026-12-11T13:16:47.276Z",
-      "source": "admin_manual",
-      "status": "ok",
-      "summary": "Admin (seal) 2026-04-12: 15/15 actas, 0/15 crónicas.",
-      "datesProcessed": [
-        "2026-04-12"
-      ],
-      "errors": [],
-      "durationMs": 3439
-    },
-    {
-      "id": "admin_manual-1796994984996",
-      "timestamp": "2026-12-11T13:16:24.996Z",
-      "source": "admin_manual",
-      "status": "ok",
-      "summary": "Admin (consolidate) 2026-12-10: 13/13 actas, 12/13 crónicas.",
-      "datesProcessed": [
-        "2026-12-10"
-      ],
-      "errors": [],
-      "durationMs": 1220
     }
   ]
 }
