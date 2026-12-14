@@ -41,6 +41,7 @@ import {
   buildInjuriesLookupIndex,
   findPlayerInjury,
 } from '../utils/injuriesClient';
+import { appLogger } from '../utils/logger';
 import { InjuryStatusBadge } from './InjuryStatusBadge';
 import { PlayerContractDraftPanel } from './PlayerContractDraftPanel';
 import {
@@ -584,7 +585,7 @@ export function EntityInspectorDrawer({
             setTeamAdvancedDossier(data);
           }
         } catch (err) {
-          console.error('Error fetching advanced team dossier:', err);
+          appLogger.error('EntityInspector', 'Error fetching advanced team dossier', err);
         } finally {
           if (!cancelled) setLoadingAdvanced(false);
         }
@@ -614,7 +615,7 @@ export function EntityInspectorDrawer({
             setPlayerAdvancedDossier(data);
           }
         } catch (err) {
-          console.error('Error fetching advanced player dossier:', err);
+          appLogger.error('EntityInspector', 'Error fetching advanced player dossier', err);
         } finally {
           if (!cancelled) setLoadingAdvanced(false);
         }

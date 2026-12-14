@@ -32,6 +32,12 @@ export const SIDEBAR_SECTION_CATALOG: SidebarSectionCatalogItem[] = [
     defaultGroupId: 'today',
   },
   {
+    id: 'news',
+    defaultLabel: 'Central de Noticias',
+    descriptionEs: 'Actualidad NBA en español, mercado, rumores, lesiones, hitos y previas',
+    defaultGroupId: 'today',
+  },
+  {
     id: 'gameday',
     defaultLabel: 'Analizador de Jornadas',
     descriptionEs: 'Resultados, crónicas, boxscores y actuaciones destacadas',
@@ -144,7 +150,7 @@ export const DEFAULT_SIDEBAR_MENU_GROUPS: SidebarMenuGroupConfig[] = [
   {
     id: 'today',
     label: 'Hoy en la NBA',
-    itemIds: ['home', 'gameday', 'standings', 'injuries'],
+    itemIds: ['home', 'news', 'gameday', 'standings', 'injuries'],
   },
   {
     id: 'radar',

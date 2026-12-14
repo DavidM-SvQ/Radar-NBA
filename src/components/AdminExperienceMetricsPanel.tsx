@@ -377,7 +377,7 @@ export const AdminExperienceMetricsPanel: React.FC<
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar estadística (ej. TS%, Doble-Doble, Pace, Robos...)"
-              className="w-full h-9 pl-8 pr-3 bg-[#0B1120] border border-[#1E293B] focus:border-orange-500/70 rounded-lg text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
+              className="w-full h-9 pl-8 pr-3 bg-[#0B1120] border border-[#1E293B] focus:border-orange-500/70 rounded-lg text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
             />
           </div>
 
@@ -388,7 +388,7 @@ export const AdminExperienceMetricsPanel: React.FC<
                 e.target.value as 'all' | ExperienceMetricCategoryId
               )
             }
-            className="h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] focus:border-orange-500/70 rounded-lg text-xs text-slate-200 focus:outline-none"
+            className="h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] focus:border-orange-500/70 rounded-lg text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
           >
             <option value="all">Todas las familias ({EXPERIENCE_METRIC_CATEGORIES.length})</option>
             {EXPERIENCE_METRIC_CATEGORIES.map((c) => (

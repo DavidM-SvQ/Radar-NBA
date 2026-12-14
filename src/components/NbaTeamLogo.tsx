@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { getPlayerHeadshotUrl, getTeamLogoUrls } from '../utils/teamLogos';
 
 export interface NbaTeamLogoProps {
@@ -21,13 +21,13 @@ const SIZE_MAP: Record<
   '2xl': { container: 'w-20 h-20', text: 'text-xl', px: 80 },
 };
 
-export const NbaTeamLogo: React.FC<NbaTeamLogoProps> = ({
+export const NbaTeamLogo: React.FC<NbaTeamLogoProps> = memo(function NbaTeamLogo({
   teamAbbr,
   teamName,
   size = 'md',
   className = '',
   showBadgeBorder = false,
-}) => {
+}) {
   const [imageState, setImageState] = useState<'nba_svg' | 'espn_png' | 'fallback_badge'>(
     'nba_svg'
   );
@@ -70,7 +70,9 @@ export const NbaTeamLogo: React.FC<NbaTeamLogoProps> = ({
   return (
     <div
       className={`relative inline-flex items-center justify-center shrink-0 ${sizeConfig.container} ${
-        showBadgeBorder ? 'p-0.5 rounded-full bg-[#1E293B]/60 border border-[#1E293B]' : ''
+        showBadgeBorder
+          ? 'p-0.5 rounded-full bg-slate-100/90 dark:bg-[#1E293B]/60 border border-[#CBD8E8] dark:border-[#1E293B]'
+          : ''
       } ${className}`}
     >
       <img
@@ -84,7 +86,7 @@ export const NbaTeamLogo: React.FC<NbaTeamLogoProps> = ({
       />
     </div>
   );
-};
+});
 
 export interface NbaPlayerHeadshotProps {
   playerId?: string;
@@ -114,13 +116,13 @@ function extractInitials(fullName: string): string {
   return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
 }
 
-export const NbaPlayerHeadshot: React.FC<NbaPlayerHeadshotProps> = ({
+export const NbaPlayerHeadshot: React.FC<NbaPlayerHeadshotProps> = memo(function NbaPlayerHeadshot({
   playerId,
   name,
   teamAbbr,
   size = 'sm',
   className = '',
-}) => {
+}) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -146,7 +148,7 @@ export const NbaPlayerHeadshot: React.FC<NbaPlayerHeadshotProps> = ({
 
   return (
     <div
-      className={`relative inline-flex items-center justify-center rounded-full overflow-hidden bg-[#162033] border border-slate-700/80 shrink-0 ${sizeCfg.container} ${className}`}
+      className={`relative inline-flex items-center justify-center rounded-full overflow-hidden bg-[#E9F0F8] dark:bg-[#162033] border border-[#CBD8E8] dark:border-slate-700/80 shrink-0 ${sizeCfg.container} ${className}`}
       title={name}
     >
       <img
@@ -160,4 +162,4 @@ export const NbaPlayerHeadshot: React.FC<NbaPlayerHeadshotProps> = ({
       />
     </div>
   );
-};
+});

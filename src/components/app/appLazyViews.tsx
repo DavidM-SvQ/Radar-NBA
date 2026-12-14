@@ -19,21 +19,7 @@ import type {
 } from "../../types/nba";
 import { computeLeagueBenchmarks } from "../../utils/humanize";
 
-export type AdminZoneSection =
-  | "fantasy"
-  | "daily_summary"
-  | "form_index"
-  | "career_pace"
-  | "thresholds"
-  | "streaks"
-  | "experience_metrics"
-  | "sidebar_menu"
-  | "notifications"
-  | "editorial"
-  | "archive"
-  | "data_sources"
-  | "games"
-  | "web_config";
+export type { AdminZoneSection } from "../../utils/adminMenuConfig";
 
 export type PreloadableLazyComponent<T extends ComponentType<any>> =
   LazyExoticComponent<T> & {
@@ -63,6 +49,16 @@ export function lazyWithPreload<T extends ComponentType<any>>(
   return LazyComp;
 }
 
+export const NewsHubView = lazyWithPreload(() =>
+  import('../news/NewsHubView').then((m) => ({
+    default: m.NewsHubView,
+  }))
+);
+export const NewsReadingDrawer = lazyWithPreload(() =>
+  import('../news/NewsReadingDrawer').then((m) => ({
+    default: m.NewsReadingDrawer,
+  }))
+);
 export const GameDayAnalyzerView = lazyWithPreload(() =>
   import('../GameDayAnalyzerView').then((m) => ({
     default: m.GameDayAnalyzerView,
@@ -218,6 +214,11 @@ export const AdminDailySummaryPanel = lazyWithPreload(() =>
     default: m.AdminDailySummaryPanel,
   }))
 );
+export const AdminNewsHubPanel = lazyWithPreload(() =>
+  import('../AdminNewsHubPanel').then((m) => ({
+    default: m.AdminNewsHubPanel,
+  }))
+);
 export const AdminFormIndexPanel = lazyWithPreload(() =>
   import('../AdminFormIndexPanel').then((m) => ({
     default: m.AdminFormIndexPanel,
@@ -231,6 +232,21 @@ export const AdminCareerPacePanel = lazyWithPreload(() =>
 export const AdminGamesConfigPanel = lazyWithPreload(() =>
   import('../AdminGamesConfigPanel').then((m) => ({
     default: m.AdminGamesConfigPanel,
+  }))
+);
+export const AdminWebAppearancePanel = lazyWithPreload(() =>
+  import('../admin/AdminWebAppearancePanel').then((m) => ({
+    default: m.AdminWebAppearancePanel,
+  }))
+);
+export const AdminSpecialEventsPanel = lazyWithPreload(() =>
+  import('../admin/AdminSpecialEventsPanel').then((m) => ({
+    default: m.AdminSpecialEventsPanel,
+  }))
+);
+export const AdminMetricsAndCardsHubPanel = lazyWithPreload(() =>
+  import('../admin/AdminMetricsAndCardsHubPanel').then((m) => ({
+    default: m.AdminMetricsAndCardsHubPanel,
   }))
 );
 export const EntityInspectorDrawer = lazyWithPreload(() =>
@@ -247,6 +263,10 @@ export const GlobalCommandPalette = lazyWithPreload(() =>
 export function preloadSectionChunk(section: ActiveSection): void {
   switch (section) {
     case 'home':
+      break;
+    case 'news':
+      void NewsHubView.preload();
+      void NewsReadingDrawer.preload();
       break;
     case 'gameday':
       void GameDayAnalyzerView.preload();
@@ -313,9 +333,13 @@ export function preloadSectionChunk(section: ActiveSection): void {
       void AdminDataSourcesPanel.preload();
       void AdminSidebarMenuPanel.preload();
       void AdminDailySummaryPanel.preload();
+      void AdminNewsHubPanel.preload();
       void AdminFormIndexPanel.preload();
       void AdminCareerPacePanel.preload();
       void AdminGamesConfigPanel.preload();
+      void AdminWebAppearancePanel.preload();
+      void AdminSpecialEventsPanel.preload();
+      void AdminMetricsAndCardsHubPanel.preload();
       break;
   }
 }

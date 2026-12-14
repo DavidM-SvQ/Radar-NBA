@@ -113,7 +113,7 @@ export function MyNbaFavoritePicker({
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Buscar franquicia o jugador…"
               aria-label="Buscar franquicia o jugador NBA"
-              className="w-full min-h-[38px] pl-8 pr-8 py-1.5 rounded-lg bg-[#080E1B] border border-[#1E293B] focus:border-orange-500 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+              className="w-full min-h-[38px] pl-8 pr-8 py-1.5 rounded-lg bg-[#080E1B] border border-[#1E293B] focus:border-orange-500 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
             />
             {query && (
               <button

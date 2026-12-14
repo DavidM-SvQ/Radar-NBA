@@ -753,7 +753,7 @@ export default function ScatterPlayersTab({
                     </span>
                     <div className="flex items-center justify-between gap-1 text-[10px]">
                       <span className="font-mono text-slate-400 truncate">{p.axesHint}</span>
-                      <span className="text-[9px] px-1 py-0.2 rounded bg-slate-800/80 text-slate-400 shrink-0">
+                      <span className="text-[10.5px] px-1 py-0.2 rounded bg-slate-800/80 text-slate-400 shrink-0">
                         {p.layerBadge}
                       </span>
                     </div>
@@ -804,7 +804,7 @@ export default function ScatterPlayersTab({
                     setPlayerMetricXId(e.target.value);
                     setPlayerPresetId('custom');
                   }}
-                  className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   {groupedPlayerMetrics.map((group) => (
                     <optgroup key={group.id} label={group.label}>
@@ -842,7 +842,7 @@ export default function ScatterPlayersTab({
                     setPlayerMetricYId(e.target.value);
                     setPlayerPresetId('custom');
                   }}
-                  className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500 disabled:cursor-not-allowed"
+                  className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 disabled:cursor-not-allowed"
                 >
                   {groupedPlayerMetrics.map((group) => (
                     <optgroup key={group.id} label={group.label}>
@@ -881,7 +881,7 @@ export default function ScatterPlayersTab({
                   value={playerMetricSizeId}
                   disabled={playerChartMode === 'gaussian'}
                   onChange={(e) => setPlayerMetricSizeId(e.target.value)}
-                  className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500 disabled:cursor-not-allowed"
+                  className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 disabled:cursor-not-allowed"
                 >
                   <option value="none">---</option>
                   {groupedPlayerMetrics.map((group) => (
@@ -908,7 +908,7 @@ export default function ScatterPlayersTab({
                     value={playerQuery}
                     onChange={(e) => setPlayerQuery(e.target.value)}
                     placeholder="Buscar jugador..."
-                    className="w-full h-9 pl-8 pr-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                    className="w-full h-9 pl-8 pr-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                   />
                 </div>
               </div>
@@ -949,7 +949,7 @@ export default function ScatterPlayersTab({
                       }
                     }
                   }}
-                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   <option value="all">Todas (NBA)</option>
                   <option value="East">Este</option>
@@ -975,7 +975,7 @@ export default function ScatterPlayersTab({
                       setPlayerTeamFilter('all');
                     }
                   }}
-                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   <option value="all">Todas</option>
                   {availablePlayerDivisions.map((d) => (
@@ -994,7 +994,7 @@ export default function ScatterPlayersTab({
                 <select
                   value={playerTeamFilter}
                   onChange={(e) => setPlayerTeamFilter(e.target.value)}
-                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   <option value="all">Todos</option>
                   {availablePlayerTeams.map((t) => (
@@ -1013,7 +1013,7 @@ export default function ScatterPlayersTab({
                 <select
                   value={playerPosFilter}
                   onChange={(e) => setPlayerPosFilter(e.target.value as any)}
-                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   <option value="all">Todas</option>
                   <option value="G">G - Bases</option>
@@ -1030,7 +1030,7 @@ export default function ScatterPlayersTab({
                 <select
                   value={playerCountryFilter}
                   onChange={(e) => setPlayerCountryFilter(e.target.value)}
-                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   <option value="all">Todos</option>
                   {playerFilterOptions.countries.map((c) => (
@@ -1049,7 +1049,7 @@ export default function ScatterPlayersTab({
                 <select
                   value={playerBirthYearFilter}
                   onChange={(e) => setPlayerBirthYearFilter(e.target.value)}
-                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   <option value="all">Todos</option>
                   {playerFilterOptions.birthYears.map((yr) => (
@@ -1077,7 +1077,7 @@ export default function ScatterPlayersTab({
                         setMinGames(recommendedMinGames);
                       }}
                       title={`Restaurar umbral dinámico (${recommendedMinGames} PJ)`}
-                      className="text-[9px] font-mono text-orange-400 hover:text-orange-300 underline shrink-0"
+                      className="text-[10.5px] font-mono text-orange-400 hover:text-orange-300 underline shrink-0"
                     >
                       Auto ({recommendedMinGames})
                     </button>
@@ -1096,7 +1096,7 @@ export default function ScatterPlayersTab({
                   }}
                   title={`Umbral base dinámico: ${recommendedMinGames} PJ (60% de ~${Math.round(avgTeamGp)} PJ jugados)`}
                   aria-label="Partidos jugados mínimos"
-                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs font-mono text-slate-200 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs font-mono text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 />
               </div>
 
@@ -1116,7 +1116,7 @@ export default function ScatterPlayersTab({
                     setMinMpg(Number.isFinite(n) && n >= 0 ? n : 0);
                   }}
                   aria-label="Minutos por partido mínimos"
-                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs font-mono text-slate-200 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 px-2 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs font-mono text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 />
               </div>
 
@@ -1809,7 +1809,7 @@ export default function ScatterPlayersTab({
                           <div className="text-right font-mono tabular-nums text-xs shrink-0 pl-2">
                             <div className="text-orange-400 font-bold">
                               {formatScatterMetricValue(row.value, playerMetricX)}
-                              <span className="text-[9px] text-slate-400 font-sans ml-0.5">
+                              <span className="text-[10.5px] text-slate-400 font-sans ml-0.5">
                                 {playerMetricX.unit}
                               </span>
                             </div>
@@ -1868,13 +1868,13 @@ export default function ScatterPlayersTab({
                             <div className="text-right font-mono text-xs shrink-0 pl-2">
                               <div className="text-orange-400 font-bold">
                                 {formatScatterMetricValue(p.x, playerMetricX)}
-                                <span className="text-[9px] text-slate-400 font-sans ml-0.5">
+                                <span className="text-[10.5px] text-slate-400 font-sans ml-0.5">
                                   {playerMetricX.shortLabel}
                                 </span>
                               </div>
                               <div className="text-sky-400 text-[11px]">
                                 {formatScatterMetricValue(p.y, playerMetricY)}
-                                <span className="text-[9px] text-slate-400 font-sans ml-0.5">
+                                <span className="text-[10.5px] text-slate-400 font-sans ml-0.5">
                                   {playerMetricY.shortLabel}
                                 </span>
                               </div>

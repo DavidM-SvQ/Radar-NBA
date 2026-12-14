@@ -1,6 +1,7 @@
 import "dotenv/config";
 import fs from "node:fs";
 import {
+  isLatestDateOverdueForArchive,
   recordArchiveRunLog,
   verifyArchiveHealth,
 } from "../src/server/gamedayArchiveService.ts";
@@ -10,6 +11,9 @@ function parseArgs(argv: string[]) {
   let requireLatest = false;
   let recordRun = false;
   let stepOutcome = "";
+  let syncOutcome = "";
+  let freshnessOutcome = "";
+  let pushOutcome = "";
 
   for (const arg of argv) {
     if (arg === "--require-latest") {
@@ -18,9 +22,15 @@ function parseArgs(argv: string[]) {
       recordRun = true;
     } else if (arg.startsWith("--fail-if-step-failed=")) {
       stepOutcome = arg.slice("--fail-if-step-failed=".length).trim().toLowerCase();
+    } else if (arg.startsWith("--sync-outcome=")) {
+      syncOutcome = arg.slice("--sync-outcome=".length).trim().toLowerCase();
+    } else if (arg.startsWith("--freshness-outcome=")) {
+      freshnessOutcome = arg.slice("--freshness-outcome=".length).trim().toLowerCase();
+    } else if (arg.startsWith("--push-outcome=")) {
+      pushOutcome = arg.slice("--push-outcome=".length).trim().toLowerCase();
     }
   }
-  return { requireLatest, recordRun, stepOutcome };
+  return { requireLatest, recordRun, stepOutcome, syncOutcome, freshnessOutcome, pushOutcome };
 }
 
 function appendGitHubSummary(markdown: string): void {
@@ -93,9 +103,24 @@ async function main() {
 
   const fatalFailures: string[] = [];
 
+  if (args.syncOutcome === "failure") {
+    fatalFailures.push(
+      "[SYNC_STEP_FAILED] El paso previo de sincronización de snapshots (sync:nba) finalizó con error en GitHub Actions."
+    );
+  }
+  if (args.freshnessOutcome === "failure") {
+    fatalFailures.push(
+      "[FRESHNESS_STEP_FAILED] La validación de frescura e integridad de snapshots (verify-nba-snapshot-freshness) falló en GitHub Actions."
+    );
+  }
   if (args.stepOutcome === "failure") {
     fatalFailures.push(
-      "El paso previo de consolidación automática (archive:gameday) finalizó con error."
+      "[ARCHIVE_STEP_FAILED] El paso previo de consolidación automática (archive:gameday) finalizó con error."
+    );
+  }
+  if (args.pushOutcome === "failure") {
+    fatalFailures.push(
+      "[GIT_PUSH_FAILED] No se pudieron publicar los snapshots/archivos actualizados en la rama principal de GitHub."
     );
   }
 
@@ -105,11 +130,21 @@ async function main() {
     }
   }
 
+  const isPostSyncRun =
+    args.stepOutcome !== "" ||
+    args.syncOutcome !== "" ||
+    args.freshnessOutcome !== "" ||
+    args.pushOutcome !== "";
+  const latestDateOverdue = report.latestCompletedDate
+    ? isLatestDateOverdueForArchive(report.latestCompletedDate, report.todayIso)
+    : false;
+
   if (
     args.requireLatest &&
     report.archiveEnabled &&
     report.latestCompletedDate &&
-    !report.latestDateArchived
+    !report.latestDateArchived &&
+    (isPostSyncRun || latestDateOverdue)
   ) {
     const alreadyLogged = fatalFailures.some((f) => f.includes("LATEST_DATE_NOT_ARCHIVED"));
     if (!alreadyLogged) {
@@ -156,7 +191,7 @@ async function main() {
 
   if (args.recordRun || fatalFailures.length > 0) {
     await recordArchiveRunLog({
-      source: "verify_cron",
+      source: isPostSyncRun ? "github_actions" : "verify_cron",
       status:
         fatalFailures.length > 0
           ? "error"
@@ -165,7 +200,9 @@ async function main() {
           : "ok",
       summary:
         fatalFailures.length > 0
-          ? `Comprobación periódica fallida (${fatalFailures.length} error(es)).`
+          ? isPostSyncRun
+            ? `Cierre diario CI con errores (${fatalFailures.length} incidencia(s)).`
+            : `Comprobación periódica fallida (${fatalFailures.length} error(es)).`
           : `Comprobación periódica OK: disco (${report.diskIntegrity.filesChecked} archivos) y cobertura verificados.`,
       datesProcessed: report.latestCompletedDate ? [report.latestCompletedDate] : [],
       errors: fatalFailures,

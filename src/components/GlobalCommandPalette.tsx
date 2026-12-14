@@ -18,6 +18,8 @@ import {
   Loader2,
   Lock,
   Moon,
+  Newspaper,
+  Scale,
   Search,
   Shield,
   Sliders,
@@ -173,6 +175,13 @@ const SECTION_COMMANDS: Array<{
     icon: Compass,
   },
   {
+    sectionId: 'news',
+    label: 'Central de Noticias',
+    subtitle: 'Actualidad NBA en español, traspasos, rumores, lesiones, hitos y previas',
+    keywords: 'noticias news actualidad rumores prensa espn traspasos fichajes lesiones previas',
+    icon: Newspaper,
+  },
+  {
     sectionId: 'games',
     label: 'Juegos NBA',
     subtitle: '¿Quién es el Jugador?, Rejilla NBA 3×3 y Quiniela de la Jornada',
@@ -276,6 +285,13 @@ const SECTION_COMMANDS: Array<{
     subtitle: 'Explorador completo con estadísticas básicas, impacto PIE y Hustle',
     keywords: 'jugadores estadisticas puntos rebotes asistencias censo',
     icon: Users,
+  },
+  {
+    sectionId: 'contracts',
+    label: 'Contratos, Trade Machine y Centro de Fichajes',
+    subtitle: 'Nóminas CBA 2026-27, simulador de traspasos, rondas futuras y cronología de fichajes y renovaciones',
+    keywords: 'contratos salarios nominas cap sheet trade machine traspasos fichajes renovaciones mercado agencia libre cba apron rondas draft',
+    icon: Scale,
   },
   {
     sectionId: 'glossary',
@@ -1147,7 +1163,7 @@ export function GlobalCommandPalette({
                 ? `Escribe el rival para enfrentar a ${duelFighterA.name}...`
                 : 'Jugador, equipo, apartado o duelo directo (ej. Jokic vs Doncic)...'
             }
-            className="flex-1 min-w-0 bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+            className="flex-1 min-w-0 bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
           />
 
           {query && (

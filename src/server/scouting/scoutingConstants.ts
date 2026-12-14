@@ -1,28 +1,25 @@
-// @ts-nocheck
 import { getEasternTodayIso } from "../../utils/staticSchedule.ts";
-
-export const __name = (fn: any, _n?: string) => fn;
 
 export const NBA_LIVE_HEADERS = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36", Referer: "https://www.nba.com/", Origin: "https://www.nba.com", Accept: "application/json" };
 export const NBA_TEAM_ARENAS = { ATL: { arenaName: "State Farm Arena", arenaCity: "Atlanta" }, BOS: { arenaName: "TD Garden", arenaCity: "Boston" }, BKN: { arenaName: "Barclays Center", arenaCity: "Brooklyn" }, CHA: { arenaName: "Spectrum Center", arenaCity: "Charlotte" }, CHI: { arenaName: "United Center", arenaCity: "Chicago" }, CLE: { arenaName: "Rocket Arena", arenaCity: "Cleveland" }, DAL: { arenaName: "American Airlines Center", arenaCity: "Dallas" }, DEN: { arenaName: "Ball Arena", arenaCity: "Denver" }, DET: { arenaName: "Little Caesars Arena", arenaCity: "Detroit" }, GSW: { arenaName: "Chase Center", arenaCity: "San Francisco" }, HOU: { arenaName: "Toyota Center", arenaCity: "Houston" }, IND: { arenaName: "Gainbridge Fieldhouse", arenaCity: "Indianapolis" }, LAC: { arenaName: "Intuit Dome", arenaCity: "Inglewood" }, LAL: { arenaName: "Crypto.com Arena", arenaCity: "Los \xC1ngeles" }, MEM: { arenaName: "FedExForum", arenaCity: "Memphis" }, MIA: { arenaName: "Kaseya Center", arenaCity: "Miami" }, MIL: { arenaName: "Fiserv Forum", arenaCity: "Milwaukee" }, MIN: { arenaName: "Target Center", arenaCity: "Minneapolis" }, NOP: { arenaName: "Smoothie King Center", arenaCity: "Nueva Orleans" }, NYK: { arenaName: "Madison Square Garden", arenaCity: "Nueva York" }, OKC: { arenaName: "Paycom Center", arenaCity: "Oklahoma City" }, ORL: { arenaName: "Kia Center", arenaCity: "Orlando" }, PHI: { arenaName: "Wells Fargo Center", arenaCity: "Filadelfia" }, PHX: { arenaName: "Footprint Center", arenaCity: "Phoenix" }, POR: { arenaName: "Moda Center", arenaCity: "Portland" }, SAC: { arenaName: "Golden 1 Center", arenaCity: "Sacramento" }, SAS: { arenaName: "Frost Bank Center", arenaCity: "San Antonio" }, TOR: { arenaName: "Scotiabank Arena", arenaCity: "Toronto" }, UTA: { arenaName: "Delta Center", arenaCity: "Salt Lake City" }, WAS: { arenaName: "Capital One Arena", arenaCity: "Washington" } };
-export const KNOWN_SPANISH_NBA_PLAYERS = /* @__PURE__ */ new Set(["santi aldama", "santiago aldama", "hugo gonzalez", "usman garuba", "eli ndiaye", "eli john ndiaye", "juan nunez", "aday mara", "izan almansa", "baba miller", "great osobor", "willy hernangomez", "juancho hernangomez", "ricky rubio", "alex abrines"]);
+export const KNOWN_SPANISH_NBA_PLAYERS = new Set(["santi aldama", "santiago aldama", "hugo gonzalez", "usman garuba", "eli ndiaye", "eli john ndiaye", "juan nunez", "aday mara", "izan almansa", "baba miller", "great osobor", "willy hernangomez", "juancho hernangomez", "ricky rubio", "alex abrines"]);
 
-export function round1(val) {
+export function round1(val: unknown): number {
   return Math.round((Number(val) || 0) * 10) / 10;
 }
-export function normalizePlain(str) {
-  return (str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+export function normalizePlain(str: unknown): string {
+  return String(str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 }
-export function isSpanishPlayerCheck(name, country) {
+export function isSpanishPlayerCheck(name: string, country?: string): boolean {
   const normCountry = normalizePlain(country || "");
   if (normCountry === "spain" || normCountry === "espana") return true;
   const normName = normalizePlain(name);
   return KNOWN_SPANISH_NBA_PLAYERS.has(normName);
 }
-export function formatThousandsEs(num) {
+export function formatThousandsEs(num: number): string {
   return Math.round(num).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
-export function parseIsoMinutes(raw) {
+export function parseIsoMinutes(raw: unknown): { decimal: number; formatted: string } {
   if (typeof raw === "number" && Number.isFinite(raw)) {
     let mins = Math.floor(raw);
     let secs = Math.round((raw - mins) * 60);
@@ -52,7 +49,7 @@ export function parseIsoMinutes(raw) {
   const n = Number(str) || 0;
   return { decimal: round1(n), formatted: `${Math.round(n)}:00` };
 }
-export function buildShortPlayerName(fullName, firstName, familyName) {
+export function buildShortPlayerName(fullName: string, firstName?: string, familyName?: string): string {
   const f = (firstName || "").trim();
   const l = (familyName || "").trim();
   if (f && l) {
@@ -64,17 +61,30 @@ export function buildShortPlayerName(fullName, firstName, familyName) {
   const rest = parts.slice(1).join(" ");
   return `${initial}. ${rest}`;
 }
-export function sanitizeJersey(rawJersey, fallbackJersey) {
+export function sanitizeJersey(rawJersey: unknown, fallbackJersey?: unknown): string {
   const cleanA = String(rawJersey ?? "").replace(/[^0-9]/g, "").trim();
   if (cleanA.length > 0) return cleanA;
   const cleanB = String(fallbackJersey ?? "").replace(/[^0-9]/g, "").trim();
   if (cleanB.length > 0) return cleanB;
   return "0";
 }
-export function computeHollingerGmSc(stats) {
+export function computeHollingerGmSc(stats: {
+  points: number;
+  fgm: number;
+  fga: number;
+  fta: number;
+  ftm: number;
+  oreb: number;
+  dreb: number;
+  stl: number;
+  ast: number;
+  blk: number;
+  pf: number;
+  tov: number;
+}): number {
   return round1(stats.points + 0.4 * stats.fgm - 0.7 * stats.fga - 0.4 * (stats.fta - stats.ftm) + 0.7 * stats.oreb + 0.3 * stats.dreb + stats.stl + 0.7 * stats.ast + 0.7 * stats.blk - 0.4 * stats.pf - stats.tov);
 }
-export function parsePbpClockRemaining(rawClock, periodNum = 1) {
+export function parsePbpClockRemaining(rawClock: unknown, periodNum: number | string = 1): string {
   const maxPeriodMins = Number(periodNum) > 4 ? 5 : 12;
   const str = String(rawClock || "").trim();
   const isoMatch = str.match(/^PT(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/i);
@@ -105,15 +115,15 @@ export function parsePbpClockRemaining(rawClock, periodNum = 1) {
   }
   return "";
 }
-export function formatPbpPeriodLabel(periodNum) {
+export function formatPbpPeriodLabel(periodNum: number | string): string {
   const pNum = Number(periodNum) || 1;
   if (pNum <= 4) return `${pNum}Q`;
   return pNum === 5 ? "OT" : `OT${pNum - 4}`;
 }
 
-export function normalizeEspnTeamAbbr(raw) {
-  const up = (raw || "").trim().toUpperCase();
-  const map = { GS: "GSW", NY: "NYK", NO: "NOP", SA: "SAS", UTAH: "UTA", WSH: "WAS" };
+export function normalizeEspnTeamAbbr(raw: unknown): string {
+  const up = String(raw || "").trim().toUpperCase();
+  const map: Record<string, string> = { GS: "GSW", NY: "NYK", NO: "NOP", SA: "SAS", UTAH: "UTA", WSH: "WAS" };
   return map[up] || up;
 }
 
@@ -124,7 +134,7 @@ export function isSeason2026OrLater(seasonLabel?: string, dateIso?: string): boo
     return d >= "2026-10-01";
   }
 
-export function utcToEasternDateIso(utcStr) {
+export function utcToEasternDateIso(utcStr: string | null | undefined): string {
     if (!utcStr) return "";
     const dt = new Date(utcStr);
     if (Number.isNaN(dt.getTime())) return "";
@@ -134,7 +144,7 @@ export function utcToEasternDateIso(utcStr) {
     const d = parts.find((p) => p.type === "day")?.value;
     return y && m && d ? `${y}-${m}-${d}` : "";
   }
-export function normalizeScheduleDateToEasternIso(estRaw, gdDateRaw, utcRaw) {
+export function normalizeScheduleDateToEasternIso(estRaw: unknown, gdDateRaw?: unknown, utcRaw?: unknown): string {
     const estTrim = String(estRaw || "").trim();
     if (/^\d{4}-\d{2}-\d{2}/.test(estTrim)) {
       return estTrim.slice(0, 10);
@@ -160,7 +170,7 @@ export function getCurrentNbaSeasonLabel(dateIso = getEasternTodayIso()) {
     return `${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`;
   }
 
-export function computeGameTimeRemaining(periodNum, clockStr) {
+export function computeGameTimeRemaining(periodNum: number, clockStr: string): string {
     const [mStr, sStr] = (clockStr || "00:00").split(":");
     const m = Number(mStr) || 0;
     const s = Number(sStr) || 0;
@@ -173,7 +183,7 @@ export function computeGameTimeRemaining(periodNum, clockStr) {
     return `${m} min y ${String(s).padStart(2, "0")}s de prórroga`;
   }
 
-export function formatSpanishScheduleDateTime(dateIso, dateTimeUtc) {
+export function formatSpanishScheduleDateTime(dateIso: string, dateTimeUtc?: string) {
     const monthsEs = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
     const weekdaysEs = ["Dom", "Lun", "Mar", "Mi\xE9", "Jue", "Vie", "S\xE1b"];
     if (dateTimeUtc && dateTimeUtc.includes("T")) {
@@ -200,7 +210,7 @@ export function formatSpanishScheduleDateTime(dateIso, dateTimeUtc) {
     }
     return { dateFormatted: dateIso || "Por definir", timeFormatted: "Por confirmar" };
   }
-export function computeNextGameFatigue(currentDateIso, nextDateIso) {
+export function computeNextGameFatigue(currentDateIso: string, nextDateIso?: string | null) {
     if (!nextDateIso || !/^\d{4}-\d{2}-\d{2}$/.test(currentDateIso) || !/^\d{4}-\d{2}-\d{2}$/.test(nextDateIso)) {
       return { restDays: null, isBackToBackNext: false, fatigueShort: "\u2014", fatigueDetail: "Sin fecha programada", fatigueTone: "slate" };
     }
@@ -220,7 +230,7 @@ export function computeNextGameFatigue(currentDateIso, nextDateIso) {
     return { restDays, isBackToBackNext: false, fatigueShort: `${restDays} d\xEDas`, fatigueDetail: restDays >= 3 ? `${restDays} d\xEDas de descanso previo (plantilla descansada)` : `${restDays} d\xEDas de descanso previo`, fatigueTone: "emerald" };
   }
 
-export function formatMadridDateTimeEs(isoString) {
+export function formatMadridDateTimeEs(isoString: string | number | Date): string {
     try {
       const dt = new Date(isoString);
       if (Number.isNaN(dt.getTime())) return "";

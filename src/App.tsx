@@ -23,6 +23,7 @@ import {
   LayoutGrid,
   ListOrdered,
   Lock,
+  Newspaper,
   RefreshCw,
   Shield,
   Sparkles,
@@ -48,8 +49,10 @@ import type {
   FutureDraftPicksPayload,
   InjuriesRotationPayload,
   LeagueContractsPayload,
+  LeagueNewsPayload,
   InspectorDefaultKpisConfig,
   MilestonesPayload,
+  NbaNewsItem,
   PlayerSummary,
   ScoreboardGame,
   SearchPlayerResult,
@@ -80,24 +83,18 @@ import {
   KeyboardShortcutsModal,
 } from './components/KeyboardShortcutsModal';
 import type { PlayerQuickTradePayload } from './components/PlayerQuickActions';
-import {
-  GLOBAL_CHORD_BY_KEY,
-  isEditableKeyboardTarget,
-} from './utils/keyboardShortcuts';
-import {
-  clearRecentHistoryStorage,
-  loadRecentHistory,
-  pushRecentHistoryEntry,
-  saveRecentHistory,
-  type RecentHistoryEntry,
-  type RecentHistoryInput,
-} from './utils/recentHistory';
 import { SmoothUpdateRegion } from './components/StickyTableScrollContainer';
+import {
+  useTrackInspectedRecentHistory,
+  useWatchlistAndPreferences,
+} from './hooks/useWatchlistAndPreferences';
+import { useAppShortcuts } from './hooks/useAppShortcuts';
 import { SectionErrorBoundary } from './components/SectionErrorBoundary';
 import { ExperienceMetricsProvider } from './context/ExperienceMetricsContext';
 
 const SECTION_ERROR_LABELS: Partial<Record<ActiveSection, string>> = {
   home: 'Resumen del Día',
+  news: 'Central de Noticias',
   gameday: 'Analizador de Jornadas',
   standings: 'Clasificación y Playoffs',
   my_nba: 'Mi NBA',
@@ -155,6 +152,12 @@ import {
   type DailySummaryConfig,
 } from './utils/dailySummaryConfig';
 import {
+  DEFAULT_NEWS_HUB_CONFIG,
+  readLocalNewsHubConfig,
+  writeLocalNewsHubConfig,
+  type NewsHubConfig,
+} from './utils/newsHubConfig';
+import {
   DEFAULT_FORM_INDEX_CONFIG,
   readLocalFormIndexConfig,
   type FormIndexConfig,
@@ -184,6 +187,10 @@ import {
   peekCachedFutureDraftPicksClient,
 } from './utils/draftClient';
 import {
+  fetchLeagueNewsClient,
+  peekCachedNewsClient,
+} from './utils/newsClient';
+import {
   ALL_AVAILABLE_SEASONS,
   AnomalyRadarView,
   AppAdminWorkspace,
@@ -206,23 +213,17 @@ import {
   InjuriesRotationView,
   LineupsExplorerView,
   MyNbaHubView,
+  NewsHubView,
+  NewsReadingDrawer,
   PlayersExplorerView,
   RangeComparatorView,
   StandingsPlayoffsHubView,
-  STORAGE_EXP_MODE_KEY,
-  STORAGE_SEASON_KEY,
-  STORAGE_THRESHOLDS_KEY,
-  STORAGE_WATCHLIST_KEY,
   ScatterAnalyticsView,
   SeasonAwardsView,
   SeasonMilestonesView,
   SectionViewSkeleton,
   StreaksConsistencyView,
   TeamsExplorerView,
-  loadSavedExperienceMode,
-  loadSavedSeasonMode,
-  loadSavedThresholds,
-  loadSavedWatchlist,
   preloadSectionChunk,
   useOnDemandMemo,
   type AdminZoneSection,
@@ -233,6 +234,11 @@ import {
   AppTopHeader,
 } from './components/app/AppNavigationChrome';
 import { AppTemporalControlsBar } from './components/app/AppTemporalControlsBar';
+import { useSpecialEvent } from './context/SpecialEventContext';
+import {
+  SpecialEventBanner,
+  SpecialEventHairline,
+} from './components/SpecialEventPixelArt';
 
 export { ALL_AVAILABLE_SEASONS };
 
@@ -240,6 +246,7 @@ export default function App() {
   const { isV2, isV3, setThemeStyle } = useThemeStyle();
   const { applyServerDefaultColorMode } = useColorMode();
   const { applyServerDefaultDensity } = useVisualDensity();
+  const { applyServerSpecialEventConfig } = useSpecialEvent();
   const [isWorkerUpdating, setIsWorkerUpdating] = useState(false);
   const hasLoadedPlayersRef = useRef(false);
   const initialRoute = useMemo(
@@ -255,86 +262,35 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<ActiveSection>(
     initialRoute.section
   );
-  const [experienceMode, setExperienceMode] = useState<ExperienceMode>(
-    loadSavedExperienceMode
-  );
+  const {
+    experienceMode,
+    setExperienceMode,
+    v3SidebarCollapsed,
+    v3ScoreboardOpen,
+    handleToggleV3Sidebar,
+    handleToggleV3Scoreboard,
+    seasonMode,
+    setSeasonMode,
+    selectedSeasonTokens,
+    homeAwardsScope,
+    handleToggleSeasonMode,
+    settings,
+    setSettings,
+    watchlistIds,
+    onlyWatchlist,
+    setOnlyWatchlist,
+    handleToggleWatchlist,
+    recentHistory,
+    recordRecentEntry,
+    handleClearRecentHistory,
+    handleRecordRecentGame,
+  } = useWatchlistAndPreferences();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [temporalSampleOpen, setTemporalSampleOpen] = useState(false);
-  const [v3SidebarCollapsed, setV3SidebarCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('radarnba_v3_sidebar_collapsed') === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [v3ScoreboardOpen, setV3ScoreboardOpen] = useState<boolean>(() => {
-    try {
-      const stored = localStorage.getItem('radarnba_v3_scoreboard_open');
-      return stored === null ? true : stored === '1';
-    } catch {
-      return true;
-    }
-  });
-
-  const handleToggleV3Sidebar = useCallback(() => {
-    setV3SidebarCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('radarnba_v3_sidebar_collapsed', next ? '1' : '0');
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-
-  const handleToggleV3Scoreboard = useCallback(() => {
-    setV3ScoreboardOpen((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('radarnba_v3_scoreboard_open', next ? '1' : '0');
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-  const [seasonMode, setSeasonMode] = useState<SeasonMode>(loadSavedSeasonMode);
-  const [settings, setSettings] = useState<ThresholdSettings>(loadSavedThresholds);
-  const [watchlistIds, setWatchlistIds] = useState<Set<string>>(loadSavedWatchlist);
-  const [onlyWatchlist, setOnlyWatchlist] = useState(false);
   const [showThresholdBar, setShowThresholdBar] = useState<boolean>(false);
   const [showHeroicBadges, setShowHeroicBadges] = useState<boolean>(false);
   const [inspectorDefaultKpis, setInspectorDefaultKpis] =
     useState<InspectorDefaultKpisConfig>(CLIENT_DEFAULT_INSPECTOR_KPI_CONFIG);
-
-  const selectedSeasonTokens = useMemo(() => {
-    const parts = String(seasonMode || '2027')
-      .split(/[,+]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    return parts.length > 0 ? parts : ['2027'];
-  }, [seasonMode]);
-
-  const homeAwardsScope: AwardSeasonScope =
-    selectedSeasonTokens[0] === '2026' ? '2026' : '2027';
-
-  const handleToggleSeasonMode = useCallback((seasonId: string) => {
-    const current = String(seasonMode || '2027')
-      .split(/[,+]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    let next: string[];
-    if (current.includes(seasonId)) {
-      if (current.length === 1) return; // Keep at least one season active
-      next = current.filter((s) => s !== seasonId);
-    } else {
-      const set = new Set([...current, seasonId]);
-      next = ['2027', '2026', '2025', '2024'].filter((s) => set.has(s));
-    }
-    setSeasonMode(next.join(','));
-  }, [seasonMode]);
 
   const [teams, setTeams] = useState<TeamSummary[]>([]);
   const [players, setPlayers] = useState<PlayerSummary[]>([]);
@@ -425,6 +381,12 @@ export default function App() {
   );
   const [contractsLoading, setContractsLoading] = useState<boolean>(false);
   const [contractsError, setContractsError] = useState<string | null>(null);
+  const [newsData, setNewsData] = useState<LeagueNewsPayload | null>(() =>
+    peekCachedNewsClient()
+  );
+  const [newsLoading, setNewsLoading] = useState<boolean>(false);
+  const [newsError, setNewsError] = useState<string | null>(null);
+  const [selectedNewsItem, setSelectedNewsItem] = useState<NbaNewsItem | null>(null);
   const [draftData, setDraftData] = useState<DraftHistoryPayload | null>(() =>
     peekCachedDraftHistoryClient()
   );
@@ -437,7 +399,7 @@ export default function App() {
   const [futurePicksError, setFuturePicksError] = useState<string | null>(null);
   const [preselectTradeTeamAbbr, setPreselectTradeTeamAbbr] = useState<string | null>(null);
   const [preselectContractTarget, setPreselectContractTarget] = useState<{
-    mode: 'sheets' | 'trademachine';
+    mode: 'sheets' | 'trademachine' | 'transactions';
     teamAbbr: string;
     contractRecordId?: string | null;
     playerId?: string | null;
@@ -479,6 +441,9 @@ export default function App() {
     useState<DailySummaryConfig>(
       () => readLocalDailySummaryConfig() || DEFAULT_DAILY_SUMMARY_CONFIG
     );
+  const [newsHubConfig, setNewsHubConfig] = useState<NewsHubConfig>(
+    () => readLocalNewsHubConfig() || DEFAULT_NEWS_HUB_CONFIG
+  );
   const [formIndexConfig, setFormIndexConfig] = useState<FormIndexConfig>(
     () => readLocalFormIndexConfig() || DEFAULT_FORM_INDEX_CONFIG
   );
@@ -564,40 +529,8 @@ export default function App() {
     return null;
   });
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_THRESHOLDS_KEY, JSON.stringify(settings));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [settings]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_WATCHLIST_KEY,
-        JSON.stringify(Array.from(watchlistIds))
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [watchlistIds]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_SEASON_KEY, seasonMode);
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [seasonMode]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_EXP_MODE_KEY, experienceMode);
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [experienceMode]);
+  // LocalStorage persistence for settings, watchlist, seasonMode, and experienceMode
+  // is managed inside useWatchlistAndPreferences.
 
   useEffect(() => {
     return subscribeBootstrapSlicesClient(() => {
@@ -606,44 +539,6 @@ export default function App() {
   }, []);
 
   // Auto-streaks config is hydrated as part of the unified public-config-bundle below.
-
-  useEffect(() => {
-    const timers = new Map<Element, number>();
-
-    const handleScrollActivity = (event: Event) => {
-      const rawTarget = event.target;
-      const targetEl =
-        rawTarget instanceof Element &&
-        rawTarget !== document.body &&
-        rawTarget !== document.documentElement
-          ? rawTarget
-          : document.documentElement;
-
-      targetEl.setAttribute('data-scrolling', 'true');
-      const prevTimer = timers.get(targetEl);
-      if (prevTimer !== undefined) {
-        window.clearTimeout(prevTimer);
-      }
-      const nextTimer = window.setTimeout(() => {
-        targetEl.removeAttribute('data-scrolling');
-        timers.delete(targetEl);
-      }, 850);
-      timers.set(targetEl, nextTimer);
-    };
-
-    window.addEventListener('scroll', handleScrollActivity, {
-      capture: true,
-      passive: true,
-    });
-    return () => {
-      window.removeEventListener('scroll', handleScrollActivity, true);
-      timers.forEach((timerId, el) => {
-        window.clearTimeout(timerId);
-        el.removeAttribute('data-scrolling');
-      });
-      timers.clear();
-    };
-  }, []);
 
   const applyRouteState = useCallback((next: AppRouteState) => {
     routeRef.current = next;
@@ -940,6 +835,32 @@ export default function App() {
     }
   }, []);
 
+  const fetchNewsHub = useCallback(async (isManualRefresh = false) => {
+    setNewsError(null);
+    if (!isManualRefresh) {
+      const cached = peekCachedNewsClient();
+      if (cached) {
+        setNewsData(cached);
+        return;
+      }
+      setNewsLoading(true);
+    } else {
+      setNewsLoading(true);
+    }
+    try {
+      const payload = await fetchLeagueNewsClient(isManualRefresh);
+      setNewsData(payload);
+    } catch (err) {
+      setNewsError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo cargar la Central de Noticias NBA.'
+      );
+    } finally {
+      setNewsLoading(false);
+    }
+  }, []);
+
   const fetchDraftHistory = useCallback(async (isManualRefresh = false) => {
     setDraftError(null);
     if (!isManualRefresh) {
@@ -1060,6 +981,12 @@ export default function App() {
       ) {
         applyServerDefaultColorMode(flags.defaultColorMode);
       }
+      applyServerSpecialEventConfig(
+        flags.specialEventMode,
+        flags.specialEventPixelArt,
+        flags.specialEventOverrides,
+        flags.specialEventDynamicAnchors
+      );
       if (flags.updatedAt > 0) {
         if (
           flags.defaultSeasonMode === '2027' ||
@@ -1094,6 +1021,9 @@ export default function App() {
       setExperienceMetricsConfig(bundle.experienceMetricsConfig);
       setSidebarMenuConfig(bundle.sidebarMenuConfig);
       setDailySummaryConfig(bundle.dailySummaryConfig);
+      if (bundle.newsHubConfig) {
+        setNewsHubConfig(bundle.newsHubConfig);
+      }
       if (bundle.dailySummaryConfig.updatedAt > 0) {
         setSettings((prev) => ({
           ...prev,
@@ -1111,7 +1041,14 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [setThemeStyle, fetchInjuriesReport, fetchContractsReport]);
+  }, [
+    setThemeStyle,
+    applyServerDefaultDensity,
+    applyServerDefaultColorMode,
+    applyServerSpecialEventConfig,
+    fetchInjuriesReport,
+    fetchContractsReport,
+  ]);
 
   useEffect(() => {
     if (!gamesConfig.enabled && activeSection === 'games') {
@@ -1130,6 +1067,12 @@ export default function App() {
     if (contractsData) return;
     void fetchContractsReport(false);
   }, [activeSection, contractsData, fetchContractsReport]);
+
+  useEffect(() => {
+    if (activeSection !== 'home' && activeSection !== 'news') return;
+    if (newsData) return;
+    void fetchNewsHub(false);
+  }, [activeSection, newsData, fetchNewsHub]);
 
   useEffect(() => {
     if (activeSection !== 'draft') return;
@@ -1272,15 +1215,6 @@ export default function App() {
   const handleLoadAllPlayers = useCallback(() => {
     void fetchBootstrap(seasonMode, false, true);
   }, [fetchBootstrap, seasonMode]);
-
-  const handleToggleWatchlist = useCallback((entityKey: string) => {
-    setWatchlistIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(entityKey)) next.delete(entityKey);
-      else next.add(entityKey);
-      return next;
-    });
-  }, []);
 
   const ensurePlayerInMemory = useCallback(
     async (playerId: string) => {
@@ -1643,35 +1577,23 @@ export default function App() {
     [commitRoute]
   );
 
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
-  const [chordPending, setChordPending] = useState(false);
-  const chordTimerRef = useRef<number | null>(null);
-
-  const [recentHistory, setRecentHistory] = useState<RecentHistoryEntry[]>(() =>
-    loadRecentHistory()
-  );
-  const lastRecordedInspectRef = useRef<string | null>(null);
-
-  const recordRecentEntry = useCallback((entry: RecentHistoryInput) => {
-    setRecentHistory((prev) => {
-      const next = pushRecentHistoryEntry(prev, entry);
-      saveRecentHistory(next);
-      return next;
-    });
+  const preloadCommandPalette = useCallback(() => {
+    void GlobalCommandPalette.preload();
   }, []);
 
-  const handleClearRecentHistory = useCallback(() => {
-    clearRecentHistoryStorage();
-    setRecentHistory([]);
-  }, []);
-
-  const handleRecordRecentGame = useCallback(
-    (entry: Omit<Extract<RecentHistoryEntry, { kind: 'game' }>, 'key' | 'visitedAt'>) => {
-      recordRecentEntry(entry);
-    },
-    [recordRecentEntry]
-  );
+  const {
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    shortcutsHelpOpen,
+    setShortcutsHelpOpen,
+    chordPending,
+  } = useAppShortcuts({
+    mobileMenuOpen,
+    setMobileMenuOpen,
+    hasActiveModal: Boolean((inspected.type && inspected.id) || gamedayReportId),
+    onNavigateSection: handleNavigateSection,
+    preloadCommandPalette,
+  });
 
   const handleOpenRecentGame = useCallback(
     (eventId: string, date?: string) => {
@@ -1712,152 +1634,7 @@ export default function App() {
   );
 
   // Record inspected player or team automatically in Recent History (last 8)
-  useEffect(() => {
-    if (!inspected.type || !inspected.id) {
-      lastRecordedInspectRef.current = null;
-      return;
-    }
-    const inspectKey = `${inspected.type}:${inspected.id}`;
-    if (lastRecordedInspectRef.current === inspectKey) return;
-
-    if (inspected.type === 'player') {
-      const p = players.find((item) => item.id === inspected.id);
-      if (!p) return;
-      lastRecordedInspectRef.current = inspectKey;
-      recordRecentEntry({
-        kind: 'player',
-        id: p.id,
-        name: p.name,
-        teamAbbr: p.teamAbbr,
-        subtitle: p.position || undefined,
-      });
-    } else if (inspected.type === 'team') {
-      const t = teams.find(
-        (item) =>
-          item.id === inspected.id ||
-          item.abbreviation.toUpperCase() === inspected.id!.toUpperCase()
-      );
-      if (!t) return;
-      lastRecordedInspectRef.current = inspectKey;
-      recordRecentEntry({
-        kind: 'team',
-        id: t.id,
-        abbr: t.abbreviation,
-        name: t.name,
-        subtitle: `${t.wins}-${t.losses}`,
-      });
-    }
-  }, [inspected.type, inspected.id, players, teams, recordRecentEntry]);
-
-  const clearChord = useCallback(() => {
-    if (chordTimerRef.current !== null) {
-      window.clearTimeout(chordTimerRef.current);
-      chordTimerRef.current = null;
-    }
-    setChordPending(false);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (chordTimerRef.current !== null) {
-        window.clearTimeout(chordTimerRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    const onGlobalKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        clearChord();
-        setShortcutsHelpOpen(false);
-        void GlobalCommandPalette.preload();
-        setCommandPaletteOpen((prev) => !prev);
-        return;
-      }
-
-      if (e.defaultPrevented) return;
-
-      if (e.key === 'Escape') {
-        if (chordPending) {
-          e.preventDefault();
-          clearChord();
-          return;
-        }
-        if (commandPaletteOpen) {
-          e.preventDefault();
-          setCommandPaletteOpen(false);
-          return;
-        }
-        if (mobileMenuOpen) {
-          e.preventDefault();
-          setMobileMenuOpen(false);
-          return;
-        }
-        return;
-      }
-
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (isEditableKeyboardTarget(e.target)) return;
-
-      if (e.key === '?') {
-        if (!commandPaletteOpen) {
-          e.preventDefault();
-          clearChord();
-          setShortcutsHelpOpen((prev) => !prev);
-        }
-        return;
-      }
-
-      if (shortcutsHelpOpen || commandPaletteOpen) return;
-
-      const hasActiveModal = Boolean(
-        (inspected.type && inspected.id) || gamedayReportId
-      );
-
-      if (e.key === '/' && !hasActiveModal) {
-        e.preventDefault();
-        clearChord();
-        void GlobalCommandPalette.preload();
-        setCommandPaletteOpen(true);
-        return;
-      }
-
-      if (chordPending) {
-        const dest = GLOBAL_CHORD_BY_KEY[e.key.toLowerCase()];
-        clearChord();
-        if (dest) {
-          e.preventDefault();
-          handleNavigateSection(dest.section);
-        }
-        return;
-      }
-
-      if ((e.key === 'g' || e.key === 'G') && !e.shiftKey && !hasActiveModal) {
-        e.preventDefault();
-        if (chordTimerRef.current !== null) {
-          window.clearTimeout(chordTimerRef.current);
-        }
-        setChordPending(true);
-        chordTimerRef.current = window.setTimeout(() => {
-          setChordPending(false);
-          chordTimerRef.current = null;
-        }, 1250);
-      }
-    };
-    window.addEventListener('keydown', onGlobalKeyDown);
-    return () => window.removeEventListener('keydown', onGlobalKeyDown);
-  }, [
-    chordPending,
-    clearChord,
-    commandPaletteOpen,
-    shortcutsHelpOpen,
-    mobileMenuOpen,
-    inspected.type,
-    inspected.id,
-    gamedayReportId,
-    handleNavigateSection,
-  ]);
+  useTrackInspectedRecentHistory(inspected, players, teams, recordRecentEntry);
 
   const handleAwardCategoryChange = useCallback(
     (category: AwardCategoryId) => {
@@ -2191,6 +1968,12 @@ export default function App() {
       icon: Compass,
     },
     {
+      id: 'news',
+      label: 'Central de Noticias',
+      count: newsData?.summary.last24hCount,
+      icon: Newspaper,
+    },
+    {
       id: 'gameday',
       label: 'Analizador de Jornadas',
       icon: CalendarDays,
@@ -2377,6 +2160,8 @@ export default function App() {
             : 'lg:pl-64'
         }`}
       >
+        <SpecialEventHairline />
+
         <AppTopHeader
           isV3={isV3}
           loading={loading}
@@ -2423,6 +2208,9 @@ export default function App() {
               : 'px-3 sm:px-6 pt-3.5 sm:pt-5 pb-24 lg:pb-6 space-y-4 sm:space-y-5'
           }`}
         >
+          {/* Special NBA Calendar Event Banner (NBA Cup, Playoffs, Conf Finals, NBA Finals) */}
+          <SpecialEventBanner />
+
           {/* Top Live Gameday Banner (shown in v1/v2 or if Broadcast 3.0 ribbon is collapsed during live games) */}
           {(!isV3 || !v3ScoreboardOpen) && (
             <LiveGamedayBanner
@@ -2571,6 +2359,11 @@ export default function App() {
                     windowSize: saved.defaultWindowSize,
                   }));
                 }}
+                newsHubConfig={newsHubConfig}
+                onNewsHubConfigSaved={(saved) => {
+                  setNewsHubConfig(saved);
+                  writeLocalNewsHubConfig(saved);
+                }}
                 formIndexConfig={formIndexConfig}
                 onFormIndexConfigSaved={setFormIndexConfig}
                 careerPaceConfig={careerPaceConfig}
@@ -2670,6 +2463,18 @@ export default function App() {
                 onToggleWatchlist={handleToggleWatchlist}
                 onInspectEntity={handleInspectEntity}
               />
+            ) : activeSection === 'news' ? (
+              <NewsHubView
+                data={newsData}
+                loading={newsLoading && !newsData}
+                error={newsError}
+                teams={teams}
+                watchlistIds={watchlistIds}
+                newsHubConfig={newsHubConfig}
+                onRefresh={() => void fetchNewsHub(true)}
+                onSelectNewsItem={setSelectedNewsItem}
+                onInspectEntity={handleInspectEntity}
+              />
             ) : activeSection === 'injuries' ? (
               <InjuriesRotationView
                 injuriesData={injuriesData}
@@ -2686,6 +2491,7 @@ export default function App() {
               <ContractsHubView
                 contractsData={contractsData}
                 futurePicksData={futurePicksData}
+                watchlistIds={watchlistIds}
                 loading={contractsLoading && !contractsData}
                 errorMsg={contractsError}
                 preselectTradeTeamAbbr={preselectTradeTeamAbbr}
@@ -2798,7 +2604,11 @@ export default function App() {
                     onOpenTradeMachine={handleOpenPlayerTradeMachine}
                     onNavigateSection={handleNavigateSection}
                     injuriesData={injuriesData}
+                    newsData={newsData}
+                    newsLoading={newsLoading && !newsData}
+                    onSelectNewsItem={setSelectedNewsItem}
                     dailySummaryConfig={dailySummaryConfig}
+                    newsHubConfig={newsHubConfig}
                     formIndexConfig={formIndexConfig}
                     seasonAwardsData={awardsByScope[homeAwardsScope]}
                     onOpenMvpAwards={() => {
@@ -3134,6 +2944,54 @@ export default function App() {
               onOpenTradeMachine={handleOpenPlayerTradeMachine}
               onOpenShortcutsHelp={() => setShortcutsHelpOpen(true)}
               onImportExternalPlayer={handleAddPlayerForComparator}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
+
+      {/* News Reading Slide-Over Drawer (Central de Noticias + Portada) */}
+      {selectedNewsItem && (
+        <SectionErrorBoundary
+          variant="modal"
+          sectionLabel="el Lector de Noticias"
+          resetKey={selectedNewsItem.id}
+          onClose={() => setSelectedNewsItem(null)}
+        >
+          <Suspense fallback={null}>
+            <NewsReadingDrawer
+              item={selectedNewsItem}
+              players={players}
+              teams={teams}
+              onClose={() => setSelectedNewsItem(null)}
+              onInspectEntity={(type, id) => {
+                setSelectedNewsItem(null);
+                handleInspectEntity(type, id);
+              }}
+              onNavigateSection={handleNavigateSection}
+              onOpenTransactionsHub={() => {
+                const targetTeam = selectedNewsItem.teamAbbrs[0] || '';
+                setPreselectContractTarget({
+                  mode: 'transactions',
+                  teamAbbr: targetTeam,
+                });
+                handleNavigateSection('contracts');
+              }}
+              onOpenGamedayDate={handleOpenGamedayDate}
+              onItemSummarized={(itemId, patch) => {
+                setSelectedNewsItem((prev) =>
+                  prev && prev.id === itemId ? { ...prev, ...patch } : prev
+                );
+                setNewsData((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        items: prev.items.map((it) =>
+                          it.id === itemId ? { ...it, ...patch } : it
+                        ),
+                      }
+                    : prev
+                );
+              }}
             />
           </Suspense>
         </SectionErrorBoundary>

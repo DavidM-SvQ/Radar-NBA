@@ -423,7 +423,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                     );
                   }}
                   aria-label={item.title}
-                  className="w-16 px-2 py-1 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                  className="w-16 px-2 py-1 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 />
               </div>
             </div>
@@ -476,7 +476,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                 onChange={(e) => updateField('hotLabel', e.target.value)}
                 placeholder="En llamas"
                 aria-label="Etiqueta Nivel 1"
-                className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
               <input
                 type="number"
@@ -496,7 +496,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                   );
                 }}
                 aria-label="Mínimo Nivel 1"
-                className="w-full px-2 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                className="w-full px-2 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
           </div>
@@ -519,7 +519,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                 onChange={(e) => updateField('strongLabel', e.target.value)}
                 placeholder="Muy en forma"
                 aria-label="Etiqueta Nivel 2"
-                className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
               <input
                 type="number"
@@ -539,7 +539,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                   );
                 }}
                 aria-label="Mínimo Nivel 2"
-                className="w-full px-2 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                className="w-full px-2 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
           </div>
@@ -562,7 +562,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                 onChange={(e) => updateField('risingLabel', e.target.value)}
                 placeholder="Al alza"
                 aria-label="Etiqueta Nivel 3"
-                className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
               <input
                 type="number"
@@ -582,7 +582,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                   );
                 }}
                 aria-label="Mínimo Nivel 3"
-                className="w-full px-2 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                className="w-full px-2 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
           </div>
@@ -605,7 +605,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                 onChange={(e) => updateField('steadyLabel', e.target.value)}
                 placeholder="Estable"
                 aria-label="Etiqueta Nivel 4"
-                className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
               <input
                 type="number"
@@ -625,7 +625,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                   );
                 }}
                 aria-label="Mínimo Nivel 4"
-                className="w-full px-2 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                className="w-full px-2 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
           </div>
@@ -647,7 +647,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
               onChange={(e) => updateField('slumpLabel', e.target.value)}
               placeholder="En bache"
               aria-label="Etiqueta Nivel 5"
-              className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+              className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             />
           </div>
 
@@ -669,7 +669,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
               onChange={(e) => updateField('unavailableLabel', e.target.value)}
               placeholder="Inactivo / Baja"
               aria-label="Etiqueta de Baja o Inactivo"
-              className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+              className="w-full px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             />
           </div>
         </div>
@@ -733,7 +733,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                 );
               }}
               aria-label="Máximo partidos perdidos del equipo"
-              className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+              className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             />
           </div>
 
@@ -767,7 +767,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                 );
               }}
               aria-label="Máximo días sin disputar partido"
-              className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+              className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             />
           </div>
 
@@ -802,7 +802,7 @@ export const AdminFormIndexPanel: React.FC<AdminFormIndexPanelProps> = ({
                 );
               }}
               aria-label="Suelo mínimo de minutos"
-              className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+              className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             />
           </div>
         </div>

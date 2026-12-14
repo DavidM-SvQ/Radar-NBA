@@ -14,7 +14,6 @@ import {
   sanitizeMilestoneNotificationsConfig,
 } from "./nbaConfigStore.ts";
 import {
-  __name,
   compileUnifiedPlayerStreakRules,
   diffDaysIso,
   evaluateBrokenCareerHighs,
@@ -27,6 +26,7 @@ import {
   stdDevNums,
 } from "./nbaCoreUtils.ts";
 import { buildSingleSeasonDataset, getFullLeagueMemory } from "./nbaDatasetAndBootstrap.ts";
+import { getCompletedSpecialExhibitionGames2027 } from "../nbaSnapshotStore.ts";
 
 function mapNotifIdToTriggerKey(notifId) {
   const id = String(notifId || "");
@@ -72,7 +72,7 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
   if (!cfg.enabled) {
     return {
       enabled: false,
-      generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      generatedAt: (new Date()).toISOString(),
       latestDate: "",
       notifications: [],
       summary: { total: 0, epicCount: 0, imminentCount: 0, totalBeforeCap: 0, consolidatedCount: 0 },
@@ -123,11 +123,11 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
 
   const notifications = [];
   const seenIds = new Set();
-  const pushNotif = __name((item, priority = 50) => {
+  const pushNotif = (item, priority = 50) => {
     if (!item || !item.id || seenIds.has(item.id)) return;
     seenIds.add(item.id);
     notifications.push({ ...item, _priority: priority });
-  }, "pushNotif");
+  };
 
   const fmtNum = (n) => Number(n || 0).toLocaleString("es-ES");
   const parseClockSec = (clockStr) => {
@@ -1135,7 +1135,7 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
     });
   const payload = {
     enabled: true,
-    generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    generatedAt: (new Date()).toISOString(),
     latestDate,
     notifications: capped,
     summary: {
@@ -2312,7 +2312,11 @@ async function resolveMilestoneNotificationsConfigWithNbaAvg(rawCfg) {
 
 async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false) {
   let cfg = await loadMilestoneNotificationsConfig(forceRefresh);
-  const full = await getFullLeagueMemory(forceRefresh);
+  const [full, biosMap] = await Promise.all([
+    getFullLeagueMemory(forceRefresh),
+    getPlayerBiosMap(false),
+  ]);
+  const specialGames = await getCompletedSpecialExhibitionGames2027(biosMap, { forceRefresh });
   const dateSeasonMap = new Map();
   for (const t of full?.teams || []) {
     for (const g of t.games || []) {
@@ -2321,6 +2325,13 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
       if (!dateSeasonMap.has(d)) {
         dateSeasonMap.set(d, g.seasonLabel || "2026-27");
       }
+    }
+  }
+  for (const sg of specialGames || []) {
+    const d = String(sg?.date || "").slice(0, 10);
+    if (!d) continue;
+    if (!dateSeasonMap.has(d)) {
+      dateSeasonMap.set(d, sg.seasonLabel || "2026-27");
     }
   }
   const availableDates = [...dateSeasonMap.entries()]
@@ -2340,7 +2351,7 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
       latestDate,
       seasonLabel,
       isLatestDate,
-      generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      generatedAt: (new Date()).toISOString(),
       alerts: [],
       summary: {
         total: 0,
@@ -2370,11 +2381,18 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
   );
   const unifiedPlayerStreakRules = compileUnifiedPlayerStreakRules(activeAutoStreaksNow, cfg.streakMinGames);
   const unifiedTeamStreakCfg = getUnifiedTeamWinLossStreakConfig(activeAutoStreaksNow, cfg.teamWinStreakMin);
+  const specialGamesForDate = (specialGames || []).filter(
+    (sg) => String(sg?.date || "").slice(0, 10) === selectedDate
+  );
   const teamsPlayedOnSelectedDate = new Set();
   for (const t of teams) {
     if ((t.games || []).some((g) => String(g.date || "").slice(0, 10) === selectedDate)) {
       if (t.abbreviation) teamsPlayedOnSelectedDate.add(t.abbreviation);
     }
+  }
+  for (const sg of specialGamesForDate) {
+    if (sg.awayAbbr) teamsPlayedOnSelectedDate.add(String(sg.awayAbbr).toUpperCase());
+    if (sg.homeAbbr) teamsPlayedOnSelectedDate.add(String(sg.homeAbbr).toUpperCase());
   }
 
   const alerts = [];
@@ -3147,6 +3165,318 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
     }
   }
 
+  // Partidos especiales / exhibición de campeonato (ej. Final NBA Cup 006...) en selectedDate:
+  // Evalúa proezas individuales y colectivas del partido sin alterar récords, acumulados ni rachas de Temporada Regular.
+  for (const sg of specialGamesForDate) {
+    const sgDate = String(sg?.date || "").slice(0, 10);
+    const compTag = sg.competitionLabel || "Final Emirates NBA Cup";
+    for (const pl of sg.playerLogs || []) {
+      const pName = String(pl.playerName || pl.playerId || "Jugador");
+      const pId = String(pl.playerId || "");
+      const teamAbbr = String(pl.teamAbbr || "");
+      const oppAbbr = String(pl.opponentAbbr || "");
+      const pts = Number(pl.points || 0);
+      const reb = Number(pl.rebounds || 0);
+      const oreb = Number(pl.oreb || 0);
+      const ast = Number(pl.assists || 0);
+      const stl = Number(pl.steals || 0);
+      const blk = Number(pl.blocks || 0);
+      const fg3m = Number(pl.fg3m || 0);
+      const fg3a = Number(pl.fg3a || 0);
+      const tov = Number(pl.turnovers || 0);
+      const fgPct = Number(pl.fgPct || 0);
+      const fga = Number(pl.fga || 0);
+      const fgm = Number(pl.fgm || 0);
+      const gmSc = Number(pl.gameScore || 0);
+      const pm = Number(pl.plusMinus || 0);
+      const gameCtx = `${pl.isHome ? "vs" : "@"} ${oppAbbr} (${pl.result}${pl.scoreDisplay ? ` ${pl.scoreDisplay}` : ""} · ${compTag})`;
+
+      const tdMin = cfg.tripleDoubleMinStat;
+      const tdCats = [pts, reb, ast].filter((v) => v >= tdMin).length;
+      const ddCats = [pts, reb, ast, stl, blk].filter((v) => v >= 10).length;
+
+      if (cfg.tripleDoubleEnabled && tdCats === 3) {
+        pushAlert({
+          id: `td:${pId}:${sg.eventId}`,
+          category: "triple_double",
+          severity: pts >= 35 ? "epic" : "high",
+          title: `Triple-Doble de ${pName}`,
+          detail: `${pts} PTS · ${reb} REB · ${ast} AST · ${teamAbbr} ${gameCtx}`,
+          badgeText: "Triple-Doble",
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 92);
+      } else if (cfg.doubleDoubleEnabled && ddCats >= 2 && pts >= cfg.doubleDoubleMinPts) {
+        pushAlert({
+          id: `dd:${pId}:${sg.eventId}`,
+          category: "triple_double",
+          severity: "info",
+          title: `Doble-Doble destacado de ${pName}`,
+          detail: `${pts} PTS · ${reb} REB · ${ast} AST · ${teamAbbr} ${gameCtx}`,
+          badgeText: "Doble-Doble",
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 35);
+      }
+
+      if (
+        cfg.twentyTwentyEnabled &&
+        pts >= cfg.twentyTwentyPtsMin &&
+        (reb >= cfg.twentyTwentySecMin || ast >= cfg.twentyTwentySecMin)
+      ) {
+        const hitReb = reb >= cfg.twentyTwentySecMin;
+        const statTag = hitReb && ast >= cfg.twentyTwentySecMin
+          ? `${pts}P + ${reb}R + ${ast}A`
+          : hitReb
+            ? `${pts}P + ${reb}R`
+            : `${pts}P + ${ast}A`;
+        pushAlert({
+          id: `2020:${pId}:${sg.eventId}`,
+          category: "triple_double",
+          severity: "epic",
+          title: `Exhibición combinada de ${pName}`,
+          detail: `${pts} PTS · ${reb} REB · ${ast} AST · ${teamAbbr} ${gameCtx}`,
+          badgeText: statTag,
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 90);
+      }
+
+      if (cfg.scoringMilestoneEnabled && pts >= cfg.scoringThreshold) {
+        pushAlert({
+          id: `pts:${pId}:${sg.eventId}`,
+          category: "scoring",
+          severity: pts >= cfg.scoringThreshold + 10 ? "epic" : "high",
+          title: `${pName} firma ${pts} puntos`,
+          detail: `${fgm}/${fga} TC · ${fg3m}/${fg3a} T3 · ${Number(pl.tsPct || 0).toFixed(1)}% TS · ${teamAbbr} ${gameCtx}`,
+          badgeText: `${pts} PTS`,
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 84 + Math.min(15, pts - cfg.scoringThreshold));
+      }
+
+      if (cfg.threePointExplosionEnabled && fg3m >= cfg.threePointThreshold) {
+        pushAlert({
+          id: `3pm:${pId}:${sg.eventId}`,
+          category: "scoring",
+          severity: fg3m >= cfg.threePointThreshold + 2 ? "epic" : "high",
+          title: `Lluvia de ${fg3m} triples de ${pName}`,
+          detail: `${fg3m}/${fg3a} desde el perímetro y ${pts} PTS · ${teamAbbr} ${gameCtx}`,
+          badgeText: `${fg3m} Triples`,
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 80);
+      }
+
+      if (cfg.assistExplosionEnabled && ast >= cfg.assistExplosionThreshold) {
+        pushAlert({
+          id: `ast:${pId}:${sg.eventId}`,
+          category: "scoring",
+          severity: ast >= cfg.assistExplosionThreshold + 4 ? "epic" : "high",
+          title: `Festival de ${ast} asistencias de ${pName}`,
+          detail: `${pts} PTS · ${ast} AST · ${tov} PER · ${teamAbbr} ${gameCtx}`,
+          badgeText: `${ast} AST`,
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 74);
+      }
+
+      if (cfg.reboundExplosionEnabled && reb >= cfg.reboundExplosionThreshold) {
+        pushAlert({
+          id: `reb:${pId}:${sg.eventId}`,
+          category: "scoring",
+          severity: reb >= cfg.reboundExplosionThreshold + 4 ? "epic" : "high",
+          title: `Dominio en el rebote de ${pName}: ${reb} REB`,
+          detail: `${oreb} ofensivos + ${Number(pl.dreb || Math.max(0, reb - oreb))} defensivos · ${pts} PTS · ${teamAbbr} ${gameCtx}`,
+          badgeText: `${reb} REB`,
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 73);
+      }
+
+      if (cfg.orebExplosionEnabled && oreb >= cfg.orebExplosionThreshold) {
+        pushAlert({
+          id: `oreb:${pId}:${sg.eventId}`,
+          category: "scoring",
+          severity: oreb >= cfg.orebExplosionThreshold + 3 ? "epic" : "high",
+          title: `Recital en rebote ofensivo de ${pName}`,
+          detail: `${oreb} rebotes ofensivos (${reb} REB totales) y ${pts} PTS · ${teamAbbr} ${gameCtx}`,
+          badgeText: `${oreb} OREB`,
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 66);
+      }
+
+      if (cfg.efficiencySniperEnabled && pts >= cfg.efficiencyMinPts && fga >= 8 && fgPct >= cfg.efficiencyMinFgPct) {
+        pushAlert({
+          id: `eff:${pId}:${sg.eventId}`,
+          category: "scoring",
+          severity: fgPct >= 85 && pts >= 30 ? "epic" : "high",
+          title: `Puntería quirúrgica de ${pName} (${fgPct.toFixed(1)}% TC)`,
+          detail: `${pts} PTS con ${fgm}/${fga} en tiros de campo · ${teamAbbr} ${gameCtx}`,
+          badgeText: `${fgm}/${fga} (${fgPct.toFixed(0)}%)`,
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 71);
+      }
+
+      if (cfg.cleanPlaymakerEnabled && tov === 0 && ast >= cfg.cleanPlaymakerMinAst && pts >= cfg.cleanPlaymakerMinPts) {
+        pushAlert({
+          id: `clean:${pId}:${sg.eventId}`,
+          category: "scoring",
+          severity: ast >= 12 ? "epic" : "high",
+          title: `Dirección perfecta de ${pName}: ${ast} AST y 0 pérdidas`,
+          detail: `${pts} PTS y ${ast} asistencias sin entregar ni un balón · ${teamAbbr} ${gameCtx}`,
+          badgeText: `${ast} AST · 0 PER`,
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 70);
+      }
+
+      const hitBlkWall = blk >= cfg.defenseMinBlk;
+      const hitStlWall = stl >= cfg.defenseMinStl;
+      const hitComboWall = stl >= cfg.defenseComboMinEach && blk >= cfg.defenseComboMinEach;
+      if (cfg.defenseMilestoneEnabled && (hitBlkWall || hitStlWall || hitComboWall)) {
+        const stocks = stl + blk;
+        pushAlert({
+          id: `def:${pId}:${sg.eventId}`,
+          category: "defense",
+          severity: stocks >= 8 || blk >= 6 || stl >= 6 ? "epic" : "high",
+          title: `Muro defensivo de ${pName}`,
+          detail: `${stl} robos y ${blk} tapones (${stocks} stocks) · ${pts} PTS · ${teamAbbr} ${gameCtx}`,
+          badgeText: hitBlkWall && !hitStlWall ? `${blk} TAP` : hitStlWall && !hitBlkWall ? `${stl} ROB` : `${stl}R + ${blk}T`,
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 78);
+      }
+
+      if (cfg.gameScoreMilestoneEnabled && gmSc >= cfg.gameScoreThreshold) {
+        pushAlert({
+          id: `gmsc:${pId}:${sg.eventId}`,
+          category: "scoring",
+          severity: gmSc >= cfg.gameScoreThreshold + 8 ? "epic" : "high",
+          title: `Noche de MVP de ${pName} (${gmSc.toFixed(1)} GmSc)`,
+          detail: `${pts} PTS · ${reb} REB · ${ast} AST · ${stl} ROB · ${blk} TAP · ${teamAbbr} ${gameCtx}`,
+          badgeText: `${gmSc.toFixed(1)} GmSc`,
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 82);
+      }
+
+      if (cfg.plusMinusMilestoneEnabled && pm >= cfg.plusMinusThreshold) {
+        pushAlert({
+          id: `pm:${pId}:${sg.eventId}`,
+          category: "defense",
+          severity: pm >= cfg.plusMinusThreshold + 10 ? "epic" : "high",
+          title: `Impacto brutal en pista de ${pName}: +${pm}`,
+          detail: `Balance de +${pm} con él en cancha (${pts} PTS, ${reb} REB, ${ast} AST) · ${teamAbbr} ${gameCtx}`,
+          badgeText: `+${pm} (+/-)`,
+          date: sgDate,
+          entityType: "player",
+          entityId: pId,
+          entityName: pName,
+          teamAbbr,
+          eventId: sg.eventId,
+          opponentAbbr: oppAbbr,
+        }, 64);
+      }
+    }
+
+    if (cfg.teamBlowoutEnabled) {
+      for (const [abbrKey, tg] of [
+        [sg.awayAbbr, sg.awayLog],
+        [sg.homeAbbr, sg.homeLog],
+      ]) {
+        if (!tg) continue;
+        const tmObj = teams.find((t) => t.abbreviation === abbrKey);
+        const margin = Number(tg.differential || 0);
+        const ptsFor = Number(tg.pointsFor || 0);
+        if (tg.result === "W" && (margin >= cfg.teamMarginThreshold || ptsFor >= cfg.teamPointsThreshold)) {
+          const isPtsHit = ptsFor >= cfg.teamPointsThreshold;
+          const isMarginHit = margin >= cfg.teamMarginThreshold;
+          const tmName = tmObj?.name || abbrKey;
+          pushAlert({
+            id: `tblow:${tmObj?.id || abbrKey}:${sg.eventId}`,
+            category: "team",
+            severity: margin >= cfg.teamMarginThreshold + 10 || ptsFor >= cfg.teamPointsThreshold + 10 ? "epic" : "high",
+            title: isMarginHit
+              ? `Exhibición colectiva de ${tmName}: +${margin} PTS`
+              : `Festival ofensivo de ${tmName}: ${ptsFor} PTS`,
+            detail: `Victoria ${tg.pointsFor}-${tg.pointsAgainst} ${tg.isHome ? "vs" : "@"} ${tg.opponentAbbr}${isPtsHit ? ` (${ptsFor} PTS anotados)` : ""} · ${compTag}.`,
+            badgeText: isMarginHit ? `+${margin} DIF` : `${ptsFor} PTS`,
+            date: sgDate,
+            entityType: "team",
+            entityId: tmObj?.id || abbrKey,
+            entityName: tmName,
+            teamAbbr: abbrKey,
+            eventId: sg.eventId,
+            opponentAbbr: tg.opponentAbbr,
+          }, 72);
+        }
+      }
+    }
+  }
+
   if (
     cfg.heroicBuzzerEnabled ||
     cfg.heroicOtTieEnabled ||
@@ -3279,7 +3609,7 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
     latestDate,
     seasonLabel,
     isLatestDate,
-    generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    generatedAt: (new Date()).toISOString(),
     alerts: cleanAlerts,
     summary: {
       total: cleanAlerts.length,

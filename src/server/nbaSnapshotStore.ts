@@ -1,5 +1,4 @@
 // @ts-nocheck
-const __name = (fn, _n) => fn;
 import fs from "fs";
 import path from "path";
 import zlib from "zlib";
@@ -10,7 +9,7 @@ import { executeWithCircuitBreaker, identifyProviderFromUrl } from "./circuitBre
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const NBA_CDN_HEADERS = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36", Referer: "https://www.nba.com/", Origin: "https://www.nba.com", Accept: "application/json" };
-const EAST_TEAM_ABBRS = /* @__PURE__ */ new Set(["ATL", "BOS", "BKN", "CHA", "CHI", "CLE", "DET", "IND", "MIA", "MIL", "NYK", "ORL", "PHI", "TOR", "WAS"]);
+const EAST_TEAM_ABBRS = new Set(["ATL", "BOS", "BKN", "CHA", "CHI", "CLE", "DET", "IND", "MIA", "MIL", "NYK", "ORL", "PHI", "TOR", "WAS"]);
 function round1(val) {
   return Math.round((Number(val) || 0) * 10) / 10;
 }
@@ -586,8 +585,9 @@ function writeNbaAdvancedCoreSnapshotToDisk(snapshot: NbaAdvancedSnapshotPayload
   if (!isValidAdvancedCoreSnapshotPayload(snapshot)) {
     throw new Error("Validación abortada: el snapshot avanzado core está incompleto.");
   }
+  const { heroicShots: _omittedHeroicShots, ...restWithoutHeroic } = snapshot;
   const corePayload: NbaAdvancedSnapshotPayload = {
-    ...snapshot,
+    ...restWithoutHeroic,
     lineups: {
       lineups5: { items: [] },
       lineups3: { items: [] },
@@ -806,8 +806,8 @@ function serializeSeasonDatasetForSnapshot(ds) {
   return { seasonCode: ds.seasonCode, dataSource: ds.dataSource, teams: [...ds.teamsByAbbr.values()].map((t) => ({ ...t, advanced: t.advanced ? { ...t.advanced } : void 0, games: t.games.map((g) => ({ ...g })) })), players: [...ds.playersById.values()].map((p) => ({ ...p, advanced: p.advanced ? { ...p.advanced } : void 0, games: p.games.map((g) => ({ ...g })) })) };
 }
 function hydrateSeasonDatasetFromSnapshot(serialized) {
-  const teamsByAbbr = /* @__PURE__ */ new Map();
-  const tmUsageCtx = /* @__PURE__ */ new Map();
+  const teamsByAbbr = new Map();
+  const tmUsageCtx = new Map();
   for (const t of serialized.teams) {
     const clonedTeamGames = t.games.map((g) => {
       const tmPlays = (Number(g.fga) || 0) + 0.44 * (Number(g.fta) || 0) + (Number(g.tov) || 0);
@@ -820,7 +820,7 @@ function hydrateSeasonDatasetFromSnapshot(serialized) {
     });
     teamsByAbbr.set(t.abbreviation, { ...t, advanced: t.advanced ? { ...t.advanced } : void 0, games: clonedTeamGames });
   }
-  const playersById = /* @__PURE__ */ new Map();
+  const playersById = new Map();
   for (const p of serialized.players) {
     const clonedPlayerGames = p.games.map((g) => {
       const mins = Number(g.minutes) || 0;
@@ -860,24 +860,225 @@ function normalizeEspnTricode(raw) {
 function normalizeLookupNamePlain(raw) {
   return (raw || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9\s]/g, " ").replace(/\b(jr|sr|ii|iii|iv)\b/gi, " ").replace(/\s+/g, " ").trim().toLowerCase();
 }
+const SPECIAL_GAMES_FILE_2027 = "nba-special-games-2027.json.gz";
+let memorySpecialGamesCache: { filePath: string; mtimeMs: number; games: any[]; generatedAt: string | null } | null = null;
+let liveCdnSchedule2027Cache: {
+  fetchedAtMs: number;
+  regularSeasonGames: Array<{
+    gameId: string;
+    dateIso: string;
+    dateTimeUtc: string;
+    awayAbbr: string;
+    homeAbbr: string;
+    confirmedFinal: boolean;
+    gameLabel: string;
+    arenaName: string;
+    arenaCity: string;
+  }>;
+  specialExhibitionGames: Array<{
+    gameId: string;
+    dateIso: string;
+    dateTimeUtc: string;
+    awayAbbr: string;
+    homeAbbr: string;
+    confirmedFinal: boolean;
+    competitionType: string;
+    competitionLabel: string;
+    gameLabel: string;
+    arenaName: string;
+    arenaCity: string;
+  }>;
+} | null = null;
+let liveCdnScheduleInflight: Promise<any> | null = null;
+const specialGamesPermanentCache = new Map();
+let specialGamesHydratedAtMs = 0;
+
+function readNbaSpecialGamesFromDisk(): any[] {
+  const filePath = findExistingDataFilePath(SPECIAL_GAMES_FILE_2027);
+  if (!filePath) return [];
+  try {
+    const stat = fs.statSync(filePath);
+    if (memorySpecialGamesCache && memorySpecialGamesCache.filePath === filePath && memorySpecialGamesCache.mtimeMs === stat.mtimeMs) {
+      return memorySpecialGamesCache.games;
+    }
+    const parsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(filePath)).toString("utf8"));
+    const games = Array.isArray(parsed?.games) ? parsed.games : Array.isArray(parsed) ? parsed : [];
+    memorySpecialGamesCache = { filePath, mtimeMs: stat.mtimeMs, games, generatedAt: parsed?.generatedAt || null };
+    return games;
+  } catch (err) {
+    console.warn(`[RadarNBA Special Games] No se pudo leer ${filePath}:`, err);
+    return [];
+  }
+}
+
+function writeNbaSpecialGamesToDisk(games: any[], meta?: { generatedAt?: string }) {
+  const targetPath = getPrimaryDataFileWritePath(SPECIAL_GAMES_FILE_2027);
+  const generatedAt = meta?.generatedAt || new Date().toISOString();
+  const payload = {
+    version: 1,
+    seasonCode: "2026-27",
+    generatedAt,
+    games,
+  };
+  const written = writeGzipJsonAtomic(targetPath, payload, 9);
+  memorySpecialGamesCache = { filePath: targetPath, mtimeMs: written.mtimeMs, games, generatedAt };
+  return {
+    filePath: targetPath,
+    bytesCompressed: written.bytesCompressed,
+    bytesUncompressed: written.bytesUncompressed,
+    gamesCount: games.length,
+    generatedAt,
+  };
+}
+
+function classifySpecialExhibitionMeta(gameId: string, rawLabel: string, rawSubLabel: string) {
+  const combined = `${rawLabel} ${rawSubLabel}`.trim();
+  if (/cup|championship|ist/i.test(combined) || /^006\d{7}$/.test(gameId)) {
+    return {
+      competitionType: "nba_cup_final",
+      competitionLabel: "Final Emirates NBA Cup",
+      gameLabel: combined || "Emirates NBA Cup Championship",
+    };
+  }
+  return {
+    competitionType: "special_exhibition",
+    competitionLabel: combined || "Partido especial NBA",
+    gameLabel: combined || "Partido especial NBA",
+  };
+}
+
+async function fetchLiveCdnSchedule2027(timeoutMs = 3200, forceRefresh = false) {
+  const nowMs = Date.now();
+  const todayEt = getEasternTodayIso();
+  const monthDay = todayEt.slice(5, 10);
+  const inCupWindow = monthDay >= "11-25" && monthDay <= "12-20";
+  const ttlMs = inCupWindow ? 10 * 60 * 1e3 : 45 * 60 * 1e3;
+  if (!forceRefresh && liveCdnSchedule2027Cache && nowMs - liveCdnSchedule2027Cache.fetchedAtMs < ttlMs) {
+    return liveCdnSchedule2027Cache;
+  }
+  if (!forceRefresh && liveCdnScheduleInflight) {
+    return liveCdnScheduleInflight;
+  }
+  const promise = (async () => {
+    try {
+      const raw = await fetchCdnJsonWithTimeout(
+        "https://cdn.nba.com/static/json/staticData/scheduleLeagueV2_1.json",
+        Math.min(4500, Math.max(1200, timeoutMs))
+      );
+      const gameDates = Array.isArray(raw?.leagueSchedule?.gameDates) ? raw.leagueSchedule.gameDates : [];
+      const regById = new Map();
+      const specById = new Map();
+      for (const gd of gameDates) {
+        const gamesArr = Array.isArray(gd?.games) ? gd.games : [];
+        for (const g of gamesArr) {
+          const gameId = String(g?.gameId || "").trim();
+          const isReg27 = /^00226\d{5}$/.test(gameId);
+          const isSpec27 = /^00626\d{5}$/.test(gameId);
+          if (!isReg27 && !isSpec27) continue;
+          const awayAbbr = String(g?.awayTeam?.teamTricode || "").trim().toUpperCase();
+          const homeAbbr = String(g?.homeTeam?.teamTricode || "").trim().toUpperCase();
+          if (!NBA_TEAMS_MAP[awayAbbr] || !NBA_TEAMS_MAP[homeAbbr]) continue;
+          const utcStr = String(g?.gameDateTimeUTC || g?.gameDateUTC || "").trim();
+          const dateIso = normalizeScheduleDateToEasternIso(g?.gameDateEst, gd?.gameDate, utcStr);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) continue;
+          const statusNum = Number(g?.gameStatus) || 0;
+          const statusTxt = String(g?.gameStatusText || "").trim();
+          const confirmedFinal = statusNum === 3 || /^final/i.test(statusTxt);
+          const rawLabel = String(g?.gameLabel || "").trim();
+          const rawSubLabel = String(g?.gameSubLabel || "").trim();
+          const gameLabel = [rawLabel, rawSubLabel].filter(Boolean).join(" · ");
+          const arenaName = String(g?.arenaName || "").trim();
+          const arenaCity = String(g?.arenaCity || "").trim();
+          if (isReg27) {
+            regById.set(gameId, {
+              gameId,
+              dateIso,
+              dateTimeUtc: utcStr,
+              awayAbbr,
+              homeAbbr,
+              confirmedFinal,
+              gameLabel,
+              arenaName,
+              arenaCity,
+            });
+          } else {
+            const meta = classifySpecialExhibitionMeta(gameId, rawLabel, rawSubLabel);
+            specById.set(gameId, {
+              gameId,
+              dateIso,
+              dateTimeUtc: utcStr,
+              awayAbbr,
+              homeAbbr,
+              confirmedFinal,
+              competitionType: meta.competitionType,
+              competitionLabel: meta.competitionLabel,
+              gameLabel: meta.gameLabel,
+              arenaName,
+              arenaCity,
+            });
+          }
+        }
+      }
+      if (regById.size > 0 || specById.size > 0) {
+        liveCdnSchedule2027Cache = {
+          fetchedAtMs: Date.now(),
+          regularSeasonGames: [...regById.values()],
+          specialExhibitionGames: [...specById.values()],
+        };
+      }
+      return liveCdnSchedule2027Cache;
+    } catch {
+      return liveCdnSchedule2027Cache;
+    }
+  })();
+  liveCdnScheduleInflight = promise;
+  try {
+    return await promise;
+  } finally {
+    if (liveCdnScheduleInflight === promise) {
+      liveCdnScheduleInflight = null;
+    }
+  }
+}
+
 async function discoverCandidateCompletedGames2027(timeoutMs) {
   const todayIso = getEasternTodayIso();
   const nowMs = Date.now();
-  const byGameId = /* @__PURE__ */ new Map();
-  const liveNotFinalIds = /* @__PURE__ */ new Set();
-  for (const sg of STATIC_SCHEDULE_2027) {
-    if (!/^00226\d{5}$/.test(sg.gameId)) continue;
-    if (sg.dateIso > todayIso) continue;
-    if (sg.dateIso === todayIso && sg.dateTimeUtc) {
+  const byGameId = new Map();
+  const liveNotFinalIds = new Set();
+  const maybeAddCandidate = (sg, confirmedFinal = false) => {
+    if (!/^00226\d{5}$/.test(sg.gameId)) return;
+    if (sg.dateIso > todayIso) return;
+    if (!confirmedFinal && sg.dateIso === todayIso && sg.dateTimeUtc) {
       const tipMs = Date.parse(sg.dateTimeUtc);
       if (!Number.isNaN(tipMs) && nowMs - tipMs < 95 * 60 * 1e3) {
-        continue;
+        return;
       }
     }
-    byGameId.set(sg.gameId, { gameId: sg.gameId, dateIso: sg.dateIso, dateTimeUtc: sg.dateTimeUtc, awayAbbr: sg.awayAbbr, homeAbbr: sg.homeAbbr, confirmedFinal: false });
+    const prev = byGameId.get(sg.gameId);
+    byGameId.set(sg.gameId, {
+      gameId: sg.gameId,
+      dateIso: sg.dateIso,
+      dateTimeUtc: sg.dateTimeUtc || prev?.dateTimeUtc || "",
+      awayAbbr: sg.awayAbbr,
+      homeAbbr: sg.homeAbbr,
+      confirmedFinal: Boolean(confirmedFinal || prev?.confirmedFinal),
+    });
+  };
+  for (const sg of STATIC_SCHEDULE_2027) {
+    maybeAddCandidate(sg, false);
   }
-  try {
-    const sb = await fetchCdnJsonWithTimeout("https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json", Math.min(2e3, Math.max(900, timeoutMs)));
+  const [liveSchedRes, sbRes] = await Promise.allSettled([
+    fetchLiveCdnSchedule2027(Math.min(2800, Math.max(1200, timeoutMs)), false),
+    fetchCdnJsonWithTimeout("https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json", Math.min(2e3, Math.max(900, timeoutMs))),
+  ]);
+  if (liveSchedRes.status === "fulfilled" && liveSchedRes.value?.regularSeasonGames?.length) {
+    for (const lg of liveSchedRes.value.regularSeasonGames) {
+      maybeAddCandidate(lg, lg.confirmedFinal);
+    }
+  }
+  if (sbRes.status === "fulfilled" && sbRes.value) {
+    const sb = sbRes.value;
     const sbDateRaw = String(sb?.scoreboard?.gameDate || "").slice(0, 10);
     const sbGames = Array.isArray(sb?.scoreboard?.games) ? sb.scoreboard.games : [];
     for (const g of sbGames) {
@@ -898,7 +1099,6 @@ async function discoverCandidateCompletedGames2027(timeoutMs) {
       const dateIso = /^\d{4}-\d{2}-\d{2}$/.test(sbDateRaw) ? sbDateRaw : normalizeScheduleDateToEasternIso("", "", utcStr) || todayIso;
       byGameId.set(gameId, { gameId, dateIso, dateTimeUtc: utcStr, awayAbbr, homeAbbr, confirmedFinal: true });
     }
-  } catch {
   }
   for (const openId of liveNotFinalIds) {
     byGameId.delete(openId);
@@ -907,14 +1107,289 @@ async function discoverCandidateCompletedGames2027(timeoutMs) {
   list.sort((a, b) => (b.dateIso + "T" + (b.dateTimeUtc || "")).localeCompare(a.dateIso + "T" + (a.dateTimeUtc || "")));
   return list;
 }
+
+function buildSpecialExhibitionGameRecord(ref, cdnGame, biosMap) {
+  const awayTeamCdn = cdnGame.awayTeam || {};
+  const homeTeamCdn = cdnGame.homeTeam || {};
+  const awayAbbr = String(awayTeamCdn.teamTricode || ref.awayAbbr).trim().toUpperCase();
+  const homeAbbr = String(homeTeamCdn.teamTricode || ref.homeAbbr).trim().toUpperCase();
+  if (!NBA_TEAMS_MAP[awayAbbr] || !NBA_TEAMS_MAP[homeAbbr]) return null;
+  const extractTeamTotals = (cdnSide) => {
+    const st = cdnSide.statistics || {};
+    const playersArr = Array.isArray(cdnSide.players) ? cdnSide.players : [];
+    const sumPl = (field) => playersArr.reduce((acc, p) => acc + (Number(p?.statistics?.[field]) || 0), 0);
+    const pts = Number(cdnSide.score) || Number(st.points) || sumPl("points");
+    const fgm = Number(st.fieldGoalsMade) || sumPl("fieldGoalsMade");
+    const fga = Number(st.fieldGoalsAttempted) || sumPl("fieldGoalsAttempted");
+    const fg3m = Number(st.threePointersMade) || sumPl("threePointersMade");
+    const fg3a = Number(st.threePointersAttempted) || sumPl("threePointersAttempted");
+    const ftm = Number(st.freeThrowsMade) || sumPl("freeThrowsMade");
+    const fta = Number(st.freeThrowsAttempted) || sumPl("freeThrowsAttempted");
+    const oreb = Number(st.reboundsOffensive) || sumPl("reboundsOffensive");
+    const dreb = Number(st.reboundsDefensive) || sumPl("reboundsDefensive");
+    const reb = Number(st.reboundsTotal) || Number(st.reboundsPersonal) || oreb + dreb;
+    const ast = Number(st.assists) || sumPl("assists");
+    const stl = Number(st.steals) || sumPl("steals");
+    const blk = Number(st.blocks) || sumPl("blocks");
+    const tov = Number(st.turnoversTotal) || Number(st.turnovers) || sumPl("turnovers");
+    const teamTotalMins = parseCdnIsoMinutes(st.minutes) || playersArr.reduce((acc, p) => acc + parseCdnIsoMinutes(p?.statistics?.minutes), 0) || 240;
+    return { pts, fgm, fga, fg3m, fg3a, ftm, fta, oreb, dreb, reb, ast, stl, blk, tov, gameMins: Math.max(48, teamTotalMins / 5) };
+  };
+  const aw = extractTeamTotals(awayTeamCdn);
+  const hm = extractTeamTotals(homeTeamCdn);
+  if (aw.pts <= 0 && hm.pts <= 0) return null;
+  const gameMins = Math.max(aw.gameMins, hm.gameMins, 48);
+  const awPossRaw = aw.fga + 0.4 * aw.fta - 1.07 * (aw.oreb / Math.max(1, aw.oreb + hm.dreb)) * (aw.fga - aw.fgm) + aw.tov;
+  const hmPossRaw = hm.fga + 0.4 * hm.fta - 1.07 * (hm.oreb / Math.max(1, hm.oreb + aw.dreb)) * (hm.fga - hm.fgm) + hm.tov;
+  const poss = Math.max(1, round1(0.5 * (awPossRaw + hmPossRaw)));
+  const pace = round1(poss / gameMins * 48);
+  const buildTeamLog = (me, opp, oppAbbr, isHome) => {
+    const offRtg = round1(me.pts / poss * 100);
+    const defRtg = round1(opp.pts / poss * 100);
+    const netRtg = round1(offRtg - defRtg);
+    const fgPct = me.fga > 0 ? round1(me.fgm / me.fga * 100) : 0;
+    const fg3Pct = me.fg3a > 0 ? round1(me.fg3m / me.fg3a * 100) : 0;
+    const ftPct = me.fta > 0 ? round1(me.ftm / me.fta * 100) : 0;
+    const efgPct = me.fga > 0 ? round1((me.fgm + 0.5 * me.fg3m) / me.fga * 100) : 0;
+    const tsDenom = 2 * (me.fga + 0.44 * me.fta);
+    const tsPct = tsDenom > 0 ? round1(me.pts / tsDenom * 100) : 0;
+    const orebPct = me.oreb + opp.dreb > 0 ? round1(me.oreb / (me.oreb + opp.dreb) * 100) : 0;
+    const tovDenom = me.fga + 0.44 * me.fta + me.tov;
+    const tovPct = tovDenom > 0 ? round1(me.tov / tovDenom * 100) : 0;
+    return {
+      eventId: ref.gameId,
+      date: ref.dateIso,
+      seasonLabel: "2026-27",
+      opponentAbbr: oppAbbr,
+      opponentName: NBA_TEAMS_MAP[oppAbbr]?.name || oppAbbr,
+      isHome,
+      result: me.pts > opp.pts ? "W" : "L",
+      pointsFor: me.pts,
+      pointsAgainst: opp.pts,
+      differential: me.pts - opp.pts,
+      totalPoints: me.pts + opp.pts,
+      restDays: null,
+      isBackToBack: false,
+      fgm: me.fgm,
+      fga: me.fga,
+      fgPct,
+      fg3m: me.fg3m,
+      fg3a: me.fg3a,
+      fg3Pct,
+      ftm: me.ftm,
+      fta: me.fta,
+      ftPct,
+      oreb: me.oreb,
+      dreb: me.dreb,
+      reb: me.reb,
+      ast: me.ast,
+      stl: me.stl,
+      blk: me.blk,
+      tov: me.tov,
+      poss,
+      offRtg,
+      defRtg,
+      netRtg,
+      pace,
+      efgPct,
+      tsPct,
+      orebPct,
+      tovPct,
+      isExhibition: true,
+      competitionType: ref.competitionType || "nba_cup_final",
+      competitionLabel: ref.competitionLabel || "Final Emirates NBA Cup",
+    };
+  };
+  const awayLog = buildTeamLog(aw, hm, homeAbbr, false);
+  const homeLog = buildTeamLog(hm, aw, awayAbbr, true);
+  const scoreDisplay = `${aw.pts}-${hm.pts}`;
+  const awTmPlays = Math.max(1, aw.fga + 0.44 * aw.fta + aw.tov);
+  const hmTmPlays = Math.max(1, hm.fga + 0.44 * hm.fta + hm.tov);
+  const playerLogs = [];
+  for (const sideInfo of [
+    { cdnSide: awayTeamCdn, teamAbbr: awayAbbr, oppAbbr: homeAbbr, isHome: false, result: awayLog.result, tmPlays: awTmPlays },
+    { cdnSide: homeTeamCdn, teamAbbr: homeAbbr, oppAbbr: awayAbbr, isHome: true, result: homeLog.result, tmPlays: hmTmPlays },
+  ]) {
+    const cdnPlayers = Array.isArray(sideInfo.cdnSide.players) ? sideInfo.cdnSide.players : [];
+    const teamMeta = NBA_TEAMS_MAP[sideInfo.teamAbbr];
+    for (const cp of cdnPlayers) {
+      const pid = String(cp?.personId || "").trim();
+      if (!pid) continue;
+      const playedFlag = String(cp?.played || "") === "1";
+      const minutes = parseCdnIsoMinutes(cp?.statistics?.minutes);
+      if (!playedFlag || minutes <= 0) continue;
+      const bio = biosMap?.get ? biosMap.get(pid) : null;
+      const fullName = String(cp?.name || "").trim() || [cp?.firstName, cp?.familyName].map((s) => String(s || "").trim()).filter(Boolean).join(" ") || bio?.name || pid;
+      const pos = String(cp?.position || "").trim() || bio?.position || "G-F";
+      const jersey = String(cp?.jerseyNum ?? bio?.jersey ?? "").trim();
+      const st = cp.statistics || {};
+      const pts = Number(st.points) || 0;
+      const oreb = Number(st.reboundsOffensive) || 0;
+      const dreb = Number(st.reboundsDefensive) || 0;
+      const reb = Number(st.reboundsTotal) || oreb + dreb;
+      const ast = Number(st.assists) || 0;
+      const stl = Number(st.steals) || 0;
+      const blk = Number(st.blocks) || 0;
+      const tov = Number(st.turnovers) || 0;
+      const pf = Number(st.foulsPersonal) || 0;
+      const pm = Number(st.plusMinusPoints) || 0;
+      const fgm = Number(st.fieldGoalsMade) || 0;
+      const fga = Number(st.fieldGoalsAttempted) || 0;
+      const fg3m = Number(st.threePointersMade) || 0;
+      const fg3a = Number(st.threePointersAttempted) || 0;
+      const ftm = Number(st.freeThrowsMade) || 0;
+      const fta = Number(st.freeThrowsAttempted) || 0;
+      const fgPct = fga > 0 ? round1(fgm / fga * 100) : 0;
+      const fg3Pct = fg3a > 0 ? round1(fg3m / fg3a * 100) : 0;
+      const ftPct = fta > 0 ? round1(ftm / fta * 100) : 0;
+      const efgPct = fga > 0 ? round1((fgm + 0.5 * fg3m) / fga * 100) : 0;
+      const tsDenom = 2 * (fga + 0.44 * fta);
+      const tsPct = tsDenom > 0 ? round1(pts / tsDenom * 100) : 0;
+      const plPoss = fga + 0.44 * fta + tov;
+      const effGameMins = Math.max(gameMins, minutes);
+      const usgEst = minutes > 0 && sideInfo.tmPlays > 0 ? round1(Math.min(55, Math.max(0, plPoss / (sideInfo.tmPlays * (minutes / effGameMins)) * 100))) : 0;
+      const gmSc = computeHollingerGameScore({ pts, fgm, fga, ftm, fta, oreb, dreb, stl, ast, blk, pf, tov });
+      const isStarter = cp?.starter === "1" || cp?.starter === true || cp?.starter === 1;
+      playerLogs.push({
+        playerId: pid,
+        playerName: fullName,
+        position: pos,
+        jersey,
+        eventId: ref.gameId,
+        date: ref.dateIso,
+        seasonLabel: "2026-27",
+        teamAbbr: sideInfo.teamAbbr,
+        teamId: teamMeta?.id || "",
+        opponentAbbr: sideInfo.oppAbbr,
+        opponentName: NBA_TEAMS_MAP[sideInfo.oppAbbr]?.name || sideInfo.oppAbbr,
+        isHome: sideInfo.isHome,
+        result: sideInfo.result,
+        scoreDisplay,
+        restDays: null,
+        isBackToBack: false,
+        isStarter,
+        minutes,
+        points: pts,
+        rebounds: reb,
+        oreb,
+        dreb,
+        assists: ast,
+        steals: stl,
+        blocks: blk,
+        stocks: stl + blk,
+        turnovers: tov,
+        fouls: pf,
+        plusMinus: pm,
+        fgm,
+        fga,
+        fgPct,
+        fg3m,
+        fg3a,
+        fg3Pct,
+        ftm,
+        fta,
+        ftPct,
+        pra: pts + reb + ast,
+        tsPct,
+        efgPct,
+        usgEst,
+        gameScore: gmSc,
+        isExhibition: true,
+      });
+    }
+  }
+  return {
+    eventId: ref.gameId,
+    date: ref.dateIso,
+    seasonLabel: "2026-27",
+    competitionType: ref.competitionType || "nba_cup_final",
+    competitionLabel: ref.competitionLabel || "Final Emirates NBA Cup",
+    gameLabel: ref.gameLabel || "Emirates NBA Cup Championship",
+    isExhibition: true,
+    awayAbbr,
+    homeAbbr,
+    arenaName: String(cdnGame?.arena?.arenaName || ref.arenaName || "").trim(),
+    arenaCity: String(cdnGame?.arena?.arenaCity || ref.arenaCity || "").trim(),
+    awayLog,
+    homeLog,
+    playerLogs,
+  };
+}
+
+async function getCompletedSpecialExhibitionGames2027(biosMap = null, options?: { forceRefresh?: boolean; timeoutMs?: number }) {
+  const forceRefresh = Boolean(options?.forceRefresh);
+  const timeoutMs = options?.timeoutMs ?? 3500;
+  const diskGames = readNbaSpecialGamesFromDisk();
+  for (const dg of diskGames) {
+    if (dg?.eventId && !specialGamesPermanentCache.has(dg.eventId)) {
+      specialGamesPermanentCache.set(dg.eventId, dg);
+    }
+  }
+  const nowMs = Date.now();
+  const todayIso = getEasternTodayIso();
+  const shouldCheckLive = forceRefresh || nowMs - specialGamesHydratedAtMs > 10 * 60 * 1e3;
+  if (shouldCheckLive) {
+    specialGamesHydratedAtMs = nowMs;
+    try {
+      const liveSched = await fetchLiveCdnSchedule2027(timeoutMs, forceRefresh);
+      const specRefs = (liveSched?.specialExhibitionGames || []).filter((ref) => {
+        if (ref.dateIso > todayIso) return false;
+        if (ref.confirmedFinal) return true;
+        if (ref.dateIso < todayIso) return true;
+        if (ref.dateTimeUtc) {
+          const tipMs = Date.parse(ref.dateTimeUtc);
+          return !Number.isNaN(tipMs) && nowMs - tipMs >= 100 * 60 * 1e3;
+        }
+        return false;
+      });
+      for (const ref of specRefs) {
+        if (!forceRefresh && specialGamesPermanentCache.has(ref.gameId)) continue;
+        try {
+          const cachedBox = cdnBoxscorePermanentCache.get(ref.gameId);
+          let gameObj = cachedBox || null;
+          if (!gameObj) {
+            const raw = await fetchCdnJsonWithTimeout(
+              `https://cdn.nba.com/static/json/liveData/boxscore/boxscore_${ref.gameId}.json`,
+              Math.min(2800, Math.max(900, timeoutMs))
+            );
+            gameObj = raw?.game || null;
+          }
+          if (!gameObj) continue;
+          const statusNum = Number(gameObj.gameStatus) || 0;
+          const statusTxt = String(gameObj.gameStatusText || "").trim();
+          const isFinal = statusNum === 3 || /^final/i.test(statusTxt);
+          if (!isFinal) continue;
+          cdnBoxscorePermanentCache.set(ref.gameId, gameObj);
+          const rec = buildSpecialExhibitionGameRecord(ref, gameObj, biosMap);
+          if (rec) {
+            specialGamesPermanentCache.set(ref.gameId, rec);
+          }
+        } catch {
+          // Non-blocking fallback
+        }
+      }
+    } catch {
+      // Offline / snapshot-only mode: keep persisted disk games
+    }
+  }
+  return [...specialGamesPermanentCache.values()].sort((a, b) =>
+    String(b.date || "").localeCompare(String(a.date || "")) || String(b.eventId || "").localeCompare(String(a.eventId || ""))
+  );
+}
+
+async function syncSpecialExhibitionGames2027ToDisk(biosMap = null, options?: { generatedAt?: string }) {
+  const games = await getCompletedSpecialExhibitionGames2027(biosMap, { forceRefresh: true, timeoutMs: 6000 });
+  if (games.length === 0) return null;
+  return writeNbaSpecialGamesToDisk(games, { generatedAt: options?.generatedAt });
+}
 async function fetchEspnFallbackForMissingRefs(stillMissing, biosMap, remainingBudgetMs, lookbackDays = 3) {
   if (stillMissing.length === 0 || remainingBudgetMs < 900) return [];
   const todayIso = getEasternTodayIso();
   const minDateIso = addDaysIso(todayIso, -Math.max(3, lookbackDays));
   const recentMissing = stillMissing.filter((r) => r.dateIso >= minDateIso);
   if (recentMissing.length === 0) return [];
-  const bioByNormAndTeam = /* @__PURE__ */ new Map();
-  const bioByNormOnly = /* @__PURE__ */ new Map();
+  const bioByNormAndTeam = new Map();
+  const bioByNormOnly = new Map();
   for (const b of biosMap.values()) {
     const n = normalizeLookupNamePlain(b.name);
     if (!n) continue;
@@ -953,17 +1428,17 @@ async function fetchEspnFallbackForMissingRefs(stillMissing, biosMap, remainingB
         const sumRaw = await fetchCdnJsonWithTimeout(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${espnEventId}`, Math.min(2200, Math.max(800, remainingBudgetMs - (Date.now() - startedAt))));
         const bsPlayers = Array.isArray(sumRaw?.boxscore?.players) ? sumRaw.boxscore.players : [];
         const headerComps = sumRaw?.header?.competitions?.[0]?.competitors || [];
-        const buildCdnSide = __name((targetAbbr) => {
+        const buildCdnSide = (targetAbbr) => {
           const pBlock = bsPlayers.find((b) => normalizeEspnTricode(b?.team?.abbreviation) === targetAbbr);
           const hComp = headerComps.find((c) => normalizeEspnTricode(c?.team?.abbreviation) === targetAbbr);
           const statGroup = pBlock?.statistics?.[0] || {};
           const labels = Array.isArray(statGroup.labels) ? statGroup.labels.map((l) => String(l || "").toUpperCase()) : [];
           const athletes = Array.isArray(statGroup.athletes) ? statGroup.athletes : [];
-          const idxOf = __name((lbl) => labels.indexOf(lbl), "idxOf");
-          const parseMadeAtt = __name((val) => {
+          const idxOf = (lbl) => labels.indexOf(lbl);
+          const parseMadeAtt = (val) => {
             const m = String(val || "").match(/^(\d+)-(\d+)$/);
             return m ? [Number(m[1]) || 0, Number(m[2]) || 0] : [0, 0];
-          }, "parseMadeAtt");
+          };
           const playersOut = [];
           for (const athEntry of athletes) {
             if (athEntry?.didNotPlay) continue;
@@ -994,7 +1469,7 @@ async function fetchEspnFallbackForMissingRefs(stillMissing, biosMap, remainingB
           }
           const scoreNum = Number(hComp?.score) || playersOut.reduce((acc, p) => acc + (Number(p.statistics.points) || 0), 0);
           return { teamTricode: targetAbbr, score: scoreNum, statistics: {}, players: playersOut };
-        }, "buildCdnSide");
+        };
         const awaySide = buildCdnSide(ref.awayAbbr);
         const homeSide = buildCdnSide(ref.homeAbbr);
         if (awaySide.score <= 0 || homeSide.score <= 0) {
@@ -1015,8 +1490,8 @@ async function fetchEspnFallbackForMissingRefs(stillMissing, biosMap, remainingB
   return recovered;
 }
 const SNAPSHOT_STALE_THRESHOLD_HOURS = 36;
-const cdnBoxscorePermanentCache = /* @__PURE__ */ new Map();
-const cdnNotYetFinalCooldown = /* @__PURE__ */ new Map();
+const cdnBoxscorePermanentCache = new Map();
+const cdnNotYetFinalCooldown = new Map();
 let lastDeltaIntegrityReport: {
   checkedAt: string;
   checkedAtMs: number;
@@ -1065,27 +1540,34 @@ function getConservativeCompletedScheduleRefs2027(): Array<{
 }> {
   const todayIso = getEasternTodayIso();
   const nowMs = Date.now();
-  const out: Array<{
+  const byId = new Map<string, {
     gameId: string;
     dateIso: string;
     dateTimeUtc: string;
     awayAbbr: string;
     homeAbbr: string;
-  }> = [];
-  for (const sg of STATIC_SCHEDULE_2027) {
+  }>();
+  const combinedSource = [
+    ...STATIC_SCHEDULE_2027,
+    ...(liveCdnSchedule2027Cache?.regularSeasonGames || []),
+  ];
+  for (const sg of combinedSource) {
     if (!/^00226\d{5}$/.test(sg.gameId)) continue;
     if (sg.dateIso > todayIso) continue;
-    if (sg.dateIso === todayIso) {
-      if (!sg.dateTimeUtc) continue;
-      const tipMs = Date.parse(sg.dateTimeUtc);
-      // 210 minutes (3.5h) after tipoff to avoid false alarms during in-progress games
-      if (Number.isNaN(tipMs) || nowMs - tipMs < 210 * 60 * 1e3) continue;
-    } else if (sg.dateTimeUtc) {
-      const tipMs = Date.parse(sg.dateTimeUtc);
-      // Late West Coast games from yesterday ET may still be playing in early AM UTC
-      if (!Number.isNaN(tipMs) && nowMs - tipMs < 210 * 60 * 1e3) continue;
+    const isConfirmedFinal = Boolean((sg as any).confirmedFinal);
+    if (!isConfirmedFinal) {
+      if (sg.dateIso === todayIso) {
+        if (!sg.dateTimeUtc) continue;
+        const tipMs = Date.parse(sg.dateTimeUtc);
+        // 210 minutes (3.5h) after tipoff to avoid false alarms during in-progress games
+        if (Number.isNaN(tipMs) || nowMs - tipMs < 210 * 60 * 1e3) continue;
+      } else if (sg.dateTimeUtc) {
+        const tipMs = Date.parse(sg.dateTimeUtc);
+        // Late West Coast games from yesterday ET may still be playing in early AM UTC
+        if (!Number.isNaN(tipMs) && nowMs - tipMs < 210 * 60 * 1e3) continue;
+      }
     }
-    out.push({
+    byId.set(sg.gameId, {
       gameId: sg.gameId,
       dateIso: sg.dateIso,
       dateTimeUtc: sg.dateTimeUtc || "",
@@ -1093,6 +1575,7 @@ function getConservativeCompletedScheduleRefs2027(): Array<{
       homeAbbr: sg.homeAbbr,
     });
   }
+  const out = [...byId.values()];
   out.sort((a, b) => (a.dateIso + "T" + a.dateTimeUtc).localeCompare(b.dateIso + "T" + b.dateTimeUtc));
   return out;
 }
@@ -1343,7 +1826,7 @@ async function applyCdnDeltaGamesTo2027(dataset, biosMap, options) {
     hasGap: unrecoveredRefs.length > 0,
   };
   if (fetchedGames.length === 0) return 0;
-  const touchedPlayers = /* @__PURE__ */ new Set();
+  const touchedPlayers = new Set();
   for (const { ref, cdnGame } of fetchedGames) {
     const awayTeamCdn = cdnGame.awayTeam || {};
     const homeTeamCdn = cdnGame.homeTeam || {};
@@ -1353,10 +1836,10 @@ async function applyCdnDeltaGamesTo2027(dataset, biosMap, options) {
     const homeTeamSummary = dataset.teamsByAbbr.get(homeAbbr);
     if (!awayTeamSummary || !homeTeamSummary) continue;
     if (awayTeamSummary.games.some((x) => x.eventId === ref.gameId)) continue;
-    const extractTeamTotals = __name((cdnSide) => {
+    const extractTeamTotals = (cdnSide) => {
       const st = cdnSide.statistics || {};
       const playersArr = Array.isArray(cdnSide.players) ? cdnSide.players : [];
-      const sumPl = __name((field) => playersArr.reduce((acc, p) => acc + (Number(p?.statistics?.[field]) || 0), 0), "sumPl");
+      const sumPl = (field) => playersArr.reduce((acc, p) => acc + (Number(p?.statistics?.[field]) || 0), 0);
       const pts = Number(cdnSide.score) || Number(st.points) || sumPl("points");
       const fgm = Number(st.fieldGoalsMade) || sumPl("fieldGoalsMade");
       const fga = Number(st.fieldGoalsAttempted) || sumPl("fieldGoalsAttempted");
@@ -1373,7 +1856,7 @@ async function applyCdnDeltaGamesTo2027(dataset, biosMap, options) {
       const tov = Number(st.turnoversTotal) || Number(st.turnovers) || sumPl("turnovers");
       const teamTotalMins = parseCdnIsoMinutes(st.minutes) || playersArr.reduce((acc, p) => acc + parseCdnIsoMinutes(p?.statistics?.minutes), 0) || 240;
       return { pts, fgm, fga, fg3m, fg3a, ftm, fta, oreb, dreb, reb, ast, stl, blk, tov, gameMins: Math.max(48, teamTotalMins / 5) };
-    }, "extractTeamTotals");
+    };
     const aw = extractTeamTotals(awayTeamCdn);
     const hm = extractTeamTotals(homeTeamCdn);
     if (aw.pts <= 0 && hm.pts <= 0) continue;
@@ -1382,7 +1865,7 @@ async function applyCdnDeltaGamesTo2027(dataset, biosMap, options) {
     const hmPossRaw = hm.fga + 0.4 * hm.fta - 1.07 * (hm.oreb / Math.max(1, hm.oreb + aw.dreb)) * (hm.fga - hm.fgm) + hm.tov;
     const poss = Math.max(1, round1(0.5 * (awPossRaw + hmPossRaw)));
     const pace = round1(poss / gameMins * 48);
-    const buildTeamLog = __name((me, opp, oppAbbr, isHome) => {
+    const buildTeamLog = (me, opp, oppAbbr, isHome) => {
       const offRtg = round1(me.pts / poss * 100);
       const defRtg = round1(opp.pts / poss * 100);
       const netRtg = round1(offRtg - defRtg);
@@ -1396,7 +1879,7 @@ async function applyCdnDeltaGamesTo2027(dataset, biosMap, options) {
       const tovDenom = me.fga + 0.44 * me.fta + me.tov;
       const tovPct = tovDenom > 0 ? round1(me.tov / tovDenom * 100) : 0;
       return { eventId: ref.gameId, date: ref.dateIso, seasonLabel: "2026-27", opponentAbbr: oppAbbr, opponentName: NBA_TEAMS_MAP[oppAbbr]?.name || oppAbbr, isHome, result: me.pts > opp.pts ? "W" : "L", pointsFor: me.pts, pointsAgainst: opp.pts, differential: me.pts - opp.pts, totalPoints: me.pts + opp.pts, restDays: null, isBackToBack: false, fgm: me.fgm, fga: me.fga, fgPct, fg3m: me.fg3m, fg3a: me.fg3a, fg3Pct, ftm: me.ftm, fta: me.fta, ftPct, oreb: me.oreb, dreb: me.dreb, reb: me.reb, ast: me.ast, stl: me.stl, blk: me.blk, tov: me.tov, poss, offRtg, defRtg, netRtg, pace, efgPct, tsPct, orebPct, tovPct };
-    }, "buildTeamLog");
+    };
     const awayLog = buildTeamLog(aw, hm, homeAbbr, false);
     const homeLog = buildTeamLog(hm, aw, awayAbbr, true);
     awayTeamSummary.games.push(awayLog);
@@ -1555,7 +2038,9 @@ async function applyCdnDeltaGamesTo2027(dataset, biosMap, options) {
 export {
   SNAPSHOT_STALE_THRESHOLD_HOURS,
   applyCdnDeltaGamesTo2027,
+  fetchLiveCdnSchedule2027,
   getAdvancedSnapshotCandidatePaths,
+  getCompletedSpecialExhibitionGames2027,
   getDataIntegrityStatus,
   getPrimaryAdvancedSnapshotWritePath,
   getPrimarySnapshotWritePath,
@@ -1576,11 +2061,14 @@ export {
   readNbaSeasonSnapshotFromDisk,
   readNbaSnapshotFromDisk,
   readNbaSnapshotMetadataFromDisk,
+  readNbaSpecialGamesFromDisk,
   serializeSeasonDatasetForSnapshot,
+  syncSpecialExhibitionGames2027ToDisk,
   writeNbaAdvancedCoreSnapshotToDisk,
   writeNbaAdvancedSnapshotToDisk,
   writeNbaBiosSnapshotToDisk,
   writeNbaHeroicShotsToDisk,
   writeNbaSeasonSnapshotToDisk,
-  writeNbaSnapshotToDisk
+  writeNbaSnapshotToDisk,
+  writeNbaSpecialGamesToDisk
 };

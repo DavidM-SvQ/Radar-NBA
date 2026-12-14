@@ -1,5 +1,6 @@
 import { Info } from 'lucide-react';
 import type {
+  FantasyExcludedGame,
   FantasyGameCorrection,
   FantasyInjurySeverity,
   FantasyManualLeagueState,
@@ -14,6 +15,7 @@ import {
   computeOfficialGameFptsBreakdown,
   computePlayerOfficialFantasyStats,
   computeWeeklyLockProjection,
+  getFantasyGameExclusion,
 } from '../../utils/fantasyScoring';
 import {
   addDaysIso,
@@ -555,6 +557,40 @@ export function parseStoredFantasyState(
       };
     }
 
+    const excludedGames: Record<string, FantasyExcludedGame> = {};
+    if (parsed.excludedGames && typeof parsed.excludedGames === 'object') {
+      for (const [k, v] of Object.entries(parsed.excludedGames as Record<string, unknown>)) {
+        if (!k || !v || typeof v !== 'object') continue;
+        const item = v as Record<string, unknown>;
+        const eventId = String(item.eventId || k).trim().slice(0, 48);
+        if (!eventId) continue;
+        const date = typeof item.date === 'string' ? item.date.trim().slice(0, 20) : '';
+        const awayAbbr =
+          typeof item.awayAbbr === 'string' && item.awayAbbr.trim()
+            ? item.awayAbbr.trim().toUpperCase().slice(0, 10)
+            : undefined;
+        const homeAbbr =
+          typeof item.homeAbbr === 'string' && item.homeAbbr.trim()
+            ? item.homeAbbr.trim().toUpperCase().slice(0, 10)
+            : undefined;
+        const reason =
+          typeof item.reason === 'string' && item.reason.trim()
+            ? item.reason.trim().slice(0, 140)
+            : 'Partido excluido del Fantasy';
+        excludedGames[eventId] = {
+          eventId,
+          date,
+          ...(awayAbbr ? { awayAbbr } : {}),
+          ...(homeAbbr ? { homeAbbr } : {}),
+          reason,
+          excludedAt:
+            typeof item.excludedAt === 'number' && Number.isFinite(item.excludedAt)
+              ? item.excludedAt
+              : Date.now(),
+        };
+      }
+    }
+
     const updatedAt =
       typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
         ? parsed.updatedAt
@@ -568,6 +604,7 @@ export function parseStoredFantasyState(
       rivalRosters,
       rivalTeamNames,
       gameCorrections,
+      excludedGames,
     };
   } catch {
     return null;
@@ -586,6 +623,9 @@ export function hasAnyUserLeagueData(st: FantasyManualLeagueState | null | undef
     return true;
   }
   if (st.gameCorrections && Object.keys(st.gameCorrections).length > 0) {
+    return true;
+  }
+  if (st.excludedGames && Object.keys(st.excludedGames).length > 0) {
     return true;
   }
   return false;
@@ -631,6 +671,7 @@ export function loadInitialFantasyLeagueState(): FantasyManualLeagueState {
         updatedAt: Date.now(),
       },
     },
+    excludedGames: {},
   };
 }
 
@@ -653,7 +694,7 @@ export function renderScheduleInfoIcon(teamSched: {
     <div className="relative group/sched inline-flex items-center">
       <button
         type="button"
-        className="p-0.5 rounded text-slate-400 hover:text-orange-400 focus:outline-none transition-colors cursor-help"
+        className="p-0.5 rounded text-slate-400 hover:text-orange-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 transition-colors cursor-help"
         title={summaryTooltip}
         aria-label="Ver detalle de partidos de la semana"
       >
@@ -728,7 +769,8 @@ export const round2 = (val: number): number => Math.round(val * 100) / 100;
 export function computePlayerRecentWindowStats(
   player: PlayerSummary,
   gameCorrections?: Record<string, { fptsDelta: number; reason?: string }>,
-  leagueLatestDateIso?: string
+  leagueLatestDateIso?: string,
+  excludedGames?: Record<string, FantasyExcludedGame>
 ) {
   const activeSeason = getActiveNbaSeasonLabel();
   const allGames = player.games || [];
@@ -737,16 +779,20 @@ export function computePlayerRecentWindowStats(
 
   const evaluatedGames = gamesDesc.map((g) => {
     const base = computeOfficialGameFptsBreakdown(g, 0);
+    const exclusion = getFantasyGameExclusion(g.eventId, excludedGames);
     const corr =
       gameCorrections?.[`${player.id}:${g.eventId}`] ||
       gameCorrections?.[`${player.id}:${g.date}`];
-    const totalFpts =
-      corr && typeof corr.fptsDelta === 'number' && Number.isFinite(corr.fptsDelta)
+    const totalFpts = exclusion
+      ? 0
+      : corr && typeof corr.fptsDelta === 'number' && Number.isFinite(corr.fptsDelta)
         ? round2(base.totalFpts + corr.fptsDelta)
         : base.totalFpts;
     return {
       game: g,
       totalFpts,
+      rawFpts: base.totalFpts,
+      excluded: exclusion,
       breakdown: base,
     };
   });
@@ -760,9 +806,10 @@ export function computePlayerRecentWindowStats(
   const d15Iso = addDaysIso(refDateIso, -14);
   const d30Iso = addDaysIso(refDateIso, -29);
 
-  const games7d = evaluatedGames.filter((x) => x.game.date >= d7Iso && x.game.date <= refDateIso);
-  const games15d = evaluatedGames.filter((x) => x.game.date >= d15Iso && x.game.date <= refDateIso);
-  const games30d = evaluatedGames.filter((x) => x.game.date >= d30Iso && x.game.date <= refDateIso);
+  const countable = evaluatedGames.filter((x) => !x.excluded);
+  const games7d = countable.filter((x) => x.game.date >= d7Iso && x.game.date <= refDateIso);
+  const games15d = countable.filter((x) => x.game.date >= d15Iso && x.game.date <= refDateIso);
+  const games30d = countable.filter((x) => x.game.date >= d30Iso && x.game.date <= refDateIso);
 
   const sumFpts = (arr: typeof evaluatedGames) =>
     arr.reduce((acc, curr) => acc + curr.totalFpts, 0);

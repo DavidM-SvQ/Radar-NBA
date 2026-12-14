@@ -1743,7 +1743,7 @@ export function CareerHistoryPanel({
                       setPlayerChartMetric(e.target.value as PlayerChartMetricKey);
                       setHoveredIdx(null);
                     }}
-                    className="h-7 px-2.5 bg-[#0B1120] border border-[#1E293B] hover:border-[#283548] focus:border-orange-500/60 rounded-lg text-[11px] font-medium text-slate-200 focus:outline-none cursor-pointer"
+                    className="h-7 px-2.5 bg-[#0B1120] border border-[#1E293B] hover:border-[#283548] focus:border-orange-500/60 rounded-lg text-[11px] font-medium text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 cursor-pointer"
                   >
                     {PLAYER_CHART_GROUPS.map((grp) => (
                       <optgroup key={grp} label={grp} className="bg-[#0F172A] text-slate-300">
@@ -2498,7 +2498,7 @@ export function CareerHistoryPanel({
                     setTeamChartMetric(e.target.value as TeamChartMetricKey);
                     setHoveredIdx(null);
                   }}
-                  className="h-7 px-2.5 bg-[#0B1120] border border-[#1E293B] hover:border-[#283548] focus:border-orange-500/60 rounded-lg text-[11px] font-medium text-slate-200 focus:outline-none cursor-pointer"
+                  className="h-7 px-2.5 bg-[#0B1120] border border-[#1E293B] hover:border-[#283548] focus:border-orange-500/60 rounded-lg text-[11px] font-medium text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 cursor-pointer"
                 >
                   {TEAM_CHART_GROUPS.map((grp) => (
                     <optgroup key={grp} label={grp} className="bg-[#0F172A] text-slate-300">

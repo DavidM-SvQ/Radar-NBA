@@ -43,6 +43,7 @@ import {
 import { ScoutingChronicleTab } from './scouting/ScoutingChronicleTab';
 import { isEditableKeyboardTarget } from '../utils/keyboardShortcuts';
 import type { RecentHistoryEntry } from '../utils/recentHistory';
+import { appLogger } from '../utils/logger';
 
 // Re-export para compatibilidad 100% con importadores existentes
 export { renderEditorialParagraphs, renderHighlightedInline };
@@ -135,7 +136,7 @@ export function GameScoutingReportModal({
         })
         .catch((err) => {
           if (activeRequestIdRef.current !== reqId) return;
-          console.warn('Narrative warning:', err);
+          appLogger.warn('GameScoutingReport', 'Narrative fetch warning', err);
           setNarrativeError(
             'La redacción automática tardó más de lo previsto. Puedes reintentarla al instante.'
           );

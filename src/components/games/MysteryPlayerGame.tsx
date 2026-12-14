@@ -1021,7 +1021,7 @@ export function MysteryPlayerGame({
               }}
               placeholder={`Intento ${guessRows.length + 1} de ${MAX_ATTEMPTS}: escribe un jugador NBA (ej. Jayson Tatum, Nikola Jokić...)`}
               autoComplete="off"
-              className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-[#080E1B] border border-[#283548] focus:border-orange-500 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+              className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-[#080E1B] border border-[#283548] focus:border-orange-500 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
             />
           </div>
 

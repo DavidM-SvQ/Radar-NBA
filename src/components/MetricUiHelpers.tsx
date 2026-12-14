@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ArrowUpDown, FileText, Info } from 'lucide-react';
 import {
@@ -16,7 +16,7 @@ interface MetricInfoTooltipProps {
   iconClassName?: string;
 }
 
-export function MetricInfoTooltip({
+export const MetricInfoTooltip = memo(function MetricInfoTooltip({
   helpKey,
   customHelp,
   fallbackTitle,
@@ -113,7 +113,7 @@ export function MetricInfoTooltip({
           updatePosition();
           setOpen((prev) => !prev);
         }}
-        className="inline-flex items-center justify-center p-1.5 sm:p-0.5 rounded-md text-slate-400 sm:text-slate-500 hover:text-orange-400 active:text-orange-400 focus:outline-none focus-visible:text-orange-400 transition-colors shrink-0 touch-manipulation"
+        className="inline-flex items-center justify-center p-1.5 sm:p-0.5 rounded-md text-slate-400 sm:text-slate-500 hover:text-orange-400 active:text-orange-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus-visible:text-orange-400 transition-colors shrink-0 touch-manipulation"
       >
         <Info className={iconClassName} />
       </button>
@@ -160,7 +160,7 @@ export function MetricInfoTooltip({
         )}
     </>
   );
-}
+});
 
 interface ButtonWithHoverTooltipProps {
   label: string;
@@ -340,7 +340,7 @@ export function ColumnHelpHeader({
             e.stopPropagation();
             onSort();
           }}
-          className={`inline-flex items-center gap-1 transition-colors whitespace-nowrap focus:outline-none focus-visible:text-orange-400 ${
+          className={`inline-flex items-center gap-1 transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus-visible:text-orange-400 ${
             activeSort
               ? 'text-orange-400 font-semibold'
               : 'hover:text-slate-100'
@@ -387,7 +387,7 @@ export interface SortableThProps {
   colSpan?: number;
 }
 
-export function SortableTh({
+export const SortableTh = memo(function SortableTh({
   label,
   active,
   asc,
@@ -417,7 +417,7 @@ export function SortableTh({
           onSort();
         }
       }}
-      className={`group/th cursor-pointer select-none transition-colors hover:bg-[#162033]/90 focus:outline-none focus-visible:bg-[#162033] ${
+      className={`group/th cursor-pointer select-none transition-colors hover:bg-[#162033]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus-visible:bg-[#162033] ${
         align === 'right'
           ? 'text-right'
           : align === 'center'
@@ -462,7 +462,7 @@ export function SortableTh({
       </div>
     </th>
   );
-}
+});
 
 interface NbaComparisonBarProps {
   value: number;
@@ -471,7 +471,7 @@ interface NbaComparisonBarProps {
   showValueLabel?: string;
 }
 
-export function NbaComparisonBar({
+export const NbaComparisonBar = memo(function NbaComparisonBar({
   value,
   benchmark,
   compact = false,
@@ -502,7 +502,7 @@ export function NbaComparisonBar({
       </div>
     </div>
   );
-}
+});
 
 export interface BreakdownDetailCellProps {
   children: ReactNode;

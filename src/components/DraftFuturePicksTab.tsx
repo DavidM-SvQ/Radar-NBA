@@ -322,7 +322,7 @@ export function DraftFuturePicksTab({
                     | 'favorableSwaps'
                 )
               }
-              className="h-9 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+              className="h-9 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
             >
               <option value="draftCapitalScore">Orden: Índice Capital Draft</option>
               <option value="controlledFirsts">Orden: 1ª Rondas Controladas</option>
@@ -417,7 +417,7 @@ export function DraftFuturePicksTab({
                             ) : (
                               <span className="text-[11px] text-rose-400/70">0</span>
                             )}
-                            <span className="text-[9px] text-slate-500">
+                            <span className="text-[10.5px] text-slate-500">
                               {c2 > 0 ? `${c2}×2R` : '—'}
                             </span>
                           </div>
@@ -457,7 +457,7 @@ export function DraftFuturePicksTab({
                       aria-label="Seleccionar franquicia para ver cartera de rondas"
                       value={activeTeam.teamAbbr}
                       onChange={(e) => setSelectedTeamAbbr(e.target.value)}
-                      className="h-9 px-3 rounded-lg bg-[#0B1120] border border-[#1E293B] font-display text-sm font-bold text-slate-100 focus:outline-none focus:border-orange-500"
+                      className="h-9 px-3 rounded-lg bg-[#0B1120] border border-[#1E293B] font-display text-sm font-bold text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                     >
                       {[...teams]
                         .sort((a, b) => a.teamName.localeCompare(b.teamName, 'es'))

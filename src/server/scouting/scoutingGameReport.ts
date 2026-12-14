@@ -2,12 +2,12 @@
 import { STATIC_SCHEDULE_2027 } from "../../utils/staticSchedule.ts";
 import { NBA_TEAMS_MAP } from "../../utils/teamLogos.ts";
 import { getLeagueHeroicShots } from "../nbaAdvancedStatsService.ts";
+import { getCompletedSpecialExhibitionGames2027 } from "../nbaSnapshotStore.ts";
 import { translateHeroicShotActionCompactEs } from "../../utils/heroicPlayEs.ts";
 import {
   KNOWN_SPANISH_NBA_PLAYERS,
   NBA_LIVE_HEADERS,
   NBA_TEAM_ARENAS,
-  __name,
   buildShortPlayerName,
   computeHollingerGmSc,
   formatThousandsEs,
@@ -45,6 +45,7 @@ export function createScoutingGameReport(
     let homeLog;
     let awayTeamObj;
     let awayLog;
+    let specGame = null;
     const staticSched = scheduleGames.find((s) => s.gameId === eventId) || STATIC_SCHEDULE_2027.find((s) => s.gameId === eventId);
     for (const t of full.teams) {
       const g = t.games.find((x) => x.eventId === eventId);
@@ -60,17 +61,29 @@ export function createScoutingGameReport(
       }
     }
     if (!homeTeamObj || !homeLog || !awayTeamObj || !awayLog) {
+      const specialGames = await getCompletedSpecialExhibitionGames2027(biosMap, { forceRefresh });
+      specGame = specialGames.find((sg) => sg.eventId === eventId) || null;
+      if (specGame) {
+        homeTeamObj = full.teams.find((t) => t.abbreviation === specGame.homeAbbr);
+        awayTeamObj = full.teams.find((t) => t.abbreviation === specGame.awayAbbr);
+        if (homeTeamObj && awayTeamObj) {
+          homeLog = { ...specGame.homeLog, isHome: true };
+          awayLog = { ...specGame.awayLog, isHome: false };
+        }
+      }
+    }
+    if (!homeTeamObj || !homeLog || !awayTeamObj || !awayLog) {
       throw new Error(`Encuentro ${eventId} no encontrado en el registro oficial NBA.`);
     }
     const gameDate = homeLog.date.slice(0, 10);
     const seasonLabel = homeLog.seasonLabel;
     const homeAbbr = homeTeamObj.abbreviation;
     const awayAbbr = awayTeamObj.abbreviation;
-    const playerById = /* @__PURE__ */ new Map();
+    const playerById = new Map();
     for (const p of full.allPlayers) {
       playerById.set(p.id, p);
     }
-    const espnInjuriesMap = seasonLabel === "2026-27" ? await fetchEspnInjuriesByName(forceRefresh) : /* @__PURE__ */ new Map();
+    const espnInjuriesMap = seasonLabel === "2026-27" ? await fetchEspnInjuriesByName(forceRefresh) : new Map();
     let cdnGame = null;
     if (/^00\d{8}$/.test(eventId)) {
       const ttl = seasonLabel === "2026-27" ? 10 * 60 * 1e3 : 120 * 60 * 1e3;
@@ -125,8 +138,8 @@ export function createScoutingGameReport(
     }
 
     const fallbackArena = NBA_TEAM_ARENAS[homeAbbr] || { arenaName: `Pabellón de ${homeTeamObj.shortName}`, arenaCity: homeTeamObj.name };
-    const arenaName = String(cdnGame?.arena?.arenaName || "").trim() || String(espnEventData?.venueName || "").trim() || fallbackArena.arenaName;
-    const arenaCity = String(cdnGame?.arena?.arenaCity || "").trim() || String(espnEventData?.venueCity || "").trim() || fallbackArena.arenaCity;
+    const arenaName = String(cdnGame?.arena?.arenaName || "").trim() || String(specGame?.arenaName || "").trim() || String(espnEventData?.venueName || "").trim() || fallbackArena.arenaName;
+    const arenaCity = String(cdnGame?.arena?.arenaCity || "").trim() || String(specGame?.arenaCity || "").trim() || String(espnEventData?.venueCity || "").trim() || fallbackArena.arenaCity;
     const rawAttendance = Number(cdnGame?.attendance) || Number(espnEventData?.attendance) || 0;
     const attendance = rawAttendance > 0 ? rawAttendance : null;
     const attendanceFormatted = attendance !== null ? `${formatThousandsEs(attendance)} espectadores` : "Aforo oficial NBA";
@@ -181,23 +194,23 @@ export function createScoutingGameReport(
         decisivePeriodLabel = `Cierre en ${p4.label} (${p4.awayScore}-${p4.homeScore})`;
       }
     }
-    const computeRecordUpToDate = __name((tm) => {
+    const computeRecordUpToDate = (tm) => {
       const slice = tm.games.filter((g) => g.seasonLabel === seasonLabel && g.date.slice(0, 10) <= gameDate);
       const w = slice.filter((g) => g.result === "W").length;
       const l = slice.length - w;
       return `${w}-${l}`;
-    }, "computeRecordUpToDate");
+    };
     const spanishDetails = [];
     const milestonesList = [];
-    const seenSpanishIds = /* @__PURE__ */ new Set();
-    const buildSideReport = __name((sideRole, teamObj, teamLog, cdnTeam, oppAbbr) => {
+    const seenSpanishIds = new Set();
+    const buildSideReport = (sideRole, teamObj, teamLog, cdnTeam, oppAbbr) => {
       const abbr = teamObj.abbreviation;
       const isWinner = teamLog.result === "W";
       const starters = [];
       const bench = [];
       const absencesAndDnp = [];
-      const playedIdsTonight = /* @__PURE__ */ new Set();
-      const listedIdsTonight = /* @__PURE__ */ new Set();
+      const playedIdsTonight = new Set();
+      const listedIdsTonight = new Set();
       const cdnPlayers = Array.isArray(cdnTeam?.players) ? cdnTeam.players : [];
       if (cdnPlayers.length > 0) {
         for (const cp of cdnPlayers) {
@@ -269,6 +282,37 @@ export function createScoutingGameReport(
             milestonesList.push({ playerId: pid, name: fullName, jersey, teamAbbr: abbr, type: tripleDouble ? "TD" : "DD", detail: `#${jersey} ${fullName} (${abbr}): ${pts} PTS \xB7 ${reb} REB \xB7 ${ast} AST${stl >= 10 ? ` \xB7 ${stl} ROB` : ""}${blk >= 10 ? ` \xB7 ${blk} TAP` : ""}` });
           }
         }
+      } else if (specGame && Array.isArray(specGame.playerLogs) && specGame.playerLogs.length > 0) {
+        const memMatched = [];
+        for (const pl of specGame.playerLogs) {
+          if (pl.teamAbbr !== abbr) continue;
+          const pid = String(pl.playerId || "");
+          playedIdsTonight.add(pid);
+          listedIdsTonight.add(pid);
+          const bio = biosMap.get(pid);
+          const fullName = String(pl.playerName || bio?.name || pid);
+          const jersey = sanitizeJersey(pl.jersey, bio?.jersey);
+          const country = bio?.country || "";
+          const isSpanish = isSpanishPlayerCheck(fullName, country);
+          const tens = [pl.points, pl.rebounds, pl.assists, pl.steals, pl.blocks].filter((v) => v >= 10).length;
+          const tripleDouble = pl.points >= 10 && pl.rebounds >= 10 && pl.assists >= 10;
+          const doubleDouble = !tripleDouble && tens >= 2;
+          const minParsed = parseIsoMinutes(pl.minutes);
+          const lineObj = { playerId: pid, name: fullName, shortName: buildShortPlayerName(fullName), jersey, position: pl.position || bio?.position || "JUG", country, isSpanish, isStarter: Boolean(pl.isStarter), minutes: pl.minutes, minutesFormatted: minParsed.formatted, points: pl.points, rebounds: pl.rebounds, oreb: pl.oreb, dreb: pl.dreb, assists: pl.assists, steals: pl.steals, blocks: pl.blocks, turnovers: pl.turnovers, fouls: pl.fouls, plusMinus: pl.plusMinus, fgm: pl.fgm, fga: pl.fga, fgPct: pl.fgPct, fg3m: pl.fg3m, fg3a: pl.fg3a, fg3Pct: pl.fg3Pct, ftm: pl.ftm, fta: pl.fta, ftPct: pl.ftPct, tsPct: pl.tsPct, gameScore: pl.gameScore, ptsPaint: Math.max(0, (pl.fgm - pl.fg3m) * 2), doubleDouble, tripleDouble };
+          memMatched.push(lineObj);
+          if (isSpanish && !seenSpanishIds.has(pid)) {
+            seenSpanishIds.add(pid);
+            spanishDetails.push({ playerId: pid, name: fullName, jersey, teamAbbr: abbr, played: true, lineSummary: `#${jersey} ${fullName} (${abbr}): ${pl.points} PTS, ${pl.rebounds} REB, ${pl.assists} AST en ${minParsed.formatted} min` });
+          }
+          if (tripleDouble || doubleDouble) {
+            milestonesList.push({ playerId: pid, name: fullName, jersey, teamAbbr: abbr, type: tripleDouble ? "TD" : "DD", detail: `#${jersey} ${fullName} (${abbr}): ${pl.points} PTS \xB7 ${pl.rebounds} REB \xB7 ${pl.assists} AST` });
+          }
+        }
+        memMatched.sort((a, b) => Number(b.isStarter) - Number(a.isStarter) || b.minutes - a.minutes);
+        memMatched.forEach((pl, idx) => {
+          if (pl.isStarter || (starters.length < 5 && idx < 5)) starters.push({ ...pl, isStarter: true });
+          else bench.push({ ...pl, isStarter: false });
+        });
       } else {
         const memMatched = [];
         for (const p of full.allPlayers) {
@@ -356,7 +400,7 @@ export function createScoutingGameReport(
         if (otherSeasonGames.length >= 1) {
           const totalGamesSample = otherSeasonGames.length + 1;
           const highs = {};
-          const evalSeasonHigh = __name((colKey, tonightVal, extractOther, opts) => {
+          const evalSeasonHigh = (colKey, tonightVal, extractOther, opts) => {
             if (opts?.qualifyTonight === false) return;
             if ((opts?.minPositive ?? true) && tonightVal <= 0) return;
             const eligibleOthers = opts?.qualifyOther ? otherSeasonGames.filter(opts.qualifyOther) : otherSeasonGames;
@@ -382,18 +426,18 @@ export function createScoutingGameReport(
               }
               highs[colKey] = { mode: "tied", prevBest: round1(maxOther), gamesPlayed: totalGamesSample };
             }
-          }, "evalSeasonHigh");
+          };
           evalSeasonHigh("min", pl.minutes, (g) => g.minutes, { eps: 0.09 });
           evalSeasonHigh("pts", pl.points, (g) => g.points);
           evalSeasonHigh("fgm", pl.fgm, (g) => g.fgm);
           evalSeasonHigh("fga", pl.fga, (g) => g.fga);
-          evalSeasonHigh("fgPct", pl.fgPct, (g) => g.fgPct, { qualifyTonight: pl.fga >= 4, qualifyOther: __name((g) => g.fga >= 4, "qualifyOther"), eps: 0.15, skipRoutinePerfectTie: true });
+          evalSeasonHigh("fgPct", pl.fgPct, (g) => g.fgPct, { qualifyTonight: pl.fga >= 4, qualifyOther: (g) => g.fga >= 4, eps: 0.15, skipRoutinePerfectTie: true });
           evalSeasonHigh("fg3m", pl.fg3m, (g) => g.fg3m);
           evalSeasonHigh("fg3a", pl.fg3a, (g) => g.fg3a);
-          evalSeasonHigh("fg3Pct", pl.fg3Pct, (g) => g.fg3Pct, { qualifyTonight: pl.fg3a >= 3, qualifyOther: __name((g) => g.fg3a >= 3, "qualifyOther"), eps: 0.15, skipRoutinePerfectTie: true });
+          evalSeasonHigh("fg3Pct", pl.fg3Pct, (g) => g.fg3Pct, { qualifyTonight: pl.fg3a >= 3, qualifyOther: (g) => g.fg3a >= 3, eps: 0.15, skipRoutinePerfectTie: true });
           evalSeasonHigh("ftm", pl.ftm, (g) => g.ftm);
           evalSeasonHigh("fta", pl.fta, (g) => g.fta);
-          evalSeasonHigh("ftPct", pl.ftPct, (g) => g.ftPct, { qualifyTonight: pl.fta >= 4, qualifyOther: __name((g) => g.fta >= 4, "qualifyOther"), eps: 0.15, skipRoutinePerfectTie: true });
+          evalSeasonHigh("ftPct", pl.ftPct, (g) => g.ftPct, { qualifyTonight: pl.fta >= 4, qualifyOther: (g) => g.fta >= 4, eps: 0.15, skipRoutinePerfectTie: true });
           evalSeasonHigh("oreb", pl.oreb, (g) => g.oreb);
           evalSeasonHigh("dreb", pl.dreb, (g) => g.dreb);
           evalSeasonHigh("reb", pl.rebounds, (g) => g.rebounds);
@@ -402,8 +446,8 @@ export function createScoutingGameReport(
           evalSeasonHigh("blk", pl.blocks, (g) => g.blocks);
           evalSeasonHigh("plusMinus", pl.plusMinus, (g) => g.plusMinus, { minPositive: true });
           evalSeasonHigh("gameScore", pl.gameScore, (g) => g.gameScore, { minPositive: true, eps: 0.09 });
-          evalSeasonHigh("tsPct", pl.tsPct, (g) => g.tsPct, { qualifyTonight: pl.fga + pl.fta >= 5, qualifyOther: __name((g) => g.fga + g.fta >= 5, "qualifyOther"), eps: 0.15 });
-          evalSeasonHigh("usgEst", pl.usgEst || 0, (g) => g.usgEst || 0, { qualifyTonight: pl.minutes >= 10, qualifyOther: __name((g) => g.minutes >= 10, "qualifyOther"), eps: 0.25 });
+          evalSeasonHigh("tsPct", pl.tsPct, (g) => g.tsPct, { qualifyTonight: pl.fga + pl.fta >= 5, qualifyOther: (g) => g.fga + g.fta >= 5, eps: 0.15 });
+          evalSeasonHigh("usgEst", pl.usgEst || 0, (g) => g.usgEst || 0, { qualifyTonight: pl.minutes >= 10, qualifyOther: (g) => g.minutes >= 10, eps: 0.25 });
           if (Object.keys(highs).length > 0) {
             pl.seasonHighs = highs;
           }
@@ -426,7 +470,7 @@ export function createScoutingGameReport(
       const podium = rankedForPodium.map((item, idx) => ({ stars: 3 - idx, playerId: item.pl.playerId, jersey: item.pl.jersey, name: item.pl.name, position: item.pl.position, points: item.pl.points, rebounds: item.pl.rebounds, assists: item.pl.assists, plusMinus: item.pl.plusMinus, fgm: item.pl.fgm, fga: item.pl.fga, tsPct: item.pl.tsPct, shortLine: `${item.pl.points}P \xB7 ${item.pl.rebounds}R \xB7 ${item.pl.assists}A \xB7 ${item.pl.plusMinus >= 0 ? `+${item.pl.plusMinus}` : item.pl.plusMinus}`, gameScore: item.pl.gameScore, podiumScore: item.podiumScore }));
       const placeholderNextGame = { hasScheduledGame: false, record: computeRecordUpToDate(teamObj), conference: teamObj.conference, conferenceRank: teamObj.playoffSeed || 1, streakCode: teamObj.streakCode || "\u2014", opponentAbbr: "", opponentName: "", isHome: true, dateFormatted: "", timeFormatted: "", arenaName: "", arenaCity: "" };
       return { teamId: teamObj.id, abbr, name: teamObj.name, shortName: teamObj.shortName, recordAfter: placeholderNextGame.record, score: teamLog.pointsFor, isWinner, isBackToBack: teamLog.isBackToBack, starters, bench, totals, absencesAndDnp, podium, nextGame: placeholderNextGame };
-    }, "buildSideReport");
+    };
     const awaySide = buildSideReport("away", awayTeamObj, awayLog, cdnGame?.awayTeam, homeAbbr);
     const homeSide = buildSideReport("home", homeTeamObj, homeLog, cdnGame?.homeTeam, awayAbbr);
     const fouledOutTargets = [
@@ -437,7 +481,12 @@ export function createScoutingGameReport(
       fetchPlayByPlayFoulOuts(eventId, fouledOutTargets, seasonLabel, forceRefresh, { gameDate, awayAbbr, homeAbbr }),
       resolveTeamNextGameInfo({ currentEventId: eventId, teamObj: awayTeamObj, recordAfter: awaySide.recordAfter, fullTeams: full.teams, gameDate, seasonLabel, scheduleGames, forceRefresh }),
       resolveTeamNextGameInfo({ currentEventId: eventId, teamObj: homeTeamObj, recordAfter: homeSide.recordAfter, fullTeams: full.teams, gameDate, seasonLabel, scheduleGames, forceRefresh }),
-      fetchPlayByPlayHighlights(eventId, awayAbbr, homeAbbr, winnerAbbr, seasonLabel, forceRefresh, gameDate),
+      fetchPlayByPlayHighlights(eventId, awayAbbr, homeAbbr, winnerAbbr, seasonLabel, forceRefresh, gameDate, {
+        awayPlayers: [...awaySide.starters, ...awaySide.bench],
+        homePlayers: [...homeSide.starters, ...homeSide.bench],
+        cdnAwayPlayers: cdnGame?.awayTeam?.players,
+        cdnHomePlayers: cdnGame?.homeTeam?.players,
+      }),
       getLeagueHeroicShots("all", false).catch(() => null),
     ]);
     awaySide.nextGame = awayNextGame;
@@ -559,7 +608,7 @@ export function createScoutingGameReport(
     const otSuffix = isOvertime ? overtimeCount > 1 ? ` (${overtimeCount} PR)` : " (PR)" : "";
     const pasoBTitle = `${awaySide.name} vs ${homeSide.name} | ${awaySide.score}-${homeSide.score}${otSuffix} | ${arenaName}, ${arenaCity} (${attendanceFormatted})`;
     const teamComparisonRows = [];
-    const pushTeamRow = __name((opts) => {
+    const pushTeamRow = (opts) => {
       const dec = opts.decimals ?? 0;
       const suf = opts.suffix ?? "";
       const rawDiff = opts.awayVal - opts.homeVal;
@@ -575,7 +624,7 @@ export function createScoutingGameReport(
       const absStr = dec === 0 ? `${Math.round(Math.abs(rawDiff))}${suf}` : `${Math.abs(rawDiff).toFixed(dec)}${suf}`;
       const diffDisplay = betterSide === "tie" ? "Igualado" : `+${absStr} ${winnerAbbrRow}`;
       teamComparisonRows.push({ key: opts.key, label: opts.label, helpKey: opts.helpKey, awayDisplay: opts.awayDisplay, homeDisplay: opts.homeDisplay, awayNumeric: opts.awayVal, homeNumeric: opts.homeVal, diffDisplay, betterSide, section: opts.section, lowerIsBetter: opts.lowerIsBetter });
-    }, "pushTeamRow");
+    };
     const at = awaySide.totals;
     const ht = homeSide.totals;
     pushTeamRow({ key: "pts", label: "Puntos Totales", helpKey: "ptsBase", awayVal: at.points, homeVal: ht.points, awayDisplay: `${at.points}`, homeDisplay: `${ht.points}`, section: "scoring_shooting" });
@@ -607,7 +656,7 @@ export function createScoutingGameReport(
     const awayPool = [...awaySide.starters, ...awaySide.bench];
     const homePool = [...homeSide.starters, ...homeSide.bench];
     const leaderComparisonRows = [];
-    const pickTopLeader = __name((pool, getter, tieBreakMoreMinutes = false) => {
+    const pickTopLeader = (pool, getter, tieBreakMoreMinutes = false) => {
       if (pool.length === 0) return null;
       return [...pool].sort((a, b) => {
         const diff = getter(b) - getter(a);
@@ -618,12 +667,12 @@ export function createScoutingGameReport(
         if (b.gameScore !== a.gameScore) return b.gameScore - a.gameScore;
         return a.minutes - b.minutes;
       })[0];
-    }, "pickTopLeader");
-    const playerByNameKey = /* @__PURE__ */ new Map();
+    };
+    const playerByNameKey = new Map();
     for (const p of full.allPlayers) {
       playerByNameKey.set(normalizePlain(p.name), p);
     }
-    const resolvePlayerBaselineLogs = __name((playerId, fullName) => {
+    const resolvePlayerBaselineLogs = (playerId, fullName) => {
       const summary = playerById.get(playerId) || playerByNameKey.get(normalizePlain(fullName));
       if (!summary) return { logs: [] };
       const seasonLogs = summary.games.filter((g) => g.seasonLabel === seasonLabel && g.minutes > 0);
@@ -632,31 +681,31 @@ export function createScoutingGameReport(
       }
       const allActiveLogs = summary.games.filter((g) => g.minutes > 0);
       return { summary, logs: allActiveLogs.length >= 2 ? allActiveLogs : [] };
-    }, "resolvePlayerBaselineLogs");
-    const avgOf = __name((logs, fn) => {
+    };
+    const avgOf = (logs, fn) => {
       if (logs.length === 0) return null;
       const sum = logs.reduce((acc, g) => acc + fn(g), 0);
       return round1(sum / logs.length);
-    }, "avgOf");
-    const leaderDefs = [{ key: "min", label: "Minutos Jugados", groupLabel: "I. Volumen Base y Tableros", helpKey: "minBase", getter: __name((p) => p.minutes, "getter"), formatStat: __name((p) => `${p.minutesFormatted}`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.minutes), "baselineGetter"), deltaUnit: "m", surgeThreshold: 3, isElite: __name((v) => v >= 38, "isElite"), decimals: 1, diffSuffix: "m" }, { key: "pts", label: "Puntos", groupLabel: "I. Volumen Base y Tableros", helpKey: "ptsBase", getter: __name((p) => p.points, "getter"), formatStat: __name((p) => `${p.points} PTS`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.points), "baselineGetter"), surgeThreshold: 3, isElite: __name((v) => v >= 30, "isElite"), diffSuffix: " PTS" }, { key: "reb", label: "Rebotes Totales", groupLabel: "I. Volumen Base y Tableros", helpKey: "rebBase", getter: __name((p) => p.rebounds, "getter"), formatStat: __name((p) => `${p.rebounds} REB`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.rebounds), "baselineGetter"), surgeThreshold: 2, isElite: __name((v) => v >= 13, "isElite"), diffSuffix: " REB" }, { key: "ast", label: "Asistencias", groupLabel: "I. Volumen Base y Tableros", helpKey: "astBase", getter: __name((p) => p.assists, "getter"), formatStat: __name((p) => `${p.assists} AST`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.assists), "baselineGetter"), surgeThreshold: 1.8, isElite: __name((v) => v >= 10, "isElite"), diffSuffix: " AST" }, { key: "oreb", label: "Rebotes Ofensivos", groupLabel: "I. Volumen Base y Tableros", helpKey: "orebBase", getter: __name((p) => p.oreb, "getter"), formatStat: __name((p) => `${p.oreb} OREB`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.oreb), "baselineGetter"), surgeThreshold: 1.2, isElite: __name((v) => v >= 5, "isElite"), diffSuffix: " OR" }, { key: "tc", label: "Tiros de Campo Anotados", groupLabel: "II. Producci\xF3n de Tiro y Eficiencia", helpKey: "fgmMade", getter: __name((p) => p.fgm, "getter"), formatStat: __name((p) => `${p.fgm}/${p.fga} TC`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.fgm), "baselineGetter"), surgeThreshold: 2, isElite: __name((v) => v >= 11, "isElite"), diffSuffix: " TC" }, { key: "fg3m", label: "Triples Anotados", groupLabel: "II. Producci\xF3n de Tiro y Eficiencia", helpKey: "fg3m", getter: __name((p) => p.fg3m, "getter"), formatStat: __name((p) => `${p.fg3m}/${p.fg3a} T3`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.fg3m), "baselineGetter"), surgeThreshold: 1.2, isElite: __name((v) => v >= 5, "isElite"), diffSuffix: " T3" }, { key: "tl", label: "Tiros Libres Anotados", groupLabel: "II. Producci\xF3n de Tiro y Eficiencia", helpKey: "ftmMade", getter: __name((p) => p.ftm, "getter"), formatStat: __name((p) => `${p.ftm}/${p.fta} TL`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.ftm), "baselineGetter"), surgeThreshold: 1.8, isElite: __name((v) => v >= 8, "isElite"), diffSuffix: " TL" }, { key: "tsPct", label: "Acierto Real (TS%)", groupLabel: "II. Producci\xF3n de Tiro y Eficiencia", helpKey: "tsPct", filter: __name((p) => p.fga >= 6, "filter"), getter: __name((p) => p.tsPct, "getter"), formatStat: __name((p) => `${p.tsPct.toFixed(1)}%`, "formatStat"), baselineGetter: __name((logs, summary) => {
+    };
+    const leaderDefs = [{ key: "min", label: "Minutos Jugados", groupLabel: "I. Volumen Base y Tableros", helpKey: "minBase", getter: (p) => p.minutes, formatStat: (p) => `${p.minutesFormatted}`, baselineGetter: (logs) => avgOf(logs, (g) => g.minutes), deltaUnit: "m", surgeThreshold: 3, isElite: (v) => v >= 38, decimals: 1, diffSuffix: "m" }, { key: "pts", label: "Puntos", groupLabel: "I. Volumen Base y Tableros", helpKey: "ptsBase", getter: (p) => p.points, formatStat: (p) => `${p.points} PTS`, baselineGetter: (logs) => avgOf(logs, (g) => g.points), surgeThreshold: 3, isElite: (v) => v >= 30, diffSuffix: " PTS" }, { key: "reb", label: "Rebotes Totales", groupLabel: "I. Volumen Base y Tableros", helpKey: "rebBase", getter: (p) => p.rebounds, formatStat: (p) => `${p.rebounds} REB`, baselineGetter: (logs) => avgOf(logs, (g) => g.rebounds), surgeThreshold: 2, isElite: (v) => v >= 13, diffSuffix: " REB" }, { key: "ast", label: "Asistencias", groupLabel: "I. Volumen Base y Tableros", helpKey: "astBase", getter: (p) => p.assists, formatStat: (p) => `${p.assists} AST`, baselineGetter: (logs) => avgOf(logs, (g) => g.assists), surgeThreshold: 1.8, isElite: (v) => v >= 10, diffSuffix: " AST" }, { key: "oreb", label: "Rebotes Ofensivos", groupLabel: "I. Volumen Base y Tableros", helpKey: "orebBase", getter: (p) => p.oreb, formatStat: (p) => `${p.oreb} OREB`, baselineGetter: (logs) => avgOf(logs, (g) => g.oreb), surgeThreshold: 1.2, isElite: (v) => v >= 5, diffSuffix: " OR" }, { key: "tc", label: "Tiros de Campo Anotados", groupLabel: "II. Producci\xF3n de Tiro y Eficiencia", helpKey: "fgmMade", getter: (p) => p.fgm, formatStat: (p) => `${p.fgm}/${p.fga} TC`, baselineGetter: (logs) => avgOf(logs, (g) => g.fgm), surgeThreshold: 2, isElite: (v) => v >= 11, diffSuffix: " TC" }, { key: "fg3m", label: "Triples Anotados", groupLabel: "II. Producci\xF3n de Tiro y Eficiencia", helpKey: "fg3m", getter: (p) => p.fg3m, formatStat: (p) => `${p.fg3m}/${p.fg3a} T3`, baselineGetter: (logs) => avgOf(logs, (g) => g.fg3m), surgeThreshold: 1.2, isElite: (v) => v >= 5, diffSuffix: " T3" }, { key: "tl", label: "Tiros Libres Anotados", groupLabel: "II. Producci\xF3n de Tiro y Eficiencia", helpKey: "ftmMade", getter: (p) => p.ftm, formatStat: (p) => `${p.ftm}/${p.fta} TL`, baselineGetter: (logs) => avgOf(logs, (g) => g.ftm), surgeThreshold: 1.8, isElite: (v) => v >= 8, diffSuffix: " TL" }, { key: "tsPct", label: "Acierto Real (TS%)", groupLabel: "II. Producci\xF3n de Tiro y Eficiencia", helpKey: "tsPct", filter: (p) => p.fga >= 6, getter: (p) => p.tsPct, formatStat: (p) => `${p.tsPct.toFixed(1)}%`, baselineGetter: (logs, summary) => {
       if (logs.length === 0) return summary?.advanced?.tsPct ?? null;
       const pts = logs.reduce((s, g) => s + g.points, 0);
       const fga = logs.reduce((s, g) => s + g.fga, 0);
       const fta = logs.reduce((s, g) => s + g.fta, 0);
       const denom = 2 * (fga + 0.44 * fta);
       return denom > 0 ? round1(pts / denom * 100) : avgOf(logs, (g) => g.tsPct);
-    }, "baselineGetter"), deltaUnit: "%", surgeThreshold: 4.5, isElite: __name((v, p) => p.fga >= 6 && v >= 70, "isElite"), decimals: 1, diffSuffix: "%" }, { key: "tov", label: "P\xE9rdidas", groupLabel: "III. Control de Bal\xF3n y Defensa", helpKey: "leaderTurnovers", getter: __name((p) => p.turnovers, "getter"), formatStat: __name((p) => `${p.turnovers} PER`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.turnovers), "baselineGetter"), surgeThreshold: 0.8, isElite: __name((v) => v <= 1, "isElite"), lowerIsBetter: true, diffSuffix: " menos" }, { key: "astTo", label: "Ratio Asistencias/P\xE9rdidas", groupLabel: "III. Control de Bal\xF3n y Defensa", helpKey: "astTo", filter: __name((p) => p.assists >= 4, "filter"), getter: __name((p) => p.turnovers > 0 ? round1(p.assists / p.turnovers) : p.assists, "getter"), formatStat: __name((p) => `${(p.turnovers > 0 ? round1(p.assists / p.turnovers) : p.assists).toFixed(1)} A/P`, "formatStat"), baselineGetter: __name((logs) => {
+    }, deltaUnit: "%", surgeThreshold: 4.5, isElite: (v, p) => p.fga >= 6 && v >= 70, decimals: 1, diffSuffix: "%" }, { key: "tov", label: "P\xE9rdidas", groupLabel: "III. Control de Bal\xF3n y Defensa", helpKey: "leaderTurnovers", getter: (p) => p.turnovers, formatStat: (p) => `${p.turnovers} PER`, baselineGetter: (logs) => avgOf(logs, (g) => g.turnovers), surgeThreshold: 0.8, isElite: (v) => v <= 1, lowerIsBetter: true, diffSuffix: " menos" }, { key: "astTo", label: "Ratio Asistencias/P\xE9rdidas", groupLabel: "III. Control de Bal\xF3n y Defensa", helpKey: "astTo", filter: (p) => p.assists >= 4, getter: (p) => p.turnovers > 0 ? round1(p.assists / p.turnovers) : p.assists, formatStat: (p) => `${(p.turnovers > 0 ? round1(p.assists / p.turnovers) : p.assists).toFixed(1)} A/P`, baselineGetter: (logs) => {
       if (logs.length === 0) return null;
       const ast = logs.reduce((s, g) => s + g.assists, 0);
       const tov = logs.reduce((s, g) => s + g.turnovers, 0);
       return round1(ast / Math.max(1, tov));
-    }, "baselineGetter"), surgeThreshold: 1, isElite: __name((v, p) => p.assists >= 5 && v >= 4.5, "isElite"), decimals: 1 }, { key: "stl", label: "Robos de Bal\xF3n", groupLabel: "III. Control de Bal\xF3n y Defensa", helpKey: "steals", getter: __name((p) => p.steals, "getter"), formatStat: __name((p) => `${p.steals} ROB`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.steals), "baselineGetter"), surgeThreshold: 0.8, isElite: __name((v) => v >= 3, "isElite"), diffSuffix: " ROB" }, { key: "blk", label: "Tapones", groupLabel: "III. Control de Bal\xF3n y Defensa", helpKey: "blocks", getter: __name((p) => p.blocks, "getter"), formatStat: __name((p) => `${p.blocks} TAP`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.blocks), "baselineGetter"), surgeThreshold: 0.8, isElite: __name((v) => v >= 3, "isElite"), diffSuffix: " TAP" }, { key: "pm", label: "Impacto M\xE1s / Menos", groupLabel: "IV. Impacto Avanzado y Rotaci\xF3n", helpKey: "plusMinusBase", getter: __name((p) => p.plusMinus, "getter"), formatStat: __name((p) => `${p.plusMinus >= 0 ? `+${p.plusMinus}` : p.plusMinus}`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.plusMinus), "baselineGetter"), surgeThreshold: 4, isElite: __name((v) => v >= 15, "isElite") }, { key: "gmSc", label: "Valoraci\xF3n (GmSc)", groupLabel: "IV. Impacto Avanzado y Rotaci\xF3n", helpKey: "gmSc", getter: __name((p) => p.gameScore, "getter"), formatStat: __name((p) => `${p.gameScore.toFixed(1)}`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.gameScore), "baselineGetter"), surgeThreshold: 3, isElite: __name((v) => v >= 24, "isElite"), decimals: 1 }, { key: "usgEst", label: "Uso Ofensivo Est. (USG%)", groupLabel: "IV. Impacto Avanzado y Rotaci\xF3n", helpKey: "usgPct", filter: __name((p) => p.minutes >= 12, "filter"), getter: __name((p) => p.usgEst || 0, "getter"), formatStat: __name((p) => `${(p.usgEst || 0).toFixed(1)}%`, "formatStat"), baselineGetter: __name((logs, summary) => {
+    }, surgeThreshold: 1, isElite: (v, p) => p.assists >= 5 && v >= 4.5, decimals: 1 }, { key: "stl", label: "Robos de Bal\xF3n", groupLabel: "III. Control de Bal\xF3n y Defensa", helpKey: "steals", getter: (p) => p.steals, formatStat: (p) => `${p.steals} ROB`, baselineGetter: (logs) => avgOf(logs, (g) => g.steals), surgeThreshold: 0.8, isElite: (v) => v >= 3, diffSuffix: " ROB" }, { key: "blk", label: "Tapones", groupLabel: "III. Control de Bal\xF3n y Defensa", helpKey: "blocks", getter: (p) => p.blocks, formatStat: (p) => `${p.blocks} TAP`, baselineGetter: (logs) => avgOf(logs, (g) => g.blocks), surgeThreshold: 0.8, isElite: (v) => v >= 3, diffSuffix: " TAP" }, { key: "pm", label: "Impacto M\xE1s / Menos", groupLabel: "IV. Impacto Avanzado y Rotaci\xF3n", helpKey: "plusMinusBase", getter: (p) => p.plusMinus, formatStat: (p) => `${p.plusMinus >= 0 ? `+${p.plusMinus}` : p.plusMinus}`, baselineGetter: (logs) => avgOf(logs, (g) => g.plusMinus), surgeThreshold: 4, isElite: (v) => v >= 15 }, { key: "gmSc", label: "Valoraci\xF3n (GmSc)", groupLabel: "IV. Impacto Avanzado y Rotaci\xF3n", helpKey: "gmSc", getter: (p) => p.gameScore, formatStat: (p) => `${p.gameScore.toFixed(1)}`, baselineGetter: (logs) => avgOf(logs, (g) => g.gameScore), surgeThreshold: 3, isElite: (v) => v >= 24, decimals: 1 }, { key: "usgEst", label: "Uso Ofensivo Est. (USG%)", groupLabel: "IV. Impacto Avanzado y Rotaci\xF3n", helpKey: "usgPct", filter: (p) => p.minutes >= 12, getter: (p) => p.usgEst || 0, formatStat: (p) => `${(p.usgEst || 0).toFixed(1)}%`, baselineGetter: (logs, summary) => {
       if (seasonLabel === "2026-27" && summary?.advanced?.usgPct) {
         return round1(summary.advanced.usgPct);
       }
       return avgOf(logs, (g) => g.usgEst || 0);
-    }, "baselineGetter"), deltaUnit: "%", surgeThreshold: 3, isElite: __name((v) => v >= 32, "isElite"), decimals: 1, diffSuffix: "%" }, { key: "sixthMan", label: "Mejor Suplente (6\xBA Hombre)", groupLabel: "IV. Impacto Avanzado y Rotaci\xF3n", helpKey: "sixthMan", filter: __name((p) => !p.isStarter, "filter"), getter: __name((p) => p.gameScore, "getter"), formatStat: __name((p) => `${p.points}P \xB7 ${p.gameScore.toFixed(1)} GmSc`, "formatStat"), baselineGetter: __name((logs) => avgOf(logs, (g) => g.gameScore), "baselineGetter"), surgeThreshold: 2.5, isElite: __name((v) => v >= 14, "isElite"), decimals: 1, diffSuffix: " GmSc" }];
-    const buildLeaderDeltaMeta = __name((val, player, def) => {
+    }, deltaUnit: "%", surgeThreshold: 3, isElite: (v) => v >= 32, decimals: 1, diffSuffix: "%" }, { key: "sixthMan", label: "Mejor Suplente (6\xBA Hombre)", groupLabel: "IV. Impacto Avanzado y Rotaci\xF3n", helpKey: "sixthMan", filter: (p) => !p.isStarter, getter: (p) => p.gameScore, formatStat: (p) => `${p.points}P \xB7 ${p.gameScore.toFixed(1)} GmSc`, baselineGetter: (logs) => avgOf(logs, (g) => g.gameScore), surgeThreshold: 2.5, isElite: (v) => v >= 14, decimals: 1, diffSuffix: " GmSc" }];
+    const buildLeaderDeltaMeta = (val, player, def) => {
       const { summary, logs } = resolvePlayerBaselineLogs(player.playerId, player.name);
       const avg = def.baselineGetter(logs, summary);
       if (avg === null || !Number.isFinite(avg)) return {};
@@ -673,7 +722,7 @@ export function createScoutingGameReport(
       }
       const deltaTone = effectiveDelta >= threshold ? "positive" : effectiveDelta <= -threshold ? "negative" : "neutral";
       return { avg, deltaVsAvg: rawDelta, deltaDisplay, deltaTone };
-    }, "buildLeaderDeltaMeta");
+    };
     for (const def of leaderDefs) {
       const aFiltered = def.filter ? awayPool.filter(def.filter) : awayPool;
       const hFiltered = def.filter ? homePool.filter(def.filter) : homePool;
@@ -759,7 +808,7 @@ export function createScoutingGameReport(
     return report;
   }
   async function buildGameOfficialReportData(eventId, forceRefresh = false) {
-    const cacheKey = `game_official_report_v10:${eventId}`;
+    const cacheKey = `game_official_report_v11:${eventId}`;
     if (!forceRefresh) {
       const cached = reportMemoryCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {

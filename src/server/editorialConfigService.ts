@@ -1,4 +1,3 @@
-// @ts-nocheck
 import fs from "fs";
 import path from "path";
 import { executeUpstashCommand, getRedisRestConfig } from "./upstashRedis.ts";

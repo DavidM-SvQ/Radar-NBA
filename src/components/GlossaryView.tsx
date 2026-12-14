@@ -1650,7 +1650,7 @@ export function GlossaryView({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Buscar sigla o métrica (ej. USG%, NetRtg, PIE)..."
-            className="w-full pl-9 pr-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500 transition-colors"
+            className="w-full pl-9 pr-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 transition-colors"
           />
         </div>
       </div>

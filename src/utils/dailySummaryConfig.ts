@@ -108,6 +108,9 @@ export interface DailySummaryConfigValues {
   streaksLimit: number;
   teamsPerColumn: number;
   injuriesPerColumn: number;
+  showNewsBlock: boolean;
+  newsLimit: number;
+  newsWindowHours: number;
   kpiOrder: HomeKpiId[];
 }
 
@@ -120,6 +123,8 @@ export const DAILY_SUMMARY_CONFIG_BOUNDS = {
   streaksLimit: { min: 4, max: 30 },
   teamsPerColumn: { min: 2, max: 15 },
   injuriesPerColumn: { min: 2, max: 15 },
+  newsLimit: { min: 3, max: 8 },
+  newsWindowHours: { min: 24, max: 168 },
 } as const;
 
 export const DEFAULT_DAILY_SUMMARY_CONFIG_VALUES: DailySummaryConfigValues = {
@@ -131,6 +136,9 @@ export const DEFAULT_DAILY_SUMMARY_CONFIG_VALUES: DailySummaryConfigValues = {
   streaksLimit: 10,
   teamsPerColumn: 5,
   injuriesPerColumn: 5,
+  showNewsBlock: true,
+  newsLimit: 5,
+  newsWindowHours: 72,
   kpiOrder: [...DEFAULT_HOME_KPI_ORDER],
 };
 
@@ -204,6 +212,22 @@ export function normalizeDailySummaryConfig(raw: unknown): DailySummaryConfig {
       DEFAULT_DAILY_SUMMARY_CONFIG_VALUES.injuriesPerColumn,
       DAILY_SUMMARY_CONFIG_BOUNDS.injuriesPerColumn.min,
       DAILY_SUMMARY_CONFIG_BOUNDS.injuriesPerColumn.max
+    ),
+    showNewsBlock:
+      typeof obj.showNewsBlock === 'boolean'
+        ? obj.showNewsBlock
+        : DEFAULT_DAILY_SUMMARY_CONFIG_VALUES.showNewsBlock,
+    newsLimit: clampInt(
+      obj.newsLimit,
+      DEFAULT_DAILY_SUMMARY_CONFIG_VALUES.newsLimit,
+      DAILY_SUMMARY_CONFIG_BOUNDS.newsLimit.min,
+      DAILY_SUMMARY_CONFIG_BOUNDS.newsLimit.max
+    ),
+    newsWindowHours: clampInt(
+      obj.newsWindowHours,
+      DEFAULT_DAILY_SUMMARY_CONFIG_VALUES.newsWindowHours,
+      DAILY_SUMMARY_CONFIG_BOUNDS.newsWindowHours.min,
+      DAILY_SUMMARY_CONFIG_BOUNDS.newsWindowHours.max
     ),
     kpiOrder: normalizeHomeKpiOrder(obj.kpiOrder),
     updatedAt: Number.isFinite(updatedAtRaw) && updatedAtRaw > 0 ? updatedAtRaw : 0,

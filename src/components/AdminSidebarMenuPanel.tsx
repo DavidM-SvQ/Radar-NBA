@@ -398,7 +398,7 @@ export function AdminSidebarMenuPanel({
               }}
               maxLength={48}
               placeholder="Nombre del nuevo bloque (ej. Mercado y Draft)..."
-              className="flex-1 h-9 px-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-orange-500/60"
+              className="flex-1 h-9 px-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
             />
             <button
               type="button"
@@ -452,7 +452,7 @@ export function AdminSidebarMenuPanel({
                         value={group.label}
                         onChange={(e) => handleRenameGroup(group.id, e.target.value)}
                         maxLength={48}
-                        className="flex-1 h-8 px-2.5 rounded-md bg-[#131C2E] border border-[#1E293B] text-xs font-bold text-slate-100 focus:outline-none focus:border-orange-500/70"
+                        className="flex-1 h-8 px-2.5 rounded-md bg-[#131C2E] border border-[#1E293B] text-xs font-bold text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/70"
                       />
                       <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
                         {group.itemIds.length} apart.
@@ -571,7 +571,7 @@ export function AdminSidebarMenuPanel({
                                 onChange={(e) =>
                                   handleMoveItemToGroup(sectionId, group.id, e.target.value)
                                 }
-                                className="h-7 px-2 rounded-md bg-[#0B1120] border border-[#1E293B] text-[11px] text-slate-200 focus:outline-none focus:border-orange-500/60 max-w-[150px]"
+                                className="h-7 px-2 rounded-md bg-[#0B1120] border border-[#1E293B] text-[11px] text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60 max-w-[150px]"
                               >
                                 {draftGroups.map((gOpt) => (
                                   <option key={gOpt.id} value={gOpt.id}>

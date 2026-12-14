@@ -215,7 +215,7 @@ export function ReferenceSelectorBar({
               onChange={(e) =>
                 onChangeOwnMode(e.target.value as OwnBaselineMode)
               }
-              className="appearance-none bg-[#0B1120] border border-[#283548] hover:border-slate-600 rounded-lg pl-2.5 pr-7 py-1 text-xs text-slate-200 font-medium focus:outline-none focus:border-orange-500 transition-colors"
+              className="appearance-none bg-[#0B1120] border border-[#283548] hover:border-slate-600 rounded-lg pl-2.5 pr-7 py-1 text-xs text-slate-200 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 transition-colors"
             >
               <option value="prev_25_no_last">Base 03A/03B (25 PJ previos s/último)</option>
               <option value="both_seasons">2025/26 + 2026/27 completa</option>
@@ -252,7 +252,7 @@ export function ReferenceSelectorBar({
                       );
                     }
                   }}
-                  className="w-10 bg-transparent text-center font-mono tabular-nums text-xs text-orange-300 font-semibold focus:outline-none"
+                  className="w-10 bg-transparent text-center font-mono tabular-nums text-xs text-orange-300 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
                 />
                 <span className="text-[10px] text-slate-400 font-mono">PJ</span>
                 <button
@@ -454,7 +454,7 @@ export function KpiPercentileCard({
             style={{ width: `${info.percentile}%` }}
           />
         </div>
-        <div className="flex justify-between text-[9.5px] text-slate-400 font-mono">
+        <div className="flex justify-between text-[10.5px] text-slate-400 font-mono">
           <span>P0</span>
           <span>Media NBA: {nbaMean.toFixed(decimals)}{suffix}</span>
           <span>P100</span>

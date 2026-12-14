@@ -59,6 +59,15 @@ import {
   type DailySummaryConfigValues,
 } from './dailySummaryConfig';
 import {
+  DEFAULT_NEWS_HUB_CONFIG,
+  DEFAULT_NEWS_HUB_CONFIG_VALUES,
+  normalizeNewsHubConfig,
+  readLocalNewsHubConfig,
+  writeLocalNewsHubConfig,
+  type NewsHubConfig,
+  type NewsHubConfigValues,
+} from './newsHubConfig';
+import {
   DEFAULT_FORM_INDEX_CONFIG,
   DEFAULT_FORM_INDEX_CONFIG_VALUES,
   normalizeFormIndexConfig,
@@ -1503,6 +1512,9 @@ export async function updateAdminWebFeatureFlags(values: {
   minZScore?: number;
   minPctDelta?: number;
   minMinutes?: number;
+  specialEventMode?: import('../types/nba').SpecialEventThemeMode;
+  specialEventPixelArt?: boolean;
+  specialEventOverrides?: import('../types/nba').SpecialEventOverridesMap;
 }): Promise<AdminWebFeatureFlagsResponse> {
   try {
     const res = await fetch('/api/admin/web-feature-flags', {
@@ -3034,6 +3046,138 @@ export async function resetAdminDailySummaryConfigDefaults(): Promise<AdminDaily
   };
 }
 
+export interface AdminNewsHubConfigResponse {
+  ok: boolean;
+  config?: NewsHubConfig;
+  defaults?: NewsHubConfigValues;
+  unauthorized?: boolean;
+  error?: string;
+}
+
+export async function fetchAdminNewsHubConfig(): Promise<AdminNewsHubConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/news-hub-config', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeNewsHubConfig(data.config);
+      writeLocalNewsHubConfig(normalized);
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_NEWS_HUB_CONFIG_VALUES,
+      };
+    }
+  } catch {
+    // Network fallback
+  }
+  return {
+    ok: true,
+    config:
+      readLocalNewsHubConfig() ??
+      normalizeNewsHubConfig(DEFAULT_NEWS_HUB_CONFIG),
+    defaults: DEFAULT_NEWS_HUB_CONFIG_VALUES,
+  };
+}
+
+export async function updateAdminNewsHubConfig(
+  values: NewsHubConfigValues
+): Promise<AdminNewsHubConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/news-hub-config', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(values),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeNewsHubConfig(data.config);
+      writeLocalNewsHubConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.newsHubConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
+      invalidatePublicConfigBundleCache();
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_NEWS_HUB_CONFIG_VALUES,
+      };
+    }
+    return {
+      ok: false,
+      error:
+        data?.error || 'No se pudo guardar la configuración de Central de Noticias.',
+    };
+  } catch {
+    const fallback = normalizeNewsHubConfig({
+      ...values,
+      updatedAt: Date.now(),
+    });
+    writeLocalNewsHubConfig(fallback);
+    return {
+      ok: true,
+      config: fallback,
+      defaults: DEFAULT_NEWS_HUB_CONFIG_VALUES,
+    };
+  }
+}
+
+export async function resetAdminNewsHubConfigDefaults(): Promise<AdminNewsHubConfigResponse> {
+  try {
+    const res = await fetch('/api/admin/news-hub-config/reset-defaults', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      const normalized = normalizeNewsHubConfig(data.config);
+      writeLocalNewsHubConfig(normalized);
+      seedSwrCache(
+        SWR_PUBLIC_KEYS.newsHubConfig,
+        normalized,
+        PUBLIC_CONFIG_FRESH_TTL_MS,
+        PUBLIC_CONFIG_STALE_TTL_MS
+      );
+      invalidatePublicConfigBundleCache();
+      return {
+        ok: true,
+        config: normalized,
+        defaults: data.defaults || DEFAULT_NEWS_HUB_CONFIG_VALUES,
+      };
+    }
+  } catch {
+    // Network fallback
+  }
+  const fallback = normalizeNewsHubConfig({
+    ...DEFAULT_NEWS_HUB_CONFIG_VALUES,
+    updatedAt: Date.now(),
+  });
+  writeLocalNewsHubConfig(fallback);
+  return {
+    ok: true,
+    config: fallback,
+    defaults: DEFAULT_NEWS_HUB_CONFIG_VALUES,
+  };
+}
+
 // ── Form Index Config (Estados de Forma: Baremos, Pesos y Etiquetas) ──
 
 export interface AdminFormIndexConfigResponse {
@@ -3812,12 +3956,93 @@ export async function resetAdminGamesConfigDefaults(): Promise<AdminGamesConfigR
   }
 }
 
+export interface AdminMenuOrderResponse {
+  ok: boolean;
+  unauthorized?: boolean;
+  config?: { order: string[]; updatedAt: number };
+  error?: string;
+}
 
+export async function fetchAdminMenuOrderConfig(): Promise<AdminMenuOrderResponse> {
+  try {
+    const res = await fetch('/api/admin/menu-order', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      return { ok: true, config: data.config };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudo cargar el orden del menú admin.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al cargar el orden del menú admin.',
+    };
+  }
+}
 
+export async function updateAdminMenuOrderConfig(
+  order: string[]
+): Promise<AdminMenuOrderResponse> {
+  try {
+    const res = await fetch('/api/admin/menu-order', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ order }),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      return { ok: true, config: data.config };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudo guardar el orden del menú admin.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al guardar el orden del menú admin.',
+    };
+  }
+}
 
-
-
-
-
-
-
+export async function resetAdminMenuOrderConfigDefaults(): Promise<AdminMenuOrderResponse> {
+  try {
+    const res = await fetch('/api/admin/menu-order/reset-defaults', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: buildAdminAuthHeaders(),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      return { ok: false, unauthorized: true };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.config) {
+      return { ok: true, config: data.config };
+    }
+    return {
+      ok: false,
+      error: data?.error || 'No se pudo restablecer el orden del menú admin.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Error de conexión al restablecer el orden del menú admin.',
+    };
+  }
+}

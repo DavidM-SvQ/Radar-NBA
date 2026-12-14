@@ -31,6 +31,7 @@ export interface RadarHistoryMeta {
 
 const VALID_SECTIONS = new Set<ActiveSection>([
   'home',
+  'news',
   'gameday',
   'standings',
   'anomalies',

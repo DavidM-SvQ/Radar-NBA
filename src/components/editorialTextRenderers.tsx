@@ -1,4 +1,5 @@
 import { useHoverPreview } from '../context/HoverPreviewContext';
+import { appLogger } from '../utils/logger';
 
 const DEFAULT_NBA_TEAM_ENTITIES = [
   'Atlanta Hawks',
@@ -107,7 +108,7 @@ function buildInlineEntityRegex(extraEntities?: string[]): RegExp | null {
     inlineEntityRegexCache.set(cacheKey, compiled);
     return compiled;
   } catch (err) {
-    console.warn('Inline entity highlight regex fallback:', err);
+    appLogger.warn('EditorialHighlight', 'Inline entity highlight regex fallback', err);
     inlineEntityRegexCache.set(cacheKey, null);
     return null;
   }

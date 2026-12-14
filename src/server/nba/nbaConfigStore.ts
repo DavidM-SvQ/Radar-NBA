@@ -20,6 +20,11 @@ import {
   normalizeDailySummaryConfig,
 } from "../../utils/dailySummaryConfig.ts";
 import {
+  DEFAULT_NEWS_HUB_CONFIG,
+  DEFAULT_NEWS_HUB_CONFIG_VALUES,
+  normalizeNewsHubConfig,
+} from "../../utils/newsHubConfig.ts";
+import {
   DEFAULT_FORM_INDEX_CONFIG,
   DEFAULT_FORM_INDEX_CONFIG_VALUES,
   normalizeFormIndexConfig,
@@ -33,6 +38,15 @@ import {
   DEFAULT_GROUPING_PRIORITY_ORDER,
   sanitizeGroupingPriorityOrder,
 } from "../../utils/alertGrouping.ts";
+import {
+  isSpecialEventThemeMode,
+  sanitizeSpecialEventOverrides,
+} from "../../utils/specialEventsTheme.ts";
+import {
+  DEFAULT_ADMIN_MENU_ORDER,
+  DEFAULT_ADMIN_MENU_ORDER_CONFIG,
+  normalizeAdminMenuOrderConfig,
+} from "../../utils/adminMenuConfig.ts";
 import {
   DEFAULT_CAREER_HIGH_PACE_CONFIG,
   DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
@@ -273,6 +287,9 @@ export const DEFAULT_WEB_FEATURE_FLAGS = {
   themeStyle: "v3_broadcast",
   defaultVisualDensity: "editorial",
   defaultColorMode: "dark",
+  specialEventMode: "auto",
+  specialEventPixelArt: true,
+  specialEventOverrides: {},
   defaultSeasonMode: "2027",
   defaultPlayerMatchWindow: 18,
   minZScore: 1.5,
@@ -290,6 +307,13 @@ function sanitizeWebFeatureFlagsPayload(parsed, base) {
     parsed?.defaultSeasonMode === "2024"
       ? parsed.defaultSeasonMode
       : base.defaultSeasonMode;
+  const validSpecialEventMode = isSpecialEventThemeMode(parsed?.specialEventMode)
+    ? parsed.specialEventMode
+    : base.specialEventMode ?? "auto";
+  const validSpecialEventOverrides =
+    parsed?.specialEventOverrides !== undefined
+      ? sanitizeSpecialEventOverrides(parsed.specialEventOverrides)
+      : sanitizeSpecialEventOverrides(base.specialEventOverrides);
   const clampNum = (val, min, max, fallback, decimals = 0) => {
     const n = Number(val);
     if (!Number.isFinite(n)) return fallback;
@@ -317,6 +341,12 @@ function sanitizeWebFeatureFlagsPayload(parsed, base) {
       parsed?.defaultColorMode === "dark"
         ? parsed.defaultColorMode
         : base.defaultColorMode ?? "dark",
+    specialEventMode: validSpecialEventMode,
+    specialEventPixelArt:
+      typeof parsed?.specialEventPixelArt === "boolean"
+        ? parsed.specialEventPixelArt
+        : base.specialEventPixelArt ?? true,
+    specialEventOverrides: validSpecialEventOverrides,
     defaultSeasonMode: validSeason,
     defaultPlayerMatchWindow: clampNum(parsed?.defaultPlayerMatchWindow, 3, 82, base.defaultPlayerMatchWindow, 0),
     minZScore: clampNum(parsed?.minZScore, 0.5, 3.0, base.minZScore, 1),
@@ -569,6 +599,95 @@ function resetDailySummaryConfigDefaults() {
     }
   }
   return getDailySummaryConfig();
+}
+
+const NEWS_HUB_CONFIG_FILE = path.resolve(process.cwd(), "data", "news-hub-config.json");
+const NEWS_HUB_CONFIG_TMP_FILE = path.resolve("/tmp", "radarnba-news-hub-config.json");
+const NEWS_HUB_CONFIG_REDIS_KEY = "radarnba:news_hub_config:v1";
+
+let activeNewsHubConfig = normalizeNewsHubConfig(DEFAULT_NEWS_HUB_CONFIG);
+
+function initNewsHubConfigFromDisk() {
+  for (const candidatePath of [NEWS_HUB_CONFIG_FILE, NEWS_HUB_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(candidatePath)) {
+        const raw = fs.readFileSync(candidatePath, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          activeNewsHubConfig = normalizeNewsHubConfig(parsed);
+          return;
+        }
+      }
+    } catch {
+      // Try next path
+    }
+  }
+}
+initNewsHubConfigFromDisk();
+
+function getNewsHubConfig() {
+  return { ...activeNewsHubConfig };
+}
+
+async function loadNewsHubConfig() {
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    try {
+      const raw = await executeUpstashCommand(redisCfg, ["GET", NEWS_HUB_CONFIG_REDIS_KEY], 3000);
+      if (typeof raw === "string" && raw.trim()) {
+        const parsed = normalizeNewsHubConfig(JSON.parse(raw));
+        if (parsed.updatedAt >= activeNewsHubConfig.updatedAt) {
+          activeNewsHubConfig = parsed;
+        }
+      }
+    } catch {
+      // Fall back to disk/memory
+    }
+  }
+  return getNewsHubConfig();
+}
+
+async function updateNewsHubConfigAsync(values) {
+  const normalized = normalizeNewsHubConfig({
+    ...values,
+    updatedAt: Date.now(),
+  });
+  activeNewsHubConfig = normalized;
+  for (const targetPath of [NEWS_HUB_CONFIG_FILE, NEWS_HUB_CONFIG_TMP_FILE]) {
+    try {
+      const dir = path.dirname(targetPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(targetPath, JSON.stringify(normalized, null, 2), "utf-8");
+      break;
+    } catch {
+      // Fallback to /tmp
+    }
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", NEWS_HUB_CONFIG_REDIS_KEY, JSON.stringify(normalized)], 3500).catch(() => {});
+  }
+  return getNewsHubConfig();
+}
+
+async function resetNewsHubConfigDefaultsAsync() {
+  const reset = normalizeNewsHubConfig({
+    ...DEFAULT_NEWS_HUB_CONFIG_VALUES,
+    updatedAt: Date.now(),
+  });
+  activeNewsHubConfig = reset;
+  for (const targetPath of [NEWS_HUB_CONFIG_FILE, NEWS_HUB_CONFIG_TMP_FILE]) {
+    try {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+    } catch {
+      // Ignore unlink errors
+    }
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", NEWS_HUB_CONFIG_REDIS_KEY, JSON.stringify(reset)], 3500).catch(() => {});
+  }
+  return getNewsHubConfig();
 }
 
 const FORM_INDEX_CONFIG_FILE = path.resolve(process.cwd(), "data", "form-index-config.json");
@@ -1755,10 +1874,133 @@ async function resetGamesConfigDefaultsAsync() {
   return getGamesConfig();
 }
 
+const ADMIN_MENU_ORDER_FILE = path.resolve(process.cwd(), "data", "admin-menu-order.json");
+const ADMIN_MENU_ORDER_TMP_FILE = path.resolve("/tmp", "radarnba-admin-menu-order.json");
+const ADMIN_MENU_ORDER_REDIS_KEY = "radarnba:admin-menu-order:v1";
+const ADMIN_MENU_ORDER_MEMORY_TTL_MS = 1000 * 30;
+
+let activeAdminMenuOrderConfig = normalizeAdminMenuOrderConfig(DEFAULT_ADMIN_MENU_ORDER_CONFIG);
+let lastAdminMenuOrderSyncAt = 0;
+
+function readAdminMenuOrderFromDisk() {
+  for (const candidatePath of [ADMIN_MENU_ORDER_FILE, ADMIN_MENU_ORDER_TMP_FILE]) {
+    try {
+      if (fs.existsSync(candidatePath)) {
+        const raw = fs.readFileSync(candidatePath, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return normalizeAdminMenuOrderConfig(parsed);
+        }
+      }
+    } catch {
+      // Try next path
+    }
+  }
+  return null;
+}
+
+function writeAdminMenuOrderToDisk(config) {
+  for (const targetPath of [ADMIN_MENU_ORDER_FILE, ADMIN_MENU_ORDER_TMP_FILE]) {
+    try {
+      const dir = path.dirname(targetPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const tmp = `${targetPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(config, null, 2), "utf-8");
+      fs.renameSync(tmp, targetPath);
+      return;
+    } catch {
+      // Fallback to /tmp in read-only runtimes
+    }
+  }
+}
+
+function initAdminMenuOrderFromDisk() {
+  const fromDisk = readAdminMenuOrderFromDisk();
+  if (fromDisk) {
+    activeAdminMenuOrderConfig = fromDisk;
+  }
+}
+initAdminMenuOrderFromDisk();
+
+function getAdminMenuOrderConfig() {
+  return {
+    order: [...activeAdminMenuOrderConfig.order],
+    updatedAt: activeAdminMenuOrderConfig.updatedAt,
+  };
+}
+
+async function loadAdminMenuOrderConfig(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && lastAdminMenuOrderSyncAt > 0 && now - lastAdminMenuOrderSyncAt < ADMIN_MENU_ORDER_MEMORY_TTL_MS) {
+    return getAdminMenuOrderConfig();
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    try {
+      const raw = await executeUpstashCommand(redisCfg, ["GET", ADMIN_MENU_ORDER_REDIS_KEY], 2500);
+      if (raw) {
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (parsed && typeof parsed === "object") {
+          const normalized = normalizeAdminMenuOrderConfig(parsed);
+          activeAdminMenuOrderConfig = normalized;
+          lastAdminMenuOrderSyncAt = now;
+          writeAdminMenuOrderToDisk(normalized);
+          return getAdminMenuOrderConfig();
+        }
+      }
+    } catch {
+      // Fallback to disk/memory
+    }
+  }
+  const fromDisk = readAdminMenuOrderFromDisk();
+  if (fromDisk) {
+    activeAdminMenuOrderConfig = fromDisk;
+  }
+  lastAdminMenuOrderSyncAt = now;
+  return getAdminMenuOrderConfig();
+}
+
+async function updateAdminMenuOrderConfigAsync(values) {
+  const normalized = normalizeAdminMenuOrderConfig({
+    order: values?.order,
+    updatedAt: Date.now(),
+  });
+  activeAdminMenuOrderConfig = normalized;
+  lastAdminMenuOrderSyncAt = Date.now();
+  writeAdminMenuOrderToDisk(normalized);
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", ADMIN_MENU_ORDER_REDIS_KEY, JSON.stringify(normalized)], 3500);
+  }
+  return getAdminMenuOrderConfig();
+}
+
+async function resetAdminMenuOrderConfigDefaultsAsync() {
+  const reset = normalizeAdminMenuOrderConfig({
+    order: [...DEFAULT_ADMIN_MENU_ORDER],
+    updatedAt: Date.now(),
+  });
+  activeAdminMenuOrderConfig = reset;
+  lastAdminMenuOrderSyncAt = Date.now();
+  for (const targetPath of [ADMIN_MENU_ORDER_FILE, ADMIN_MENU_ORDER_TMP_FILE]) {
+    try {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+    } catch {
+      // Ignore unlink errors
+    }
+  }
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    await executeUpstashCommand(redisCfg, ["SET", ADMIN_MENU_ORDER_REDIS_KEY, JSON.stringify(reset)], 3500);
+  }
+  return getAdminMenuOrderConfig();
+}
+
 export {
   DEFAULT_AUTO_STREAKS_CONFIG_VALUES,
   DEFAULT_SIDEBAR_MENU_CONFIG_VALUES,
   DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+  DEFAULT_NEWS_HUB_CONFIG_VALUES,
   DEFAULT_FORM_INDEX_CONFIG_VALUES,
   DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
   DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
@@ -1778,9 +2020,17 @@ export {
   getSidebarMenuConfig,
   updateSidebarMenuConfig,
   resetSidebarMenuConfigDefaults,
+  getAdminMenuOrderConfig,
+  loadAdminMenuOrderConfig,
+  updateAdminMenuOrderConfigAsync,
+  resetAdminMenuOrderConfigDefaultsAsync,
   getDailySummaryConfig,
   updateDailySummaryConfig,
   resetDailySummaryConfigDefaults,
+  getNewsHubConfig,
+  loadNewsHubConfig,
+  updateNewsHubConfigAsync,
+  resetNewsHubConfigDefaultsAsync,
   getFormIndexConfig,
   updateFormIndexConfig,
   resetFormIndexConfigDefaults,

@@ -1,7 +1,4 @@
-// @ts-nocheck
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
-import { __name } from "./scoutingConstants.ts";
-
 export function getGeminiClient(timeoutMs = 2e4) {
   const apiKey = (
     process.env.GEMINI_API_KEY ||
@@ -16,15 +13,18 @@ export function getGeminiClient(timeoutMs = 2e4) {
   return new GoogleGenAI({ apiKey, httpOptions: { timeout: timeoutMs, headers: { "User-Agent": "aistudio-build" } } });
 }
 
-export function extractGroundingSources(response, seedSources = []) {
-  const seen = /* @__PURE__ */ new Set();
-  const links = [];
-  const pushLink = __name((uri, title) => {
+export function extractGroundingSources(
+  response: any,
+  seedSources: Array<{ uri: string; title: string }> = []
+): Array<{ uri: string; title: string }> {
+  const seen = new Set<string>();
+  const links: Array<{ uri: string; title: string }> = [];
+  const pushLink = (uri: string, title: string) => {
     const cleanUri = (uri || "").trim();
     if (!cleanUri || !/^https?:\/\//i.test(cleanUri) || seen.has(cleanUri)) return;
     seen.add(cleanUri);
     links.push({ uri: cleanUri, title: (title || "").trim() || "Fuente actualidad NBA" });
-  }, "pushLink");
+  };
   const chunks = response?.candidates?.[0]?.groundingMetadata?.groundingChunks;
   let webCount = 0;
   if (Array.isArray(chunks)) {
@@ -43,9 +43,9 @@ export function extractGroundingSources(response, seedSources = []) {
   }
   return links;
 }
-export function hasLiveGroundingChunks(response): boolean {
+export function hasLiveGroundingChunks(response: any): boolean {
   const chunks = response?.candidates?.[0]?.groundingMetadata?.groundingChunks;
-  return Array.isArray(chunks) && chunks.some((ch) => Boolean(String(ch?.web?.uri || "").trim()));
+  return Array.isArray(chunks) && chunks.some((ch: any) => Boolean(String(ch?.web?.uri || "").trim()));
 }
 const modelCooldownMap = new Map<string, number>();
 const searchGroundingCooldownMap = new Map<string, number>();
@@ -217,7 +217,7 @@ export async function generateWithGeminiCascade(params: {
     process.env.GEMINI_MODEL_SECONDARY,
     process.env.GEMINI_MODEL_TERTIARY,
     "gemini-4-hydrogen",
-    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
   ].filter((n): n is string => Boolean(n && n.trim()));
 
   const getPreferredModelCapMs = (modelName: string, isRetryPass = false): number => {

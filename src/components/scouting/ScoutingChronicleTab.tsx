@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Clock,
   ExternalLink,
   FileText,
+  Info,
   MessageSquareQuote,
   RefreshCw,
   Shield,
@@ -37,6 +39,126 @@ export interface ScoutingChronicleTabProps {
   onRetryNarrative: () => void;
   onClose: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
+}
+
+function ClosingLineupInfoButton() {
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{
+    top: number;
+    left: number;
+    flipAbove: boolean;
+  } | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+
+  const updatePosition = () => {
+    if (!btnRef.current || typeof window === 'undefined') return;
+    const rect = btnRef.current.getBoundingClientRect();
+    const tooltipWidth = Math.min(312, window.innerWidth - 24);
+    const left = Math.max(
+      12,
+      Math.min(window.innerWidth - tooltipWidth - 12, rect.left - 8)
+    );
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const flipAbove = spaceBelow < 220 && rect.top > spaceBelow;
+    const rawTop = flipAbove ? rect.top - 8 : rect.bottom + 8;
+    const top = flipAbove
+      ? Math.max(16, rawTop)
+      : Math.min(window.innerHeight - 24, rawTop);
+    setCoords({ top, left, flipAbove });
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const onOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (
+        (target && btnRef.current?.contains(target)) ||
+        (target && popRef.current?.contains(target))
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    const onScrollOrResize = () => setOpen(false);
+
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('touchstart', onOutside, { passive: true });
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('touchstart', onOutside);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        aria-label="Explicación de quintetos de cierre"
+        aria-expanded={open}
+        onClick={(e) => {
+          e.stopPropagation();
+          updatePosition();
+          setOpen((prev) => !prev);
+        }}
+        className={`inline-flex items-center justify-center p-1 rounded-md transition-colors shrink-0 touch-manipulation focus:outline-none focus-visible:ring-1 focus-visible:ring-orange-400 ${
+          open
+            ? 'text-orange-400 bg-orange-500/10'
+            : 'text-slate-400 hover:text-orange-400 active:text-orange-400'
+        }`}
+      >
+        <Info className="w-3.5 h-3.5" />
+      </button>
+
+      {open &&
+        coords &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popRef}
+            role="dialog"
+            aria-label="¿Qué es el quinteto de cierre?"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              top: coords.top,
+              left: coords.left,
+              transform: coords.flipAbove ? 'translateY(-100%)' : undefined,
+            }}
+            className="fixed z-[95] w-[312px] max-w-[calc(100vw-24px)] p-3.5 rounded-xl bg-[#0B1120]/98 backdrop-blur-md border border-[#283548] shadow-2xl text-left"
+          >
+            <p className="text-xs font-semibold text-orange-400 leading-snug">
+              ¿Qué es el quinteto de cierre?
+            </p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-200 font-normal">
+              Son los{' '}
+              <span className="text-slate-100 font-medium">
+                5 jugadores de cada equipo que estaban en pista al sonar la bocina final
+              </span>{' '}
+              (0:00 del último cuarto o de la última prórroga).
+            </p>
+            <p className="mt-1.5 pt-1.5 border-t border-[#1E293B] text-[11px] leading-relaxed text-slate-300 font-normal">
+              <span className="text-orange-300 font-medium">Cómo se obtiene: </span>
+              Se parte de los cinco titulares iniciales y se reconstruyen todas las
+              sustituciones oficiales del Play-by-Play hasta el final. En partidos ya
+              sentenciados antes del cierre reflejará a la unidad de rotación que acabó
+              el encuentro.
+            </p>
+          </div>,
+          document.body
+        )}
+    </>
+  );
 }
 
 export function ScoutingChronicleTab({
@@ -313,7 +435,7 @@ export function ScoutingChronicleTab({
                             </span>
                           </div>
 
-                          <h3 className="font-display text-xl sm:text-2xl lg:text-[26px] font-bold text-slate-100 leading-tight text-balance max-w-4xl">
+                          <h3 className="font-display text-xl sm:text-2xl lg:text-[26px] font-bold text-slate-100 leading-tight w-full">
                             {narrative.pressHeadline}
                           </h3>
 
@@ -891,9 +1013,12 @@ export function ScoutingChronicleTab({
                                       {(narrative.tacticalProfile.closingLineupAway.length > 0 ||
                                         narrative.tacticalProfile.closingLineupHome.length > 0) && (
                                         <div className="space-y-1.5 pt-1.5 border-t border-[#1E293B]/60">
-                                          <p className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">
-                                            Quintetos de cierre
-                                          </p>
+                                          <div className="flex items-center gap-1.5">
+                                            <p className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">
+                                              Quintetos de cierre
+                                            </p>
+                                            <ClosingLineupInfoButton />
+                                          </div>
                                           {narrative.tacticalProfile.closingLineupAway.length > 0 && (
                                             <p className="text-slate-300 leading-snug">
                                               <span className="font-mono font-semibold text-orange-300 mr-1.5">

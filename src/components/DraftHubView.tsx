@@ -1011,7 +1011,7 @@ export function DraftHubView({
                     value={classSearch}
                     onChange={(e) => setClassSearch(e.target.value)}
                     placeholder="Buscar jugador, universidad, equipo..."
-                    className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-orange-500/60"
+                    className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
                   />
                 </div>
 
@@ -1047,7 +1047,7 @@ export function DraftHubView({
                   aria-label="Filtrar por franquicia selectora"
                   value={classTeamFilter}
                   onChange={(e) => setClassTeamFilter(e.target.value)}
-                  className="h-9 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+                  className="h-9 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
                 >
                   <option value="all">Todas las franquicias</option>
                   {classTeamOptions.map(([abbr, name]) => (
@@ -1405,7 +1405,7 @@ export function DraftHubView({
                 value={globalQuery}
                 onChange={(e) => setGlobalQuery(e.target.value)}
                 placeholder="Jugador, universidad, país o año..."
-                className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-orange-500/60"
+                className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
               />
             </div>
 
@@ -1413,7 +1413,7 @@ export function DraftHubView({
               aria-label="Filtrar por franquicia"
               value={globalTeamFilter}
               onChange={(e) => setGlobalTeamFilter(e.target.value)}
-              className="h-9 px-2.5 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+              className="h-9 px-2.5 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
             >
               <option value="all">Todas las franquicias</option>
               {ALL_NBA_TEAM_ABBRS.map((abbr) => (
@@ -1427,7 +1427,7 @@ export function DraftHubView({
               aria-label="Filtrar por tramo del Draft"
               value={globalTierFilter}
               onChange={(e) => setGlobalTierFilter(e.target.value as TierFilter)}
-              className="h-9 px-2.5 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+              className="h-9 px-2.5 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
             >
               <option value="all">Todas las rondas</option>
               <option value="lottery">Lotería (1–14)</option>
@@ -1443,7 +1443,7 @@ export function DraftHubView({
                 value={globalPickMin}
                 onChange={(e) => setGlobalPickMin(e.target.value)}
                 aria-label="Pick mínimo"
-                className="w-full h-9 px-2 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs font-mono tabular-nums text-slate-100 text-center focus:outline-none focus:border-orange-500/60"
+                className="w-full h-9 px-2 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs font-mono tabular-nums text-slate-100 text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
                 title="Pick mínimo"
               />
               <span className="text-xs text-slate-500">–</span>
@@ -1454,7 +1454,7 @@ export function DraftHubView({
                 value={globalPickMax}
                 onChange={(e) => setGlobalPickMax(e.target.value)}
                 aria-label="Pick máximo"
-                className="w-full h-9 px-2 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs font-mono tabular-nums text-slate-100 text-center focus:outline-none focus:border-orange-500/60"
+                className="w-full h-9 px-2 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs font-mono tabular-nums text-slate-100 text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
                 title="Pick máximo"
               />
             </div>
@@ -1472,7 +1472,7 @@ export function DraftHubView({
                     | 'careerPtsTotal'
                 )
               }
-              className="h-9 px-2.5 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+              className="h-9 px-2.5 rounded-lg bg-[#131C2E] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
             >
               <option value="year_desc">Año más reciente</option>
               <option value="overall">Pick más alto</option>

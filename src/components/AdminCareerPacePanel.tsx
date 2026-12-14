@@ -994,7 +994,7 @@ export const AdminCareerPacePanel: React.FC<AdminCareerPacePanelProps> = ({
                     )
                   )
                 }
-                className="w-20 px-2 py-1 bg-[#131C2E] border border-[#1E293B] rounded text-xs font-mono tabular-nums text-slate-100 text-right focus:outline-none focus:border-orange-500"
+                className="w-20 px-2 py-1 bg-[#131C2E] border border-[#1E293B] rounded text-xs font-mono tabular-nums text-slate-100 text-right focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px] font-mono">
@@ -1082,7 +1082,7 @@ export const AdminCareerPacePanel: React.FC<AdminCareerPacePanelProps> = ({
                     )
                   )
                 }
-                className="w-20 px-2 py-1 bg-[#131C2E] border border-[#1E293B] rounded text-xs font-mono tabular-nums text-slate-100 text-right focus:outline-none focus:border-orange-500"
+                className="w-20 px-2 py-1 bg-[#131C2E] border border-[#1E293B] rounded text-xs font-mono tabular-nums text-slate-100 text-right focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px] font-mono">
@@ -1213,7 +1213,7 @@ export const AdminCareerPacePanel: React.FC<AdminCareerPacePanelProps> = ({
                             )
                       )
                     }
-                    className="w-16 px-1.5 py-1 bg-[#131C2E] border border-[#1E293B] rounded text-xs font-mono tabular-nums text-slate-100 text-right focus:outline-none focus:border-orange-500"
+                    className="w-16 px-1.5 py-1 bg-[#131C2E] border border-[#1E293B] rounded text-xs font-mono tabular-nums text-slate-100 text-right focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                   />
                 </div>
                 <div className="flex items-center justify-between gap-1 text-[10px] font-mono">
@@ -1316,7 +1316,7 @@ export const AdminCareerPacePanel: React.FC<AdminCareerPacePanelProps> = ({
                     )
                   )
                 }
-                className="w-16 px-2 py-1 bg-[#131C2E] border border-[#1E293B] rounded text-xs font-mono tabular-nums text-slate-100 text-right focus:outline-none focus:border-orange-500"
+                className="w-16 px-2 py-1 bg-[#131C2E] border border-[#1E293B] rounded text-xs font-mono tabular-nums text-slate-100 text-right focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
             <div className="flex items-center justify-between gap-1 text-[10.5px] font-mono">

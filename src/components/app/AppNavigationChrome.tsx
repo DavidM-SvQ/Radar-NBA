@@ -1,7 +1,10 @@
-import type { ComponentType, Dispatch, SetStateAction } from "react";
+import { useEffect, useRef, useState, type ComponentType, type Dispatch, type SetStateAction } from "react";
 import {
   Activity,
+  BookOpen,
   CalendarDays,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Gamepad2,
   LayoutGrid,
@@ -15,6 +18,7 @@ import {
   Rows4,
   Search,
   Shield,
+  SlidersHorizontal,
   Star,
   Sun,
   Users,
@@ -28,6 +32,7 @@ import type {
   ScoreboardGame,
 } from "../../types/nba";
 import { TeamLogo } from "../NbaVisuals";
+import { SpecialEventBrandEmblem } from "../SpecialEventPixelArt";
 import {
   GlobalCommandPalette,
   preloadSectionChunk,
@@ -93,6 +98,7 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
   } = props;
   const { density, setDensity } = useVisualDensity();
   const { colorMode, setColorMode } = useColorMode();
+  const [mobileScoreboardExpanded, setMobileScoreboardExpanded] = useState(false);
 
   return (
     <>
@@ -111,10 +117,11 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
           >
             {!v3SidebarCollapsed ? (
               <div className="flex items-center gap-2 min-w-0">
+                <SpecialEventBrandEmblem />
                 <span className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap">
                   Radar<span className="text-amber-400">NBA</span>
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/25 text-[9px] font-mono font-bold uppercase tracking-wider shrink-0">
+                <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/25 text-[10.5px] font-mono font-bold uppercase tracking-wider shrink-0">
                   3.0
                 </span>
               </div>
@@ -194,6 +201,9 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                     experienceMode === 'simple' ? 'advanced' : 'simple'
                   )
                 }
+                aria-label={`Cambiar nivel de detalle (actual: ${
+                  experienceMode === 'simple' ? 'Sencillo' : 'Avanzado'
+                })`}
                 title={`Nivel actual: ${
                   experienceMode === 'simple' ? 'Sencillo' : 'Avanzado'
                 } (pulsa para cambiar)`}
@@ -310,6 +320,7 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
             <button
               type="button"
               onClick={() => handleNavigateSection('fantasy_espn')}
+              aria-label="Abrir Zona Admin / Privada"
               className="inline-flex items-center gap-1 text-slate-400 hover:text-amber-300 font-mono transition-colors"
               title="Zona Admin / Privada"
             >
@@ -320,7 +331,8 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
         </aside>
       ) : (
         <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-[#0F172A] border-r border-[#1E293B] z-30">
-          <div className="h-14 px-5 flex items-center border-b border-[#1E293B]">
+          <div className="h-14 px-5 flex items-center gap-2 border-b border-[#1E293B]">
+            <SpecialEventBrandEmblem />
             <span className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap">
               {isV2 ? (
                 <>
@@ -493,145 +505,153 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
             onClick={() => setMobileMenuOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-72 max-w-[85vw] bg-[#0F172A] border-r border-[#1E293B] h-[100dvh] max-h-[100dvh] flex flex-col pb-safe">
-            <div className="h-14 px-4 flex items-center justify-between border-b border-[#1E293B] shrink-0">
-              <span className="font-display text-base font-bold text-slate-100 whitespace-nowrap">
-                {isV2 || isV3 ? (
-                  <>
-                    Radar<span className="text-amber-400">NBA</span>
-                  </>
-                ) : (
-                  'RadarNBA'
-                )}
-              </span>
+          <div className="relative z-10 w-72 max-w-[85vw] bg-[#0F172A] border-r border-[#1E293B] h-[100dvh] max-h-[100dvh] flex flex-col pb-safe overflow-hidden">
+            {/* Compact Header */}
+            <div className="h-12 px-3.5 flex items-center justify-between border-b border-[#1E293B] shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <SpecialEventBrandEmblem />
+                <span className="font-display text-sm font-bold text-slate-100 whitespace-nowrap">
+                  {isV2 || isV3 ? (
+                    <>
+                      Radar<span className="text-amber-400">NBA</span>
+                    </>
+                  ) : (
+                    'RadarNBA'
+                  )}
+                </span>
+              </div>
               <button
                 type="button"
                 aria-label="Cerrar menú"
                 onClick={() => setMobileMenuOpen(false)}
-                className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-lg text-slate-400 hover:text-white active:bg-[#131C2E]"
+                className="w-9 h-9 -mr-1.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white active:bg-[#131C2E]"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="px-3 py-3 border-b border-[#1E293B] shrink-0">
-              <p className="px-1 mb-1.5 text-[11px] font-medium text-slate-400">
-                Nivel de detalle
-              </p>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
+
+            {/* Single-Row Icon-Only Utility Strip: Detalle · Densidad · Color | Mi NBA · Juegos */}
+            <div className="px-2.5 py-2 border-b border-[#1E293B] bg-[#0B1120]/60 flex items-center justify-between gap-1.5 shrink-0">
+              <div className="flex items-center gap-1.5">
+                {/* Nivel de detalle (icono) */}
                 <button
                   type="button"
-                  onClick={() => handleChangeExperienceMode('simple')}
-                  className={`min-h-[38px] px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    experienceMode === 'simple'
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  Modo Sencillo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleChangeExperienceMode('advanced')}
-                  className={`min-h-[38px] px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  onClick={() =>
+                    handleChangeExperienceMode(
+                      experienceMode === 'simple' ? 'advanced' : 'simple'
+                    )
+                  }
+                  aria-pressed={experienceMode === 'advanced'}
+                  aria-label={
                     experienceMode === 'advanced'
-                      ? 'bg-orange-500 text-slate-950 font-semibold'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'Nivel de detalle: Avanzado. Pulsar para cambiar a Sencillo.'
+                      : 'Nivel de detalle: Sencillo. Pulsar para cambiar a Avanzado.'
+                  }
+                  title={
+                    experienceMode === 'advanced'
+                      ? 'Detalle: Avanzado (pulsa para Sencillo)'
+                      : 'Detalle: Sencillo (pulsa para Avanzado)'
+                  }
+                  className={`w-9 h-9 inline-flex items-center justify-center rounded-lg border transition-colors ${
+                    experienceMode === 'advanced'
+                      ? 'bg-orange-500/20 border-orange-400/50 text-orange-300'
+                      : 'bg-[#131C2E] border-[#1E293B] text-slate-300 hover:text-white'
                   }`}
                 >
-                  Modo Avanzado
+                  {experienceMode === 'advanced' ? (
+                    <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <BookOpen className="w-4 h-4 shrink-0" />
+                  )}
                 </button>
-              </div>
-              <p className="px-1 mt-2.5 mb-1.5 text-[11px] font-medium text-slate-400">
-                Densidad visual
-              </p>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
+
+                {/* Densidad visual (icono) */}
                 <button
                   type="button"
-                  onClick={() => setDensity('editorial')}
-                  aria-pressed={density === 'editorial'}
-                  className={`min-h-[36px] px-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    density === 'editorial'
-                      ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40 font-semibold'
-                      : 'text-slate-300 hover:text-white border border-transparent'
-                  }`}
-                >
-                  <Rows3 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Editorial</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDensity('compact')}
+                  onClick={() =>
+                    setDensity(density === 'compact' ? 'editorial' : 'compact')
+                  }
                   aria-pressed={density === 'compact'}
-                  className={`min-h-[36px] px-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  aria-label={
                     density === 'compact'
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40 font-semibold'
-                      : 'text-slate-300 hover:text-white border border-transparent'
+                      ? 'Densidad: Compacta Pro. Pulsar para Editorial.'
+                      : 'Densidad: Editorial. Pulsar para Compacta Pro.'
+                  }
+                  title={
+                    density === 'compact'
+                      ? 'Densidad: Compacta Pro (pulsa para Editorial)'
+                      : 'Densidad: Editorial (pulsa para Compacta Pro)'
+                  }
+                  className={`w-9 h-9 inline-flex items-center justify-center rounded-lg border transition-colors ${
+                    density === 'compact'
+                      ? 'bg-amber-500/20 border-amber-400/45 text-amber-300'
+                      : 'bg-[#131C2E] border-[#1E293B] text-sky-300 hover:text-white'
                   }`}
                 >
-                  <Rows4 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Compacta Pro</span>
+                  {density === 'compact' ? (
+                    <Rows4 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Rows3 className="w-4 h-4 shrink-0" />
+                  )}
                 </button>
-              </div>
-              <p className="px-1 mt-2.5 mb-1.5 text-[11px] font-medium text-slate-400">
-                Modo de color
-              </p>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
+
+                {/* Modo de color (icono) */}
                 <button
                   type="button"
-                  onClick={() => setColorMode('dark')}
-                  aria-pressed={colorMode === 'dark'}
-                  className={`min-h-[36px] px-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    colorMode === 'dark'
-                      ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40 font-semibold'
-                      : 'text-slate-300 hover:text-white border border-transparent'
-                  }`}
-                >
-                  <Moon className="w-3.5 h-3.5 shrink-0" />
-                  <span>Oscuro</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setColorMode('light')}
+                  onClick={() =>
+                    setColorMode(colorMode === 'dark' ? 'light' : 'dark')
+                  }
                   aria-pressed={colorMode === 'light'}
-                  className={`min-h-[36px] px-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  aria-label={
                     colorMode === 'light'
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40 font-semibold'
-                      : 'text-slate-300 hover:text-white border border-transparent'
+                      ? 'Modo Claro activo. Pulsar para Modo Oscuro.'
+                      : 'Modo Oscuro activo. Pulsar para Modo Claro.'
+                  }
+                  title={
+                    colorMode === 'light'
+                      ? 'Color: Claro (pulsa para Oscuro)'
+                      : 'Color: Oscuro (pulsa para Claro)'
+                  }
+                  className={`w-9 h-9 inline-flex items-center justify-center rounded-lg border transition-colors ${
+                    colorMode === 'light'
+                      ? 'bg-amber-500/20 border-amber-400/45 text-amber-300'
+                      : 'bg-[#131C2E] border-[#1E293B] text-sky-300 hover:text-white'
                   }`}
                 >
-                  <Sun className="w-3.5 h-3.5 shrink-0" />
-                  <span>Claro</span>
+                  {colorMode === 'light' ? (
+                    <Sun className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Moon className="w-4 h-4 shrink-0" />
+                  )}
                 </button>
               </div>
-            </div>
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              <div className="mb-2.5 pb-2.5 border-b border-[#1E293B] space-y-1.5">
+
+              <span aria-hidden="true" className="h-5 w-px bg-[#1E293B]" />
+
+              {/* Mi NBA + Juegos (iconos) */}
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onMouseEnter={() => preloadSectionChunk('my_nba')}
                   onFocus={() => preloadSectionChunk('my_nba')}
                   onClick={() => handleNavigateSection('my_nba')}
-                  className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                  aria-label={`Mi NBA (${watchlistCount} favoritos)`}
+                  title={`Mi NBA (${watchlistCount} favoritos)`}
+                  className={`relative w-9 h-9 inline-flex items-center justify-center rounded-lg border transition-colors ${
                     activeSection === 'my_nba'
-                      ? 'bg-amber-500 text-slate-950 font-semibold'
-                      : 'bg-[#131C2E] border border-amber-500/25 text-amber-300 hover:bg-[#182338]'
+                      ? 'bg-amber-500 border-amber-400 text-slate-950'
+                      : 'bg-[#131C2E] border-amber-500/30 text-amber-400 hover:bg-[#182338]'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 truncate">
-                    <Star
-                      className={`w-4 h-4 shrink-0 ${
-                        activeSection === 'my_nba' ? 'fill-slate-950 text-slate-950' : 'fill-amber-400/25 text-amber-400'
-                      }`}
-                    />
-                    <span className="truncate">Mi NBA</span>
-                  </span>
-                  <span
-                    className={`font-mono tabular-nums text-[11px] ${
-                      activeSection === 'my_nba' ? 'text-slate-950/80' : 'text-amber-300/90'
+                  <Star
+                    className={`w-4 h-4 shrink-0 ${
+                      activeSection === 'my_nba'
+                        ? 'fill-slate-950 text-slate-950'
+                        : watchlistCount > 0
+                        ? 'fill-amber-400/30 text-amber-400'
+                        : 'text-amber-400'
                     }`}
-                  >
-                    {watchlistCount}
-                  </span>
+                  />
                 </button>
                 {gamesEnabled && (
                   <button
@@ -639,31 +659,30 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                     onMouseEnter={() => preloadSectionChunk('games')}
                     onFocus={() => preloadSectionChunk('games')}
                     onClick={() => handleNavigateSection('games')}
-                    className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                    aria-label="Juegos NBA (3 retos)"
+                    title="Juegos NBA (3 retos)"
+                    className={`w-9 h-9 inline-flex items-center justify-center rounded-lg border transition-colors ${
                       activeSection === 'games'
-                        ? 'bg-orange-500 text-slate-950 font-semibold'
-                        : 'bg-[#131C2E] border border-orange-500/25 text-orange-300 hover:bg-[#182338]'
+                        ? 'bg-orange-500 border-orange-400 text-slate-950'
+                        : 'bg-[#131C2E] border-orange-500/30 text-orange-400 hover:bg-[#182338]'
                     }`}
                   >
-                    <span className="flex items-center gap-2.5 truncate">
-                      <Gamepad2 className="w-4 h-4 shrink-0" />
-                      <span className="truncate">Juegos NBA</span>
-                    </span>
-                    <span
-                      className={`font-mono text-[10px] uppercase tracking-wider ${
-                        activeSection === 'games' ? 'text-slate-950/80' : 'text-orange-400/90'
-                      }`}
-                    >
-                      3 retos
-                    </span>
+                    <Gamepad2 className="w-4 h-4 shrink-0" />
                   </button>
                 )}
               </div>
+            </div>
+
+            {/* Condensed Scrollable Navigation Views */}
+            <nav
+              aria-label="Navegación móvil"
+              className="flex-1 min-h-0 px-2.5 py-2 space-y-0.5 overflow-y-auto overscroll-contain"
+            >
               {isV3 ? (
-                <div className="space-y-3.5">
+                <div className="space-y-2">
                   {v3NavGroups.map((group) => (
-                    <div key={group.id} className="space-y-1">
-                      <p className="px-2.5 text-[10px] font-semibold uppercase tracking-[0.11em] text-slate-500">
+                    <div key={group.id} className="space-y-0.5">
+                      <p className="px-2 pt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.09em] text-slate-500">
                         {group.label}
                       </p>
                       {group.items.map((item) => {
@@ -676,19 +695,19 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                             onMouseEnter={() => preloadSectionChunk(item.id)}
                             onFocus={() => preloadSectionChunk(item.id)}
                             onClick={() => handleNavigateSection(item.id)}
-                            className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                            className={`w-full min-h-[36px] flex items-center justify-between px-2.5 py-1.5 rounded-md text-[12.5px] leading-tight tracking-tight font-medium transition-colors ${
                               active
                                 ? 'bg-amber-500/15 border border-amber-400/35 text-amber-300 font-semibold'
                                 : 'text-slate-300 hover:bg-[#131C2E] active:bg-[#182338]'
                             }`}
                           >
-                            <span className="flex items-center gap-2.5 truncate">
-                              <Icon className="w-4 h-4 shrink-0" />
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Icon className="w-3.5 h-3.5 shrink-0" />
                               <span className="truncate">{item.label}</span>
                             </span>
                             {typeof item.count === 'number' && !loading && (
                               <span
-                                className={`font-mono tabular-nums text-xs ${
+                                className={`font-mono tabular-nums text-[11px] ml-2 shrink-0 ${
                                   active ? 'text-amber-200' : 'text-slate-400'
                                 }`}
                               >
@@ -712,19 +731,19 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                       onMouseEnter={() => preloadSectionChunk(item.id)}
                       onFocus={() => preloadSectionChunk(item.id)}
                       onClick={() => handleNavigateSection(item.id)}
-                      className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                      className={`w-full min-h-[36px] flex items-center justify-between px-2.5 py-1.5 rounded-md text-[12.5px] leading-tight tracking-tight font-medium transition-colors ${
                         active
                           ? 'bg-orange-500 text-slate-950 font-semibold'
                           : 'text-slate-300 hover:bg-[#131C2E] active:bg-[#182338]'
                       }`}
                     >
-                      <span className="flex items-center gap-2.5 truncate">
-                        <Icon className="w-4 h-4 shrink-0" />
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">{item.label}</span>
                       </span>
                       {typeof item.count === 'number' && !loading && (
                         <span
-                          className={`font-mono tabular-nums text-xs ${
+                          className={`font-mono tabular-nums text-[11px] ml-2 shrink-0 ${
                             active ? 'text-slate-950/80' : 'text-slate-400'
                           }`}
                         >
@@ -737,10 +756,15 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
               )}
             </nav>
 
-            {/* Mobile Scoreboard Summary inside Drawer */}
-            <div className="p-3.5 border-t border-[#1E293B] space-y-2 shrink-0 bg-[#0B1120]/40">
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span className="font-medium text-slate-300">
+            {/* Collapsible Mobile Scoreboard Summary (Collapsed by default) */}
+            <div className="border-t border-[#1E293B] shrink-0 bg-[#0B1120]/50">
+              <button
+                type="button"
+                onClick={() => setMobileScoreboardExpanded((prev) => !prev)}
+                aria-expanded={mobileScoreboardExpanded}
+                className="w-full px-3 py-2 flex items-center justify-between text-[11.5px] text-slate-300 hover:text-white transition-colors"
+              >
+                <span className="font-medium truncate">
                   Marcadores recientes
                   {recentCompletedScoreboard.date ? (
                     <span className="ml-1.5 font-mono text-[10px] text-slate-400">
@@ -748,59 +772,78 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                     </span>
                   ) : null}
                 </span>
-                <span className="font-mono tabular-nums">
-                  {recentCompletedScoreboard.games.length} PJ
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 shrink-0">
+                  <span className="font-mono tabular-nums">
+                    {recentCompletedScoreboard.games.length} PJ
+                  </span>
+                  {mobileScoreboardExpanded ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  ) : (
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                  )}
                 </span>
-              </div>
-              {recentCompletedScoreboard.games.length === 0 ? (
-                <p className="text-xs text-slate-500">Sin partidos finalizados recientes.</p>
-              ) : (
-                <div className="space-y-1 max-h-32 overflow-y-auto pr-1">
-                  {recentCompletedScoreboard.games.slice(0, 6).map((g) => {
-                    const awayWon = g.awayScore > g.homeScore;
-                    const homeWon = g.homeScore > g.awayScore;
-                    return (
-                      <button
-                        key={g.id}
-                        type="button"
-                        onClick={() =>
-                          g.date
-                            ? handleOpenGamedayDate(g.date)
-                            : handleNavigateSection('gameday')
-                        }
-                        className="w-full flex items-center justify-between text-xs py-1 border-b border-[#1E293B]/60 last:border-b-0 hover:text-orange-300 transition-colors text-left"
-                      >
-                        <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium whitespace-nowrap">
-                          <TeamLogo abbr={g.awayAbbr} size="xs" />
-                          <span className={awayWon ? 'text-slate-100 font-semibold' : 'text-slate-400'}>
-                            {g.awayAbbr}
+              </button>
+              {mobileScoreboardExpanded && (
+                <div className="px-3 pb-2.5 space-y-1 max-h-36 overflow-y-auto border-t border-[#1E293B]/70 pt-1.5">
+                  {recentCompletedScoreboard.games.length === 0 ? (
+                    <p className="text-[11px] text-slate-500 py-1">
+                      Sin partidos finalizados recientes.
+                    </p>
+                  ) : (
+                    recentCompletedScoreboard.games.slice(0, 6).map((g) => {
+                      const awayWon = g.awayScore > g.homeScore;
+                      const homeWon = g.homeScore > g.awayScore;
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() =>
+                            g.date
+                              ? handleOpenGamedayDate(g.date)
+                              : handleNavigateSection('gameday')
+                          }
+                          className="w-full flex items-center justify-between text-xs py-1 border-b border-[#1E293B]/60 last:border-b-0 hover:text-orange-300 transition-colors text-left"
+                        >
+                          <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium whitespace-nowrap">
+                            <TeamLogo abbr={g.awayAbbr} size="xs" />
+                            <span
+                              className={
+                                awayWon ? 'text-slate-100 font-semibold' : 'text-slate-400'
+                              }
+                            >
+                              {g.awayAbbr}
+                            </span>
+                            <span className="text-slate-500">@</span>
+                            <TeamLogo abbr={g.homeAbbr} size="xs" />
+                            <span
+                              className={
+                                homeWon ? 'text-slate-100 font-semibold' : 'text-slate-400'
+                              }
+                            >
+                              {g.homeAbbr}
+                            </span>
                           </span>
-                          <span className="text-slate-500">@</span>
-                          <TeamLogo abbr={g.homeAbbr} size="xs" />
-                          <span className={homeWon ? 'text-slate-100 font-semibold' : 'text-slate-400'}>
-                            {g.homeAbbr}
+                          <span className="font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                            {g.awayScore}-{g.homeScore}
                           </span>
-                        </span>
-                        <span className="font-mono tabular-nums text-slate-300 whitespace-nowrap">
-                          {g.awayScore}-{g.homeScore}
-                        </span>
-                      </button>
-                    );
-                  })}
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               )}
             </div>
 
             {/* Discreet Admin Footer Button (Mobile Drawer) */}
-            <div className="px-3.5 py-1.5 border-t border-[#1E293B] bg-[#0B1120]/90 flex items-center justify-between text-xs text-slate-500 shrink-0">
+            <div className="px-3 py-1 border-t border-[#1E293B] bg-[#0B1120]/90 flex items-center justify-between text-[11px] text-slate-500 shrink-0">
               <span>RadarNBA</span>
               <button
                 type="button"
                 onClick={() => handleNavigateSection('fantasy_espn')}
-                className="min-h-[40px] px-2.5 -mr-1.5 inline-flex items-center gap-1.5 text-slate-400 hover:text-orange-400 active:text-orange-300 font-mono transition-colors"
+                className="h-8 px-2 -mr-1 inline-flex items-center gap-1 text-slate-400 hover:text-orange-400 active:text-orange-300 font-mono transition-colors"
                 title="Zona Admin / Privada"
               >
-                <Lock className="w-3.5 h-3.5" />
+                <Lock className="w-3 h-3" />
                 <span>Admin</span>
               </button>
             </div>
@@ -855,8 +898,28 @@ export function AppTopHeader(props: AppTopHeaderProps) {
     handleNavigateSection,
     handleManualRefresh,
   } = props;
-  const { isCompact, toggleDensity } = useVisualDensity();
-  const { isLight, toggleColorMode } = useColorMode();
+  const { density, isCompact, setDensity } = useVisualDensity();
+  const { colorMode, isLight, setColorMode } = useColorMode();
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const prefsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!prefsOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (prefsRef.current && !prefsRef.current.contains(e.target as Node)) {
+        setPrefsOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPrefsOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [prefsOpen]);
 
   return (
     // Strict Single-Row Contextual Top Header (48px on mobile + 56px bottom nav <= 13% viewport cap)
@@ -874,14 +937,14 @@ export function AppTopHeader(props: AppTopHeaderProps) {
               <span className="text-slate-400 hidden sm:inline whitespace-nowrap">
                 {isV3 ? activeGroupLabel : 'RadarNBA'}
               </span>
-              <span className="text-slate-600 hidden sm:inline">/</span>
+              <span className="text-slate-600 hidden sm:inline" aria-hidden="true">/</span>
               <h1 className="font-display font-semibold text-slate-100 truncate text-sm sm:text-base">
                 {activeNavMeta.label}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Global Command Palette Trigger (Ctrl+K / Cmd+K) */}
             <button
               type="button"
@@ -893,7 +956,7 @@ export function AppTopHeader(props: AppTopHeaderProps) {
               }}
               aria-label="Abrir buscador rápido global (Ctrl+K)"
               title="Buscador rápido: jugadores, equipos, vistas y duelos 1v1 (Ctrl+K / ⌘K)"
-              className="inline-flex items-center justify-between gap-2 min-w-[38px] min-h-[36px] sm:min-w-0 px-2.5 lg:px-3 py-1.5 text-xs font-medium rounded-lg border bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] hover:border-[#283548] text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-between gap-2 min-w-[40px] min-h-[38px] sm:min-w-0 sm:min-h-[36px] px-2.5 lg:px-3 py-1.5 text-xs font-medium rounded-lg border bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] hover:border-[#283548] text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               <span className="inline-flex items-center gap-1.5">
                 <Search className="w-3.5 h-3.5 text-orange-400 shrink-0" />
@@ -909,7 +972,7 @@ export function AppTopHeader(props: AppTopHeaderProps) {
               </kbd>
             </button>
 
-            {/* Games Platform Header Icon Button */}
+            {/* Games Platform Quick Icon Button (Desktop/Tablet; mobile has quick access in drawer & Vista menu) */}
             {gamesEnabled && (
               <button
                 type="button"
@@ -919,7 +982,7 @@ export function AppTopHeader(props: AppTopHeaderProps) {
                 aria-label="Abrir Juegos NBA"
                 aria-current={activeSection === 'games' ? 'page' : undefined}
                 title="Plataforma de Juegos NBA: ¿Quién es el Jugador?, Rejilla 3×3 y Quiniela"
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors shrink-0 ${
+                className={`hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors shrink-0 ${
                   activeSection === 'games'
                     ? 'bg-orange-500 border-orange-500 text-slate-950 shadow-sm'
                     : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] hover:border-orange-500/40 text-slate-200 hover:text-white'
@@ -933,93 +996,7 @@ export function AppTopHeader(props: AppTopHeaderProps) {
               </button>
             )}
 
-            {/* Quick Mobile Detail Level Switcher */}
-            <div
-              aria-label="Nivel de detalle"
-              title="Nivel de detalle"
-              className="flex md:hidden items-center p-0.5 bg-[#131C2E] border border-[#1E293B] rounded-lg"
-            >
-              <button
-                type="button"
-                onClick={() => handleChangeExperienceMode('simple')}
-                className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                  experienceMode === 'simple'
-                    ? 'bg-orange-500 text-slate-950 font-semibold'
-                    : 'text-slate-300'
-                }`}
-              >
-                Sencillo
-              </button>
-              <button
-                type="button"
-                onClick={() => handleChangeExperienceMode('advanced')}
-                className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                  experienceMode === 'advanced'
-                    ? 'bg-orange-500 text-slate-950 font-semibold'
-                    : 'text-slate-300'
-                }`}
-              >
-                Avanzado
-              </button>
-            </div>
-
-            {/* Quick Visual Density Switcher (Editorial vs Compacta Pro) */}
-            <button
-              type="button"
-              onClick={toggleDensity}
-              aria-pressed={isCompact}
-              aria-label={
-                isCompact
-                  ? 'Densidad Compacta Pro activa. Pulsar para cambiar a Editorial.'
-                  : 'Densidad Editorial activa. Pulsar para cambiar a Compacta Pro.'
-              }
-              title={
-                isCompact
-                  ? 'Densidad: Compacta Pro (más filas visibles por pantalla). Pulsa para volver a Editorial.'
-                  : 'Densidad: Editorial (lectura aireada). Pulsa para activar Compacta Pro.'
-              }
-              className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors shrink-0 ${
-                isCompact
-                  ? 'bg-amber-500/15 border-amber-400/45 text-amber-300 hover:bg-amber-500/20'
-                  : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] text-slate-300 hover:text-white'
-              }`}
-            >
-              {isCompact ? (
-                <Rows4 className="w-4 h-4 text-amber-400 shrink-0" />
-              ) : (
-                <Rows3 className="w-4 h-4 text-sky-400 shrink-0" />
-              )}
-            </button>
-
-            {/* Quick Color Mode Switcher (Dark ↔ Editorial Paper Light) */}
-            <button
-              type="button"
-              onClick={toggleColorMode}
-              aria-pressed={isLight}
-              aria-label={
-                isLight
-                  ? 'Modo Claro Editorial Paper activo. Pulsar para cambiar a Modo Oscuro.'
-                  : 'Modo Oscuro activo. Pulsar para cambiar a Modo Claro Editorial Paper.'
-              }
-              title={
-                isLight
-                  ? 'Tema: Modo Claro (Editorial Paper). Pulsa para volver a Modo Oscuro.'
-                  : 'Tema: Modo Oscuro. Pulsa para activar Modo Claro (Editorial Paper).'
-              }
-              className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors shrink-0 ${
-                isLight
-                  ? 'bg-sky-500/10 border-sky-500/35 text-sky-700 hover:bg-sky-500/15'
-                  : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] hover:border-amber-400/45 text-slate-300 hover:text-white'
-              }`}
-            >
-              {isLight ? (
-                <Moon className="w-4 h-4 text-sky-600 shrink-0" />
-              ) : (
-                <Sun className="w-4 h-4 text-amber-400 shrink-0" />
-              )}
-            </button>
-
-            {/* Mi NBA Personalizada (Favorites Star Icon Button) */}
+            {/* Mi NBA Personalizada (Favorites Star Icon Button — visible sm+; in Vista menu & drawer on xs) */}
             <button
               type="button"
               onMouseEnter={() => preloadSectionChunk('my_nba')}
@@ -1028,7 +1005,7 @@ export function AppTopHeader(props: AppTopHeaderProps) {
               aria-label={`Abrir Mi NBA (${watchlistCount} favoritos)`}
               aria-current={activeSection === 'my_nba' ? 'page' : undefined}
               title={`Mi NBA · Tus equipos y jugadores favoritos (${watchlistCount})`}
-              className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors shrink-0 ${
+              className={`hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors shrink-0 ${
                 activeSection === 'my_nba'
                   ? 'bg-amber-500 border-amber-400 text-slate-950 shadow-sm'
                   : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] hover:border-amber-400/50 text-slate-300 hover:text-white'
@@ -1044,6 +1021,197 @@ export function AppTopHeader(props: AppTopHeaderProps) {
                 }`}
               />
             </button>
+
+            {/* Grouped Display Preferences Menu (Tema · Densidad · Nivel de detalle) */}
+            <div ref={prefsRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setPrefsOpen((prev) => !prev)}
+                aria-haspopup="menu"
+                aria-expanded={prefsOpen}
+                aria-label="Preferencias de visualización: tema, densidad y nivel de detalle"
+                title={`Vista: ${isLight ? 'Claro' : 'Oscuro'} · ${
+                  isCompact ? 'Compacta Pro' : 'Editorial'
+                } · ${experienceMode === 'simple' ? 'Sencillo' : 'Avanzado'}`}
+                className={`inline-flex items-center justify-center gap-1.5 min-w-[40px] min-h-[38px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-lg border transition-colors ${
+                  prefsOpen
+                    ? 'bg-sky-500/15 border-sky-400/50 text-sky-300'
+                    : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] hover:border-[#283548] text-slate-300 hover:text-white'
+                }`}
+              >
+                {isLight ? (
+                  <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+                ) : (
+                  <Moon className="w-4 h-4 text-sky-400 shrink-0" />
+                )}
+                <span className="hidden md:inline text-xs font-medium whitespace-nowrap">
+                  Vista
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
+                    prefsOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {prefsOpen && (
+                <div
+                  role="menu"
+                  aria-label="Opciones de visualización y lectura"
+                  className="absolute right-0 mt-1.5 w-64 rounded-xl bg-[#0F172A] border border-[#283548] shadow-xl p-3 space-y-3 z-40"
+                >
+                  {/* Color Mode */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                      <span>Tema de color</span>
+                      <span className="text-slate-300">
+                        {isLight ? 'Editorial Paper' : 'Oscuro'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0B1120] border border-[#1E293B]">
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={colorMode === 'dark'}
+                        onClick={() => setColorMode('dark')}
+                        className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          colorMode === 'dark'
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Moon className="w-3.5 h-3.5 shrink-0" />
+                        <span>Oscuro</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={colorMode === 'light'}
+                        onClick={() => setColorMode('light')}
+                        className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          colorMode === 'light'
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Sun className="w-3.5 h-3.5 shrink-0" />
+                        <span>Claro</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Visual Density */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                      <span>Densidad de tablas</span>
+                      <span className="text-slate-300">
+                        {isCompact ? 'Compacta' : 'Editorial'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0B1120] border border-[#1E293B]">
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={density === 'editorial'}
+                        onClick={() => setDensity('editorial')}
+                        className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          density === 'editorial'
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Rows3 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Editorial</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={density === 'compact'}
+                        onClick={() => setDensity('compact')}
+                        className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          density === 'compact'
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Rows4 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Compacta</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Detail Level */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                      <span>Nivel de análisis</span>
+                      <span className="text-slate-300">
+                        {experienceMode === 'simple' ? 'Sencillo' : 'Avanzado'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0B1120] border border-[#1E293B]">
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={experienceMode === 'simple'}
+                        onClick={() => handleChangeExperienceMode('simple')}
+                        className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          experienceMode === 'simple'
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                        <span>Sencillo</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={experienceMode === 'advanced'}
+                        onClick={() => handleChangeExperienceMode('advanced')}
+                        className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          experienceMode === 'advanced'
+                            ? 'bg-orange-500 text-slate-950 font-semibold'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                        <span>Avanzado</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Mobile Quick Access Links (Mi NBA & Juegos) */}
+                  <div className="sm:hidden pt-2 border-t border-[#1E293B] grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPrefsOpen(false);
+                        handleNavigateSection('my_nba');
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium rounded-lg bg-[#131C2E] border border-amber-500/35 text-amber-400"
+                    >
+                      <Star className="w-3.5 h-3.5 shrink-0" />
+                      <span>Mi NBA ({watchlistCount})</span>
+                    </button>
+                    {gamesEnabled && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setPrefsOpen(false);
+                          handleNavigateSection('games');
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium rounded-lg bg-[#131C2E] border border-orange-500/35 text-orange-400"
+                      >
+                        <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Juegos NBA</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
             {(() => {
               const isBusy =
@@ -1073,7 +1241,7 @@ export function AppTopHeader(props: AppTopHeaderProps) {
                   onClick={handleManualRefresh}
                   aria-label={refreshTooltip}
                   title={refreshTooltip}
-                  className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-all shrink-0 ${
+                  className={`inline-flex items-center justify-center min-w-[40px] min-h-[38px] sm:w-9 sm:h-9 sm:min-w-0 sm:min-h-0 rounded-lg border transition-all shrink-0 ${
                     isShaded
                       ? 'bg-[#131C2E] border-[#1E293B] text-slate-500 opacity-55 cursor-not-allowed'
                       : 'bg-orange-500 hover:bg-orange-400 active:scale-[0.98] border-orange-500 text-slate-950 disabled:opacity-55 disabled:cursor-not-allowed'

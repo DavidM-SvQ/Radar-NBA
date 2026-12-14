@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { useThemeStyle } from '../context/ThemeStyleContext';
 import { useColorMode } from '../context/ColorModeContext';
 
@@ -223,7 +223,7 @@ export interface TeamLogoProps {
   title?: string;
 }
 
-export const TeamLogo: React.FC<TeamLogoProps> = ({
+export const TeamLogo: React.FC<TeamLogoProps> = memo(function TeamLogo({
   abbr,
   teamId,
   logoUrl,
@@ -232,7 +232,7 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({
   accentTone = 'default',
   className = '',
   title,
-}) => {
+}) {
   const { isV2, isV3 } = useThemeStyle();
   const { isLight } = useColorMode();
   const meta = useMemo(() => resolveTeamMeta(abbr, teamId), [abbr, teamId]);
@@ -332,7 +332,7 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({
       )}
     </span>
   );
-};
+});
 
 export interface PlayerAvatarProps {
   playerId?: string | null;
@@ -345,7 +345,7 @@ export interface PlayerAvatarProps {
   className?: string;
 }
 
-export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
+export const PlayerAvatar: React.FC<PlayerAvatarProps> = memo(function PlayerAvatar({
   playerId,
   name,
   headshotUrl,
@@ -354,7 +354,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   size = 'sm',
   accentTone = 'default',
   className = '',
-}) => {
+}) {
   const { isV2, isV3 } = useThemeStyle();
   const { isLight } = useColorMode();
   const teamMeta = useMemo(() => resolveTeamMeta(teamAbbr, null), [teamAbbr]);
@@ -436,7 +436,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
       )}
     </span>
   );
-};
+});
 
 export interface EntityBadgeProps {
   entityType: 'player' | 'team';
@@ -451,7 +451,7 @@ export interface EntityBadgeProps {
   className?: string;
 }
 
-export const EntityBadge: React.FC<EntityBadgeProps> = ({
+export const EntityBadge: React.FC<EntityBadgeProps> = memo(function EntityBadge({
   entityType,
   entityId,
   name,
@@ -462,7 +462,7 @@ export const EntityBadge: React.FC<EntityBadgeProps> = ({
   showTeamBadge = false,
   accentTone = 'default',
   className = '',
-}) => {
+}) {
   if (entityType === 'team') {
     return (
       <TeamLogo
@@ -490,7 +490,7 @@ export const EntityBadge: React.FC<EntityBadgeProps> = ({
       className={className}
     />
   );
-};
+});
 
 export interface MiniSparklineProps {
   values: number[];
@@ -503,7 +503,7 @@ export interface MiniSparklineProps {
   className?: string;
 }
 
-export const MiniSparkline: React.FC<MiniSparklineProps> = ({
+export const MiniSparkline: React.FC<MiniSparklineProps> = memo(function MiniSparkline({
   values,
   referenceValue,
   width = 72,
@@ -512,7 +512,7 @@ export const MiniSparkline: React.FC<MiniSparklineProps> = ({
   positiveIsGood = true,
   title,
   className = '',
-}) => {
+}) {
   const { isLight } = useColorMode();
 
   if (!values || values.length < 2) {
@@ -608,5 +608,5 @@ export const MiniSparkline: React.FC<MiniSparklineProps> = ({
       />
     </svg>
   );
-};
+});
 

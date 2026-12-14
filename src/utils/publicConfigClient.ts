@@ -38,6 +38,13 @@ import {
   type DailySummaryConfig,
 } from './dailySummaryConfig';
 import {
+  DEFAULT_NEWS_HUB_CONFIG,
+  normalizeNewsHubConfig,
+  readLocalNewsHubConfig,
+  writeLocalNewsHubConfig,
+  type NewsHubConfig,
+} from './newsHubConfig';
+import {
   DEFAULT_FORM_INDEX_CONFIG,
   normalizeFormIndexConfig,
   readLocalFormIndexConfig,
@@ -70,6 +77,11 @@ import {
   seedSwrCache,
   swrFetchJson,
 } from './swrHttpClient';
+import {
+  isSpecialEventThemeMode,
+  sanitizeSpecialEventDynamicAnchors,
+  sanitizeSpecialEventOverrides,
+} from './specialEventsTheme';
 
 export const PUBLIC_CONFIG_FRESH_TTL_MS = 2 * 60 * 1000;
 export const PUBLIC_CONFIG_STALE_TTL_MS = 10 * 60 * 1000;
@@ -86,6 +98,7 @@ export const SWR_PUBLIC_KEYS = {
   experienceMetricsConfig: 'nba:public:experience-metrics-config',
   sidebarMenuConfig: 'nba:public:sidebar-menu-config',
   dailySummaryConfig: 'nba:public:daily-summary-config',
+  newsHubConfig: 'nba:public:news-hub-config',
   formIndexConfig: 'nba:public:form-index-config',
   gamedayLayoutConfig: 'nba:public:gameday-layout',
   careerHighPaceConfig: 'nba:public:career-pace-config',
@@ -110,6 +123,9 @@ export const DEFAULT_WEB_FEATURE_FLAGS: WebFeatureFlags = {
   minZScore: 1.5,
   minPctDelta: 15,
   minMinutes: 18,
+  specialEventMode: 'auto',
+  specialEventPixelArt: true,
+  specialEventOverrides: {},
   updatedAt: 0,
 };
 
@@ -125,7 +141,10 @@ export function normalizeWebFeatureFlags(raw: unknown): WebFeatureFlags | null {
     obj.defaultVisualDensity !== 'compact' &&
     obj.defaultColorMode !== 'dark' &&
     obj.defaultColorMode !== 'light' &&
-    obj.defaultSeasonMode === undefined
+    obj.defaultSeasonMode === undefined &&
+    obj.specialEventMode === undefined &&
+    obj.specialEventOverrides === undefined &&
+    typeof obj.specialEventPixelArt !== 'boolean'
   ) {
     return null;
   }
@@ -190,6 +209,17 @@ export function normalizeWebFeatureFlags(raw: unknown): WebFeatureFlags | null {
       35,
       DEFAULT_WEB_FEATURE_FLAGS.minMinutes ?? 18,
       0
+    ),
+    specialEventMode: isSpecialEventThemeMode(obj.specialEventMode)
+      ? obj.specialEventMode
+      : DEFAULT_WEB_FEATURE_FLAGS.specialEventMode,
+    specialEventPixelArt:
+      typeof obj.specialEventPixelArt === 'boolean'
+        ? obj.specialEventPixelArt
+        : DEFAULT_WEB_FEATURE_FLAGS.specialEventPixelArt,
+    specialEventOverrides: sanitizeSpecialEventOverrides(obj.specialEventOverrides),
+    specialEventDynamicAnchors: sanitizeSpecialEventDynamicAnchors(
+      obj.specialEventDynamicAnchors
     ),
     updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : 0,
   };
@@ -667,6 +697,7 @@ export interface PublicConfigBundle {
   experienceMetricsConfig: ExperienceMetricsConfig;
   sidebarMenuConfig: SidebarMenuConfig;
   dailySummaryConfig: DailySummaryConfig;
+  newsHubConfig: NewsHubConfig;
   formIndexConfig: FormIndexConfig;
   careerHighPaceConfig: CareerHighPaceConfig;
   gamedayLayoutConfig: GamedayLayoutConfig;
@@ -690,6 +721,8 @@ function buildLocalFallbackPublicConfigBundle(): PublicConfigBundle {
       readLocalSidebarMenuConfig() ?? normalizeSidebarMenuConfig(DEFAULT_SIDEBAR_MENU_CONFIG),
     dailySummaryConfig:
       readLocalDailySummaryConfig() ?? normalizeDailySummaryConfig(DEFAULT_DAILY_SUMMARY_CONFIG),
+    newsHubConfig:
+      readLocalNewsHubConfig() ?? normalizeNewsHubConfig(DEFAULT_NEWS_HUB_CONFIG),
     formIndexConfig:
       readLocalFormIndexConfig() ?? normalizeFormIndexConfig(DEFAULT_FORM_INDEX_CONFIG),
     careerHighPaceConfig:
@@ -709,6 +742,7 @@ function persistAndSeedBundle(bundle: PublicConfigBundle): void {
   writeLocalExperienceMetricsConfig(bundle.experienceMetricsConfig);
   writeLocalSidebarMenuConfig(bundle.sidebarMenuConfig);
   writeLocalDailySummaryConfig(bundle.dailySummaryConfig);
+  writeLocalNewsHubConfig(bundle.newsHubConfig);
   writeLocalFormIndexConfig(bundle.formIndexConfig);
   writeLocalCareerHighPaceConfig(bundle.careerHighPaceConfig);
   writeLocalGamedayLayoutConfig(bundle.gamedayLayoutConfig);
@@ -747,6 +781,12 @@ function persistAndSeedBundle(bundle: PublicConfigBundle): void {
   seedSwrCache(
     SWR_PUBLIC_KEYS.dailySummaryConfig,
     bundle.dailySummaryConfig,
+    PUBLIC_CONFIG_FRESH_TTL_MS,
+    PUBLIC_CONFIG_STALE_TTL_MS
+  );
+  seedSwrCache(
+    SWR_PUBLIC_KEYS.newsHubConfig,
+    bundle.newsHubConfig,
     PUBLIC_CONFIG_FRESH_TTL_MS,
     PUBLIC_CONFIG_STALE_TTL_MS
   );
@@ -809,6 +849,9 @@ export async function fetchPublicConfigBundle(): Promise<PublicConfigBundle> {
           dailySummaryConfig: data.dailySummaryConfig
             ? normalizeDailySummaryConfig(data.dailySummaryConfig)
             : localFallback.dailySummaryConfig,
+          newsHubConfig: data.newsHubConfig
+            ? normalizeNewsHubConfig(data.newsHubConfig)
+            : localFallback.newsHubConfig,
           formIndexConfig: data.formIndexConfig
             ? normalizeFormIndexConfig(data.formIndexConfig)
             : localFallback.formIndexConfig,

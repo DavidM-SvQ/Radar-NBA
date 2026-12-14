@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -31,6 +31,8 @@ import type {
   CbaTeamTier,
   FutureDraftPicksPayload,
   LeagueContractsPayload,
+  LeagueTransactionsPayload,
+  NbaTransactionItem,
 } from '../types/nba';
 import {
   formatSalaryCompact,
@@ -40,6 +42,10 @@ import {
   getCbaTierVisualMeta,
   getEfficiencyTierMeta,
 } from '../utils/contractsClient';
+import {
+  fetchLeagueTransactionsClient,
+  peekCachedTransactionsClient,
+} from '../utils/transactionsClient';
 import {
   buildDidacticTradePresets,
   estimateLuxuryTaxBill,
@@ -60,7 +66,7 @@ import { useHoverPreview } from '../context/HoverPreviewContext';
 import { normalizeSearchText } from '../utils/analytics';
 
 export interface PreselectContractTarget {
-  mode: 'sheets' | 'trademachine';
+  mode: 'sheets' | 'trademachine' | 'transactions';
   teamAbbr: string;
   contractRecordId?: string | null;
   playerId?: string | null;
@@ -70,6 +76,7 @@ export interface PreselectContractTarget {
 interface ContractsHubViewProps {
   contractsData: LeagueContractsPayload | null;
   futurePicksData?: FutureDraftPicksPayload | null;
+  watchlistIds?: Set<string>;
   loading: boolean;
   errorMsg: string | null;
   preselectTradeTeamAbbr?: string | null;
@@ -81,9 +88,11 @@ interface ContractsHubViewProps {
   onRefresh: () => void;
 }
 
-type ContractsTab = 'sheets' | 'guide' | 'trademachine';
+type ContractsTab = 'sheets' | 'transactions' | 'guide' | 'trademachine';
 type TeamSortMode = 'payroll_desc' | 'payroll_asc' | 'apron_margin' | 'alpha';
 type RosterTableView = 'current' | 'multiyear';
+
+const EMPTY_WATCHLIST_SET = new Set<string>();
 
 const DEFAULT_THRESHOLDS: CbaSeasonThresholds = {
   seasonLabel: '2026-27',
@@ -110,124 +119,8 @@ const CBA_TIER_ORDER: CbaTeamTier[] = [
   'under_floor',
 ];
 
-const CBA_RULES_MATRIX: Array<{
-  tier: CbaTeamTier;
-  matchRule: string;
-  aggregation: string;
-  mleAccess: string;
-  signAndTrade: string;
-  draftPenalty: string;
-}> = [
-  {
-    tier: 'under_floor',
-    matchRule: 'Absorbe hasta el Cap sin igualar salarios',
-    aggregation: 'Permitida sin límites',
-    mleAccess: 'Cap Space + Room MLE ($9.4M)',
-    signAndTrade: 'Permitido recibir y enviar',
-    draftPenalty: 'Sin penalización (debe llegar al 90% del Cap)',
-  },
-  {
-    tier: 'under_cap',
-    matchRule: 'Absorbe contratos con Cap Space libre',
-    aggregation: 'Permitida sin límites',
-    mleAccess: 'Cap Space + Room MLE ($9.4M)',
-    signAndTrade: 'Permitido recibir y enviar',
-    draftPenalty: 'Sin penalización',
-  },
-  {
-    tier: 'over_cap',
-    matchRule: '200%+$250K / +$8.5M / 125%+$250K (sin cruzar 1er Apron)',
-    aggregation: 'Permitida',
-    mleAccess: 'Non-Tax MLE ($15.0M) + BAE ($5.5M)',
-    signAndTrade: 'Permitido (activa Hard Cap en 1er Apron)',
-    draftPenalty: 'Sin penalización',
-  },
-  {
-    tier: 'luxury_tax',
-    matchRule: 'Tramos estándar sin cruzar el 1er Apron al alza',
-    aggregation: 'Permitida',
-    mleAccess: 'Taxpayer MLE ($6.1M; fija Hard Cap 2º Apron)',
-    signAndTrade: 'Restringido si supera el 1er Apron',
-    draftPenalty: 'Multa fiscal progresiva por dólar excedido',
-  },
-  {
-    tier: 'first_apron',
-    matchRule: '100% estricto (entrante ≤ saliente)',
-    aggregation: 'Permitida (sin superar 100%)',
-    mleAccess: 'Taxpayer MLE ($6.1M); sin TPE previas',
-    signAndTrade: 'Prohibido recibir en Sign-and-Trade',
-    draftPenalty: 'No puede fichar cortados (buyouts) con sueldo > Non-Tax MLE',
-  },
-  {
-    tier: 'second_apron',
-    matchRule: '100% estricto (entrante ≤ saliente)',
-    aggregation: 'Prohibido sumar salarios por 1 contrato mayor',
-    mleAccess: 'Solo contratos mínimos (pierde toda MLE)',
-    signAndTrade: 'Prohibido enviar efectivo ni usar TPE',
-    draftPenalty: 'Congela 1ª ronda a 7 años; cae al pick #30 si repite 3 de 5 años',
-  },
-];
-
-const CBA_GLOSSARY_ITEMS: Array<{
-  code: string;
-  title: string;
-  explanation: string;
-}> = [
-  {
-    code: 'PO',
-    title: 'Player Option (Opción de Jugador)',
-    explanation:
-      'El jugador decide al final de temporada si continúa un año más por ese salario o sale a la agencia libre.',
-  },
-  {
-    code: 'TO',
-    title: 'Team Option (Opción de Equipo)',
-    explanation:
-      'La franquicia tiene el control para renovar automáticamente el último año o liberar ese espacio salarial.',
-  },
-  {
-    code: 'GTD',
-    title: 'Contrato Garantizado',
-    explanation:
-      'Salario comprometido al 100% en nómina; si el jugador es cortado, sigue contando contra el Salary Cap (Dead Cap).',
-  },
-  {
-    code: 'TWO-WAY',
-    title: 'Contrato Dual (NBA / G-League)',
-    explanation:
-      'Permite hasta 50 partidos de temporada regular NBA sin computar contra el tope salarial ni ocupar plaza estándar.',
-  },
-  {
-    code: 'KICKER',
-    title: 'Trade Kicker (Prima de Traspaso)',
-    explanation:
-      'Bonificación (hasta el 15%) que eleva el salario computable si el jugador es traspasado, dificultando el encaje salarial.',
-  },
-  {
-    code: 'HARD CAP',
-    title: 'Tope Duro (Hard Cap)',
-    explanation:
-      'Techo infranqueable en el 1er o 2º Apron que se activa al usar ciertas excepciones (Non-Tax MLE, BAE o recibir Sign-and-Trade).',
-  },
-  {
-    code: 'TPE',
-    title: 'Trade Player Exception',
-    explanation:
-      'Crédito salarial temporal (1 año) generado al enviar más salario del recibido; inusable si el equipo supera el 1er Apron.',
-  },
-  {
-    code: 'BIRD',
-    title: 'Derechos Bird',
-    explanation:
-      'Permiten a una franquicia renovar a sus propios jugadores tras 3 temporadas superando el Salary Cap sin restricción.',
-  },
-  {
-    code: 'AGREGACIÓN',
-    title: 'Agregación de Contratos',
-    explanation:
-      'Sumar 2 o más contratos salientes para cuadrar el salario de una estrella entrante. Prohibida por completo sobre el 2º Apron.',
-  },
-];
+const CbaGuideTab = lazy(() => import('./contracts/CbaGuideTab'));
+const TransactionsCenterTab = lazy(() => import('./contracts/TransactionsCenterTab'));
 
 function formatDeltaStat(value: number, suffix = ''): string {
   const rounded = Math.round(value * 10) / 10;
@@ -238,6 +131,7 @@ function formatDeltaStat(value: number, suffix = ''): string {
 export function ContractsHubView({
   contractsData,
   futurePicksData = null,
+  watchlistIds = EMPTY_WATCHLIST_SET,
   loading,
   errorMsg,
   preselectTradeTeamAbbr = null,
@@ -245,10 +139,40 @@ export function ContractsHubView({
   preselectContractTarget = null,
   onClearPreselectContractTarget,
   onInspectEntity,
+  onNavigateSection,
   onRefresh,
 }: ContractsHubViewProps) {
   const { showPreview, hidePreview } = useHoverPreview();
   const [activeTab, setActiveTab] = useState<ContractsTab>('sheets');
+
+  // Tab: Centro de Fichajes (lazy loaded on demand)
+  const [transactionsData, setTransactionsData] =
+    useState<LeagueTransactionsPayload | null>(() => peekCachedTransactionsClient());
+  const [transactionsLoading, setTransactionsLoading] = useState<boolean>(false);
+  const [transactionsError, setTransactionsError] = useState<string | null>(null);
+
+  const fetchTransactions = useCallback(async (forceRefresh = false) => {
+    setTransactionsLoading(true);
+    setTransactionsError(null);
+    try {
+      const payload = await fetchLeagueTransactionsClient(forceRefresh);
+      setTransactionsData(payload);
+    } catch (err) {
+      setTransactionsError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo cargar el Centro de Fichajes NBA.'
+      );
+    } finally {
+      setTransactionsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'transactions') return;
+    if (transactionsData) return;
+    void fetchTransactions(false);
+  }, [activeTab, transactionsData, fetchTransactions]);
 
   // Tab 1 state: Cap Sheets
   const [confFilter, setConfFilter] = useState<'all' | 'East' | 'West'>('all');
@@ -257,7 +181,6 @@ export function ContractsHubView({
   const [teamSearch, setTeamSearch] = useState('');
   const [selectedTeamAbbr, setSelectedTeamAbbr] = useState<string>('LAL');
   const [rosterTableView, setRosterTableView] = useState<RosterTableView>('current');
-  const [expandedGuideTiers, setExpandedGuideTiers] = useState<Partial<Record<CbaTeamTier, boolean>>>({});
 
   // Tab 3 state: Trade Machine (2 to 4 teams)
   const [tradeTeamCount, setTradeTeamCount] = useState<2 | 3 | 4>(2);
@@ -473,6 +396,12 @@ export function ContractsHubView({
       return;
     }
 
+    if (preselectContractTarget.mode === 'transactions') {
+      setActiveTab('transactions');
+      onClearPreselectContractTarget?.();
+      return;
+    }
+
     // Trade Machine mode: wait until contractsData is available so we can pre-check the player
     if (!contractsData) return;
 
@@ -534,6 +463,117 @@ export function ContractsHubView({
     setPickDestinations({});
     setTradeRosterSearch({ 0: '', 1: '', 2: '', 3: '' });
   };
+
+  const handleOpenCapSheetFromMarket = useCallback((teamAbbr: string) => {
+    setSelectedTeamAbbr(teamAbbr.toUpperCase());
+    setActiveTab('sheets');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const handleOpenFuturePicksFromMarket = useCallback(() => {
+    onNavigateSection('draft');
+  }, [onNavigateSection]);
+
+  const handleOpenTransactionInTradeMachine = useCallback(
+    (tx: NbaTransactionItem) => {
+      const fallbackPool = ['LAL', 'BOS', 'GSW', 'MIA'];
+      const involved =
+        tx.tradeBreakdown && tx.tradeBreakdown.sides.length >= 2
+          ? tx.tradeBreakdown.sides.map((s) => s.teamAbbr.toUpperCase()).slice(0, 4)
+          : [tx.primaryTeamAbbr.toUpperCase()];
+
+      const filledTeams: string[] = [...involved];
+      for (const abbr of fallbackPool) {
+        if (filledTeams.length >= 4) break;
+        if (!filledTeams.includes(abbr)) filledTeams.push(abbr);
+      }
+
+      const nextCount = (Math.min(4, Math.max(2, involved.length)) as 2 | 3 | 4);
+      const nextTeams = [
+        filledTeams[0] || 'LAL',
+        filledTeams[1] || 'BOS',
+        filledTeams[2] || 'GSW',
+        filledTeams[3] || 'MIA',
+      ] as [string, string, string, string];
+
+      const nextOutgoing: Record<number, Set<string>> = {
+        0: new Set(),
+        1: new Set(),
+        2: new Set(),
+        3: new Set(),
+      };
+      const nextDestinations: Record<string, number> = {};
+
+      if (contractsData) {
+        if (tx.category === 'trade' && tx.tradeBreakdown) {
+          // Preload matching players currently present on each involved franchise's active cap sheet
+          tx.tradeBreakdown.sides.slice(0, 4).forEach((side, sideIdx) => {
+            const sheet = contractsData.teams.find(
+              (t) => t.teamAbbr.toUpperCase() === side.teamAbbr.toUpperCase()
+            );
+            if (!sheet) return;
+            for (const asset of side.received) {
+              if (asset.kind !== 'player' || !asset.player) continue;
+              const pNameNorm = normalizeSearchText(asset.player.name);
+              const matched = sheet.players.find(
+                (cp) =>
+                  (asset.player?.playerId &&
+                    (cp.playerId === asset.player.playerId ||
+                      cp.espnId === asset.player.playerId)) ||
+                  (pNameNorm &&
+                    (cp.nameNorm || normalizeSearchText(cp.name)) === pNameNorm)
+              );
+              if (matched) {
+                const originIdx = asset.fromTeamAbbr
+                  ? nextTeams.indexOf(asset.fromTeamAbbr.toUpperCase())
+                  : -1;
+                const destSlot =
+                  originIdx >= 0 && originIdx < nextCount && originIdx !== sideIdx
+                    ? originIdx
+                    : (sideIdx + 1) % nextCount;
+                nextOutgoing[sideIdx].add(matched.id);
+                nextDestinations[matched.id] = destSlot;
+              }
+            }
+          });
+        } else if (tx.players.length > 0) {
+          const lead = tx.players[0];
+          const sheet = contractsData.teams.find(
+            (t) => t.teamAbbr.toUpperCase() === nextTeams[0]
+          );
+          if (sheet) {
+            const targetNorm = normalizeSearchText(lead.name);
+            const matched = sheet.players.find(
+              (cp) =>
+                (lead.playerId &&
+                  (cp.playerId === lead.playerId || cp.espnId === lead.playerId)) ||
+                (targetNorm &&
+                  (cp.nameNorm || normalizeSearchText(cp.name)) === targetNorm)
+            );
+            if (matched) {
+              nextOutgoing[0].add(matched.id);
+              nextDestinations[matched.id] = 1;
+            }
+          }
+        }
+      }
+
+      setTradeTeamCount(nextCount);
+      setTradeTeams(nextTeams);
+      setOutgoingPlayerIds(nextOutgoing);
+      setPlayerDestinations(nextDestinations);
+      setOutgoingPickIds({ 0: new Set(), 1: new Set(), 2: new Set(), 3: new Set() });
+      setPickDestinations({});
+      setTradeRosterSearch({ 0: '', 1: '', 2: '', 3: '' });
+      setActiveTab('trademachine');
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [contractsData]
+  );
 
   const handleExportSnapshot = async () => {
     const dateSlug = new Date().toISOString().slice(0, 10);
@@ -746,6 +786,67 @@ export function ContractsHubView({
       });
     }
 
+    // 2B) Centro de Fichajes PNG Export Card
+    if (activeTab === 'transactions' && transactionsData) {
+      const topMoves = transactionsData.transactions.slice(0, 15);
+      return buildTableSnapshotBlob({
+        filename: `radarnba-centro-fichajes-${dateSlug}.png`,
+        categoryTag: 'CENTRO DE FICHAJES Y TRASPASOS NBA 2026-27',
+        title: 'Últimos Movimientos del Mercado NBA',
+        subtitle: `${transactionsData.summary.totalTransactions} movimientos archivados · ${transactionsData.summary.tradesCount} traspasos · ${transactionsData.summary.extensionsCount} renovaciones`,
+        entityColumnLabel: 'OPERACIÓN',
+        entityColumnWeight: 2.3,
+        kpis: [
+          {
+            label: 'MOVIMIENTOS',
+            value: `${transactionsData.summary.totalTransactions}`,
+            sublabel: 'Temporada 2026-27',
+            tone: 'accent',
+          },
+          {
+            label: 'TRASPASOS',
+            value: `${transactionsData.summary.tradesCount}`,
+            sublabel: 'Desglose multibanda',
+            tone: 'positive',
+          },
+          {
+            label: 'RENOVACIONES',
+            value: `${transactionsData.summary.extensionsCount}`,
+            sublabel: 'Extensiones y re-firmas',
+            tone: 'sky',
+          },
+        ],
+        columns: [
+          { key: 'date', label: 'FECHA', align: 'left', widthWeight: 0.85 },
+          { key: 'type', label: 'TIPO', align: 'left', widthWeight: 1.0 },
+          { key: 'teams', label: 'EQUIPOS', align: 'right', widthWeight: 0.9 },
+        ],
+        rows: topMoves.map((tx, idx) => {
+          const cells: Record<string, TableSnapshotCell> = {
+            date: { text: tx.date },
+            type: {
+              text: tx.categoryLabelEs,
+              tone:
+                tx.category === 'trade'
+                  ? 'accent'
+                  : tx.category === 'extension'
+                  ? 'positive'
+                  : 'neutral',
+            },
+            teams: { text: tx.teamsInvolved.join(' ↔ ') },
+          };
+          return {
+            rank: idx + 1,
+            teamAbbr: tx.primaryTeamAbbr,
+            entityName: tx.headlineEs,
+            entitySubtext: tx.sourceLabel,
+            cells,
+          };
+        }),
+        editorialVerdict: `El mercado NBA 2026-27 acumula ${transactionsData.summary.tradesCount} traspasos oficiales y ${transactionsData.summary.extensionsCount} renovaciones/extensiones verificadas en el archivo diario.`,
+      });
+    }
+
     // 3) Guide / League Overview PNG Export Card
     const topTeams = [...teamsList]
       .sort((a, b) => b.activePayroll - a.activePayroll)
@@ -951,6 +1052,7 @@ export function ContractsHubView({
         <div className="inline-flex items-center gap-1.5 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg overflow-x-auto max-w-full">
           {[
             { id: 'sheets', label: 'Nóminas y Cap Sheets (30 Equipos)', icon: Layers },
+            { id: 'transactions', label: 'Centro de Fichajes', icon: Briefcase },
             { id: 'guide', label: 'Guía Visual CBA y Aprons', icon: HelpCircle },
             { id: 'trademachine', label: 'Trade Machine (2–4 Equipos)', icon: ArrowLeftRight },
           ].map((tab) => {
@@ -961,7 +1063,7 @@ export function ContractsHubView({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id as ContractsTab)}
-                className={`h-9 px-4 rounded-md text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                className={`h-9 px-4 rounded-md text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
                   active
                     ? 'bg-orange-500 text-slate-950 shadow-sm'
                     : 'text-slate-300 hover:text-white'
@@ -974,6 +1076,29 @@ export function ContractsHubView({
           })}
         </div>
       </div>
+
+      {/* ========================================================================= */}
+      {/* TAB: CENTRO DE FICHAJES, RENOVACIONES Y DETALLE DE TRASPASOS (LAZY)       */}
+      {/* ========================================================================= */}
+      {activeTab === 'transactions' && (
+        <Suspense
+          fallback={
+            <div className="h-72 bg-[#131C2E] border border-[#1E293B] rounded-lg p-6 animate-pulse" />
+          }
+        >
+          <TransactionsCenterTab
+            data={transactionsData}
+            loading={transactionsLoading}
+            errorMsg={transactionsError}
+            watchlistIds={watchlistIds}
+            onRefresh={() => void fetchTransactions(true)}
+            onInspectEntity={onInspectEntity}
+            onOpenCapSheet={handleOpenCapSheetFromMarket}
+            onOpenInTradeMachine={handleOpenTransactionInTradeMachine}
+            onOpenFuturePicks={handleOpenFuturePicksFromMarket}
+          />
+        </Suspense>
+      )}
 
       {/* ========================================================================= */}
       {/* TAB 1: CAP SHEETS & TEAM NOMINAS */}
@@ -991,7 +1116,7 @@ export function ContractsHubView({
                 aria-label="Ordenar franquicias"
                 value={teamSort}
                 onChange={(e) => setTeamSort(e.target.value as TeamSortMode)}
-                className="h-7 px-2 rounded-md bg-[#0B1120] border border-[#1E293B] text-[11px] text-slate-300 focus:outline-none focus:border-orange-500/60"
+                className="h-7 px-2 rounded-md bg-[#0B1120] border border-[#1E293B] text-[11px] text-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
               >
                 <option value="payroll_desc">Mayor nómina</option>
                 <option value="payroll_asc">Menor nómina</option>
@@ -1008,7 +1133,7 @@ export function ContractsHubView({
                   value={teamSearch}
                   onChange={(e) => setTeamSearch(e.target.value)}
                   placeholder="Buscar equipo o división..."
-                  className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-orange-500/60"
+                  className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
                 />
               </div>
 
@@ -1017,7 +1142,7 @@ export function ContractsHubView({
                   aria-label="Filtrar por conferencia"
                   value={confFilter}
                   onChange={(e) => setConfFilter(e.target.value as 'all' | 'East' | 'West')}
-                  className="flex-1 h-8 px-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+                  className="flex-1 h-8 px-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
                 >
                   <option value="all">Ambas conf.</option>
                   <option value="East">Este</option>
@@ -1028,7 +1153,7 @@ export function ContractsHubView({
                   aria-label="Filtrar por situación CBA"
                   value={tierFilter}
                   onChange={(e) => setTierFilter(e.target.value)}
-                  className="flex-1 h-8 px-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+                  className="flex-1 h-8 px-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
                 >
                   <option value="all">Todas situaciones</option>
                   <option value="second_apron">Sobre 2º Apron</option>
@@ -1549,333 +1674,24 @@ export function ContractsHubView({
       {/* TAB 2: VISUAL DIDACTIC CBA & APRONS GUIDE */}
       {/* ========================================================================= */}
       {activeTab === 'guide' && (
-        <div className="space-y-6">
-          {/* Intro Header */}
-          <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-5 space-y-2">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <h3 className="text-base font-display font-bold text-slate-100 flex items-center gap-2">
-                <BookOpen className="w-5 h-5 text-orange-400 shrink-0" />
-                Guía Didáctica del Convenio Colectivo CBA 2023 (Temporada 2026–27)
-              </h3>
-              <button
-                type="button"
-                onClick={() => setActiveTab('trademachine')}
-                className="h-8 px-3 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap"
-              >
-                <ArrowLeftRight className="w-3.5 h-3.5" />
-                Probar reglas en Trade Machine
-              </button>
+        <Suspense
+          fallback={
+            <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-6 text-xs text-slate-400">
+              Cargando guía didáctica del CBA 2023...
             </div>
-            <p className="text-xs text-slate-300 leading-relaxed max-w-4xl">
-              El convenio NBA divide a las 30 franquicias en seis escalones salariales. Cada línea que cruza un equipo activa nuevas herramientas o restricciones estrictas en traspasos, excepciones de agencia libre y rondas futuras del Draft. Haz clic en cualquier equipo del mapa para abrir su nómina detallada.
-            </p>
-          </div>
-
-          {/* 6 Escalones CBA Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[
-              {
-                tier: 'under_floor' as CbaTeamTier,
-                range: `< ${formatSalaryShort(th.salaryFloor)}`,
-                headline: 'Reconstrucción y Espacio Máximo',
-                body: 'Por debajo del 90% del Salary Cap. Pueden absorber grandes contratos a cambio de rondas de Draft, pero deben alcanzar el suelo salarial al final del curso para cobrar su parte del reparto del impuesto de lujo.',
-              },
-              {
-                tier: 'under_cap' as CbaTeamTier,
-                range: `${formatSalaryShort(th.salaryFloor)} – ${formatSalaryShort(th.salaryCap)}`,
-                headline: 'Flexibilidad Directa (Cap Space)',
-                body: 'Operan con espacio libre bajo el tope salarial. Pueden firmar agentes libres directamente, absorber contratos sin devolver salario equivalente y disponen de la Room MLE ($9.4M) tras agotar su margen.',
-              },
-              {
-                tier: 'over_cap' as CbaTeamTier,
-                range: `${formatSalaryShort(th.salaryCap)} – ${formatSalaryShort(th.luxuryTax)}`,
-                headline: 'Zona Competitiva sin Impuesto',
-                body: 'Superan el tope gracias a derechos Bird y renovaciones, pero no pagan multa fiscal. Tienen acceso pleno a la Non-Taxpayer MLE ($15.0M) y a la Bi-Annual Exception ($5.5M), además de los tramos holgados de emparejamiento en traspasos.',
-              },
-              {
-                tier: 'luxury_tax' as CbaTeamTier,
-                range: `${formatSalaryShort(th.luxuryTax)} – ${formatSalaryShort(th.firstApron)}`,
-                headline: 'Zona Pagadora Progresiva',
-                body: 'Cada dólar sobre los $200.4M conlleva multas escalonadas (desde 1.50x hasta más de 5x). Conservan flexibilidad moderada en traspasos siempre que la operación no les haga cruzar el muro del 1er Apron.',
-              },
-              {
-                tier: 'first_apron' as CbaTeamTier,
-                range: `${formatSalaryShort(th.firstApron)} – ${formatSalaryShort(th.secondApron)}`,
-                headline: 'Regla del 100% en Traspasos',
-                body: 'Prohibido recibir más salario del que se envía (match 100% estricto). No pueden adquirir jugadores vía Sign-and-Trade, no pueden usar excepciones de traspaso previas (TPE) ni firmar buyouts con salario superior a la Non-Tax MLE.',
-              },
-              {
-                tier: 'second_apron' as CbaTeamTier,
-                range: `> ${formatSalaryShort(th.secondApron)}`,
-                headline: 'El Muro Definitivo del CBA',
-                body: 'Bloqueo máximo: prohibido agregar dos o más contratos para fichar a un jugador más caro, sin Taxpayer MLE (solo mínimos), prohibido enviar efectivo en traspasos y congelación de su primera ronda del Draft a 7 años.',
-              },
-            ].map((item) => {
-              const meta = getCbaTierVisualMeta(item.tier);
-              const tierTeams = teamsByCbaTier[item.tier] || [];
-              const count = tierTeams.length;
-              const isExpanded = Boolean(expandedGuideTiers[item.tier]);
-              return (
-                <div
-                  key={item.tier}
-                  className={`bg-[#131C2E] border ${meta.borderClass} rounded-lg p-5 space-y-3 flex flex-col justify-between`}
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-xs font-bold font-mono ${meta.textClass}`}>
-                        {meta.labelEs}
-                      </span>
-                      <span className="font-mono tabular-nums text-[11px] text-slate-300">
-                        {item.range}
-                      </span>
-                    </div>
-                    <h4 className="text-sm font-bold text-slate-100">{item.headline}</h4>
-                    <p className="text-xs text-slate-400 leading-relaxed">{item.body}</p>
-                  </div>
-
-                  <div className="pt-2.5 border-t border-[#1E293B] space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-[11px] font-mono tabular-nums font-semibold ${meta.textClass}`}>
-                        {count} franquicia{count === 1 ? '' : 's'} en 2026–27
-                      </span>
-                      {count > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedGuideTiers((prev) => ({
-                              ...prev,
-                              [item.tier]: !prev[item.tier],
-                            }))
-                          }
-                          aria-expanded={isExpanded}
-                          className="h-6 px-2 rounded-md bg-[#0B1120] border border-[#1E293B] hover:border-orange-500/60 text-[11px] font-medium text-slate-200 inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
-                        >
-                          {isExpanded ? (
-                            <>
-                              <Minus className="w-3 h-3 text-orange-400" />
-                              <span>Ocultar</span>
-                            </>
-                          ) : (
-                            <>
-                              <Plus className="w-3 h-3 text-orange-400" />
-                              <span>Detalle</span>
-                            </>
-                          )}
-                        </button>
-                      )}
-                    </div>
-
-                    {count > 0 && !isExpanded && (
-                      <div className="flex items-center flex-wrap gap-1.5">
-                        {tierTeams.map((t) => (
-                          <button
-                            key={t.teamAbbr}
-                            type="button"
-                            onClick={() => {
-                              setSelectedTeamAbbr(t.teamAbbr);
-                              setActiveTab('sheets');
-                            }}
-                            title={`${t.teamName} · ${formatSalaryCompact(t.activePayroll)} (clic para ver nómina)`}
-                            className="p-0.5 rounded-md bg-[#0B1120] border border-[#1E293B] hover:border-orange-500/70 transition-colors"
-                          >
-                            <TeamLogo
-                              abbr={t.teamAbbr}
-                              teamId={t.teamId}
-                              logoUrl={t.logoUrl}
-                              size="sm"
-                            />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {count > 0 && isExpanded && (
-                      <div className="bg-[#0B1120] border border-[#1E293B] rounded-lg divide-y divide-[#1E293B]/60 max-h-56 overflow-y-auto">
-                        {tierTeams.map((t) => (
-                          <button
-                            key={t.teamAbbr}
-                            type="button"
-                            onClick={() => {
-                              setSelectedTeamAbbr(t.teamAbbr);
-                              setActiveTab('sheets');
-                            }}
-                            className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-[#182338] transition-colors"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <TeamLogo
-                                abbr={t.teamAbbr}
-                                teamId={t.teamId}
-                                logoUrl={t.logoUrl}
-                                size="sm"
-                              />
-                              <div className="min-w-0">
-                                <div className="text-xs font-semibold text-slate-100 truncate">
-                                  {t.teamName}
-                                </div>
-                                <div className="text-[10px] text-slate-400 font-mono tabular-nums">
-                                  {t.capPct}% Cap · {t.rosterCount} jug.
-                                </div>
-                              </div>
-                            </div>
-                            <div className="text-right shrink-0">
-                              <div className="font-mono tabular-nums text-xs font-bold text-slate-100">
-                                {formatSalaryShort(t.activePayroll)}
-                              </div>
-                              <div className="text-[10px] text-orange-400">Ver nómina →</div>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Interactive 30-Team League Map by CBA Tier */}
-          <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h4 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-                  <Scale className="w-4 h-4 text-orange-400" />
-                  Mapa Interactivo de las 30 Franquicias por Escalón CBA (2026–27)
-                </h4>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Haz clic en cualquier franquicia para inspeccionar su Cap Sheet completo.
-                </p>
-              </div>
-              <span className="text-xs font-mono tabular-nums text-slate-400">
-                {teamsList.length} equipos clasificados en vivo
-              </span>
-            </div>
-
-            <div className="space-y-3">
-              {CBA_TIER_ORDER.map((tier) => {
-                const meta = getCbaTierVisualMeta(tier);
-                const tierTeams = teamsByCbaTier[tier] || [];
-                return (
-                  <div
-                    key={tier}
-                    className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-3.5 space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className={`font-bold ${meta.textClass}`}>
-                        {meta.labelEs}
-                      </span>
-                      <span className="font-mono tabular-nums text-slate-400">
-                        {tierTeams.length} equipo{tierTeams.length === 1 ? '' : 's'}
-                      </span>
-                    </div>
-                    {tierTeams.length > 0 ? (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-2">
-                        {tierTeams.map((t) => (
-                          <button
-                            key={t.teamAbbr}
-                            type="button"
-                            onClick={() => {
-                              setSelectedTeamAbbr(t.teamAbbr);
-                              setActiveTab('sheets');
-                            }}
-                            className="p-2 rounded-lg bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/60 flex items-center gap-2 text-left transition-colors"
-                          >
-                            <TeamLogo
-                              abbr={t.teamAbbr}
-                              teamId={t.teamId}
-                              logoUrl={t.logoUrl}
-                              size="sm"
-                              framed
-                            />
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-slate-100 truncate">
-                                {t.teamAbbr}
-                              </div>
-                              <div className="font-mono tabular-nums text-[10px] text-slate-400">
-                                {formatSalaryCompact(t.activePayroll)}
-                              </div>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="text-xs text-slate-500">
-                        Ninguna franquicia se encuentra actualmente en este tramo.
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Comparative Rules Matrix */}
-          <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-5 space-y-3">
-            <div>
-              <h4 className="text-sm font-bold text-slate-100">
-                Matriz Comparativa: Qué puedes hacer en cada escalón
-              </h4>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Resumen operativo de las reglas aplicadas por la Trade Machine en Modo Estricto CBA.
-              </p>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="text-slate-400 border-b border-[#1E293B]">
-                    <th className="py-2.5 px-3 font-medium">Escalón CBA</th>
-                    <th className="py-2.5 px-3 font-medium">Emparejamiento Salarial</th>
-                    <th className="py-2.5 px-3 font-medium">Agregación</th>
-                    <th className="py-2.5 px-3 font-medium">Excepciones (MLE / BAE)</th>
-                    <th className="py-2.5 px-3 font-medium">Sign-and-Trade</th>
-                    <th className="py-2.5 px-3 font-medium">Restricciones Adicionales</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#1E293B]/60">
-                  {CBA_RULES_MATRIX.map((row) => {
-                    const meta = getCbaTierVisualMeta(row.tier);
-                    return (
-                      <tr key={row.tier} className="hover:bg-[#182338]/50">
-                        <td className={`py-2.5 px-3 font-bold whitespace-nowrap ${meta.textClass}`}>
-                          {meta.shortLabel}
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-200">{row.matchRule}</td>
-                        <td className="py-2.5 px-3 text-slate-300">{row.aggregation}</td>
-                        <td className="py-2.5 px-3 text-slate-300">{row.mleAccess}</td>
-                        <td className="py-2.5 px-3 text-slate-300">{row.signAndTrade}</td>
-                        <td className="py-2.5 px-3 text-slate-400">{row.draftPenalty}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Contract Clauses Glossary */}
-          <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-5 space-y-3">
-            <h4 className="text-sm font-bold text-slate-100">
-              Diccionario Rápido de Cláusulas y Conceptos Salariales
-            </h4>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {CBA_GLOSSARY_ITEMS.map((item) => (
-                <div
-                  key={item.code}
-                  className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-3.5 space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-100">{item.title}</span>
-                    <span className="font-mono text-[10px] font-bold text-orange-400 shrink-0">
-                      {item.code}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
-                    {item.explanation}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+          }
+        >
+          <CbaGuideTab
+            thresholds={th}
+            teamsList={teamsList}
+            teamsByCbaTier={teamsByCbaTier}
+            onOpenTradeMachine={() => setActiveTab('trademachine')}
+            onSelectTeamSheet={(teamAbbr) => {
+              setSelectedTeamAbbr(teamAbbr);
+              setActiveTab('sheets');
+            }}
+          />
+        </Suspense>
       )}
 
       {/* ========================================================================= */}
@@ -2137,7 +1953,7 @@ export function ContractsHubView({
                         aria-label={`Seleccionar equipo ${teamIdx + 1}`}
                         value={currentAbbr}
                         onChange={(e) => handleChangeTradeTeam(teamIdx, e.target.value)}
-                        className="h-8 px-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs font-bold text-slate-100 focus:outline-none focus:border-orange-500 min-w-0 flex-1"
+                        className="h-8 px-2 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs font-bold text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 min-w-0 flex-1"
                       >
                         {teamsList.map((t) => (
                           <option key={t.teamAbbr} value={t.teamAbbr}>
@@ -2173,7 +1989,7 @@ export function ContractsHubView({
                         }))
                       }
                       placeholder="Filtrar jugador..."
-                      className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-orange-500/60"
+                      className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
                     />
                   </div>
 

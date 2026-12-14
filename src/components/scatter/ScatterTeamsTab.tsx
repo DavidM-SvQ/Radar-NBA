@@ -548,7 +548,7 @@ export function ScatterTeamsTab({
                     </span>
                     <div className="flex items-center justify-between gap-1 text-[10px]">
                       <span className="font-mono text-slate-400 truncate">{p.axesHint}</span>
-                      <span className="text-[9px] px-1 py-0.2 rounded bg-slate-800/80 text-slate-400 shrink-0">
+                      <span className="text-[10.5px] px-1 py-0.2 rounded bg-slate-800/80 text-slate-400 shrink-0">
                         {p.layerBadge}
                       </span>
                     </div>
@@ -598,7 +598,7 @@ export function ScatterTeamsTab({
                   setTeamMetricXId(e.target.value);
                   setTeamPresetId('custom');
                 }}
-                className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500"
+                className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               >
                 {groupedTeamMetrics.map((group) => (
                   <optgroup key={group.id} label={group.label}>
@@ -636,7 +636,7 @@ export function ScatterTeamsTab({
                   setTeamMetricYId(e.target.value);
                   setTeamPresetId('custom');
                 }}
-                className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500 disabled:cursor-not-allowed"
+                className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 disabled:cursor-not-allowed"
               >
                 {groupedTeamMetrics.map((group) => (
                   <optgroup key={group.id} label={group.label}>
@@ -705,7 +705,7 @@ export function ScatterTeamsTab({
                 value={teamMetricSizeId}
                 disabled={teamChartMode === 'gaussian'}
                 onChange={(e) => setTeamMetricSizeId(e.target.value)}
-                className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus:border-orange-500 disabled:cursor-not-allowed"
+                className="w-full h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 disabled:cursor-not-allowed"
               >
                 <option value="none">---</option>
                 {groupedTeamMetrics.map((group) => (
@@ -732,7 +732,7 @@ export function ScatterTeamsTab({
                   value={teamQuery}
                   onChange={(e) => setTeamQuery(e.target.value)}
                   placeholder="Buscar franquicia o abreviatura..."
-                  className="w-full h-9 pl-8 pr-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 pl-8 pr-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 />
               </div>
             </div>
@@ -1411,7 +1411,7 @@ export function ScatterTeamsTab({
                           <div className="text-right font-mono tabular-nums text-xs shrink-0 pl-2">
                             <div className="text-orange-400 font-bold">
                               {formatScatterMetricValue(row.value, teamMetricX)}
-                              <span className="text-[9px] text-slate-400 font-sans ml-0.5">
+                              <span className="text-[10.5px] text-slate-400 font-sans ml-0.5">
                                 {teamMetricX.unit}
                               </span>
                             </div>
@@ -1475,13 +1475,13 @@ export function ScatterTeamsTab({
                             <div className="text-right font-mono text-xs shrink-0 pl-2">
                               <div className="text-orange-400 font-bold">
                                 {formatScatterMetricValue(valX, teamMetricX)}
-                                <span className="text-[9px] text-slate-400 font-sans ml-0.5">
+                                <span className="text-[10.5px] text-slate-400 font-sans ml-0.5">
                                   {teamMetricX.shortLabel}
                                 </span>
                               </div>
                               <div className="text-sky-400 text-[11px]">
                                 {formatScatterMetricValue(valY, teamMetricY)}
-                                <span className="text-[9px] text-slate-400 font-sans ml-0.5">
+                                <span className="text-[10.5px] text-slate-400 font-sans ml-0.5">
                                   {teamMetricY.shortLabel}
                                 </span>
                               </div>

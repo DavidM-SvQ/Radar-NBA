@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, Home, RotateCcw, X } from 'lucide-react';
+import { appLogger } from '../utils/logger';
 
 export type SectionErrorBoundaryVariant = 'section' | 'drawer' | 'modal' | 'root';
 
@@ -13,9 +14,42 @@ export interface SectionErrorBoundaryProps {
   onNavigateHome?: () => void;
 }
 
+const STALE_RELOAD_STORAGE_KEY = 'radarnba_stale_chunk_reload_ts';
+const STALE_RELOAD_COOLDOWN_MS = 15_000;
+
+function isStaleModuleOrHookDispatcherError(error: Error | null | undefined): boolean {
+  const msg = String(error?.message || '');
+  return (
+    /Cannot read properties of null \(reading '(?:useState|useMemo|useEffect|useRef|useContext|useCallback|useReducer|useLayoutEffect|useSyncExternalStore)'\)/i.test(
+      msg
+    ) ||
+    /Invalid hook call/i.test(msg) ||
+    /Failed to fetch dynamically imported module/i.test(msg) ||
+    /Importing a module script failed/i.test(msg) ||
+    /Loading chunk [\w-]+ failed/i.test(msg)
+  );
+}
+
+function tryGuardedReloadForStaleBundle(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const now = Date.now();
+    const lastTs = Number(window.sessionStorage.getItem(STALE_RELOAD_STORAGE_KEY) || '0');
+    if (Number.isFinite(lastTs) && lastTs > 0 && now - lastTs < STALE_RELOAD_COOLDOWN_MS) {
+      return false;
+    }
+    window.sessionStorage.setItem(STALE_RELOAD_STORAGE_KEY, String(now));
+    window.location.reload();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 interface SectionErrorBoundaryState {
   hasError: boolean;
   errorMessage: string | null;
+  isStaleBundleError: boolean;
 }
 
 export class SectionErrorBoundary extends Component<
@@ -25,6 +59,7 @@ export class SectionErrorBoundary extends Component<
   public state: SectionErrorBoundaryState = {
     hasError: false,
     errorMessage: null,
+    isStaleBundleError: false,
   };
 
   public static getDerivedStateFromError(error: Error): SectionErrorBoundaryState {
@@ -35,12 +70,19 @@ export class SectionErrorBoundary extends Component<
     return {
       hasError: true,
       errorMessage: rawMsg,
+      isStaleBundleError: isStaleModuleOrHookDispatcherError(error),
     };
   }
 
   public componentDidCatch(error: Error, info: ErrorInfo): void {
     const label = this.props.sectionLabel || 'sección';
-    console.error(`[RadarNBA ErrorBoundary:${label}]`, error, info.componentStack);
+    appLogger.error(`ErrorBoundary:${label}`, error.message || 'Render error', {
+      error,
+      componentStack: info.componentStack,
+    });
+    if (isStaleModuleOrHookDispatcherError(error)) {
+      tryGuardedReloadForStaleBundle();
+    }
   }
 
   public componentDidUpdate(prevProps: SectionErrorBoundaryProps): void {
@@ -48,17 +90,21 @@ export class SectionErrorBoundary extends Component<
       this.state.hasError &&
       prevProps.resetKey !== this.props.resetKey
     ) {
-      this.setState({ hasError: false, errorMessage: null });
+      this.setState({ hasError: false, errorMessage: null, isStaleBundleError: false });
     }
   }
 
   private handleRetry = (): void => {
-    this.setState({ hasError: false, errorMessage: null });
+    if (this.state.isStaleBundleError) {
+      this.handleReloadPage();
+      return;
+    }
+    this.setState({ hasError: false, errorMessage: null, isStaleBundleError: false });
     this.props.onReset?.();
   };
 
   private handleCloseOverlay = (): void => {
-    this.setState({ hasError: false, errorMessage: null });
+    this.setState({ hasError: false, errorMessage: null, isStaleBundleError: false });
     if (this.props.onClose) {
       this.props.onClose();
     } else {
@@ -67,7 +113,7 @@ export class SectionErrorBoundary extends Component<
   };
 
   private handleGoHome = (): void => {
-    this.setState({ hasError: false, errorMessage: null });
+    this.setState({ hasError: false, errorMessage: null, isStaleBundleError: false });
     this.props.onNavigateHome?.();
   };
 
@@ -114,7 +160,9 @@ export class SectionErrorBoundary extends Component<
               )}
             </div>
             <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-              {variant === 'root'
+              {this.state.isStaleBundleError
+                ? 'Se detectó una actualización reciente de módulos en la sesión actual. Recarga la página para sincronizar la versión activa de RadarNBA.'
+                : variant === 'root'
                 ? 'Se ha producido un fallo inesperado al renderizar la aplicación. Puedes reintentar o recargar la página.'
                 : 'Se produjo un fallo puntual al renderizar esta vista o uno de sus gráficos. El resto de RadarNBA sigue disponible.'}
             </p>
@@ -139,7 +187,7 @@ export class SectionErrorBoundary extends Component<
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 text-slate-950 font-semibold text-xs transition-colors shadow-sm"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reintentar sección</span>
+            <span>{this.state.isStaleBundleError ? 'Recargar RadarNBA' : 'Reintentar sección'}</span>
           </button>
 
           {variant === 'section' && onNavigateHome && (

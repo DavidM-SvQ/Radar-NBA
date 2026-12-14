@@ -964,7 +964,7 @@ export function AdminEditorialConfigPanel({
             rows={5}
             maxLength={900}
             placeholder="Ej.: Da un énfasis especial al impacto de la segunda unidad cuando el banquillo aporte más de 35 puntos, y evita dramatizar en exceso los partidos decididos antes del último cuarto."
-            className="w-full rounded-lg bg-[#0B1120] border border-[#1E293B] focus:border-orange-500/60 focus:outline-none px-3.5 py-2.5 text-xs text-slate-100 placeholder:text-slate-500 leading-relaxed resize-y"
+            className="w-full rounded-lg bg-[#0B1120] border border-[#1E293B] focus:border-orange-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 px-3.5 py-2.5 text-xs text-slate-100 placeholder:text-slate-500 leading-relaxed resize-y"
           />
         </div>
 
@@ -998,7 +998,7 @@ export function AdminEditorialConfigPanel({
               value={clicheInput}
               onChange={(e) => setClicheInput(e.target.value.slice(0, 60))}
               placeholder="Escribe una expresión a evitar (máx. 60 caracteres)..."
-              className="flex-1 min-w-0 rounded-lg bg-[#0B1120] border border-[#1E293B] focus:border-orange-500/60 focus:outline-none px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500"
+              className="flex-1 min-w-0 rounded-lg bg-[#0B1120] border border-[#1E293B] focus:border-orange-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500"
             />
             <button
               type="submit"
@@ -1159,7 +1159,7 @@ export function AdminEditorialConfigPanel({
                 type="date"
                 value={purgeDateInput}
                 onChange={(e) => setPurgeDateInput(e.target.value)}
-                className="flex-1 min-w-0 rounded-lg bg-[#131C2E] border border-[#1E293B] px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-500/60 focus:outline-none"
+                className="flex-1 min-w-0 rounded-lg bg-[#131C2E] border border-[#1E293B] px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
               />
               <button
                 type="button"
@@ -1192,7 +1192,7 @@ export function AdminEditorialConfigPanel({
                 value={purgeEventIdInput}
                 onChange={(e) => setPurgeEventIdInput(e.target.value.slice(0, 24))}
                 placeholder="Ej. 401705123"
-                className="flex-1 min-w-0 rounded-lg bg-[#131C2E] border border-[#1E293B] px-2.5 py-1.5 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:border-orange-500/60 focus:outline-none"
+                className="flex-1 min-w-0 rounded-lg bg-[#131C2E] border border-[#1E293B] px-2.5 py-1.5 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:border-orange-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
               />
               <button
                 type="button"

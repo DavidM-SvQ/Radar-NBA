@@ -1,5 +1,5 @@
 {
-  "name": "react-example",
+  "name": "radarnba",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsx scripts/verify-radarnba-integrity.ts && tsc --noEmit",
+    "test": "vitest run",
     "verify:integrity": "tsx scripts/verify-radarnba-integrity.ts",
     "backup:code": "tsx scripts/create-radarnba-backup.ts",
     "sync:nba": "tsx scripts/sync-nba-snapshot.ts",
@@ -43,7 +44,8 @@
     "esbuild": "^0.28.2",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "ws": "^8.23.0"

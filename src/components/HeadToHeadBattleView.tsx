@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Check,
@@ -494,7 +494,7 @@ interface BattleFighterSelectorProps {
   onAddExternalPlayer: (item: SearchPlayerResult) => Promise<PlayerSummary | null>;
 }
 
-function BattleFighterSelector({
+const BattleFighterSelector = memo(function BattleFighterSelector({
   cornerLabel,
   accentTone,
   selectedPlayer,
@@ -644,7 +644,7 @@ function BattleFighterSelector({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Buscar entre los +580 jugadores NBA..."
-                className="w-full bg-[#131C2E] border border-[#1E293B] focus:border-orange-500/60 rounded-md pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                className="w-full bg-[#131C2E] border border-[#1E293B] focus:border-orange-500/60 rounded-md pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
               />
             </div>
           </div>
@@ -766,7 +766,7 @@ function BattleFighterSelector({
       )}
     </div>
   );
-}
+});
 
 export function HeadToHeadBattleView({
   players,

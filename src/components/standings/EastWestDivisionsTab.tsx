@@ -1,11 +1,18 @@
 import { useMemo, useState, type FocusEvent, type MouseEvent } from 'react';
+import { RotateCcw } from 'lucide-react';
 import { useHoverPreview } from '../../context/HoverPreviewContext';
-import type { StandingsReport } from '../../utils/standingsPlayoffsEngine';
+import type {
+  DivisionRankingRow,
+  StandingsReport,
+  TeamStandingRow,
+} from '../../utils/standingsPlayoffsEngine';
 import { NBA_DIVISIONS_LIST, type NbaDivisionEs } from '../../utils/teamLogos';
 import type { SocialCardExportConfig, SocialExportFormat } from '../../utils/exportSocialCard';
 import { TeamLogo } from '../NbaVisuals';
 import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
 import { SocialExportToolbar } from './SocialExportToolbar';
+import { SortableTh, type SortDirection } from './SortableTh';
+import { StandingsGlossaryLegend } from './StandingsGlossaryLegend';
 
 interface EastWestDivisionsTabProps {
   report: StandingsReport;
@@ -13,6 +20,52 @@ interface EastWestDivisionsTabProps {
 }
 
 type SubFocus = 'interconf' | 'divisions';
+
+type InterSortKey =
+  | 'team'
+  | 'conference'
+  | 'division'
+  | 'interConf'
+  | 'interPct'
+  | 'interDiff'
+  | 'conf'
+  | 'overall';
+
+type DivisionSortKey =
+  | 'division'
+  | 'conference'
+  | 'overall'
+  | 'winPct'
+  | 'interDiv'
+  | 'interDivPct'
+  | 'interConf'
+  | 'avgDiff'
+  | 'postseason'
+  | 'leader';
+
+const INTER_DEFAULT_DIR: Record<InterSortKey, SortDirection> = {
+  team: 'asc',
+  conference: 'asc',
+  division: 'asc',
+  interConf: 'desc',
+  interPct: 'desc',
+  interDiff: 'desc',
+  conf: 'desc',
+  overall: 'desc',
+};
+
+const DIV_DEFAULT_DIR: Record<DivisionSortKey, SortDirection> = {
+  division: 'asc',
+  conference: 'asc',
+  overall: 'desc',
+  winPct: 'desc',
+  interDiv: 'desc',
+  interDivPct: 'desc',
+  interConf: 'desc',
+  avgDiff: 'desc',
+  postseason: 'desc',
+  leader: 'asc',
+};
 
 function pctStr(pct: number): string {
   return `${(pct * 100).toFixed(1)}%`;
@@ -37,6 +90,10 @@ export function EastWestDivisionsTab({
 }: EastWestDivisionsTabProps) {
   const [subFocus, setSubFocus] = useState<SubFocus>('interconf');
   const [confFilter, setConfFilter] = useState<'all' | 'Este' | 'Oeste'>('all');
+  const [interSortKey, setInterSortKey] = useState<InterSortKey | null>(null);
+  const [interSortDir, setInterSortDir] = useState<SortDirection>('desc');
+  const [divSortKey, setDivSortKey] = useState<DivisionSortKey | null>(null);
+  const [divSortDir, setDivSortDir] = useState<SortDirection>('desc');
   const { showPreview, hidePreview } = useHoverPreview();
   const getTeamHoverProps = (teamId: string) => ({
     onMouseEnter: (e: MouseEvent<HTMLElement>) =>
@@ -47,14 +104,136 @@ export function EastWestDivisionsTab({
     onBlur: () => hidePreview(),
   });
 
+  const handleInterSort = (key: InterSortKey) => {
+    if (interSortKey === key) {
+      setInterSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setInterSortKey(key);
+      setInterSortDir(INTER_DEFAULT_DIR[key]);
+    }
+  };
+
+  const handleDivSort = (key: DivisionSortKey) => {
+    if (divSortKey === key) {
+      setDivSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setDivSortKey(key);
+      setDivSortDir(DIV_DEFAULT_DIR[key]);
+    }
+  };
+
   const { interconference, divisions } = report;
   const eastPctInt = Math.round(interconference.eastWinPct * 100);
   const westPctInt = 100 - eastPctInt;
 
   const filteredInterTeams = useMemo(() => {
-    if (confFilter === 'all') return interconference.allTeamsRanked;
-    return interconference.allTeamsRanked.filter((t) => t.conference === confFilter);
-  }, [interconference.allTeamsRanked, confFilter]);
+    const base: TeamStandingRow[] =
+      confFilter === 'all'
+        ? interconference.allTeamsRanked
+        : interconference.allTeamsRanked.filter((t) => t.conference === confFilter);
+    if (!interSortKey) return base;
+    const factor = interSortDir === 'asc' ? 1 : -1;
+    return [...base].sort((a, b) => {
+      let cmp = 0;
+      switch (interSortKey) {
+        case 'team':
+          cmp = a.name.localeCompare(b.name, 'es');
+          break;
+        case 'conference':
+          cmp = a.conference.localeCompare(b.conference, 'es');
+          break;
+        case 'division':
+          cmp = a.division.localeCompare(b.division, 'es');
+          break;
+        case 'interConf': {
+          const aGp = a.interConf.wins + a.interConf.losses;
+          const bGp = b.interConf.wins + b.interConf.losses;
+          const aP = aGp > 0 ? a.interConf.pct : -1;
+          const bP = bGp > 0 ? b.interConf.pct : -1;
+          cmp = Math.abs(aP - bP) > 0.0001 ? aP - bP : a.interConf.wins - b.interConf.wins;
+          break;
+        }
+        case 'interPct': {
+          const aGp = a.interConf.wins + a.interConf.losses;
+          const bGp = b.interConf.wins + b.interConf.losses;
+          cmp = (aGp > 0 ? a.interConf.pct : -1) - (bGp > 0 ? b.interConf.pct : -1);
+          break;
+        }
+        case 'interDiff':
+          cmp = a.interConfDiffAvg - b.interConfDiffAvg;
+          break;
+        case 'conf': {
+          const aGp = a.conf.wins + a.conf.losses;
+          const bGp = b.conf.wins + b.conf.losses;
+          const aP = aGp > 0 ? a.conf.pct : -1;
+          const bP = bGp > 0 ? b.conf.pct : -1;
+          cmp = Math.abs(aP - bP) > 0.0001 ? aP - bP : a.conf.wins - b.conf.wins;
+          break;
+        }
+        case 'overall':
+          cmp = Math.abs(a.winPct - b.winPct) > 0.0001 ? a.winPct - b.winPct : a.wins - b.wins;
+          break;
+      }
+      if (Math.abs(cmp) > 0.0001) return cmp * factor;
+      return a.leagueRank - b.leagueRank;
+    });
+  }, [interconference.allTeamsRanked, confFilter, interSortKey, interSortDir]);
+
+  const sortedDivisions = useMemo(() => {
+    const base: DivisionRankingRow[] = divisions.rankings;
+    if (!divSortKey) return base;
+    const factor = divSortDir === 'asc' ? 1 : -1;
+    return [...base].sort((a, b) => {
+      let cmp = 0;
+      switch (divSortKey) {
+        case 'division':
+          cmp = a.division.localeCompare(b.division, 'es');
+          break;
+        case 'conference':
+          cmp = a.conference.localeCompare(b.conference, 'es');
+          break;
+        case 'overall':
+          cmp = Math.abs(a.winPct - b.winPct) > 0.0001 ? a.winPct - b.winPct : a.wins - b.wins;
+          break;
+        case 'winPct':
+          cmp = a.winPct - b.winPct;
+          break;
+        case 'interDiv':
+          cmp =
+            Math.abs(a.interDivWinPct - b.interDivWinPct) > 0.0001
+              ? a.interDivWinPct - b.interDivWinPct
+              : a.interDivWins - b.interDivWins;
+          break;
+        case 'interDivPct':
+          cmp = a.interDivWinPct - b.interDivWinPct;
+          break;
+        case 'interConf':
+          cmp =
+            Math.abs(a.interConfWinPct - b.interConfWinPct) > 0.0001
+              ? a.interConfWinPct - b.interConfWinPct
+              : a.interConfWins - b.interConfWins;
+          break;
+        case 'avgDiff':
+          cmp = a.avgDiff - b.avgDiff;
+          break;
+        case 'postseason':
+          cmp =
+            a.playoffTeamsCount * 10 +
+            a.playinTeamsCount -
+            (b.playoffTeamsCount * 10 + b.playinTeamsCount);
+          break;
+        case 'leader':
+          cmp = (a.leader?.name || '').localeCompare(b.leader?.name || '', 'es');
+          break;
+      }
+      if (Math.abs(cmp) > 0.0001) return cmp * factor;
+      return a.rank - b.rank;
+    });
+  }, [divisions.rankings, divSortKey, divSortDir]);
+
+  const windowTag = report.windowMeta.isPartial
+    ? `${report.seasonLabel} · ${report.windowMeta.label}`
+    : report.seasonLabel;
 
   const buildSocialConfig = (format: SocialExportFormat): SocialCardExportConfig => {
     if (subFocus === 'divisions') {
@@ -63,7 +242,7 @@ export function EastWestDivisionsTab({
       return {
         format,
         filename: `radarnba-divisiones-${format.replace(':', 'x')}.png`,
-        kicker: `BATALLA DE DIVISIONES NBA · ${report.seasonLabel}`,
+        kicker: `BATALLA DE DIVISIONES NBA · ${windowTag.toUpperCase()}`,
         title: 'Ranking de las 6 Divisiones NBA',
         subtitle: 'Balance global, cruces inter-división y diferencial medio por equipo',
         highlightLeft: topDiv
@@ -101,7 +280,7 @@ export function EastWestDivisionsTab({
     return {
       format,
       filename: `radarnba-este-vs-oeste-${format.replace(':', 'x')}.png`,
-      kicker: `DUELO INTERCONFERENCIA · ${report.seasonLabel}`,
+      kicker: `DUELO INTERCONFERENCIA · ${windowTag.toUpperCase()}`,
       title: `Este vs Oeste (${interconference.totalGames} partidos)`,
       subtitle: 'Clasificación directa de enfrentamientos entre Conferencia Este y Conferencia Oeste',
       highlightLeft: {
@@ -171,7 +350,7 @@ export function EastWestDivisionsTab({
                   Duelo Directo: Conferencia Este vs Conferencia Oeste
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Balance exacto de todos los partidos disputados entre equipos de distinta conferencia en {report.seasonLabel}
+                  Balance exacto de todos los partidos disputados entre equipos de distinta conferencia en {windowTag}
                 </p>
               </div>
               <span className="font-mono tabular-nums text-xs text-slate-400">
@@ -314,24 +493,43 @@ export function EastWestDivisionsTab({
           {/* Complete 30-Team Interconference Standings Table */}
           <section className="bg-[#131C2E] border border-[#1E293B] rounded-xl overflow-hidden">
             <div className="px-4 py-3 border-b border-[#1E293B] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <h3 className="font-display text-sm sm:text-base font-bold text-slate-100">
-                Clasificación Interconferencia Completa (vs Otra Conferencia)
-              </h3>
-              <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#0B1120] border border-[#1E293B]">
-                {(['all', 'Este', 'Oeste'] as const).map((cf) => (
+              <div className="flex flex-wrap items-baseline gap-2">
+                <h3 className="font-display text-sm sm:text-base font-bold text-slate-100">
+                  Clasificación Interconferencia Completa (vs Otra Conferencia)
+                </h3>
+                {report.windowMeta.isPartial && (
+                  <span className="text-[11px] font-medium text-orange-300">
+                    {report.windowMeta.label}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {interSortKey && (
                   <button
-                    key={cf}
                     type="button"
-                    onClick={() => setConfFilter(cf)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                      confFilter === cf
-                        ? 'bg-orange-500 text-slate-950'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
+                    onClick={() => setInterSortKey(null)}
+                    className="inline-flex items-center gap-1 text-[11px] text-orange-300 hover:text-orange-200 font-semibold transition-colors whitespace-nowrap"
                   >
-                    {cf === 'all' ? 'Todos (30)' : `Equipos ${cf}`}
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Orden oficial</span>
                   </button>
-                ))}
+                )}
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#0B1120] border border-[#1E293B]">
+                  {(['all', 'Este', 'Oeste'] as const).map((cf) => (
+                    <button
+                      key={cf}
+                      type="button"
+                      onClick={() => setConfFilter(cf)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                        confFilter === cf
+                          ? 'bg-orange-500 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {cf === 'all' ? 'Todos (30)' : `Equipos ${cf}`}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -339,16 +537,68 @@ export function EastWestDivisionsTab({
               <table className="w-full text-xs border-collapse min-w-[680px]">
                 <thead>
                   <tr className="bg-[#0B1120] border-b border-[#1E293B] text-[11px] text-slate-400">
-                    <th className="sticky-col-first text-left py-2.5 pl-3 pr-3 font-semibold w-[220px]">
-                      # · Equipo
-                    </th>
-                    <th className="text-left py-2.5 px-2 font-semibold">Conf.</th>
-                    <th className="text-left py-2.5 px-2 font-semibold">División</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">vs Otra Conf.</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">%V Inter.</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">Dif. Inter.</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">vs Misma Conf.</th>
-                    <th className="text-right py-2.5 pl-2 pr-3 font-semibold">Balance Global</th>
+                    <SortableTh
+                      label="# · Equipo"
+                      sortKey="team"
+                      activeSortKey={interSortKey}
+                      sortDir={interSortDir}
+                      onSort={handleInterSort}
+                      align="left"
+                      className="sticky-col-first pl-3 pr-3 w-[220px]"
+                      title="Ordenar por nombre del equipo"
+                    />
+                    <SortableTh
+                      label="Conf."
+                      sortKey="conference"
+                      activeSortKey={interSortKey}
+                      sortDir={interSortDir}
+                      onSort={handleInterSort}
+                      align="left"
+                    />
+                    <SortableTh
+                      label="División"
+                      sortKey="division"
+                      activeSortKey={interSortKey}
+                      sortDir={interSortDir}
+                      onSort={handleInterSort}
+                      align="left"
+                    />
+                    <SortableTh
+                      label="vs Otra Conf."
+                      sortKey="interConf"
+                      activeSortKey={interSortKey}
+                      sortDir={interSortDir}
+                      onSort={handleInterSort}
+                    />
+                    <SortableTh
+                      label="%V Inter."
+                      sortKey="interPct"
+                      activeSortKey={interSortKey}
+                      sortDir={interSortDir}
+                      onSort={handleInterSort}
+                    />
+                    <SortableTh
+                      label="Dif. Inter."
+                      sortKey="interDiff"
+                      activeSortKey={interSortKey}
+                      sortDir={interSortDir}
+                      onSort={handleInterSort}
+                    />
+                    <SortableTh
+                      label="vs Misma Conf."
+                      sortKey="conf"
+                      activeSortKey={interSortKey}
+                      sortDir={interSortDir}
+                      onSort={handleInterSort}
+                    />
+                    <SortableTh
+                      label="Balance Global"
+                      sortKey="overall"
+                      activeSortKey={interSortKey}
+                      sortDir={interSortDir}
+                      onSort={handleInterSort}
+                      className="pr-3"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1E293B]/60">
@@ -422,42 +672,123 @@ export function EastWestDivisionsTab({
         <div className="space-y-6">
           {/* 1. Ranking of the 6 NBA Divisions */}
           <section className="bg-[#131C2E] border border-[#1E293B] rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-[#1E293B] flex items-center justify-between gap-2">
+            <div className="px-4 py-3 border-b border-[#1E293B] flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="font-display text-sm sm:text-base font-bold text-slate-100">
-                  Ranking de las 6 Divisiones NBA
-                </h3>
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <h3 className="font-display text-sm sm:text-base font-bold text-slate-100">
+                    Ranking de las 6 Divisiones NBA
+                  </h3>
+                  {report.windowMeta.isPartial && (
+                    <span className="text-[11px] font-medium text-orange-300">
+                      {report.windowMeta.label}
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-400">
                   Ordenadas por porcentaje de victorias global y rendimiento frente a otras divisiones
                 </p>
               </div>
+              {divSortKey && (
+                <button
+                  type="button"
+                  onClick={() => setDivSortKey(null)}
+                  className="inline-flex items-center gap-1 text-[11px] text-orange-300 hover:text-orange-200 font-semibold transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Orden oficial</span>
+                </button>
+              )}
             </div>
 
             <StickyTableScrollContainer>
-              <table className="w-full text-xs border-collapse min-w-[760px]">
+              <table className="w-full text-xs border-collapse min-w-[780px]">
                 <thead>
                   <tr className="bg-[#0B1120] border-b border-[#1E293B] text-[11px] text-slate-400">
-                    <th className="sticky-col-first text-left py-2.5 pl-3 pr-3 font-semibold">
-                      # · División
-                    </th>
-                    <th className="text-left py-2.5 px-2 font-semibold">Conf.</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">Global V-D</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">%V Global</th>
-                    <th className="text-right py-2.5 px-2 font-semibold" title="Partidos contra las otras 5 divisiones">
-                      vs Otras Div.
-                    </th>
-                    <th className="text-right py-2.5 px-2 font-semibold">%V Inter-Div.</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">vs Otra Conf.</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">Dif. Medio</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">Playoffs / PI</th>
-                    <th className="text-left py-2.5 pl-3 pr-3 font-semibold">Líder</th>
+                    <SortableTh
+                      label="# · División"
+                      sortKey="division"
+                      activeSortKey={divSortKey}
+                      sortDir={divSortDir}
+                      onSort={handleDivSort}
+                      align="left"
+                      className="sticky-col-first pl-3 pr-3"
+                    />
+                    <SortableTh
+                      label="Conf."
+                      sortKey="conference"
+                      activeSortKey={divSortKey}
+                      sortDir={divSortDir}
+                      onSort={handleDivSort}
+                      align="left"
+                    />
+                    <SortableTh
+                      label="Global V-D"
+                      sortKey="overall"
+                      activeSortKey={divSortKey}
+                      sortDir={divSortDir}
+                      onSort={handleDivSort}
+                    />
+                    <SortableTh
+                      label="%V Global"
+                      sortKey="winPct"
+                      activeSortKey={divSortKey}
+                      sortDir={divSortDir}
+                      onSort={handleDivSort}
+                    />
+                    <SortableTh
+                      label="vs Otras Div."
+                      sortKey="interDiv"
+                      activeSortKey={divSortKey}
+                      sortDir={divSortDir}
+                      onSort={handleDivSort}
+                      title="Partidos contra las otras 5 divisiones"
+                    />
+                    <SortableTh
+                      label="%V Inter-Div."
+                      sortKey="interDivPct"
+                      activeSortKey={divSortKey}
+                      sortDir={divSortDir}
+                      onSort={handleDivSort}
+                    />
+                    <SortableTh
+                      label="vs Otra Conf."
+                      sortKey="interConf"
+                      activeSortKey={divSortKey}
+                      sortDir={divSortDir}
+                      onSort={handleDivSort}
+                    />
+                    <SortableTh
+                      label="Dif. Medio"
+                      sortKey="avgDiff"
+                      activeSortKey={divSortKey}
+                      sortDir={divSortDir}
+                      onSort={handleDivSort}
+                    />
+                    <SortableTh
+                      label="Playoffs / PI"
+                      sortKey="postseason"
+                      activeSortKey={divSortKey}
+                      sortDir={divSortDir}
+                      onSort={handleDivSort}
+                    />
+                    <SortableTh
+                      label="Líder"
+                      sortKey="leader"
+                      activeSortKey={divSortKey}
+                      sortDir={divSortDir}
+                      onSort={handleDivSort}
+                      align="left"
+                      className="pl-3 pr-3"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1E293B]/60">
-                  {divisions.rankings.map((d) => (
+                  {sortedDivisions.map((d, idx) => (
                     <tr key={d.division} className="hover:bg-[#182338]/75 transition-colors">
                       <td className="sticky-col-first py-2.5 pl-3 pr-3 font-semibold text-slate-100">
-                        <span className="font-mono tabular-nums text-amber-300 mr-2">#{d.rank}</span>
+                        <span className="font-mono tabular-nums text-amber-300 mr-2">
+                          #{divSortKey ? idx + 1 : d.rank}
+                        </span>
                         <span>{d.division}</span>
                       </td>
                       <td className="py-2.5 px-2">
@@ -667,7 +998,19 @@ export function EastWestDivisionsTab({
               </div>
             ))}
           </div>
+          {/* Bottom Glossary Legend */}
+          <StandingsGlossaryLegend
+            variant="divisions"
+            isPartial={report.windowMeta.isPartial}
+          />
         </div>
+      )}
+
+      {subFocus === 'interconf' && (
+        <StandingsGlossaryLegend
+          variant="interconf"
+          isPartial={report.windowMeta.isPartial}
+        />
       )}
     </div>
   );

@@ -46,11 +46,9 @@ function buildCountsFromItems(items: NbaHeroicShotEntry[]): {
 
   for (const shot of items) {
     const pBucket = ensure(playerCounts, String(shot.playerId || ''));
-    const tIdBucket = ensure(teamCounts, String(shot.teamId || ''));
-    const tAbbrBucket = ensure(
-      teamCounts,
-      String(shot.teamAbbr || '').toUpperCase()
-    );
+    const canonicalTeamKey =
+      String(shot.teamAbbr || '').trim().toUpperCase() || String(shot.teamId || '').trim();
+    const tBucket = ensure(teamCounts, canonicalTeamKey);
     const inc = (b: NbaHeroicShotCountSummary | null) => {
       if (!b) return;
       if (shot.shotType === 'buzzer_beater') {
@@ -63,8 +61,7 @@ function buildCountsFromItems(items: NbaHeroicShotEntry[]): {
       }
     };
     inc(pBucket);
-    inc(tIdBucket);
-    inc(tAbbrBucket);
+    inc(tBucket);
   }
 
   return { playerCounts, teamCounts };

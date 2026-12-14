@@ -29,6 +29,7 @@ import {
   computeOfficialGameFptsBreakdown,
   computeWeeklyLockProjection,
   formatFptsExact,
+  getFantasyGameExclusion,
   type PlayerAvailabilityContext,
   type PlayerOfficialFantasyStats,
   type WeeklyLockProjectionResult,
@@ -387,7 +388,7 @@ export function FantasyLeagueTeamsTab({
                 <button
                   type="button"
                   onClick={() => setSelectedTeamKey(team.key)}
-                  className="text-left w-full space-y-1.5 focus:outline-none"
+                  className="text-left w-full space-y-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-100 truncate">
@@ -515,7 +516,7 @@ export function FantasyLeagueTeamsTab({
                   value={playerQuery}
                   onChange={(e) => setPlayerQuery(e.target.value)}
                   placeholder="Filtrar jugador..."
-                  className="pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500 w-44"
+                  className="pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 w-44"
                 />
               </div>
               {selectedTeam.items.length > 0 && (
@@ -841,7 +842,10 @@ interface PlayerMatchupEvaluation {
     opponentAbbr: string;
     isHome: boolean;
     fpts: number;
+    rawFpts?: number;
     hasCorrection: boolean;
+    isExcluded?: boolean;
+    excludedReason?: string;
   }>;
 }
 
@@ -1187,6 +1191,22 @@ export function FantasyMatchupComparatorTab({
           .sort((a, b) => a.date.localeCompare(b.date))
           .map((g) => {
             const base = computeOfficialGameFptsBreakdown(g, 0);
+            const exclusion = getFantasyGameExclusion(
+              g.eventId,
+              leagueState.excludedGames
+            );
+            if (exclusion) {
+              return {
+                date: g.date,
+                opponentAbbr: g.opponentAbbr,
+                isHome: g.isHome,
+                fpts: 0,
+                rawFpts: round2(base.totalFpts),
+                hasCorrection: false,
+                isExcluded: true,
+                excludedReason: exclusion.reason,
+              };
+            }
             const corr =
               leagueState.gameCorrections?.[`${item.player.id}:${g.eventId}`] ||
               leagueState.gameCorrections?.[`${item.player.id}:${g.date}`];
@@ -1200,27 +1220,41 @@ export function FantasyMatchupComparatorTab({
               opponentAbbr: g.opponentAbbr,
               isHome: g.isHome,
               fpts: round2(base.totalFpts + delta),
+              rawFpts: round2(base.totalFpts),
               hasCorrection: Math.abs(delta) > 0.001,
+              isExcluded: false,
             };
           });
 
         const actualFpts = round2(
           weekGameDetails.reduce((acc, gd) => acc + gd.fpts, 0)
         );
-        const playedGames = weekGameDetails.length;
+        const playedGames = weekGameDetails.filter((gd) => !gd.isExcluded).length;
 
         const teamElapsedDates = new Set<string>();
+        const excludedTeamDates = new Set<string>();
         const teamSummary = teamsByAbbr.get(item.player.teamAbbr);
         for (const tg of teamSummary?.games || []) {
           if (tg.seasonLabel === activeSeasonLabel && tg.date >= weekStart && tg.date <= weekEnd) {
-            teamElapsedDates.add(tg.date);
+            if (getFantasyGameExclusion(tg.eventId, leagueState.excludedGames)) {
+              excludedTeamDates.add(tg.date);
+            } else {
+              teamElapsedDates.add(tg.date);
+            }
           }
         }
         for (const gd of weekGameDetails) {
-          teamElapsedDates.add(gd.date);
+          if (gd.isExcluded) {
+            excludedTeamDates.add(gd.date);
+          } else {
+            teamElapsedDates.add(gd.date);
+          }
         }
 
-        const scheduledSlots = chosenWeek.teamSchedules?.[item.player.teamAbbr]?.games || [];
+        const rawScheduledSlots = chosenWeek.teamSchedules?.[item.player.teamAbbr]?.games || [];
+        const scheduledSlots = rawScheduledSlots.filter(
+          (slot) => !excludedTeamDates.has(slot.dateIso)
+        );
         const remainingSlots = scheduledSlots.filter(
           (slot) =>
             !teamElapsedDates.has(slot.dateIso) &&
@@ -1381,7 +1415,7 @@ export function FantasyMatchupComparatorTab({
                   teamBKey: side === 'B' ? nextKey : prev.teamBKey,
                 }));
               }}
-              className="px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 font-semibold focus:outline-none focus:border-orange-500 max-w-[240px]"
+              className="px-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 max-w-[240px]"
             >
               {selectableTeamOptions.map((opt) => (
                 <option key={opt.key} value={opt.key}>
@@ -1486,7 +1520,7 @@ export function FantasyMatchupComparatorTab({
             value={searchVal}
             onChange={(e) => setSearchVal(e.target.value)}
             placeholder={`+ Añadir jugador NBA suelto a Equipo ${side}...`}
-            className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+            className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
           />
           {searchMatches.length > 0 && (
             <div className="mt-1 max-h-36 overflow-y-auto divide-y divide-[#1E293B]/60 border border-[#1E293B] rounded-lg bg-[#131C2E]">
@@ -1564,12 +1598,16 @@ export function FantasyMatchupComparatorTab({
             </thead>
             <tbody className="divide-y divide-[#1E293B]/75">
               {evaluation.rows.map((row) => {
+                const excludedWeekGamesCount = row.weekGameDetails.filter(
+                  (gd) => gd.isExcluded
+                ).length;
                 const gamesDetailTooltip =
                   row.weekGameDetails.length > 0
                     ? row.weekGameDetails
-                        .map(
-                          (gd) =>
-                            `${gd.date} ${gd.isHome ? 'vs' : '@'}${gd.opponentAbbr}: ${formatFptsExact(gd.fpts)} FPTS`
+                        .map((gd) =>
+                          gd.isExcluded
+                            ? `${gd.date} ${gd.isHome ? 'vs' : '@'}${gd.opponentAbbr}: Excluido · 0 pts${gd.excludedReason ? ` (${gd.excludedReason})` : ''}`
+                            : `${gd.date} ${gd.isHome ? 'vs' : '@'}${gd.opponentAbbr}: ${formatFptsExact(gd.fpts)} FPTS`
                         )
                         .join(' | ')
                     : 'Sin partidos disputados todavía en esta jornada';
@@ -1632,7 +1670,7 @@ export function FantasyMatchupComparatorTab({
                         {row.playedGames}/{row.scheduledTotalGames}
                       </span>
                       {row.missedElapsedGames > 0 && (
-                        <span className="block text-[9px] text-rose-400">
+                        <span className="block text-[10.5px] text-rose-400">
                           {row.missedElapsedGames} aus.
                         </span>
                       )}
@@ -1653,6 +1691,11 @@ export function FantasyMatchupComparatorTab({
                       </button>
                       {row.correctionsInWeek > 0 && (
                         <span className="text-[10px] text-amber-300 ml-0.5">±</span>
+                      )}
+                      {excludedWeekGamesCount > 0 && (
+                        <span className="block text-[10.5px] text-rose-400">
+                          {excludedWeekGamesCount} excl. (0 pts)
+                        </span>
                       )}
                     </td>
                     <td className="py-2 px-1.5 text-right font-mono tabular-nums whitespace-nowrap">
@@ -1896,7 +1939,7 @@ export function FantasyMatchupComparatorTab({
             <select
               value={chosenWeek?.id || ''}
               onChange={(e) => setSelectedWeekId(e.target.value)}
-              className="px-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 font-medium focus:outline-none focus:border-orange-500"
+              className="px-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             >
               {allMatchupWeeks.map((wk) => {
                 const playedCnt = weekPlayedCountMap.get(wk.id) || 0;

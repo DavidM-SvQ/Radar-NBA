@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useTableVirtualizer } from '../hooks/useTableVirtualizer';
 import {
   Activity,
@@ -71,7 +71,11 @@ import {
   MobilePaginationBar,
   useMobileCardPagination,
 } from './anomaly/MobileCardPaginator';
-import { PlayerFormIndexTable } from './home/PlayerFormIndexTable';
+const PlayerFormIndexTable = lazy(() =>
+  import('./home/PlayerFormIndexTable').then((m) => ({
+    default: m.PlayerFormIndexTable,
+  }))
+);
 import { computePlayerFormIndex } from '../utils/formIndex';
 import {
   DEFAULT_FORM_INDEX_CONFIG,
@@ -162,7 +166,7 @@ type BreakoutSortField =
   | 'breakoutScore'
   | 'streakRead';
 
-function CompactWindowStrip({
+const CompactWindowStrip = memo(function CompactWindowStrip({
   windows,
   activeWindow,
   decimals = 1,
@@ -193,7 +197,7 @@ function CompactWindowStrip({
                 : 'bg-[#0B1120]/55 border border-[#1E293B]/80 text-slate-300'
             }`}
           >
-            <div className="text-[9.5px] leading-none text-slate-500 font-sans mb-0.5">
+            <div className="text-[10.5px] leading-none text-slate-500 font-sans mb-0.5">
               {c.label}
             </div>
             <div className="leading-tight">
@@ -205,9 +209,9 @@ function CompactWindowStrip({
       })}
     </div>
   );
-}
+});
 
-function DivergenceMeterBar({
+const DivergenceMeterBar = memo(function DivergenceMeterBar({
   pctDelta,
   zScore,
   isPositive,
@@ -242,7 +246,7 @@ function DivergenceMeterBar({
       )}
     </div>
   );
-}
+});
 
 interface AnomalyBlockTableProps {
   rows: AnomalySignal[];
@@ -578,6 +582,17 @@ function AnomalyBlockTable({
                     </p>
                   )}
                 </div>
+
+                {sig.entityType === 'player' && (onOpenInDuel || onOpenTradeMachine) && (
+                  <PlayerQuickActions
+                    playerId={sig.entityId}
+                    playerName={sig.entityName}
+                    teamAbbr={sig.teamAbbr}
+                    onOpenInDuel={onOpenInDuel}
+                    onOpenTradeMachine={onOpenTradeMachine}
+                    variant="mobile"
+                  />
+                )}
               </div>
             );
           })}
@@ -1915,7 +1930,7 @@ export function AnomalyRadarView({
                   }
                 }}
                 aria-label="Ventana personalizada en partidos"
-                className="w-11 py-0.5 px-1 text-center text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded text-orange-300 font-semibold focus:outline-none focus:border-orange-500"
+                className="w-11 py-0.5 px-1 text-center text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded text-orange-300 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
               <span className="font-mono">PJ</span>
             </label>
@@ -1980,7 +1995,7 @@ export function AnomalyRadarView({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filtrar jugador, equipo o métrica..."
-            className="w-full pl-9 pr-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500 transition-colors"
+            className="w-full pl-9 pr-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 transition-colors"
           />
         </div>
       </div>
@@ -2379,6 +2394,17 @@ export function AnomalyRadarView({
                           </p>
                         )}
                       </div>
+
+                      {(onOpenInDuel || onOpenTradeMachine) && (
+                        <PlayerQuickActions
+                          playerId={b.playerId}
+                          playerName={b.playerName}
+                          teamAbbr={b.teamAbbr}
+                          onOpenInDuel={onOpenInDuel}
+                          onOpenTradeMachine={onOpenTradeMachine}
+                          variant="mobile"
+                        />
+                      )}
                     </div>
                   );
                 })}
@@ -3064,30 +3090,38 @@ export function AnomalyRadarView({
         </div>
 
         {playerReferenceMode === 'form' ? (
-          <PlayerFormIndexTable
-            rows={playerFormRows}
-            windowSize={windowSize}
-            minMinutes={minMinutes}
-            formConfig={resolvedFormConfig}
-            experienceMode={experienceMode}
-            watchlistIds={watchlistIds}
-            activeStreaksByPlayerId={activeStreaksByPlayerId}
-            onToggleWatchlist={onToggleWatchlist}
-            onInspectEntity={onInspectEntity}
-            onOpenInDuel={onOpenInDuel}
-            onOpenTradeMachine={onOpenTradeMachine}
-            includeUnavailable={includeUnavailableForm}
-            onToggleIncludeUnavailable={setIncludeUnavailableForm}
-            excludedUnavailableCount={playerFormExcludedCount}
-            onResetFilters={() => {
-              setDirectionFilter('all');
-              setIncludeUnavailableForm(false);
-              setOnlyWithActiveStreak(false);
-              setQuery('');
-              setUnifiedFilters(DEFAULT_UNIFIED_FILTERS);
-              onResetThresholds();
-            }}
-          />
+          <Suspense
+            fallback={
+              <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-6 text-xs text-slate-400">
+                Cargando Índice de Forma...
+              </div>
+            }
+          >
+            <PlayerFormIndexTable
+              rows={playerFormRows}
+              windowSize={windowSize}
+              minMinutes={minMinutes}
+              formConfig={resolvedFormConfig}
+              experienceMode={experienceMode}
+              watchlistIds={watchlistIds}
+              activeStreaksByPlayerId={activeStreaksByPlayerId}
+              onToggleWatchlist={onToggleWatchlist}
+              onInspectEntity={onInspectEntity}
+              onOpenInDuel={onOpenInDuel}
+              onOpenTradeMachine={onOpenTradeMachine}
+              includeUnavailable={includeUnavailableForm}
+              onToggleIncludeUnavailable={setIncludeUnavailableForm}
+              excludedUnavailableCount={playerFormExcludedCount}
+              onResetFilters={() => {
+                setDirectionFilter('all');
+                setIncludeUnavailableForm(false);
+                setOnlyWithActiveStreak(false);
+                setQuery('');
+                setUnifiedFilters(DEFAULT_UNIFIED_FILTERS);
+                onResetThresholds();
+              }}
+            />
+          </Suspense>
         ) : (
           <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden">
             {playerReferenceMode === 'vs_self' ? (

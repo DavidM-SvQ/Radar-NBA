@@ -4,7 +4,6 @@ import { ESPN_TEAM_IDS, NBA_TEAMS_MAP } from "../../utils/teamLogos.ts";
 import {
   NBA_LIVE_HEADERS,
   NBA_TEAM_ARENAS,
-  __name,
   computeNextGameFatigue,
   formatSpanishScheduleDateTime,
   isSeason2026OrLater,
@@ -24,7 +23,7 @@ import { extractTacticalRecapDigest, stripHtmlToPlainText } from "./scoutingText
 export function createScoutingDataFetchers(deps: any) {
   async function fetchLivePressContext(dateIso, forceRefresh = false) {
     const yyyymmdd = dateIso.replace(/-/g, "");
-    const byMatchup = /* @__PURE__ */ new Map();
+    const byMatchup = new Map();
     const dayNotes = [];
     const daySources = [];
     const [sbSettled] = await Promise.allSettled([deps.cachedFetchJson(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${yyyymmdd}`, 15 * 60 * 1e3, {}, 7e3, forceRefresh)]);
@@ -427,7 +426,7 @@ export function createScoutingDataFetchers(deps: any) {
     const inAnnualCupKnockoutWindow = monthDay >= "11-20" && monthDay <= "12-18";
     const cdnTtlMs = prevHadNearTbd || inAnnualCupKnockoutWindow ? 10 * 60 * 1e3 : 6 * 60 * 60 * 1e3;
 
-    const liveMap = /* @__PURE__ */ new Map();
+    const liveMap = new Map();
     let hasNearTermTbd = false;
     try {
       const raw = await deps.cachedFetchJson("https://cdn.nba.com/static/json/staticData/scheduleLeagueV2_1.json", cdnTtlMs, NBA_LIVE_HEADERS, 8000, forceRefresh);
@@ -473,7 +472,7 @@ export function createScoutingDataFetchers(deps: any) {
     // so flexed/rescheduled games NEVER duplicate stale dates from STATIC_SCHEDULE_2027.
     let gameMap = liveMap;
     if (liveMap.size < 500) {
-      gameMap = /* @__PURE__ */ new Map();
+      gameMap = new Map();
       const canUse2027Fallback = todayEt <= "2027-06-30";
       if (canUse2027Fallback) {
         for (const sg of STATIC_SCHEDULE_2027) {
@@ -521,7 +520,7 @@ export function createScoutingDataFetchers(deps: any) {
     return combined;
   }
   async function fetchEspnInjuriesByName(forceRefresh = false) {
-    const map = /* @__PURE__ */ new Map();
+    const map = new Map();
     try {
       const data = await deps.cachedFetchJson("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries", 20 * 60 * 1e3, {}, 5500, forceRefresh);
       const teamsArr = Array.isArray(data?.injuries) ? data.injuries : [];
@@ -531,10 +530,10 @@ export function createScoutingDataFetchers(deps: any) {
           const dispName = String(inj?.athlete?.displayName || "").trim();
           if (!dispName) continue;
           const status = String(inj?.status || "").trim();
-          const cleanField = __name((val) => {
+          const cleanField = (val) => {
             const s = String(val || "").trim();
             return /^not\s+specified$/i.test(s) ? "" : s;
-          }, "cleanField");
+          };
           const typeDesc = cleanField(inj?.details?.type);
           const sideDesc = cleanField(inj?.details?.side);
           const detailDesc = cleanField(inj?.details?.detail);
@@ -584,7 +583,7 @@ export function createScoutingDataFetchers(deps: any) {
   async function resolveTeamNextGameInfo(params) {
     const { currentEventId, teamObj, recordAfter, fullTeams, gameDate, seasonLabel, scheduleGames, forceRefresh } = params;
     const abbr = teamObj.abbreviation;
-    const findTeamIdByAbbr = __name((targetAbbr) => fullTeams.find((t) => t.abbreviation === targetAbbr)?.id, "findTeamIdByAbbr");
+    const findTeamIdByAbbr = (targetAbbr) => fullTeams.find((t) => t.abbreviation === targetAbbr)?.id;
     const confPeers = fullTeams.filter((t) => t.conference === teamObj.conference).map((t) => {
       const logs = t.games.filter((g) => g.seasonLabel === seasonLabel && g.date.slice(0, 10) <= gameDate).sort((a, b) => b.date.localeCompare(a.date));
       const w = logs.filter((g) => g.result === "W").length;

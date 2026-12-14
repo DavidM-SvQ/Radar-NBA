@@ -385,7 +385,7 @@ export function FantasyLeagueManagerModal({
                       }));
                     }}
                     placeholder="Ej. Mi Equipo Fantasy"
-                    className="w-full px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500"
+                    className="w-full px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                   />
                 </div>
                 <div className="flex items-center justify-end gap-2">
@@ -414,7 +414,7 @@ export function FantasyLeagueManagerModal({
                     value={myTeamPasteBuffer}
                     onChange={(e) => setMyTeamPasteBuffer(e.target.value)}
                     placeholder="Ej: Shai Gilgeous-Alexander, Jamal Murray, Domantas Sabonis..."
-                    className="w-full p-2.5 text-xs bg-[#0F172A] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500 font-mono"
+                    className="w-full p-2.5 text-xs bg-[#0F172A] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 font-mono"
                   />
                   {myTeamPasteFeedback && (
                     <p className="text-xs text-emerald-400">{myTeamPasteFeedback}</p>
@@ -498,7 +498,7 @@ export function FantasyLeagueManagerModal({
                     value={rosterSearchQuery}
                     onChange={(e) => setRosterSearchQuery(e.target.value)}
                     placeholder="Buscar jugador NBA para añadir a tu plantilla..."
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                   />
                 </div>
 
@@ -589,7 +589,7 @@ export function FantasyLeagueManagerModal({
                           setSelectedRivalTeamId(e.target.value);
                           setRivalPasteFeedback(null);
                         }}
-                        className="w-full px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500"
+                        className="w-full px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                       >
                         {rivalSlotKeys.map((tKey) => {
                           const name = getRivalDisplayName(tKey);
@@ -621,7 +621,7 @@ export function FantasyLeagueManagerModal({
                           }));
                         }}
                         placeholder={`Ej. Rival ${slotNum} — Los Lakers de Juan`}
-                        className="w-full px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                        className="w-full px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                       />
                     </div>
                   </div>
@@ -725,7 +725,7 @@ export function FantasyLeagueManagerModal({
                         value={rivalSearchQuery}
                         onChange={(e) => setRivalSearchQuery(e.target.value)}
                         placeholder={`Buscar jugador NBA para asignar a ${currentDisplayName}...`}
-                        className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                        className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                       />
                     </div>
                     {rivalSearchQuery.trim().length > 0 && (
@@ -791,7 +791,7 @@ export function FantasyLeagueManagerModal({
                       value={rivalPasteBuffer}
                       onChange={(e) => setRivalPasteBuffer(e.target.value)}
                       placeholder={`Pega aquí los nombres o la tabla de jugadores de ${currentDisplayName}...`}
-                      className="w-full p-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 font-mono focus:outline-none focus:border-orange-500"
+                      className="w-full p-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 font-mono focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                     />
                     {rivalPasteFeedback && (
                       <p className="text-xs text-emerald-400">{rivalPasteFeedback}</p>

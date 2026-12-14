@@ -308,7 +308,7 @@ export default function GameDayChronicleBody({
                         )}
                       </div>
 
-                      <h3 className="font-display text-xl sm:text-2xl lg:text-[28px] font-bold text-slate-100 leading-tight text-balance max-w-4xl">
+                      <h3 className="font-display text-xl sm:text-2xl lg:text-[28px] font-bold text-slate-100 leading-tight w-full">
                         {ch.headline}
                       </h3>
 
@@ -405,7 +405,7 @@ export default function GameDayChronicleBody({
                           <p className="text-[11px] font-medium text-orange-400 tracking-wide">
                             0{idx + 1} · {sec.kicker || 'Tema de Apertura'}
                           </p>
-                          <h4 className="font-display text-base sm:text-lg font-bold text-slate-100 text-balance">
+                          <h4 className="font-display text-base sm:text-lg font-bold text-slate-100 w-full">
                             {displayTitle}
                           </h4>
                           <div className="space-y-3.5 text-[14px] sm:text-[15px] leading-[1.76] text-slate-300 w-full">

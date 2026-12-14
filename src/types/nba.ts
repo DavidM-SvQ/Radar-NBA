@@ -1,5 +1,6 @@
 export type ActiveSection =
   | 'home'
+  | 'news'
   | 'gameday'
   | 'standings'
   | 'anomalies'
@@ -142,11 +143,81 @@ export type VisualDensity = 'editorial' | 'compact';
 
 export type ColorMode = 'dark' | 'light';
 
+export type SpecialEventId =
+  | 'opening_night'
+  | 'global_games'
+  | 'nba_cup'
+  | 'christmas_day'
+  | 'mlk_day'
+  | 'rivals_week'
+  | 'pioneers_classic'
+  | 'trade_deadline'
+  | 'presidents_day'
+  | 'all_star'
+  | 'play_in'
+  | 'playoffs'
+  | 'draft_lottery'
+  | 'conf_finals'
+  | 'nba_finals'
+  | 'nba_draft';
+
+export type SpecialEventThemeMode = 'auto' | 'off' | SpecialEventId;
+
+export interface SpecialEventOverrideConfig {
+  enabled?: boolean;
+  startDate?: string | null;
+  endDate?: string | null;
+}
+
+export type SpecialEventOverridesMap = Partial<
+  Record<SpecialEventId, SpecialEventOverrideConfig>
+>;
+
+export type SpecialEventWindowSource =
+  | 'admin_override'
+  | 'nba_live'
+  | 'calendar_default';
+
+export interface SpecialEventResolvedWindow {
+  eventId: SpecialEventId;
+  enabled: boolean;
+  startDate: string;
+  endDate: string;
+  activeDates?: string[];
+  source: SpecialEventWindowSource;
+  sourceDetail: string;
+  isCustomized: boolean;
+  defaultStartDate: string;
+  defaultEndDate: string;
+  defaultActiveDates?: string[];
+}
+
+export interface SpecialEventDynamicAnchors {
+  seasonLabel: string;
+  openingNightDate?: string | null;
+  regularSeasonEndDate?: string | null;
+  nbaCupFinalDate?: string | null;
+  globalGamesDates?: string[];
+  playInStartDate?: string | null;
+  playInEndDate?: string | null;
+  confSemisEndDate?: string | null;
+  confFinalsEndDate?: string | null;
+  nbaFinalsEndDate?: string | null;
+  allStarStartDate?: string | null;
+  allStarEndDate?: string | null;
+  detectedAt?: number;
+  liveSource?: 'nba_schedule_live' | 'nba_snapshot' | 'calendar_default';
+}
+
 export interface WebFeatureFlags {
   showHeroicBadges: boolean;
   themeStyle?: WebThemeStyle;
   defaultVisualDensity?: VisualDensity;
   defaultColorMode?: ColorMode;
+  specialEventMode?: SpecialEventThemeMode;
+  specialEventPixelArt?: boolean;
+  specialEventOverrides?: SpecialEventOverridesMap;
+  specialEventDynamicAnchors?: SpecialEventDynamicAnchors;
   defaultSeasonMode?: '2027' | '2026' | '2025' | '2024';
   defaultPlayerMatchWindow?: number;
   minZScore?: number;
@@ -955,6 +1026,9 @@ export interface GameDayMatchupCard {
   keyTakeawaysSimple: string[];
   keyTakeawaysAdvanced: string[];
   heroicClinchers?: GameDayHeroicClincher[];
+  isExhibition?: boolean;
+  competitionType?: string;
+  competitionLabel?: string;
   [key: string]: any;
 }
 
@@ -1159,7 +1233,11 @@ export interface GameDayPayload {
     date: string;
     seasonLabel: string;
     gamesCount: number;
+    isExhibition?: boolean;
+    specialEventLabel?: string;
   }>;
+  isExhibitionSlate?: boolean;
+  specialEventLabel?: string;
   pulse: {
     gamesCount: number;
     avgTotalPoints: number;
@@ -1287,6 +1365,7 @@ export interface GameTacticalProfile {
   decisiveFactorSummary: string;
   closingLineupAway: string[];
   closingLineupHome: string[];
+  closingLineupVersion?: number;
   defensiveDuels: string[];
 }
 
@@ -1529,6 +1608,15 @@ export interface FantasyGameCorrection {
   updatedAt?: number;
 }
 
+export interface FantasyExcludedGame {
+  eventId: string;
+  date: string;
+  awayAbbr?: string;
+  homeAbbr?: string;
+  reason: string;
+  excludedAt?: number;
+}
+
 export interface FantasyManualLeagueState {
   updatedAt: number;
   myTeamName: string;
@@ -1537,6 +1625,7 @@ export interface FantasyManualLeagueState {
   rivalRosters: Record<string, string[]>;
   rivalTeamNames: Record<string, string>;
   gameCorrections?: Record<string, FantasyGameCorrection>;
+  excludedGames?: Record<string, FantasyExcludedGame>;
 }
 
 export type FantasyStorageMode = 'upstash-redis' | 'local-disk' | 'tmp-ephemeral';
@@ -3317,6 +3406,337 @@ export interface GameDayArchiveActionResult {
   errors: string[];
   durationMs: number;
 }
+
+// ============================================================================
+// FASE 33: CENTRO DE FICHAJES, RENOVACIONES Y DETALLE DE TRASPASOS NBA
+// ============================================================================
+
+export type TransactionCategory =
+  | 'trade'
+  | 'extension'
+  | 'signing'
+  | 'two_way'
+  | 'waiver'
+  | 'option'
+  | 'conversion';
+
+export type TransactionSourceProvider = 'nba_official' | 'espn' | 'merged';
+
+export type TransactionAssetKind =
+  | 'player'
+  | 'pick'
+  | 'cash'
+  | 'tpe'
+  | 'draft_rights';
+
+export type TransactionOptionType = ContractOptionCode | 'NGTD';
+
+export interface TransactionPlayerRef {
+  name: string;
+  playerId: string | null;
+  espnId?: string | null;
+  position?: string;
+  salary2026_27: number | null;
+  salarySource?: 'official' | 'contract_terms' | 'cba_estimate' | null;
+  capPct?: number | null;
+  currentTeamAbbr?: string | null;
+  contractYearsRemaining?: number | null;
+  contractOptionType?: TransactionOptionType | null;
+}
+
+export interface TransactionTeamCapSnapshot {
+  teamAbbr: string;
+  teamName: string;
+  activePayroll: number;
+  cbaTier: CbaTeamTier;
+  capSpace: number;
+  distanceToTax: number;
+  distanceToFirstApron: number;
+  distanceToSecondApron: number;
+  capStatusSummaryEs: string;
+  payrollDeltaEstimated?: number | null;
+}
+
+export interface TransactionTradeAsset {
+  kind: TransactionAssetKind;
+  label: string;
+  player?: TransactionPlayerRef | null;
+  fromTeamAbbr?: string | null;
+  toTeamAbbr?: string | null;
+  pickYear?: number | null;
+  pickRound?: 1 | 2 | null;
+  protectionEs?: string | null;
+  isSwap?: boolean;
+  amountUsd?: number | null;
+  pickResolvedSource?: 'espn' | 'future_picks' | 'wikipedia' | 'gemini_search' | 'generic' | null;
+}
+
+export interface TransactionTradeSide {
+  teamAbbr: string;
+  teamName: string;
+  conference: 'East' | 'West';
+  received: TransactionTradeAsset[];
+  sent: TransactionTradeAsset[];
+  incomingSalary2026_27: number;
+  outgoingSalary2026_27: number;
+  netSalaryDelta: number;
+  prePayrollEstimated: number | null;
+  postPayrollEstimated: number | null;
+  preCbaTier: CbaTeamTier | null;
+  postCbaTier: CbaTeamTier | null;
+  tierChanged: boolean;
+  tpeCreatedEstimated: number | null;
+  postCapSpace?: number | null;
+  postDistanceToTax?: number | null;
+  postDistanceToFirstApron?: number | null;
+  postDistanceToSecondApron?: number | null;
+  postCapStatusSummaryEs?: string | null;
+}
+
+export interface TransactionTradeBreakdown {
+  tradeGroupId: string;
+  teamCount: number;
+  sides: TransactionTradeSide[];
+  totalPlayersMoved: number;
+  totalPicksAssets: number;
+  totalSalaryMoved: number;
+  hasCash: boolean;
+  hasTpe: boolean;
+}
+
+export interface TransactionContractTerms {
+  years: number | null;
+  totalValueUsd: number | null;
+  avgAnnualUsd: number | null;
+  optionType: TransactionOptionType | null;
+  contractSubtypeEs: string | null;
+}
+
+export interface NbaTransactionItem {
+  id: string;
+  date: string;
+  season: string;
+  category: TransactionCategory;
+  categoryLabelEs: string;
+  headlineEs: string;
+  summaryEs: string;
+  summaryOrigin: 'gemini' | 'deterministic';
+  rawDescriptions: string[];
+  source: TransactionSourceProvider;
+  sourceLabel: string;
+  primaryTeamAbbr: string;
+  teamsInvolved: string[];
+  conferences: Array<'East' | 'West'>;
+  players: TransactionPlayerRef[];
+  contractTerms: TransactionContractTerms | null;
+  tradeBreakdown: TransactionTradeBreakdown | null;
+  teamCapSnapshots?: TransactionTeamCapSnapshot[];
+  picksEnrichedOrigin?: 'espn' | 'future_picks' | 'wikipedia' | 'gemini_search' | 'generic' | null;
+  importanceScore: number;
+}
+
+export interface LeagueTransactionsSummary {
+  totalTransactions: number;
+  tradesCount: number;
+  extensionsCount: number;
+  signingsCount: number;
+  twoWayCount: number;
+  waiversCount: number;
+  optionsCount: number;
+  last7DaysCount: number;
+  last30DaysCount: number;
+  teamsActiveCount: number;
+  latestDate: string | null;
+  earliestDate: string | null;
+}
+
+export interface LeagueTransactionsPayload {
+  season: string;
+  generatedAt: string;
+  source: string;
+  archiveStorage: 'redis+disk' | 'disk' | 'memory';
+  aiSummariesCount: number;
+  summary: LeagueTransactionsSummary;
+  transactions: NbaTransactionItem[];
+}
+
+// --- Fase 34: Central de Noticias NBA ---
+export type NbaNewsCategory =
+  | 'breaking_news'
+  | 'trade_market'
+  | 'rumor'
+  | 'injury'
+  | 'milestone'
+  | 'preview'
+  | 'coaching_league';
+
+export type NbaNewsImpactTier = 'breaking' | 'featured' | 'standard';
+
+export type NbaNewsSourceKind =
+  | 'espn_news'
+  | 'hoops_rumors'
+  | 'cbs_sports'
+  | 'radarnba_transactions'
+  | 'radarnba_injuries'
+  | 'radarnba_milestones'
+  | 'radarnba_preview';
+
+export interface NbaNewsEntityRef {
+  type: 'player' | 'team';
+  id: string;
+  name: string;
+  teamAbbr?: string;
+  nbaId?: number;
+  role?: string;
+}
+
+export interface NbaNewsTransactionContextTeam {
+  teamAbbr: string;
+  teamName: string;
+  deltaSalaryMillions: number;
+  capSpaceMillions: number | null;
+  capStatusLabel: string;
+  incomingLabels: string[];
+  outgoingLabels: string[];
+}
+
+export interface NbaNewsTransactionContextSalary {
+  playerName: string;
+  playerId?: string;
+  teamAbbr: string;
+  salaryMillions: number | null;
+  salaryLabel: string;
+}
+
+export type NbaNewsContextCard =
+  | {
+      kind: 'transaction';
+      transactionId: string;
+      category: TransactionCategory;
+      teamImpactLines: NbaNewsTransactionContextTeam[];
+      playerSalaries: NbaNewsTransactionContextSalary[];
+      canSimulateTrade?: boolean;
+      tradeTeams?: string[];
+    }
+  | {
+      kind: 'injury';
+      teamAbbr: string;
+      teamName: string;
+      playerName: string;
+      playerId?: string;
+      status: string;
+      previousStatus?: string;
+      injuryEventType?: 'new_injury' | 'dtd_change' | 'status_update' | 'cleared';
+      returnNote?: string;
+      impactLevel: 'high' | 'medium' | 'low';
+      minutesAvg?: number;
+      pointsAvg?: number;
+      beneficiaries: Array<{
+        playerId?: string;
+        playerName: string;
+        minutesDelta?: number;
+        pointsDelta?: number;
+        usageDelta?: number;
+      }>;
+    }
+  | {
+      kind: 'milestone';
+      subType: 'buzzer_beater' | 'game_winner' | 'career_high' | 'milestone' | 'monster_line';
+      recordType?:
+        | 'heroic'
+        | 'career_high'
+        | 'triple_double'
+        | 'scoring_explosion'
+        | 'cumulative'
+        | 'twenty_twenty'
+        | 'season_high'
+        | 'double_double'
+        | 'defense'
+        | 'streak'
+        | 'team_milestone'
+        | 'imminent';
+      gameId?: string;
+      gameDate?: string;
+      matchupLabel?: string;
+      statLine?: string;
+      valueHighlight?: string;
+      contextNote?: string;
+    }
+  | {
+      kind: 'preview';
+      gameId?: string;
+      gameDate: string;
+      tipoffLabel?: string;
+      awayTeamAbbr: string;
+      awayTeamName: string;
+      awayRecord?: string;
+      homeTeamAbbr: string;
+      homeTeamName: string;
+      homeRecord?: string;
+      favoriteTeamAbbr: string;
+      favoriteProbPct: number;
+      projectedAwayPts?: number;
+      projectedHomePts?: number;
+      restAlert?: string;
+      keyFactors: string[];
+    };
+
+export interface NbaNewsSecondarySource {
+  sourceName: string;
+  sourceUrl?: string;
+}
+
+export interface NbaNewsItem {
+  id: string;
+  dedupeKey: string;
+  publishedAt: string;
+  dateIso: string;
+  category: NbaNewsCategory;
+  impactTier: NbaNewsImpactTier;
+  impactScore: number;
+  headlineEs: string;
+  summaryEs: string;
+  detailedSummaryEs?: string;
+  whyItMattersEs?: string;
+  bulletsEs?: string[];
+  rawHeadlineEn?: string;
+  rawDescriptionEn?: string;
+  translationSource: 'gemini_ai' | 'native_es' | 'deterministic_es';
+  sourceKind: NbaNewsSourceKind;
+  sourceName: string;
+  sourceUrl?: string;
+  imageUrl?: string;
+  imageAlt?: string;
+  teamAbbrs: string[];
+  entities: NbaNewsEntityRef[];
+  isGameRecap?: boolean;
+  contextCard?: NbaNewsContextCard;
+  secondarySources?: NbaNewsSecondarySource[];
+}
+
+export interface LeagueNewsSummary {
+  totalCount: number;
+  last24hCount: number;
+  last72hCount: number;
+  breakingCount: number;
+  featuredCount: number;
+  byCategory: Record<NbaNewsCategory, number>;
+  activeSourcesCount: number;
+  activeSources: string[];
+  latestPublishedAt: string | null;
+}
+
+export interface LeagueNewsPayload {
+  season: string;
+  generatedAt: string;
+  source: string;
+  archiveStorage: 'redis+disk' | 'disk' | 'memory';
+  aiTranslatedCount: number;
+  summary: LeagueNewsSummary;
+  items: NbaNewsItem[];
+}
+
+
 
 
 

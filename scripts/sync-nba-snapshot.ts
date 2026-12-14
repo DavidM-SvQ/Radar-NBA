@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { syncNbaSnapshotToDisk } from '../src/server/nbaDataService.ts';
+import { syncTransactionsArchiveToDisk } from '../src/server/transactionsService.ts';
 
 async function main() {
   const forceFull2026 = process.argv.includes('--full');
@@ -53,6 +54,15 @@ async function main() {
     console.log(`  - Buzzer Beaters & Game Winners verificados: ${result.advancedSnapshot.itemsCount.heroicShotsCount}`);
     console.log(`  - Equipos con On/Off Court Splits: ${result.advancedSnapshot.itemsCount.teamsWithOnOff}`);
     console.log(`  - Benchmarks NBA (Jugador / Equipo): ${result.advancedSnapshot.itemsCount.playerBenchmarks} / ${result.advancedSnapshot.itemsCount.teamBenchmarks}`);
+  }
+
+  try {
+    const txSync = await syncTransactionsArchiveToDisk();
+    console.log(
+      `[RadarNBA Sync] Archivo de Fichajes y Traspasos actualizado: ${txSync.totalTransactions} movimientos (${txSync.tradesCount} traspasos, ${txSync.extensionsCount} renovaciones, ${txSync.aiSummariesCount} síntesis IA) -> ${txSync.filePath}`
+    );
+  } catch (txErr) {
+    console.warn('[RadarNBA Sync] Aviso al sincronizar archivo de fichajes (no fatal):', txErr);
   }
 }
 

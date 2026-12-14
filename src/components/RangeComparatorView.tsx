@@ -1254,7 +1254,7 @@ export function RangeComparatorView({
                           ? 'Escribe nombre o equipo (ej. Jokic, Aldama, BOS)...'
                           : 'Escribe nombre o abreviatura del equipo...'
                       }
-                      className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                      className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                     />
                   </div>
 
@@ -1484,7 +1484,7 @@ export function RangeComparatorView({
                   <select
                     value={histSeasonA}
                     onChange={(e) => setHistSeasonA(e.target.value)}
-                    className="w-full h-9 px-3 text-xs font-mono bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                    className="w-full h-9 px-3 text-xs font-mono bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                   >
                     <optgroup label="Referencias agregadas">
                       {historicalSeasonOptions.special.map((opt) => (
@@ -1510,7 +1510,7 @@ export function RangeComparatorView({
                   <select
                     value={histSeasonB}
                     onChange={(e) => setHistSeasonB(e.target.value)}
-                    className="w-full h-9 px-3 text-xs font-mono bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                    className="w-full h-9 px-3 text-xs font-mono bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                   >
                     <optgroup label="Referencias agregadas">
                       {historicalSeasonOptions.special.map((opt) => (
@@ -1550,7 +1550,7 @@ export function RangeComparatorView({
                   endDate: rangeA.endDate || availableDates.max,
                 });
               }}
-              className="w-full h-9 px-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+              className="w-full h-9 px-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             >
               {PRESET_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -1607,7 +1607,7 @@ export function RangeComparatorView({
                   endDate: rangeB.endDate || availableDates.mid,
                 });
               }}
-              className="w-full h-9 px-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+              className="w-full h-9 px-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             >
               {PRESET_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>

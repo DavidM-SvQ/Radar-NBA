@@ -462,14 +462,14 @@ export function CareerLeadersSubView({ onInspectEntity }: CareerLeadersSubViewPr
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Buscar jugador activo, equipo o año de debut (ej. LeBron, Curry, Jokic, LAL)..."
-              className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+              className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-white placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             />
           </div>
           <div className="sm:col-span-3">
             <select
               value={teamFilter}
               onChange={(e) => setTeamFilter(e.target.value)}
-              className="w-full h-9 px-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500"
+              className="w-full h-9 px-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             >
               <option value="ALL">Todos los equipos ({teamOptions.length})</option>
               {teamOptions.map((abbr) => (
@@ -483,7 +483,7 @@ export function CareerLeadersSubView({ onInspectEntity }: CareerLeadersSubViewPr
             <select
               value={minSeasons}
               onChange={(e) => setMinSeasons(Number(e.target.value))}
-              className="w-full h-9 px-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500"
+              className="w-full h-9 px-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             >
               <option value={1}>Experiencia: Todas</option>
               <option value={3}>3+ temporadas NBA</option>

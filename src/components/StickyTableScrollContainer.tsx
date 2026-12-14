@@ -2,7 +2,9 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
+  useState,
   type HTMLAttributes,
   type MutableRefObject,
   type ReactNode,
@@ -14,10 +16,33 @@ export interface StickyTableScrollContainerProps
   className?: string;
 }
 
+const OUTER_LAYOUT_CLASS_RE =
+  /^(?:hidden|block|flex|inline-flex|grid|flex-1|grow|shrink-0|(?:sm|md|lg|xl|2xl):(?:hidden|block|flex|inline-flex|grid))$/;
+
+function splitWrapperClasses(className: string): {
+  outerClass: string;
+  innerClass: string;
+} {
+  const outer: string[] = [];
+  const inner: string[] = [];
+  for (const token of className.split(/\s+/).filter(Boolean)) {
+    if (OUTER_LAYOUT_CLASS_RE.test(token)) {
+      outer.push(token);
+    } else {
+      inner.push(token);
+    }
+  }
+  return {
+    outerClass: outer.join(' '),
+    innerClass: inner.join(' '),
+  };
+}
+
 /**
  * Horizontal scroll wrapper for wide analytical tables.
- * Tracks `scrollLeft > 2` and toggles `data-scrolled-x="true"` so `.sticky-col-first`
- * renders a subtle right-edge elevation shadow only while scrolled horizontally.
+ * Tracks `scrollLeft > 2` (`data-scrolled-x="true"`) for `.sticky-col-first` shadow,
+ * plus right-edge overflow so wide tables render a subtle fade and a discreet
+ * mobile "Desliza →" cue until the user starts scrolling horizontally.
  * Supports ref forwarding for virtualized tables (`useTableVirtualizer`).
  */
 export const StickyTableScrollContainer = forwardRef<
@@ -28,6 +53,13 @@ export const StickyTableScrollContainer = forwardRef<
   forwardedRef
 ) {
   const localRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const [hasScrolledX, setHasScrolledX] = useState(false);
+
+  const { outerClass, innerClass } = useMemo(
+    () => splitWrapperClasses(className),
+    [className]
+  );
 
   const setMergedRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -46,13 +78,21 @@ export const StickyTableScrollContainer = forwardRef<
     if (!el) return;
 
     const syncScrollState = () => {
-      if (el.scrollLeft > 2) {
+      const scrolled = el.scrollLeft > 2;
+      if (scrolled) {
         if (el.getAttribute('data-scrolled-x') !== 'true') {
           el.setAttribute('data-scrolled-x', 'true');
         }
       } else if (el.hasAttribute('data-scrolled-x')) {
         el.removeAttribute('data-scrolled-x');
       }
+
+      const remainingRight = el.scrollWidth - el.clientWidth - el.scrollLeft;
+      const nextCanScrollRight = remainingRight > 6;
+      const nextHasScrolledX = el.scrollLeft > 12;
+
+      setCanScrollRight((prev) => (prev === nextCanScrollRight ? prev : nextCanScrollRight));
+      setHasScrolledX((prev) => (prev === nextHasScrolledX ? prev : nextHasScrolledX));
     };
 
     syncScrollState();
@@ -63,6 +103,9 @@ export const StickyTableScrollContainer = forwardRef<
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(syncScrollState);
       ro.observe(el);
+      if (el.firstElementChild) {
+        ro.observe(el.firstElementChild);
+      }
     }
 
     return () => {
@@ -73,13 +116,33 @@ export const StickyTableScrollContainer = forwardRef<
   }, []);
 
   return (
-    <div
-      ref={setMergedRef}
-      onScroll={onScroll}
-      className={`overflow-x-auto relative w-full ${className}`}
-      {...rest}
-    >
-      {children}
+    <div className={`relative w-full ${outerClass}`}>
+      <div
+        ref={setMergedRef}
+        onScroll={onScroll}
+        className={`overflow-x-auto relative w-full ${innerClass}`}
+        {...rest}
+      >
+        {children}
+      </div>
+
+      {/* Subtle right-edge fade indicating horizontal scroll availability */}
+      {canScrollRight && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 right-0 bottom-0 w-7 z-20 bg-gradient-to-l from-white/95 via-white/55 to-transparent dark:from-[#0D1526]/95 dark:via-[#0D1526]/45 dark:to-transparent"
+        />
+      )}
+
+      {/* Discreet mobile swipe cue until user starts scrolling */}
+      {canScrollRight && !hasScrolledX && (
+        <span
+          aria-hidden="true"
+          className="md:hidden pointer-events-none absolute top-1.5 right-1.5 z-20 inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-white/95 dark:bg-[#0D1526]/95 border border-[#C4D3E4] dark:border-amber-400/35 text-[10.5px] font-semibold text-slate-700 dark:text-amber-300 shadow-xs"
+        >
+          Desliza →
+        </span>
+      )}
     </div>
   );
 });

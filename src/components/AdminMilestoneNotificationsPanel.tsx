@@ -1153,7 +1153,7 @@ function NumericStepInput({
           e.currentTarget.blur();
         }
       }}
-      className="w-14 h-7 bg-[#131C2E] border border-[#1E293B] rounded-md text-center text-xs font-mono tabular-nums font-semibold text-orange-300 focus:outline-none focus:border-orange-500"
+      className="w-14 h-7 bg-[#131C2E] border border-[#1E293B] rounded-md text-center text-xs font-mono tabular-nums font-semibold text-orange-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
     />
   );
 }
@@ -2307,7 +2307,7 @@ export function AdminMilestoneNotificationsPanel({
                       if (Number.isFinite(v)) updateNbaAvgMinGamesPct(v);
                     }}
                     aria-label="Porcentaje mínimo de partidos jugados"
-                    className="w-7 bg-transparent text-center font-mono tabular-nums text-xs font-semibold text-sky-200 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    className="w-7 bg-transparent text-center font-mono tabular-nums text-xs font-semibold text-sky-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                   <span className="font-mono text-slate-400 whitespace-nowrap">% PJ</span>
                   <button
@@ -3122,7 +3122,7 @@ export function AdminMilestoneNotificationsPanel({
                       #{String(item.index).padStart(2, '0')}
                     </span>
                     <span
-                      className={`text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded border ${
+                      className={`text-[10.5px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded border ${
                         itemEntityScope === 'team'
                           ? 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30'
                           : itemEntityScope === 'both'
@@ -3162,7 +3162,7 @@ export function AdminMilestoneNotificationsPanel({
                   aria-checked={isOn}
                   aria-label={`Activar o desactivar ${item.title}`}
                   onClick={() => toggleBool(item.toggleKey)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none ${
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 ${
                     isOn ? 'bg-orange-500' : 'bg-[#0B1120] border-[#283548]'
                   }`}
                 >
@@ -3376,7 +3376,7 @@ export function AdminMilestoneNotificationsPanel({
                         aria-checked={draft.imminentOnlyTeamsPlayedThatNight}
                         aria-label="Solo jugadores de equipos que jugaron esa noche"
                         onClick={() => toggleBool('imminentOnlyTeamsPlayedThatNight')}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none ${
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 ${
                           draft.imminentOnlyTeamsPlayedThatNight
                             ? 'bg-orange-500'
                             : 'bg-[#131C2E] border-[#283548]'
@@ -3406,7 +3406,7 @@ export function AdminMilestoneNotificationsPanel({
                         aria-checked={draft.streakBrokenEnabled}
                         aria-label="Notificar también rachas rotas en Alertas de Jornada"
                         onClick={() => toggleBool('streakBrokenEnabled')}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none ${
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 ${
                           draft.streakBrokenEnabled ? 'bg-orange-500' : 'bg-[#131C2E] border-[#283548]'
                         }`}
                       >

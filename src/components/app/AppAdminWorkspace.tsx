@@ -1,23 +1,8 @@
-import { Suspense, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { Suspense, useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import {
   AlertTriangle,
-  Archive,
-  Bell,
-  Crown,
-  Database,
-  FileText,
-  Flame,
-  Gamepad2,
-  Gauge,
-  LayoutDashboard,
-  LayoutGrid,
-  LayoutList,
-  Lock,
   RefreshCw,
   Shield,
-  SlidersHorizontal,
-  Sparkles,
-  Trophy,
 } from "lucide-react";
 import type {
   AutoStreaksConfig,
@@ -34,34 +19,49 @@ import type {
 } from "../../types/nba";
 import type { SidebarMenuConfig } from "../../utils/sidebarMenuConfig";
 import type { DailySummaryConfig } from "../../utils/dailySummaryConfig";
+import type { NewsHubConfig } from "../../utils/newsHubConfig";
 import type { FormIndexConfig } from "../../utils/formIndexConfig";
 import type { CareerHighPaceConfig } from "../../utils/careerHighPaceConfig";
 import type { GamedayLayoutConfig } from "../../utils/gamedayLayoutConfig";
 import type { GamesConfig } from "../../utils/gamesConfig";
 import type { FantasyUrlTab } from "../../utils/urlRouting";
 import {
+  DEFAULT_ADMIN_MENU_ORDER,
+  normalizeAdminMenuOrder,
+  normalizeAdminMenuOrderConfig,
+  readLocalAdminMenuOrder,
+  writeLocalAdminMenuOrder,
+  type AdminZoneSection,
+} from "../../utils/adminMenuConfig";
+import {
   fetchAdminArchiveHealth,
+  fetchAdminMenuOrderConfig,
   fetchAdminSessionStatus,
   loginAdminWithPasscode,
+  resetAdminMenuOrderConfigDefaults,
   setupInitialAdminPasscode,
+  updateAdminMenuOrderConfig,
 } from "../../utils/adminAuthClient";
+import { AdminTopNavBar } from "../admin/AdminTopNavBar";
 import {
   AdminArchivePanel,
   AdminCareerPacePanel,
   AdminDailySummaryPanel,
   AdminDataSourcesPanel,
   AdminEditorialConfigPanel,
-  AdminExperienceMetricsPanel,
   AdminFormIndexPanel,
   AdminGamedayThresholdsPanel,
   AdminGamesConfigPanel,
+  AdminMetricsAndCardsHubPanel,
   AdminMilestoneNotificationsPanel,
+  AdminNewsHubPanel,
   AdminSecurityConfigPanel,
   AdminSidebarMenuPanel,
+  AdminSpecialEventsPanel,
   AdminStreaksConfigPanel,
+  AdminWebAppearancePanel,
   FantasyEspnAssistantView,
   SectionViewSkeleton,
-  type AdminZoneSection,
 } from "./appLazyViews";
 
 export interface AppAdminWorkspaceProps {
@@ -87,6 +87,8 @@ export interface AppAdminWorkspaceProps {
   setSidebarMenuConfig: Dispatch<SetStateAction<SidebarMenuConfig>>;
   dailySummaryConfig: DailySummaryConfig;
   onDailySummaryConfigSaved: (saved: DailySummaryConfig) => void;
+  newsHubConfig: NewsHubConfig;
+  onNewsHubConfigSaved: (saved: NewsHubConfig) => void;
   formIndexConfig: FormIndexConfig;
   onFormIndexConfigSaved: (saved: FormIndexConfig) => void;
   careerPaceConfig: CareerHighPaceConfig;
@@ -131,6 +133,8 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
     setSidebarMenuConfig,
     dailySummaryConfig,
     onDailySummaryConfigSaved,
+    newsHubConfig,
+    onNewsHubConfigSaved,
     formIndexConfig,
     onFormIndexConfigSaved,
     careerPaceConfig,
@@ -165,6 +169,16 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
   const [archiveHealth, setArchiveHealth] = useState<GameDayArchiveHealthReport | null>(null);
   const [archiveBannerDismissed, setArchiveBannerDismissed] = useState(false);
 
+  // User-customizable Admin Top Menu Order (instant localStorage + Redis/server sync)
+  const [adminMenuOrder, setAdminMenuOrder] = useState<AdminZoneSection[]>(() =>
+    readLocalAdminMenuOrder().order
+  );
+  const [savingMenuOrder, setSavingMenuOrder] = useState(false);
+  const [menuOrderFeedback, setMenuOrderFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
+
   const refreshArchiveHealthBanner = () => {
     void fetchAdminArchiveHealth().then((res) => {
       if (res.ok && res.health) {
@@ -186,10 +200,86 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
         setArchiveHealth(res.health);
       }
     });
+    void fetchAdminMenuOrderConfig().then((res) => {
+      if (!active) return;
+      if (res.ok && res.config) {
+        const normalized = normalizeAdminMenuOrderConfig(res.config);
+        const local = readLocalAdminMenuOrder();
+        if (normalized.updatedAt >= local.updatedAt) {
+          setAdminMenuOrder(normalized.order);
+          writeLocalAdminMenuOrder(normalized);
+        }
+      }
+    });
     return () => {
       active = false;
     };
   }, [isPrivateUnlocked]);
+
+  const handleSaveAdminMenuOrder = useCallback(
+    async (nextOrder: AdminZoneSection[]): Promise<boolean> => {
+      const normalizedOrder = normalizeAdminMenuOrder(nextOrder);
+      setSavingMenuOrder(true);
+      setMenuOrderFeedback(null);
+      setAdminMenuOrder(normalizedOrder);
+      writeLocalAdminMenuOrder({ order: normalizedOrder, updatedAt: Date.now() });
+
+      const res = await updateAdminMenuOrderConfig(normalizedOrder);
+      setSavingMenuOrder(false);
+      if (res.unauthorized) {
+        handleLockAdminSession();
+        return false;
+      }
+      if (res.ok && res.config) {
+        const synced = normalizeAdminMenuOrderConfig(res.config);
+        setAdminMenuOrder(synced.order);
+        writeLocalAdminMenuOrder(synced);
+        setMenuOrderFeedback({
+          kind: "success",
+          text: "Orden del menú superior guardado y sincronizado.",
+        });
+        return true;
+      }
+      setMenuOrderFeedback({
+        kind: "error",
+        text:
+          res.error ||
+          "Orden guardado localmente, pero no se pudo sincronizar con el servidor.",
+      });
+      return true;
+    },
+    [handleLockAdminSession]
+  );
+
+  const handleResetAdminMenuOrder = useCallback(async (): Promise<boolean> => {
+    setSavingMenuOrder(true);
+    setMenuOrderFeedback(null);
+    const defaultList = [...DEFAULT_ADMIN_MENU_ORDER];
+    setAdminMenuOrder(defaultList);
+    writeLocalAdminMenuOrder({ order: defaultList, updatedAt: Date.now() });
+
+    const res = await resetAdminMenuOrderConfigDefaults();
+    setSavingMenuOrder(false);
+    if (res.unauthorized) {
+      handleLockAdminSession();
+      return false;
+    }
+    if (res.ok && res.config) {
+      const synced = normalizeAdminMenuOrderConfig(res.config);
+      setAdminMenuOrder(synced.order);
+      writeLocalAdminMenuOrder(synced);
+      setMenuOrderFeedback({
+        kind: "success",
+        text: "Menú superior restablecido al orden agrupado por similitud.",
+      });
+      return true;
+    }
+    setMenuOrderFeedback({
+      kind: "success",
+      text: "Menú superior restablecido localmente al orden por similitud.",
+    });
+    return true;
+  }, [handleLockAdminSession]);
 
   useEffect(() => {
     if (isPrivateUnlocked || checkingAdminSession) return;
@@ -308,7 +398,7 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                             setPasscodeErrorMsg(null);
                           }
                         }}
-                        className="w-full px-3.5 py-2 bg-[#0B1120] border border-[#1E293B] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-orange-500 disabled:opacity-60"
+                        className="w-full px-3.5 py-2 bg-[#0B1120] border border-[#1E293B] rounded-lg text-sm text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 disabled:opacity-60"
                         autoFocus
                       />
                       {needsInitialSetup && (
@@ -323,7 +413,7 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                               setPasscodeErrorMsg(null);
                             }
                           }}
-                          className="w-full px-3.5 py-2 bg-[#0B1120] border border-[#1E293B] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-orange-500 disabled:opacity-60"
+                          className="w-full px-3.5 py-2 bg-[#0B1120] border border-[#1E293B] rounded-lg text-sm text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 disabled:opacity-60"
                         />
                       )}
                       {passcodeErrorMsg && (
@@ -369,208 +459,22 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                 </div>
               ) : (
                 <div className="space-y-6 min-w-0 max-w-full">
-                  {/* Admin Top-Level Section Switcher */}
-                  <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-lg min-w-0 max-w-full">
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0 max-w-full">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-orange-400 px-1 sm:px-2 shrink-0">
-                        Zona Privada Admin:
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1 bg-[#0B1120] border border-[#1E293B] p-1 rounded-lg w-full sm:w-auto max-w-full min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('fantasy')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'fantasy'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Trophy className="w-3.5 h-3.5 shrink-0" />
-                          <span>Zona Fantasy y Asistente</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('daily_summary')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'daily_summary'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
-                          <span>Resumen del Día</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('form_index')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'form_index'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-                          }`}
-                        >
-                          <Gauge className="w-3.5 h-3.5 shrink-0" />
-                          <span>Estados de Forma</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('career_pace')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'career_pace'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Crown className="w-3.5 h-3.5 shrink-0" />
-                          <span>Radar Career High</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('thresholds')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'thresholds'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                          <span>Analizador de Jornada</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('streaks')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'streaks'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Flame className="w-3.5 h-3.5 shrink-0" />
-                          <span>Rachas Automáticas ({autoStreaksConfig.minStreakGames}+ PJ)</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('experience_metrics')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'experience_metrics'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            Modo Sencillo / Avanzado ({experienceMetricsConfig.simpleMetricIds.length})
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('sidebar_menu')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'sidebar_menu'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <LayoutList className="w-3.5 h-3.5 shrink-0" />
-                          <span>Menú Lateral ({sidebarMenuConfig.groups.length})</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('notifications')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'notifications'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Bell className="w-3.5 h-3.5 shrink-0" />
-                          <span>Alertas de Jornada</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('editorial')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'editorial'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <FileText className="w-3.5 h-3.5 shrink-0" />
-                          <span>Crónicas & Estilo IA</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('archive')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'archive'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Archive className="w-3.5 h-3.5 shrink-0" />
-                          <span>Archivo Histórico</span>
-                          {archiveHealth && archiveHealth.issues.length > 0 && (
-                            <span
-                              className={`font-mono tabular-nums text-[10px] font-bold ${
-                                adminZoneSection === 'archive'
-                                  ? 'text-slate-950'
-                                  : archiveHealth.status === 'error'
-                                  ? 'text-rose-400'
-                                  : 'text-amber-400'
-                              }`}
-                            >
-                              ({archiveHealth.issues.length})
-                            </span>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('data_sources')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'data_sources'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Database className="w-3.5 h-3.5 shrink-0" />
-                          <span>Fuentes de Datos</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('games')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'games'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>Juegos y Retos</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdminZoneSection('web_config')}
-                          className={`px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                            adminZoneSection === 'web_config'
-                              ? 'bg-orange-500 text-slate-950 shadow-sm'
-                              : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
-                          }`}
-                        >
-                          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                          <span>Configuración de la Web</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleLockAdminSession}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-[#0B1120] hover:bg-rose-500/10 border border-[#1E293B] hover:border-rose-500/40 text-rose-400 text-xs font-medium rounded-lg transition-colors self-start lg:self-auto shrink-0"
-                    >
-                      <Lock className="w-3.5 h-3.5" />
-                      <span>Bloquear sesión</span>
-                    </button>
-                  </div>
+                  {/* Admin Top-Level Section Switcher (Grouped by Similarity + User Reorderable) */}
+                  <AdminTopNavBar
+                    activeSection={adminZoneSection}
+                    onSelectSection={setAdminZoneSection}
+                    menuOrder={adminMenuOrder}
+                    savingOrder={savingMenuOrder}
+                    orderFeedback={menuOrderFeedback}
+                    onDismissOrderFeedback={() => setMenuOrderFeedback(null)}
+                    onSaveOrder={handleSaveAdminMenuOrder}
+                    onResetOrder={handleResetAdminMenuOrder}
+                    onLockSession={handleLockAdminSession}
+                    streakMinGames={autoStreaksConfig.minStreakGames}
+                    simpleMetricsCount={experienceMetricsConfig.simpleMetricIds.length}
+                    sidebarGroupsCount={sidebarMenuConfig.groups.length}
+                    archiveHealth={archiveHealth}
+                  />
 
                   {/* Global Admin Notification Banner for Archive Health Issues */}
                   {archiveHealth &&
@@ -657,6 +561,13 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                         onConfigSaved={onDailySummaryConfigSaved}
                         onLockSession={handleLockAdminSession}
                       />
+                    ) : adminZoneSection === 'news_hub' ? (
+                      <AdminNewsHubPanel
+                        currentConfig={newsHubConfig}
+                        teams={teams}
+                        onConfigSaved={onNewsHubConfigSaved}
+                        onLockSession={handleLockAdminSession}
+                      />
                     ) : adminZoneSection === 'form_index' ? (
                       <AdminFormIndexPanel
                         currentConfig={formIndexConfig}
@@ -689,9 +600,15 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                         onLockSession={handleLockAdminSession}
                       />
                     ) : adminZoneSection === 'experience_metrics' ? (
-                      <AdminExperienceMetricsPanel
-                        currentConfig={experienceMetricsConfig}
-                        onConfigSaved={(saved) => setExperienceMetricsConfig(saved)}
+                      <AdminMetricsAndCardsHubPanel
+                        currentExperienceConfig={experienceMetricsConfig}
+                        onExperienceConfigSaved={(saved) =>
+                          setExperienceMetricsConfig(saved)
+                        }
+                        inspectorDefaultKpis={inspectorDefaultKpis}
+                        onInspectorDefaultKpisChange={setInspectorDefaultKpis}
+                        settings={settings}
+                        onSettingsChange={setSettings}
                         onLockSession={handleLockAdminSession}
                       />
                     ) : adminZoneSection === 'sidebar_menu' ? (
@@ -730,17 +647,21 @@ export function AppAdminWorkspace(props: AppAdminWorkspaceProps) {
                         onConfigSaved={onGamesConfigSaved}
                         onLockSession={handleLockAdminSession}
                       />
-                    ) : (
-                      <AdminSecurityConfigPanel
+                    ) : adminZoneSection === 'special_events' ? (
+                      <AdminSpecialEventsPanel
+                        onLockSession={handleLockAdminSession}
+                      />
+                    ) : adminZoneSection === 'web_config' ? (
+                      <AdminWebAppearancePanel
                         onLockSession={handleLockAdminSession}
                         seasonMode={seasonMode}
                         onSeasonModeChange={setSeasonMode}
-                        settings={settings}
-                        onSettingsChange={setSettings}
                         showHeroicBadges={showHeroicBadges}
                         onHeroicBadgesChange={setShowHeroicBadges}
-                        inspectorDefaultKpis={inspectorDefaultKpis}
-                        onInspectorDefaultKpisChange={setInspectorDefaultKpis}
+                      />
+                    ) : (
+                      <AdminSecurityConfigPanel
+                        onLockSession={handleLockAdminSession}
                       />
                     )}
                   </Suspense>

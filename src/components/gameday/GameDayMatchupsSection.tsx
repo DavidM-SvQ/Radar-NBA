@@ -195,7 +195,11 @@ export function GameDayMatchupsSection({
     return (
       <article
         key={m.eventId}
-        className="bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/40 rounded-xl sm:rounded-lg overflow-hidden flex flex-col justify-between transition-colors"
+        className={`bg-[#131C2E] border rounded-xl sm:rounded-lg overflow-hidden flex flex-col justify-between transition-colors ${
+          m.isExhibition
+            ? 'border-amber-500/40 hover:border-amber-400/65'
+            : 'border-[#1E293B] hover:border-orange-500/40'
+        }`}
       >
         {isV2 && (
           <div
@@ -216,7 +220,7 @@ export function GameDayMatchupsSection({
               onOpenReport(m.eventId);
             }
           }}
-          className="cursor-pointer focus:outline-none"
+          className="cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
         >
           {/* Top Metadata Line (Zero-Pill clean inline typography) */}
           <div className="px-4 py-2.5 border-b border-[#1E293B] bg-[#0F172A]/60 flex items-center justify-between gap-2 text-xs">
@@ -249,6 +253,16 @@ export function GameDayMatchupsSection({
               <span className={`font-semibold whitespace-nowrap ${contextColorClass}`}>
                 {m.contextTag}
               </span>
+              {m.isExhibition && (
+                <>
+                  <span className="text-slate-600 hidden sm:inline" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-[11px] text-amber-200/80 hidden sm:inline whitespace-nowrap">
+                    No computa en Temporada Regular
+                  </span>
+                </>
+              )}
               <span className="text-slate-600" aria-hidden="true">
                 ·
               </span>

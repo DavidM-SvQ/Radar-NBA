@@ -803,22 +803,31 @@ export function AdminArchivePanel({
               <div className="text-[11px] uppercase tracking-wider text-slate-400 font-medium">
                 Última jornada NBA
               </div>
-              <div
-                className={`font-mono tabular-nums font-semibold ${
-                  liveHealth.latestDateComplete
-                    ? 'text-emerald-400'
-                    : liveHealth.latestDateArchived
-                    ? 'text-amber-400'
-                    : 'text-rose-400'
-                }`}
-              >
-                {liveHealth.latestCompletedDate || '—'} ·{' '}
-                {liveHealth.latestDateComplete
-                  ? 'Completa'
-                  : liveHealth.latestDateArchived
-                  ? 'Parcial'
-                  : 'Pendiente'}
-              </div>
+              {(() => {
+                const isLatestError = liveHealth.issues.some(
+                  (i) => i.code === 'LATEST_DATE_NOT_ARCHIVED' && i.severity === 'error'
+                );
+                return (
+                  <div
+                    className={`font-mono tabular-nums font-semibold ${
+                      liveHealth.latestDateComplete
+                        ? 'text-emerald-400'
+                        : liveHealth.latestDateArchived || !isLatestError
+                        ? 'text-amber-400'
+                        : 'text-rose-400'
+                    }`}
+                  >
+                    {liveHealth.latestCompletedDate || '—'} ·{' '}
+                    {liveHealth.latestDateComplete
+                      ? 'Completa'
+                      : liveHealth.latestDateArchived
+                      ? 'Parcial'
+                      : isLatestError
+                      ? 'Pendiente (atrasada)'
+                      : 'Pendiente (CI 09:00 UTC)'}
+                  </div>
+                );
+              })()}
               <div className="text-[11px] text-slate-400">
                 {liveHealth.latestDateMissingItems.length > 0
                   ? `Falta: ${liveHealth.latestDateMissingItems.slice(0, 2).join(', ')}`
@@ -893,19 +902,38 @@ export function AdminArchivePanel({
                 Vigilancia y correo CI
               </div>
               <div className="font-mono tabular-nums font-semibold text-slate-100">
-                10:00 · 11:30 · 20:00 UTC
+                09:10 · 10:30 · 20:15 UTC
               </div>
-              <div className="text-[11px] text-slate-400">
-                Email automático GitHub si falla · Gemini:{' '}
-                <span
-                  className={
-                    liveHealth.geminiKeyConfigured
-                      ? 'text-emerald-400 font-medium'
-                      : 'text-amber-400 font-medium'
-                  }
-                >
-                  {liveHealth.geminiKeyConfigured ? 'Activa' : 'Falta clave'}
-                </span>
+              <div className="text-[11px] text-slate-400 space-y-0.5">
+                <div className="font-mono tabular-nums text-[10px] text-slate-500">
+                  Local:{' '}
+                  {[
+                    [9, 10],
+                    [10, 30],
+                    [20, 15],
+                  ]
+                    .map(([h, m]) => {
+                      const d = new Date();
+                      d.setUTCHours(h, m, 0, 0);
+                      return d.toLocaleTimeString('es-ES', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+                    })
+                    .join(' · ')}
+                </div>
+                <div>
+                  Email automático GitHub si falla · Gemini:{' '}
+                  <span
+                    className={
+                      liveHealth.geminiKeyConfigured
+                        ? 'text-emerald-400 font-medium'
+                        : 'text-amber-400 font-medium'
+                    }
+                  >
+                    {liveHealth.geminiKeyConfigured ? 'Activa' : 'Falta clave'}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -1069,7 +1097,7 @@ export function AdminArchivePanel({
                     sealAfterDays: Math.max(1, Math.min(14, val)),
                   }));
                 }}
-                className="w-16 h-8 px-2 text-center font-mono tabular-nums text-sm font-semibold text-slate-100 bg-[#0B1120] border border-[#1E293B] rounded-lg focus:outline-none focus:border-orange-500"
+                className="w-16 h-8 px-2 text-center font-mono tabular-nums text-sm font-semibold text-slate-100 bg-[#0B1120] border border-[#1E293B] rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
               <button
                 type="button"
@@ -1234,7 +1262,7 @@ export function AdminArchivePanel({
                 disabled={batchRunning}
                 value={batchOperation}
                 onChange={(e) => setBatchOperation(e.target.value as BatchOperation)}
-                className="w-full h-9 px-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500 disabled:opacity-50"
+                className="w-full h-9 px-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 disabled:opacity-50"
               >
                 <option value="stats_only">
                   Solo resultados, actas y alertas (sin crónicas IA · rápido)
@@ -1263,7 +1291,7 @@ export function AdminArchivePanel({
                 disabled={batchRunning}
                 value={batchPreset}
                 onChange={(e) => setBatchPreset(e.target.value as BatchPreset)}
-                className="w-full h-9 px-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500 disabled:opacity-50"
+                className="w-full h-9 px-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 disabled:opacity-50"
               >
                 <option value="last_7">Últimas 7 jornadas candidatas</option>
                 <option value="last_15">Últimas 15 jornadas candidatas</option>
@@ -1303,6 +1331,51 @@ export function AdminArchivePanel({
             </div>
           </div>
 
+          <div className="rounded-lg bg-[#0B1120]/70 border border-[#1E293B] px-3.5 py-2.5 text-[11px] text-slate-300 space-y-2">
+            <p className="leading-relaxed">
+              <span className="font-semibold text-orange-400">Qué hace esta operación: </span>
+              {batchOperation === 'stats_only' && (
+                <>
+                  Guarda resultados, alertas y actas oficiales (boxscores) <strong className="text-slate-100">sin generar crónicas IA</strong>. Si la fecha superó {overview.config.sealAfterDays} días la sella directamente; si es más reciente la deja consolidada. Ideal para rellenar el histórico rápido y sin gastar cuota IA.
+                </>
+              )}
+              {batchOperation === 'consolidate_pending' && (
+                <>
+                  Guarda estadísticas, actas y <strong className="text-slate-100">genera las crónicas IA activas</strong> en tu configuración, dejando las jornadas en estado <strong className="text-slate-100">Consolidada</strong> (sin sellar todavía). Útil para jornadas recientes o para completar crónicas que falten.
+                </>
+              )}
+              {batchOperation === 'seal_mature' && (
+                <>
+                  Actúa solo sobre jornadas <strong className="text-slate-100">maduras (≥ {overview.config.sealAfterDays} días)</strong> aún sin sellar: re-extrae resultados y actas oficiales definitivas (por si la NBA corrigió alguna estadística) y las deja <strong className="text-slate-100">Selladas</strong> preservando sus crónicas.
+                </>
+              )}
+              {batchOperation === 'consolidate_and_seal' && (
+                <>
+                  Modo completo en un paso: guarda stats, actas y crónicas IA activas; deja <strong className="text-slate-100">Consolidadas</strong> las fechas recientes (&lt; {overview.config.sealAfterDays} d) y <strong className="text-slate-100">Sella</strong> directamente las que ya superaron {overview.config.sealAfterDays} días.
+                </>
+              )}
+            </p>
+            <details className="text-[11px] text-slate-400">
+              <summary className="cursor-pointer select-none text-slate-300 hover:text-orange-300 transition-colors font-medium">
+                Ver comparativa rápida de las 4 operaciones
+              </summary>
+              <div className="mt-2 pt-2 border-t border-[#1E293B] grid grid-cols-1 md:grid-cols-2 gap-2 leading-relaxed">
+                <div>
+                  <span className="text-slate-100 font-semibold">1. Solo resultados, actas y alertas:</span> rápido, sin llamadas a Gemini; consolida recientes y sella antiguas (≥ {overview.config.sealAfterDays} d).
+                </div>
+                <div>
+                  <span className="text-slate-100 font-semibold">2. Consolidar jornadas completas:</span> stats + crónicas IA activas; nunca sella, solo deja en estado Consolidada.
+                </div>
+                <div>
+                  <span className="text-slate-100 font-semibold">3. Re-extraer stats y sellar maduras:</span> solo fechas ≥ {overview.config.sealAfterDays} d; actualiza actas definitivas NBA y bloquea como Sellada.
+                </div>
+                <div>
+                  <span className="text-slate-100 font-semibold">4. Consolidar completo y sellar:</span> hace todo (stats + crónicas IA) y decide automáticamente entre Consolidar (&lt; {overview.config.sealAfterDays} d) o Sellar (≥ {overview.config.sealAfterDays} d).
+                </div>
+              </div>
+            </details>
+          </div>
+
           {batchPreset === 'custom_range' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div className="space-y-1">
@@ -1318,7 +1391,7 @@ export function AdminArchivePanel({
                   disabled={batchRunning}
                   value={rangeStart}
                   onChange={(e) => setRangeStart(e.target.value)}
-                  className="w-full h-9 px-3 text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 px-3 text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 />
               </div>
               <div className="space-y-1">
@@ -1334,7 +1407,7 @@ export function AdminArchivePanel({
                   disabled={batchRunning}
                   value={rangeEnd}
                   onChange={(e) => setRangeEnd(e.target.value)}
-                  className="w-full h-9 px-3 text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500"
+                  className="w-full h-9 px-3 text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 />
               </div>
             </div>
@@ -1488,7 +1561,7 @@ export function AdminArchivePanel({
               value={dateSearch}
               onChange={(e) => setDateSearch(e.target.value)}
               placeholder="Buscar fecha (2026-12...) o temp."
-              className="w-full h-8 pl-8 pr-3 text-xs font-mono bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+              className="w-full h-8 pl-8 pr-3 text-xs font-mono bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             />
           </div>
         </div>

@@ -1,7 +1,11 @@
 import { useState } from 'react';
-import { Edit3, Plus, X } from 'lucide-react';
+import { Ban, Edit3, Plus, RotateCcw, X } from 'lucide-react';
 import type { FantasyManualLeagueState } from '../../types/nba';
-import { computeOfficialGameFptsBreakdown, formatFptsExact } from '../../utils/fantasyScoring';
+import {
+  computeOfficialGameFptsBreakdown,
+  formatFptsExact,
+  getFantasyGameExclusion,
+} from '../../utils/fantasyScoring';
 import { STICKY_THEAD_CLASS, sortRows, useTableSort } from '../../utils/tableSort';
 import { PlayerAvatar } from '../NbaVisuals';
 import { SortableTh } from '../MetricUiHelpers';
@@ -19,6 +23,11 @@ interface FantasyBreakdownAuditModalProps {
     delta: number,
     reason: string
   ) => void;
+  onToggleExcludeGame?: (
+    game: { eventId: string; date: string; awayAbbr?: string; homeAbbr?: string },
+    exclude: boolean,
+    reason?: string
+  ) => void;
 }
 
 export function FantasyBreakdownAuditModal({
@@ -27,6 +36,7 @@ export function FantasyBreakdownAuditModal({
   leagueState,
   onClose,
   onSaveGameCorrection,
+  onToggleExcludeGame,
 }: FantasyBreakdownAuditModalProps) {
   const [editingLogKey, setEditingLogKey] = useState<string | null>(null);
   const [editingLogDelta, setEditingLogDelta] = useState<string>('');
@@ -79,7 +89,12 @@ export function FantasyBreakdownAuditModal({
       <div className="relative z-10 w-full max-w-4xl bg-[#0F172A] border border-[#1E293B] rounded-xl p-5 space-y-4 shadow-2xl max-h-[90vh] flex flex-col">
         {/* Header */}
         {(() => {
+          const excludedCount = g2027.reduce(
+            (acc, g) => acc + (getFantasyGameExclusion(g.eventId, leagueState.excludedGames) ? 1 : 0),
+            0
+          );
           const totalDeltas = g2027.reduce((acc, g) => {
+            if (getFantasyGameExclusion(g.eventId, leagueState.excludedGames)) return acc;
             const corr =
               leagueState.gameCorrections?.[`${item.player.id}:${g.eventId}`] ||
               leagueState.gameCorrections?.[`${item.player.id}:${g.date}`];
@@ -105,7 +120,12 @@ export function FantasyBreakdownAuditModal({
                   </h3>
                   <p className="text-xs text-slate-400 font-mono mt-0.5 flex flex-wrap items-center gap-x-2">
                     <span>
-                      {g2027.length} PJ disputados en {activeSeasonLabel}
+                      {item.stats.gamesPlayed} PJ puntuables en {activeSeasonLabel}
+                      {excludedCount > 0 && (
+                        <span className="text-rose-400 ml-1">
+                          ({excludedCount} excl. · 0 pts)
+                        </span>
+                      )}
                     </span>
                     <span>·</span>
                     <span>
@@ -543,16 +563,21 @@ export function FantasyBreakdownAuditModal({
                     const corr =
                       leagueState.gameCorrections?.[`${item.player.id}:${g.eventId}`] ||
                       leagueState.gameCorrections?.[`${item.player.id}:${g.date}`];
+                    const exclusion = getFantasyGameExclusion(
+                      g.eventId,
+                      leagueState.excludedGames
+                    );
                     return {
                       g,
                       breakdown: computeOfficialGameFptsBreakdown(g, 0),
                       corr,
+                      exclusion,
                     };
                   });
                   if (!modalLogSortKey) return baseModalRows;
                   return sortRows(
                     baseModalRows,
-                    ({ g, breakdown, corr }) => {
+                    ({ g, breakdown, corr, exclusion }) => {
                       switch (modalLogSortKey) {
                         case 'date':
                           return g.date;
@@ -579,24 +604,34 @@ export function FantasyBreakdownAuditModal({
                         case 'tov':
                           return g.turnovers;
                         case 'fpts':
-                          return breakdown.totalFpts + (corr?.fptsDelta || 0);
+                          return exclusion ? 0 : breakdown.totalFpts + (corr?.fptsDelta || 0);
                         default:
                           return g.date;
                       }
                     },
                     modalLogSortAsc
                   );
-                })().map(({ g, breakdown, corr }) => {
+                })().map(({ g, breakdown, corr, exclusion }) => {
                   const rowKey = g.eventId || g.date;
                   const isEditingThisRow = editingLogKey === rowKey;
                   const delta = corr?.fptsDelta || 0;
-                  const finalGameFpts = breakdown.totalFpts + delta;
+                  const finalGameFpts = exclusion ? 0 : breakdown.totalFpts + delta;
+                  const gameMatchPayload = {
+                    eventId: g.eventId,
+                    date: g.date,
+                    awayAbbr: g.isHome ? g.opponentAbbr : item.player.teamAbbr,
+                    homeAbbr: g.isHome ? item.player.teamAbbr : g.opponentAbbr,
+                  };
 
                   return (
                     <tr
                       key={`${g.eventId}-${g.date}`}
                       className={`hover:bg-[#182338] transition-colors ${
-                        Math.abs(delta) > 0.001 ? 'bg-amber-500/5' : ''
+                        exclusion
+                          ? 'bg-rose-500/5'
+                          : Math.abs(delta) > 0.001
+                          ? 'bg-amber-500/5'
+                          : ''
                       }`}
                     >
                       <td className="py-2.5 pl-3 pr-1 whitespace-nowrap text-slate-300 font-sans font-medium">
@@ -638,9 +673,35 @@ export function FantasyBreakdownAuditModal({
                         {formatFptsExact(breakdown.totalFpts)}
                       </td>
 
-                      {/* Manual Correction Column */}
+                      {/* Manual Correction / Exclusion Column */}
                       <td className="py-2 px-2 font-sans">
-                        {isEditingThisRow ? (
+                        {exclusion ? (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 font-mono font-bold text-rose-300 text-[11px] px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 whitespace-nowrap">
+                                <Ban className="w-3 h-3 shrink-0" />
+                                Excluido · 0 pts
+                              </span>
+                              {onToggleExcludeGame && g.eventId && (
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleExcludeGame(gameMatchPayload, false)}
+                                  className="inline-flex items-center gap-1 text-[10px] text-slate-200 hover:text-white font-semibold px-1.5 py-0.5 rounded bg-[#182338] hover:bg-emerald-500/20 border border-[#334155] hover:border-emerald-500/40 transition-colors whitespace-nowrap"
+                                  title="Volver a sumar este partido en el Fantasy"
+                                >
+                                  <RotateCcw className="w-2.5 h-2.5" />
+                                  <span>Restaurar</span>
+                                </button>
+                              )}
+                            </div>
+                            <p
+                              className="text-[10px] text-rose-200/85 font-sans max-w-[220px] leading-tight"
+                              title={exclusion.reason}
+                            >
+                              {exclusion.reason}
+                            </p>
+                          </div>
+                        ) : isEditingThisRow ? (
                           <div className="space-y-1 bg-[#131C2E] p-1.5 rounded border border-orange-500/40">
                             <div className="flex items-center gap-1">
                               <input
@@ -649,7 +710,7 @@ export function FantasyBreakdownAuditModal({
                                 placeholder="± FPTS (ej: 2.5)"
                                 value={editingLogDelta}
                                 onChange={(e) => setEditingLogDelta(e.target.value)}
-                                className="w-20 px-1.5 py-0.5 bg-[#0B1120] border border-[#1E293B] rounded text-slate-100 font-mono text-xs focus:outline-none focus:border-orange-500"
+                                className="w-20 px-1.5 py-0.5 bg-[#0B1120] border border-[#1E293B] rounded text-slate-100 font-mono text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                                 autoFocus
                               />
                               <span className="text-[10px] text-slate-400 font-mono">
@@ -661,7 +722,7 @@ export function FantasyBreakdownAuditModal({
                               placeholder="Motivo (ej: 6 stocks en ESPN)"
                               value={editingLogReason}
                               onChange={(e) => setEditingLogReason(e.target.value)}
-                              className="w-full px-1.5 py-0.5 bg-[#0B1120] border border-[#1E293B] rounded text-slate-100 text-[10px] focus:outline-none focus:border-orange-500"
+                              className="w-full px-1.5 py-0.5 bg-[#0B1120] border border-[#1E293B] rounded text-slate-100 text-[10px] focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                             />
                             <div className="flex items-center gap-1.5 pt-0.5">
                               <button
@@ -738,30 +799,58 @@ export function FantasyBreakdownAuditModal({
                             )}
                           </div>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingLogKey(rowKey);
-                              setEditingLogDelta('');
-                              setEditingLogReason('');
-                            }}
-                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-300 hover:text-amber-100 bg-amber-500/15 hover:bg-amber-500/25 px-2 py-1 rounded border border-amber-500/35 transition-all shadow-sm"
-                          >
-                            <Plus className="w-3 h-3 text-amber-400" />
-                            <span>Corregir partido</span>
-                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingLogKey(rowKey);
+                                setEditingLogDelta('');
+                                setEditingLogReason('');
+                              }}
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-300 hover:text-amber-100 bg-amber-500/15 hover:bg-amber-500/25 px-2 py-1 rounded border border-amber-500/35 transition-all shadow-sm whitespace-nowrap"
+                            >
+                              <Plus className="w-3 h-3 text-amber-400" />
+                              <span>Corregir partido</span>
+                            </button>
+                            {onToggleExcludeGame && g.eventId && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onToggleExcludeGame(
+                                    gameMatchPayload,
+                                    true,
+                                    'Partido excluido (0 pts Fantasy)'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-300 hover:text-rose-100 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1 rounded border border-rose-500/30 transition-colors whitespace-nowrap"
+                                title="Marcar este partido exacto como excluido del Fantasy (0 pts para todos los jugadores)"
+                              >
+                                <Ban className="w-3 h-3" />
+                                <span>0 pts</span>
+                              </button>
+                            )}
+                          </div>
                         )}
                       </td>
 
                       {/* Total Final Fantasy Column */}
                       <td className="py-2.5 pl-1.5 pr-3 text-right font-bold tabular-nums text-xs whitespace-nowrap">
-                        <span
-                          className={
-                            Math.abs(delta) > 0.001 ? 'text-amber-300' : 'text-orange-400'
-                          }
-                        >
-                          {formatFptsExact(finalGameFpts)} FPTS
-                        </span>
+                        {exclusion ? (
+                          <div className="inline-flex flex-col items-end leading-tight">
+                            <span className="text-rose-300">0 FPTS</span>
+                            <span className="text-[10px] font-normal text-slate-500 line-through">
+                              {formatFptsExact(breakdown.totalFpts)} NBA
+                            </span>
+                          </div>
+                        ) : (
+                          <span
+                            className={
+                              Math.abs(delta) > 0.001 ? 'text-amber-300' : 'text-orange-400'
+                            }
+                          >
+                            {formatFptsExact(finalGameFpts)} FPTS
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );

@@ -52,6 +52,15 @@ import {
   resetAdminAutoStreaksConfigDefaults,
   updateAdminAutoStreaksConfig,
 } from '../utils/adminAuthClient';
+import {
+  buildDiagnosticBuckets,
+  computeRuleMeanDeviation,
+  countPendingExitRules,
+  isStickyDiagnosticFilter,
+  type RuleMeanDeviationInfo,
+  type StickyDiagnosticBuckets,
+  type StickyDiagnosticFilter,
+} from '../utils/adminStreaksFilters';
 
 interface AdminStreaksConfigPanelProps {
   players: PlayerSummary[];
@@ -62,7 +71,15 @@ interface AdminStreaksConfigPanelProps {
   onLockSession?: () => void;
 }
 
-type TableSortMode = 'hits_desc' | 'category' | 'alpha';
+type TableSortMode = 'hits_desc' | 'deviation_desc' | 'category' | 'alpha';
+
+function createEmptyStickyBuckets(): StickyDiagnosticBuckets {
+  return {
+    noisy: new Set<string>(),
+    deviation: new Set<string>(),
+    no_hits: new Set<string>(),
+  };
+}
 
 interface InlineRestrictionDraft {
   operator: AutoStreakRuleOperator;
@@ -163,6 +180,12 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
   const [ruleSearch, setRuleSearch] = useState('');
   const [sortBy, setSortBy] = useState<TableSortMode>('hits_desc');
 
+  // Extra pinned rule IDs captured mid-session (e.g. after global auto-calibration)
+  // so rows in noisy / deviation / no_hits never disappear while editing until Save.
+  const [extraPinnedBuckets, setExtraPinnedBuckets] = useState<StickyDiagnosticBuckets>(
+    () => createEmptyStickyBuckets()
+  );
+
   // Inline row restriction editor
   const [expandedRuleId, setExpandedRuleId] = useState<string | null>(null);
   const [inlineDraft, setInlineDraft] = useState<InlineRestrictionDraft | null>(null);
@@ -201,6 +224,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
             minStreakGames: res.config.minStreakGames,
             rules: res.config.rules.map((r) => ({ ...r })),
           });
+          setExtraPinnedBuckets(createEmptyStickyBuckets());
         }
         setLoading(false);
       })
@@ -304,6 +328,111 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
       perRuleHits,
     };
   }, [liveStreaks, draft.rules, draft.minStreakGames]);
+
+  // Saved-config diagnostic snapshot (only recomputes on load, save, or reset).
+  // Guarantees rules in noisy / deviation / no_hits stay visible and in place until Save.
+  const savedDiagnosticSnapshot = useMemo(() => {
+    const savedStreaks = detectConfigurableActiveStreaks(
+      players,
+      teams,
+      savedConfig.minStreakGames,
+      5,
+      seasonReferenceSlices,
+      savedConfig
+    );
+    const hitsByRuleId = new Map<string, number>();
+    for (const s of savedStreaks) {
+      if (s.ruleId) {
+        hitsByRuleId.set(s.ruleId, (hitsByRuleId.get(s.ruleId) ?? 0) + 1);
+      }
+    }
+    const deviationScoreByRuleId = new Map<string, number>();
+    for (const r of savedConfig.rules) {
+      const bm = nbaBenchmarks.get(`${r.entityType}:${r.metricId}`);
+      const dev = computeRuleMeanDeviation(r, bm, getRuleStep(r), getRuleBounds(r).isBinary);
+      if (dev) deviationScoreByRuleId.set(r.id, dev.score);
+    }
+    const buckets = buildDiagnosticBuckets(savedConfig.rules, {
+      hitsByRuleId,
+      benchmarks: nbaBenchmarks,
+      noisyThreshold: NOISY_THRESHOLD,
+      getStep: getRuleStep,
+      isBinary: (r) => getRuleBounds(r).isBinary,
+    });
+    return { buckets, hitsByRuleId, deviationScoreByRuleId };
+  }, [players, teams, seasonReferenceSlices, savedConfig, nbaBenchmarks]);
+
+  // Live draft deviation info + diagnostic buckets
+  const liveDiagnostics = useMemo(() => {
+    const hitsByRuleId = new Map<string, number>();
+    liveSummary.perRuleHits.forEach((info, id) => {
+      hitsByRuleId.set(id, info.count);
+    });
+    const deviationByRuleId = new Map<string, RuleMeanDeviationInfo>();
+    for (const r of draft.rules) {
+      const bm = nbaBenchmarks.get(`${r.entityType}:${r.metricId}`);
+      const dev = computeRuleMeanDeviation(r, bm, getRuleStep(r), getRuleBounds(r).isBinary);
+      if (dev) deviationByRuleId.set(r.id, dev);
+    }
+    const buckets = buildDiagnosticBuckets(draft.rules, {
+      hitsByRuleId,
+      benchmarks: nbaBenchmarks,
+      noisyThreshold: NOISY_THRESHOLD,
+      getStep: getRuleStep,
+      isBinary: (r) => getRuleBounds(r).isBinary,
+    });
+    return { buckets, deviationByRuleId };
+  }, [draft.rules, liveSummary.perRuleHits, nbaBenchmarks]);
+
+  // Effective visible sets for the 3 sticky diagnostic filters:
+  // union(savedConfig matches, mid-session pinned matches, live draft matches).
+  // Nothing disappears from these categories until Save or Reset.
+  const visibleDiagnosticIds = useMemo<StickyDiagnosticBuckets>(() => {
+    const mergeThree = (key: StickyDiagnosticFilter): Set<string> => {
+      const out = new Set<string>(savedDiagnosticSnapshot.buckets[key]);
+      extraPinnedBuckets[key].forEach((id) => out.add(id));
+      liveDiagnostics.buckets[key].forEach((id) => out.add(id));
+      return out;
+    };
+    return {
+      noisy: mergeThree('noisy'),
+      deviation: mergeThree('deviation'),
+      no_hits: mergeThree('no_hits'),
+    };
+  }, [savedDiagnosticSnapshot.buckets, extraPinnedBuckets, liveDiagnostics.buckets]);
+
+  const activePendingExitCount = useMemo(() => {
+    if (!isStickyDiagnosticFilter(categoryFilter)) return 0;
+    return countPendingExitRules(
+      draft.rules,
+      visibleDiagnosticIds[categoryFilter],
+      liveDiagnostics.buckets[categoryFilter]
+    );
+  }, [categoryFilter, draft.rules, visibleDiagnosticIds, liveDiagnostics.buckets]);
+
+  const pinDiagnosticBucket = (bucketKey: StickyDiagnosticFilter) => {
+    const liveSet = liveDiagnostics.buckets[bucketKey];
+    setExtraPinnedBuckets((prev) => {
+      const existing = prev[bucketKey];
+      let changed = false;
+      liveSet.forEach((id) => {
+        if (!existing.has(id) && !savedDiagnosticSnapshot.buckets[bucketKey].has(id)) {
+          changed = true;
+        }
+      });
+      if (!changed) return prev;
+      const nextSet = new Set<string>(existing);
+      liveSet.forEach((id) => nextSet.add(id));
+      return { ...prev, [bucketKey]: nextSet };
+    });
+  };
+
+  const selectCategoryFilter = (nextFilter: string) => {
+    if (isStickyDiagnosticFilter(nextFilter)) {
+      pinDiagnosticBucket(nextFilter);
+    }
+    setCategoryFilter(nextFilter);
+  };
 
   // Inline restriction preview (real before -> after comparison)
   const expandedRule = useMemo(
@@ -453,13 +582,21 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
   }, [draft, savedConfig]);
 
   // Handlers
+  const pinActiveBucketIfSticky = () => {
+    if (isStickyDiagnosticFilter(categoryFilter)) {
+      pinDiagnosticBucket(categoryFilter);
+    }
+  };
+
   const setGlobalMinGames = (val: number) => {
+    pinActiveBucketIfSticky();
     const clamped = Math.max(2, Math.min(25, Math.round(val)));
     setDraft((prev) => ({ ...prev, minStreakGames: clamped }));
     setStatusMessage(null);
   };
 
   const handleUnifyAllGamesToGlobal = () => {
+    pinActiveBucketIfSticky();
     setDraft((prev) => ({
       ...prev,
       rules: prev.rules.map((r) => ({ ...r, minGamesOverride: null })),
@@ -471,6 +608,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
   };
 
   const updateRule = (ruleId: string, patch: Partial<AutoStreakRuleConfig>) => {
+    pinActiveBucketIfSticky();
     setDraft((prev) => ({
       ...prev,
       rules: prev.rules.map((r) => {
@@ -511,6 +649,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
   };
 
   const applyNbaCalibrationGlobal = (preset: NbaCalibrationPreset) => {
+    pinActiveBucketIfSticky();
     let updatedCount = 0;
     let skippedCustom = 0;
 
@@ -614,6 +753,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
   };
 
   const resetRuleToStandardBase = (rule: AutoStreakRuleConfig) => {
+    pinActiveBucketIfSticky();
     const def = getDefaultAutoStreakRuleForKey(rule.entityType, rule.metricId, rule.isPositive);
     if (def) {
       setDraft((prev) => ({
@@ -677,6 +817,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
   };
 
   const handleApplyCustomDrawerRule = () => {
+    pinActiveBucketIfSticky();
     const metricLabel =
       newEntityType === 'player'
         ? selectedNewPlayerMetric?.shortLabel || newMetricId
@@ -780,6 +921,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
         minStreakGames: res.config.minStreakGames,
         rules: res.config.rules.map((r) => ({ ...r })),
       });
+      setExtraPinnedBuckets(createEmptyStickyBuckets());
       onConfigSaved(res.config);
       setStatusMessage({
         type: 'success',
@@ -809,6 +951,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
         minStreakGames: res.config.minStreakGames,
         rules: res.config.rules.map((r) => ({ ...r })),
       });
+      setExtraPinnedBuckets(createEmptyStickyBuckets());
       onConfigSaved(res.config);
       setExpandedRuleId(null);
       setInlineDraft(null);
@@ -828,10 +971,14 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
   // Filter & sort master table
   const filteredAndSortedRules = useMemo(() => {
     const q = ruleSearch.trim().toLowerCase();
+    const inStickyDiagnostic = isStickyDiagnosticFilter(categoryFilter);
+
     const list = draft.rules.filter((r) => {
       const hits = liveSummary.perRuleHits.get(r.id)?.count ?? 0;
       if (categoryFilter === 'active_hits' && hits === 0) return false;
-      if (categoryFilter === 'noisy' && (!r.enabled || hits <= NOISY_THRESHOLD)) return false;
+      if (categoryFilter === 'no_hits' && !visibleDiagnosticIds.no_hits.has(r.id)) return false;
+      if (categoryFilter === 'deviation' && !visibleDiagnosticIds.deviation.has(r.id)) return false;
+      if (categoryFilter === 'noisy' && !visibleDiagnosticIds.noisy.has(r.id)) return false;
       if (categoryFilter === 'custom' && !r.isCustom) return false;
       if (categoryFilter === 'player' && r.entityType !== 'player') return false;
       if (categoryFilter === 'team' && r.entityType !== 'team') return false;
@@ -839,6 +986,8 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
       if (
         categoryFilter !== 'all' &&
         categoryFilter !== 'active_hits' &&
+        categoryFilter !== 'no_hits' &&
+        categoryFilter !== 'deviation' &&
         categoryFilter !== 'noisy' &&
         categoryFilter !== 'custom' &&
         categoryFilter !== 'player' &&
@@ -859,10 +1008,34 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
 
     if (sortBy === 'hits_desc') {
       return [...list].sort((a, b) => {
-        const ha = liveSummary.perRuleHits.get(a.id)?.count ?? 0;
-        const hb = liveSummary.perRuleHits.get(b.id)?.count ?? 0;
+        const ha = inStickyDiagnostic
+          ? (savedDiagnosticSnapshot.hitsByRuleId.get(a.id) ??
+            liveSummary.perRuleHits.get(a.id)?.count ??
+            0)
+          : (liveSummary.perRuleHits.get(a.id)?.count ?? 0);
+        const hb = inStickyDiagnostic
+          ? (savedDiagnosticSnapshot.hitsByRuleId.get(b.id) ??
+            liveSummary.perRuleHits.get(b.id)?.count ??
+            0)
+          : (liveSummary.perRuleHits.get(b.id)?.count ?? 0);
         if (hb !== ha) return hb - ha;
         if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+        return a.metricLabel.localeCompare(b.metricLabel, 'es');
+      });
+    }
+    if (sortBy === 'deviation_desc') {
+      return [...list].sort((a, b) => {
+        const da = inStickyDiagnostic
+          ? (savedDiagnosticSnapshot.deviationScoreByRuleId.get(a.id) ??
+            liveDiagnostics.deviationByRuleId.get(a.id)?.score ??
+            -1)
+          : (liveDiagnostics.deviationByRuleId.get(a.id)?.score ?? -1);
+        const db = inStickyDiagnostic
+          ? (savedDiagnosticSnapshot.deviationScoreByRuleId.get(b.id) ??
+            liveDiagnostics.deviationByRuleId.get(b.id)?.score ??
+            -1)
+          : (liveDiagnostics.deviationByRuleId.get(b.id)?.score ?? -1);
+        if (db !== da) return db - da;
         return a.metricLabel.localeCompare(b.metricLabel, 'es');
       });
     }
@@ -870,7 +1043,16 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
       return [...list].sort((a, b) => a.metricLabel.localeCompare(b.metricLabel, 'es'));
     }
     return list;
-  }, [draft.rules, categoryFilter, ruleSearch, sortBy, liveSummary.perRuleHits]);
+  }, [
+    draft.rules,
+    categoryFilter,
+    ruleSearch,
+    sortBy,
+    liveSummary.perRuleHits,
+    visibleDiagnosticIds,
+    savedDiagnosticSnapshot,
+    liveDiagnostics.deviationByRuleId,
+  ]);
 
   if (loading) {
     return (
@@ -1016,7 +1198,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                   const n = Number(e.target.value);
                   if (Number.isFinite(n)) setGlobalMinGames(n);
                 }}
-                className="w-14 px-2 py-1.5 text-center font-mono text-xs font-bold tabular-nums bg-[#0B1120] border border-[#1E293B] rounded-lg text-white focus:outline-none focus:border-orange-500"
+                className="w-14 px-2 py-1.5 text-center font-mono text-xs font-bold tabular-nums bg-[#0B1120] border border-[#1E293B] rounded-lg text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
 
@@ -1079,14 +1261,50 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                 <button
                   type="button"
                   onClick={() => {
-                    setCategoryFilter(liveSummary.noisyRulesCount > 0 ? 'noisy' : 'all');
+                    selectCategoryFilter(visibleDiagnosticIds.noisy.size > 0 ? 'noisy' : 'all');
                     setSortBy('hits_desc');
                   }}
                   className={`underline-offset-2 hover:underline ${
-                    liveSummary.noisyRulesCount > 0 ? 'text-amber-300 font-semibold' : 'text-slate-400'
+                    liveDiagnostics.buckets.noisy.size > 0
+                      ? 'text-amber-300 font-semibold'
+                      : 'text-slate-400'
                   }`}
                 >
-                  Ruidosas (&gt;{NOISY_THRESHOLD}): {liveSummary.noisyRulesCount}
+                  Ruidosas (&gt;{NOISY_THRESHOLD}): {liveDiagnostics.buckets.noisy.size}
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectCategoryFilter(
+                      visibleDiagnosticIds.deviation.size > 0 ? 'deviation' : 'all'
+                    );
+                    setSortBy('deviation_desc');
+                  }}
+                  className={`underline-offset-2 hover:underline ${
+                    liveDiagnostics.buckets.deviation.size > 0
+                      ? 'text-violet-300 font-semibold'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  Desviadas vs Media: {liveDiagnostics.buckets.deviation.size}
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectCategoryFilter(
+                      visibleDiagnosticIds.no_hits.size > 0 ? 'no_hits' : 'all'
+                    );
+                    setSortBy('alpha');
+                  }}
+                  className={`underline-offset-2 hover:underline ${
+                    liveDiagnostics.buckets.no_hits.size > 0
+                      ? 'text-sky-300 font-semibold'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  Sin activas: {liveDiagnostics.buckets.no_hits.size}
                 </button>
               </div>
             </div>
@@ -1182,7 +1400,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                 value={ruleSearch}
                 onChange={(e) => setRuleSearch(e.target.value)}
                 placeholder="Buscar estadística..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
 
@@ -1193,9 +1411,10 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as TableSortMode)}
                 aria-label="Ordenar estadísticas"
-                className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none cursor-pointer"
+                className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 cursor-pointer"
               >
                 <option value="hits_desc" className="bg-[#0B1120]">Más rachas activas</option>
+                <option value="deviation_desc" className="bg-[#0B1120]">Mayor desviación vs Media NBA</option>
                 <option value="category" className="bg-[#0B1120]">Por categoría</option>
                 <option value="alpha" className="bg-[#0B1120]">Alfabético A–Z</option>
               </select>
@@ -1296,7 +1515,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                 <select
                   value={newMetricId}
                   onChange={(e) => handleNewMetricChange(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs font-medium bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus:border-orange-500"
+                  className="w-full px-3 py-1.5 text-xs font-medium bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   {newEntityType === 'player'
                     ? STREAK_METRIC_GROUPS.map((grp) => (
@@ -1349,7 +1568,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                 <select
                   value={newOperator}
                   onChange={(e) => setNewOperator(e.target.value as AutoStreakRuleOperator)}
-                  className="w-full px-2.5 py-1.5 text-xs font-semibold bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus:border-orange-500"
+                  className="w-full px-2.5 py-1.5 text-xs font-semibold bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   <option value="gte">≥ (Al menos)</option>
                   <option value="gt">&gt; (Mayor que)</option>
@@ -1369,7 +1588,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                   }
                   value={newThreshold}
                   onChange={(e) => setNewThreshold(Number(e.target.value))}
-                  className="w-full px-2.5 py-1.5 text-center font-mono text-xs font-bold tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus:border-orange-500"
+                  className="w-full px-2.5 py-1.5 text-center font-mono text-xs font-bold tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 />
               </div>
 
@@ -1384,7 +1603,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                   value={newMinGamesOverride}
                   onChange={(e) => setNewMinGamesOverride(e.target.value)}
                   placeholder={`Global (${draft.minStreakGames})`}
-                  className="w-full px-2.5 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                  className="w-full px-2.5 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 />
               </div>
 
@@ -1401,7 +1620,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                       value={newMinMinutes}
                       onChange={(e) => setNewMinMinutes(e.target.value)}
                       placeholder="Ej. 25"
-                      className="w-full px-2.5 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                      className="w-full px-2.5 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                     />
                   </div>
                   <div className="lg:col-span-2">
@@ -1415,7 +1634,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                       value={newMinAttempts}
                       onChange={(e) => setNewMinAttempts(e.target.value)}
                       placeholder="Catálogo"
-                      className="w-full px-2.5 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                      className="w-full px-2.5 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                     />
                   </div>
                 </>
@@ -1432,7 +1651,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                     setLabelTouched(true);
                     setNewLabel(e.target.value);
                   }}
-                  className="w-full px-3 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus:border-orange-500"
+                  className="w-full px-3 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 />
               </div>
 
@@ -1464,7 +1683,18 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
           {[
             { id: 'all', label: 'Todas' },
             { id: 'active_hits', label: 'Con activas' },
-            { id: 'noisy', label: `Ruidosas (>${NOISY_THRESHOLD})` },
+            {
+              id: 'no_hits',
+              label: `Sin activas (${visibleDiagnosticIds.no_hits.size})`,
+            },
+            {
+              id: 'deviation',
+              label: `Desviadas vs Media NBA (${visibleDiagnosticIds.deviation.size})`,
+            },
+            {
+              id: 'noisy',
+              label: `Ruidosas (>${NOISY_THRESHOLD}) (${visibleDiagnosticIds.noisy.size})`,
+            },
             { id: 'custom', label: `Restringidas (${liveSummary.customRulesCount})` },
             { id: 'player', label: 'Jugador' },
             { id: 'team', label: 'Equipo' },
@@ -1474,8 +1704,8 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
             <button
               key={cat.id}
               type="button"
-              onClick={() => setCategoryFilter(cat.id)}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+              onClick={() => selectCategoryFilter(cat.id)}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 categoryFilter === cat.id
                   ? 'bg-orange-500 text-slate-950'
                   : 'bg-[#0B1120] border border-[#1E293B] text-slate-300 hover:text-white hover:border-slate-600'
@@ -1485,6 +1715,29 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
             </button>
           ))}
         </div>
+
+        {/* Sticky category retention notice (when edited rows are already resolved but kept until Save) */}
+        {isStickyDiagnosticFilter(categoryFilter) && activePendingExitCount > 0 && (
+          <div className="px-3.5 py-2 rounded-lg bg-[#0B1120] border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-300">
+              <strong className="text-emerald-300 font-mono tabular-nums">
+                {activePendingExitCount}
+              </strong>{' '}
+              {activePendingExitCount === 1
+                ? 'estadística ya ajustada permanece visible en esta categoría hasta que pulses Guardar.'
+                : 'estadísticas ya ajustadas permanecen visibles en esta categoría hasta que pulses Guardar.'}
+            </span>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving || resetting}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold bg-orange-500 hover:bg-orange-400 text-slate-950 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Save className="w-3 h-3" />
+              <span>{saving ? 'Guardando...' : 'Guardar ahora'}</span>
+            </button>
+          </div>
+        )}
 
         {/* Unified High-Density Master Table */}
         <div className="border border-[#1E293B] rounded-xl overflow-hidden bg-[#0B1120]/70">
@@ -1523,13 +1776,21 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                 const activeHits = hitInfo?.count ?? 0;
                 const isNoisy = rule.enabled && activeHits > NOISY_THRESHOLD;
                 const bm = nbaBenchmarks.get(`${rule.entityType}:${rule.metricId}`);
+                const devInfo = liveDiagnostics.deviationByRuleId.get(rule.id);
+                const isPendingExitFromSticky =
+                  isStickyDiagnosticFilter(categoryFilter) &&
+                  !liveDiagnostics.buckets[categoryFilter].has(rule.id);
                 const isExpanded = expandedRuleId === rule.id;
 
                 return (
                   <div
                     key={rule.id}
                     className={`transition-colors ${
-                      rule.enabled ? 'hover:bg-[#131C2E]/60' : 'opacity-50 bg-[#0B1120]'
+                      !rule.enabled
+                        ? 'opacity-50 bg-[#0B1120]'
+                        : isPendingExitFromSticky
+                          ? 'bg-emerald-500/[0.05] hover:bg-emerald-500/[0.08]'
+                          : 'hover:bg-[#131C2E]/60'
                     }`}
                   >
                     <div className="px-4 py-3 grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
@@ -1597,14 +1858,46 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                         </div>
                       </div>
 
-                      {/* Col 6-7: Real NBA 26-27 Benchmark + 1-click row calibration */}
+                      {/* Col 6-7: Real NBA 26-27 Benchmark + Live Deviation + 1-click row calibration */}
                       <div className="lg:col-span-2 flex lg:flex-col items-center lg:items-end justify-between lg:justify-center gap-1">
                         <span className="text-[11px] text-slate-500 lg:hidden">Media NBA 26-27:</span>
                         {!bounds.isBinary && bm ? (
                           <div className="flex flex-col items-end">
-                            <span className="font-mono text-xs font-semibold text-slate-200 tabular-nums">
-                              {formatBenchmarkValue(bm.mean, rule.unit || '', step)}
-                            </span>
+                            <div className="flex items-baseline gap-1.5 font-mono tabular-nums">
+                              <span className="text-xs font-semibold text-slate-200">
+                                {formatBenchmarkValue(bm.mean, rule.unit || '', step)}
+                              </span>
+                              {devInfo && (
+                                <span
+                                  className={`text-[10px] font-semibold ${
+                                    devInfo.isDeviated
+                                      ? devInfo.direction === 'above'
+                                        ? 'text-amber-300'
+                                        : 'text-sky-300'
+                                      : 'text-emerald-400/80'
+                                  }`}
+                                  title={
+                                    devInfo.isDeviated
+                                      ? `Desviación del umbral (${rule.threshold}) respecto a la media NBA (${bm.mean})`
+                                      : 'Umbral alineado con la media NBA 2026-27'
+                                  }
+                                >
+                                  {devInfo.isDeviated
+                                    ? `${devInfo.diff > 0 ? '+' : ''}${formatBenchmarkValue(
+                                        devInfo.diff,
+                                        '',
+                                        step
+                                      )}${
+                                        devInfo.pctDiff !== null
+                                          ? ` (${devInfo.pctDiff > 0 ? '+' : ''}${Math.round(
+                                              devInfo.pctDiff
+                                            )}%)`
+                                          : ''
+                                      }`
+                                    : '≈ Media'}
+                                </span>
+                              )}
+                            </div>
                             <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
                               <button
                                 type="button"
@@ -1662,7 +1955,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                                   updateRule(rule.id, { threshold: n });
                                 }
                               }}
-                              className="w-14 text-center font-mono text-xs font-bold tabular-nums bg-[#0B1120] border border-[#1E293B] rounded py-0.5 text-white focus:outline-none focus:border-orange-500"
+                              className="w-14 text-center font-mono text-xs font-bold tabular-nums bg-[#0B1120] border border-[#1E293B] rounded py-0.5 text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                             />
                             <button
                               type="button"
@@ -1700,7 +1993,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                             }}
                             placeholder={`${draft.minStreakGames}`}
                             title={`Partidos consecutivos mínimos (vacío = global ${draft.minStreakGames} PJ)`}
-                            className={`w-12 px-1.5 py-1 text-center font-mono text-xs tabular-nums rounded-lg border focus:outline-none focus:border-orange-500 ${
+                            className={`w-12 px-1.5 py-1 text-center font-mono text-xs tabular-nums rounded-lg border focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 ${
                               rule.minGamesOverride !== null
                                 ? 'bg-sky-500/10 border-sky-500/40 text-sky-200 font-bold'
                                 : 'bg-[#131C2E] border-[#1E293B] text-white placeholder:text-slate-500'
@@ -1737,11 +2030,15 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                           >
                             {activeHits}
                           </div>
-                          {isNoisy && (
+                          {isPendingExitFromSticky ? (
+                            <div className="text-[10px] font-sans font-semibold text-emerald-400 whitespace-nowrap">
+                              Saldrá al guardar
+                            </div>
+                          ) : isNoisy ? (
                             <div className="text-[10px] font-sans font-semibold text-amber-400">
                               Alto
                             </div>
-                          )}
+                          ) : null}
                         </div>
                       </div>
 
@@ -1800,7 +2097,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                                       operator: e.target.value as AutoStreakRuleOperator,
                                     })
                                   }
-                                  className="w-full px-2 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus:border-orange-500"
+                                  className="w-full px-2 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                                 >
                                   <option value="gte">≥ (Al menos)</option>
                                   <option value="gt">&gt; (Mayor que)</option>
@@ -1822,7 +2119,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                                       threshold: Number(e.target.value),
                                     })
                                   }
-                                  className="w-full px-2 py-1.5 text-center font-mono text-xs font-bold tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus:border-orange-500"
+                                  className="w-full px-2 py-1.5 text-center font-mono text-xs font-bold tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                                 />
                               </div>
                             </>
@@ -1842,7 +2139,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                                 })
                               }
                               placeholder={`Global (${draft.minStreakGames})`}
-                              className="w-full px-2 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                              className="w-full px-2 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                             />
                           </div>
 
@@ -1862,7 +2159,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                                     })
                                   }
                                   placeholder="Sin mín."
-                                  className="w-full px-2 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                                  className="w-full px-2 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                                 />
                               </div>
                               <div>
@@ -1881,7 +2178,7 @@ export const AdminStreaksConfigPanel: React.FC<AdminStreaksConfigPanelProps> = (
                                     })
                                   }
                                   placeholder="Catálogo"
-                                  className="w-full px-2 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                                  className="w-full px-2 py-1.5 font-mono text-xs tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                                 />
                               </div>
                             </>

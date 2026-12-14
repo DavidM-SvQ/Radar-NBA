@@ -1543,7 +1543,9 @@ export function PlayersExplorerView({
           label: formatPlayerColHeader(col, statMode, windowSize),
         }));
 
-  const mobileCardHeight = experienceMode === 'simple' ? 176 : 124;
+  const hasMobileQuickActions = Boolean(onOpenInDuel || onOpenTradeMachine);
+  const mobileCardHeight =
+    (experienceMode === 'simple' ? 176 : 124) + (hasMobileQuickActions ? 42 : 0);
   const mobileContainerHeight = 580;
   const mobileStartIndex = Math.max(0, Math.floor(mobileScrollTop / mobileCardHeight) - 4);
   const mobileVisibleCount = Math.ceil(mobileContainerHeight / mobileCardHeight) + 8;
@@ -1862,7 +1864,7 @@ export function PlayersExplorerView({
               value={query}
               onChange={(e) => void handleQueryChange(e.target.value)}
               placeholder="Buscar jugador (Jokic, Doncic, Aldama)..."
-              className="w-full h-9 pl-9 pr-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500 transition-colors"
+              className="w-full h-9 pl-9 pr-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 transition-colors"
             />
           </div>
 
@@ -2394,6 +2396,17 @@ export function PlayersExplorerView({
                             </div>
                           ))}
                         </div>
+                      )}
+
+                      {hasMobileQuickActions && (
+                        <PlayerQuickActions
+                          playerId={p.id}
+                          playerName={p.name}
+                          teamAbbr={p.teamAbbr}
+                          onOpenInDuel={onOpenInDuel}
+                          onOpenTradeMachine={onOpenTradeMachine}
+                          variant="mobile"
+                        />
                       )}
                     </div>
                   );

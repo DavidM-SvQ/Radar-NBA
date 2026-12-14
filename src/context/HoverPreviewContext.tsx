@@ -689,7 +689,7 @@ function PlayerPreviewContent({
                       style={{ height: `${pct}%` }}
                     />
                   </div>
-                  <span className="text-[9px] font-mono tabular-nums text-slate-400 leading-none">
+                  <span className="text-[10.5px] font-mono tabular-nums text-slate-400 leading-none">
                     {g.points}
                   </span>
                 </div>

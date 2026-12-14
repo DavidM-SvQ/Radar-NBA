@@ -338,7 +338,7 @@ export function QuinielaGame({
                                     {l5Chrono.map((res, idx) => (
                                       <span
                                         key={idx}
-                                        className={`w-4 h-4 rounded-[4px] font-mono text-[9px] font-bold inline-flex items-center justify-center border ${
+                                        className={`w-4 h-4 rounded-[4px] font-mono text-[10.5px] font-bold inline-flex items-center justify-center border ${
                                           res === 'W'
                                             ? 'bg-emerald-500/20 border-emerald-500/35 text-emerald-300'
                                             : 'bg-rose-500/20 border-rose-500/35 text-rose-300'

@@ -219,7 +219,7 @@ export function AppTemporalControlsBar(props: AppTemporalControlsBarProps) {
                                 }`}
                               >
                                 <span
-                                  className={`w-3.5 h-3.5 rounded flex items-center justify-center text-[9px] font-bold transition-colors ${
+                                  className={`w-3.5 h-3.5 rounded flex items-center justify-center text-[10.5px] font-bold transition-colors ${
                                     isSelected
                                       ? 'bg-slate-950/20 text-slate-950'
                                       : 'border border-slate-600 text-transparent'
@@ -322,7 +322,7 @@ export function AppTemporalControlsBar(props: AppTemporalControlsBarProps) {
                               }
                             }}
                             aria-label="Ventana personalizada en partidos"
-                            className="w-11 py-0.5 px-1 text-center text-xs font-mono tabular-nums bg-[#131C2E] border border-[#1E293B] rounded text-orange-300 font-semibold focus:outline-none focus:border-orange-500"
+                            className="w-11 py-0.5 px-1 text-center text-xs font-mono tabular-nums bg-[#131C2E] border border-[#1E293B] rounded text-orange-300 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                           />
                           <span className="text-[11px] font-mono text-slate-400">PJ</span>
                         </label>

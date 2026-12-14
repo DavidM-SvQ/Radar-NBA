@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { NBA_TEAMS_MAP } from "../utils/teamLogos.ts";
 import { createScoutingEngine } from "./scoutingEngine.ts";
 import { buildFantasyEspnSyncPayload } from "./fantasyEspnService.ts";
@@ -25,6 +24,7 @@ import {
   DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG,
   DEFAULT_SIDEBAR_MENU_CONFIG_VALUES,
   DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
+  DEFAULT_NEWS_HUB_CONFIG_VALUES,
   DEFAULT_FORM_INDEX_CONFIG_VALUES,
   DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES,
   DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES,
@@ -32,6 +32,8 @@ import {
   DEFAULT_WEB_FEATURE_FLAGS,
   getAutoStreaksConfig,
   getDailySummaryConfig,
+  getNewsHubConfig,
+  loadNewsHubConfig,
   getFormIndexConfig,
   getCareerHighPaceConfig,
   loadCareerHighPaceConfig,
@@ -48,6 +50,7 @@ import {
   getWebFeatureFlags,
   resetAutoStreaksConfigDefaults,
   resetDailySummaryConfigDefaults,
+  resetNewsHubConfigDefaultsAsync,
   resetFormIndexConfigDefaults,
   resetCareerHighPaceConfigDefaults,
   resetCareerHighPaceConfigDefaultsAsync,
@@ -61,6 +64,7 @@ import {
   resetSidebarMenuConfigDefaults,
   updateAutoStreaksConfig,
   updateDailySummaryConfig,
+  updateNewsHubConfigAsync,
   updateFormIndexConfig,
   updateCareerHighPaceConfig,
   updateCareerHighPaceConfigAsync,
@@ -72,13 +76,15 @@ import {
   updateMilestoneNotificationsConfig,
   updateMilestoneNotificationsConfigAsync,
   updateSidebarMenuConfig,
+  loadAdminMenuOrderConfig,
+  updateAdminMenuOrderConfigAsync,
+  resetAdminMenuOrderConfigDefaultsAsync,
   updateWebFeatureFlags,
   loadReadAlertsState,
   updateReadAlertsState,
 } from "./nba/nbaConfigStore.ts";
 
 import {
-  __name,
   cachedFetchJson,
   getPlayerBiosMap,
 } from "./nba/nbaCoreUtils.ts";
@@ -115,13 +121,13 @@ import {
 } from "./nba/nbaMilestoneNotificationsService.ts";
 
 const scoutingEngine = createScoutingEngine({
-  getFullLeagueMemory: __name(async () => {
+  getFullLeagueMemory: async () => {
     const full = await getFullLeagueMemory(false);
     return { teams: full.teams, allPlayers: full.allPlayers };
-  }, "getFullLeagueMemory"),
-  getPlayerBiosMap,
+  },
+  getPlayerBiosMap: (forceRefresh?: boolean) => getPlayerBiosMap(forceRefresh),
   getGameDayPayload,
-  getMilestoneNotificationsConfig,
+  getMilestoneNotificationsConfig: async () => getMilestoneNotificationsConfig(),
   cachedFetchJson,
 });
 
@@ -156,7 +162,7 @@ async function getSeasonAwardsPayload(seasonScope = "2027", forceRefresh = false
   return buildSeasonAwardsPayload({ full, biosMap, seasonScope, forceRefresh });
 }
 
-async function getPlayerCareerHistoryPayload(playerId) {
+async function getPlayerCareerHistoryPayload(playerId: string) {
   const [s27, biosById] = await Promise.all([
     buildSingleSeasonDataset("2026-27", false),
     getPlayerBiosMap(false),
@@ -164,7 +170,7 @@ async function getPlayerCareerHistoryPayload(playerId) {
   return getPlayerCareerProfile(playerId, s27, biosById);
 }
 
-async function getTeamCareerHistoryPayload(teamIdOrAbbr) {
+async function getTeamCareerHistoryPayload(teamIdOrAbbr: string) {
   const s27 = await buildSingleSeasonDataset("2026-27", false);
   return getTeamCareerHistory(teamIdOrAbbr, s27);
 }
@@ -177,7 +183,7 @@ async function getCareerLeadersPayload(scope = "regular") {
   return getCareerLeadersResponse(scope, s27, biosById);
 }
 
-async function getCareerHighPacePayload(overrideConfig = null) {
+async function getCareerHighPacePayload(overrideConfig: any = null) {
   const [s27, biosById, storedCfg] = await Promise.all([
     buildSingleSeasonDataset("2026-27", false),
     getPlayerBiosMap(false),
@@ -189,13 +195,13 @@ async function getCareerHighPacePayload(overrideConfig = null) {
   });
 }
 
-function updateCareerHighPaceConfigAndInvalidate(values) {
+function updateCareerHighPaceConfigAndInvalidate(values: any) {
   const updated = updateCareerHighPaceConfig(values);
   invalidateCareerPaceServerCache();
   return updated;
 }
 
-async function updateCareerHighPaceConfigAsyncAndInvalidate(values) {
+async function updateCareerHighPaceConfigAsyncAndInvalidate(values: any) {
   const updated = await updateCareerHighPaceConfigAsync(values);
   invalidateCareerPaceServerCache();
   return updated;
@@ -293,10 +299,18 @@ export {
   getSidebarMenuConfig,
   updateSidebarMenuConfig,
   resetSidebarMenuConfigDefaults,
+  loadAdminMenuOrderConfig,
+  updateAdminMenuOrderConfigAsync,
+  resetAdminMenuOrderConfigDefaultsAsync,
   DEFAULT_DAILY_SUMMARY_CONFIG_VALUES,
   getDailySummaryConfig,
   updateDailySummaryConfig,
   resetDailySummaryConfigDefaults,
+  DEFAULT_NEWS_HUB_CONFIG_VALUES,
+  getNewsHubConfig,
+  loadNewsHubConfig,
+  updateNewsHubConfigAsync,
+  resetNewsHubConfigDefaultsAsync,
   DEFAULT_FORM_INDEX_CONFIG_VALUES,
   getFormIndexConfig,
   updateFormIndexConfig,

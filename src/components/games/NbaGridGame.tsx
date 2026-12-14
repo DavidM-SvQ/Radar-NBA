@@ -721,7 +721,7 @@ export function NbaGridGame({
                   }}
                   placeholder="Busca cualquier jugador NBA 2026-27..."
                   autoComplete="off"
-                  className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-[#080E1B] border border-[#283548] focus:border-orange-500 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                  className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-[#080E1B] border border-[#283548] focus:border-orange-500 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
                 />
               </div>
 

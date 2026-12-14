@@ -1,0 +1,943 @@
+import fs from "fs";
+import path from "path";
+import zlib from "zlib";
+import { fileURLToPath } from "url";
+import { ThinkingLevel, Type } from "@google/genai";
+import type {
+  BootstrapPayload,
+  InjuriesRotationPayload,
+  LeagueNewsPayload,
+  LeagueTransactionsPayload,
+  MilestoneNotificationsPayload,
+  NbaNewsCategory,
+  NbaNewsItem,
+  ScoreboardGame,
+} from "../types/nba.ts";
+import {
+  buildInjuryTrackerSnapshot,
+  buildNewsCatalogContext,
+  buildNewsFromInjuries,
+  buildNewsFromMilestones,
+  buildNewsFromNextDayPreviews,
+  buildNewsFromTransactions,
+  computeNewsSummary,
+  mergeNewsArchive,
+  parseEspnNewsArticles,
+  parseExternalRssNews,
+  stripHtmlTags,
+  type InjuryTrackerMap,
+  type RawEspnNewsArticle,
+} from "../utils/newsEngine.ts";
+import { getEasternTodayIso } from "../utils/staticSchedule.ts";
+import { executeWithCircuitBreaker } from "./circuitBreaker.ts";
+import {
+  fetchLiveScoreboardGames,
+  getBootstrapPayload,
+  getInjuriesReportPayload,
+  getMilestoneNotificationsPayload,
+} from "./nbaDataService.ts";
+import { getLeagueTransactionsPayload } from "./transactionsService.ts";
+import {
+  getGeminiClient,
+  isQuotaExhaustedError,
+} from "./scouting/geminiCascade.ts";
+import {
+  executeUpstashCommand,
+  getRedisRestConfig,
+} from "./upstashRedis.ts";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const DATA_DIR =
+  [
+    path.resolve(process.cwd(), "data"),
+    path.resolve(__dirname, "../data"),
+    path.resolve(__dirname, "../../data"),
+  ].find((p) => fs.existsSync(p)) || path.resolve(process.cwd(), "data");
+
+const ARCHIVE_FILE = path.join(DATA_DIR, "nba-news-archive.json.gz");
+const SERVERLESS_TMP_ARCHIVE_FILE = "/tmp/radarnba-news-archive.json.gz";
+const REDIS_ARCHIVE_KEY = "radarnba:news:archive:v3";
+const REDIS_SUMMARY_PREFIX = "radarnba:news:summary:v1:";
+
+const ALLOWED_NEWS_HOSTS = new Set([
+  "site.api.espn.com",
+  "www.hoopsrumors.com",
+  "www.cbssports.com",
+]);
+
+const ALLOWED_ARTICLE_EXCERPT_HOSTS = new Set([
+  "www.espn.com",
+  "espn.com",
+  "espndeportes.espn.com",
+  "www.espn.com.es",
+  "www.espn.com.mx",
+  "www.espn.com.ar",
+  "www.espn.com.co",
+  "www.espn.cl",
+  "www.hoopsrumors.com",
+  "hoopsrumors.com",
+  "www.cbssports.com",
+  "cbssports.com",
+  "www.nba.com",
+  "nba.com",
+]);
+
+const ESPN_ES_NEWS_URL =
+  "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news?lang=es&region=es&limit=25";
+const ESPN_NEWS_URL =
+  "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news?limit=25";
+const HOOPS_RUMORS_RSS_URL = "https://www.hoopsrumors.com/feed";
+const CBS_NBA_RSS_URL = "https://www.cbssports.com/rss/headlines/nba/";
+
+const MEMORY_TTL_MS = 10 * 60 * 1000;
+const ARCHIVE_SCHEMA_VERSION = 3;
+const SEASON_LABEL = "2026-27";
+const GEMINI_BATCH_SIZE = 7;
+const GEMINI_MAX_BATCHES_PER_REFRESH = 6; // Up to 42 articles translated cleanly per refresh in small, timeout-safe chunks
+// Central de Noticias uses exclusively the high-quota, low-latency secondary model (gemini-3.5-flash-lite)
+// so 100% of gemini-4-hydrogen's free-tier quota is reserved for Analizador de Jornadas.
+const GEMINI_NEWS_LITE_MODEL = "gemini-3.5-flash-lite";
+
+interface StoredNewsArchive {
+  schemaVersion: number;
+  season: string;
+  updatedAt: string;
+  source: string;
+  items: NbaNewsItem[];
+  injuryTracker?: InjuryTrackerMap;
+}
+
+export interface OnDemandNewsSummaryInput {
+  id: string;
+  headlineEs: string;
+  summaryEs: string;
+  rawHeadlineEn?: string;
+  rawDescriptionEn?: string;
+  sourceName: string;
+  sourceUrl?: string;
+  category: NbaNewsCategory;
+  teamAbbrs?: string[];
+  bulletsEs?: string[];
+}
+
+export interface OnDemandNewsSummaryResult {
+  ok: boolean;
+  id: string;
+  headlineEs: string;
+  detailedSummaryEs: string;
+  whyItMattersEs?: string;
+  bulletsEs: string[];
+  source: "gemini_ai" | "cached_ai" | "fallback";
+}
+
+let memoryCache: {
+  payload: LeagueNewsPayload;
+  expiresAt: number;
+} | null = null;
+let inflightRefresh: Promise<LeagueNewsPayload> | null = null;
+const onDemandSummaryCache = new Map<string, OnDemandNewsSummaryResult>();
+const newsModelCooldownUntil = new Map<string, number>();
+
+function getThinkingLevelForNewsModel(modelName: string): ThinkingLevel {
+  const low = modelName.toLowerCase();
+  if (low.includes("lite")) return ThinkingLevel.MINIMAL;
+  return ThinkingLevel.LOW;
+}
+
+function getAvailableNewsModels(preferredOrder: string[]): string[] {
+  const now = Date.now();
+  return preferredOrder.filter((m) => (newsModelCooldownUntil.get(m) || 0) <= now);
+}
+
+function isTransientOverload(err: unknown): boolean {
+  const msg = String(err instanceof Error ? err.message : err || "");
+  return (
+    msg.includes("503") ||
+    msg.includes("UNAVAILABLE") ||
+    msg.includes("high demand") ||
+    msg.includes("overloaded")
+  );
+}
+
+function recordNewsModelFailure(
+  modelName: string,
+  err: unknown,
+  contextLabel: string
+): void {
+  const msg = err instanceof Error ? err.message : String(err || "");
+  if (isQuotaExhaustedError(err)) {
+    const retryMatch = /"retryDelay"\s*:\s*"(\d+)s"/i.exec(msg);
+    const retrySec = retryMatch ? Number(retryMatch[1]) : 3600;
+    const cooldownMs = Math.min(
+      6 * 60 * 60 * 1000,
+      Math.max(15 * 60 * 1000, retrySec * 1000)
+    );
+    const wasAlreadyCooling = (newsModelCooldownUntil.get(modelName) || 0) > Date.now();
+    newsModelCooldownUntil.set(modelName, Date.now() + cooldownMs);
+    if (!wasAlreadyCooling) {
+      console.info(
+        `[RadarNBA News] ${contextLabel}: cuota diaria alcanzada en ${modelName}; alternando automáticamente al modelo de respaldo.`
+      );
+    }
+    return;
+  }
+  // Transient 503/504/timeout: short 15s cooldown and concise info log (never dump raw JSON errors)
+  newsModelCooldownUntil.set(modelName, Date.now() + 15 * 1000);
+  console.info(
+    `[RadarNBA News] ${contextLabel}: ${modelName} con alta demanda temporal; probando siguiente modelo.`
+  );
+}
+
+function addDaysIso(isoDate: string, deltaDays: number): string {
+  const base = new Date(`${isoDate.slice(0, 10)}T12:00:00Z`);
+  if (!Number.isFinite(base.getTime())) return isoDate;
+  base.setUTCDate(base.getUTCDate() + deltaDays);
+  return base.toISOString().slice(0, 10);
+}
+
+function readGzipJsonSafe<T>(filePath: string): T | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath);
+    if (!raw || raw.length === 0) return null;
+    const text = filePath.endsWith(".gz")
+      ? zlib.gunzipSync(raw).toString("utf8")
+      : raw.toString("utf8");
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeGzipJsonAtomic(filePath: string, data: unknown): boolean {
+  try {
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const gz = zlib.gzipSync(Buffer.from(JSON.stringify(data), "utf8"), {
+      level: 6,
+    });
+    const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmpPath, gz);
+    fs.renameSync(tmpPath, filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readArchiveFromDisk(): StoredNewsArchive | null {
+  const disk = readGzipJsonSafe<StoredNewsArchive>(ARCHIVE_FILE);
+  const tmp = readGzipJsonSafe<StoredNewsArchive>(SERVERLESS_TMP_ARCHIVE_FILE);
+  const pick = (a: StoredNewsArchive | null, b: StoredNewsArchive | null) => {
+    const validA = a && a.schemaVersion === ARCHIVE_SCHEMA_VERSION ? a : null;
+    const validB = b && b.schemaVersion === ARCHIVE_SCHEMA_VERSION ? b : null;
+    if (validA && validB) {
+      const aTs = Date.parse(validA.updatedAt || "") || 0;
+      const bTs = Date.parse(validB.updatedAt || "") || 0;
+      return bTs > aTs ? validB : validA;
+    }
+    return validA || validB;
+  };
+  return pick(disk, tmp);
+}
+
+async function readArchiveFromRedis(): Promise<StoredNewsArchive | null> {
+  const cfg = getRedisRestConfig();
+  if (!cfg) return null;
+  try {
+    const raw = await executeUpstashCommand(cfg, ["GET", REDIS_ARCHIVE_KEY], 4000);
+    if (typeof raw !== "string" || !raw.trim()) return null;
+    const text = raw.startsWith("gz:")
+      ? zlib.gunzipSync(Buffer.from(raw.slice(3), "base64")).toString("utf8")
+      : raw;
+    const parsed = JSON.parse(text) as StoredNewsArchive;
+    if (
+      parsed &&
+      parsed.schemaVersion === ARCHIVE_SCHEMA_VERSION &&
+      Array.isArray(parsed.items)
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function persistArchive(
+  archive: StoredNewsArchive
+): Promise<"redis+disk" | "disk" | "memory"> {
+  const wroteDisk =
+    writeGzipJsonAtomic(ARCHIVE_FILE, archive) ||
+    writeGzipJsonAtomic(SERVERLESS_TMP_ARCHIVE_FILE, archive);
+
+  let wroteRedis = false;
+  const cfg = getRedisRestConfig();
+  if (cfg) {
+    try {
+      const gzB64 = zlib
+        .gzipSync(Buffer.from(JSON.stringify(archive), "utf8"), { level: 6 })
+        .toString("base64");
+      if (gzB64.length < 900_000) {
+        await executeUpstashCommand(
+          cfg,
+          ["SET", REDIS_ARCHIVE_KEY, `gz:${gzB64}`, "EX", String(60 * 60 * 24 * 14)],
+          5000
+        );
+        wroteRedis = true;
+      }
+    } catch {
+      wroteRedis = false;
+    }
+  }
+
+  if (wroteRedis && wroteDisk) return "redis+disk";
+  if (wroteDisk) return "disk";
+  return "memory";
+}
+
+async function fetchAllowedExternal(
+  urlStr: string,
+  provider: "espn_api" | "general",
+  timeoutMs = 7500
+): Promise<string | null> {
+  const parsed = new URL(urlStr);
+  if (parsed.protocol !== "https:" || !ALLOWED_NEWS_HOSTS.has(parsed.hostname)) {
+    throw new Error(`Blocked news host: ${parsed.hostname}`);
+  }
+
+  return executeWithCircuitBreaker(provider, async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(parsed.toString(), {
+        method: "GET",
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; RadarNBA/2.0)",
+          Accept:
+            "application/json, application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+        },
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} from ${parsed.hostname}`);
+      }
+      return await res.text();
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+}
+
+async function fetchEspnNewsRaw(url = ESPN_NEWS_URL, label = "ESPN NBA"): Promise<RawEspnNewsArticle[]> {
+  try {
+    const text = await fetchAllowedExternal(url, "espn_api", 9500);
+    if (!text) return [];
+    const parsed = JSON.parse(text) as { articles?: RawEspnNewsArticle[] };
+    return Array.isArray(parsed?.articles) ? parsed.articles : [];
+  } catch (err) {
+    console.warn(
+      `[RadarNBA News] ${label} fetch degraded:`,
+      err instanceof Error ? err.message : err
+    );
+    return [];
+  }
+}
+
+async function fetchHoopsRumorsRssRaw(): Promise<string> {
+  try {
+    return (await fetchAllowedExternal(HOOPS_RUMORS_RSS_URL, "general", 7500)) || "";
+  } catch (err) {
+    console.warn(
+      "[RadarNBA News] Hoops Rumors RSS degraded:",
+      err instanceof Error ? err.message : err
+    );
+    return "";
+  }
+}
+
+async function fetchCbsNbaRssRaw(): Promise<string> {
+  try {
+    return (await fetchAllowedExternal(CBS_NBA_RSS_URL, "general", 7500)) || "";
+  } catch (err) {
+    console.warn(
+      "[RadarNBA News] CBS Sports RSS degraded:",
+      err instanceof Error ? err.message : err
+    );
+    return "";
+  }
+}
+
+/**
+ * Resolves upcoming scheduled NBA games even when NBA CDN's todaysScoreboard
+ * is still showing yesterday's completed games before midday ET rollover.
+ */
+async function resolveUpcomingPreviewGames(
+  bootstrapScoreboard: ScoreboardGame[]
+): Promise<ScoreboardGame[]> {
+  const fromBootstrap = (bootstrapScoreboard || []).filter((g) => !g.isCompleted);
+  if (fromBootstrap.length > 0) {
+    return fromBootstrap;
+  }
+
+  const todayEt = getEasternTodayIso();
+  const candidateDates = [todayEt, addDaysIso(todayEt, 1), addDaysIso(todayEt, 2)];
+
+  for (const dateIso of candidateDates) {
+    try {
+      const games = await fetchLiveScoreboardGames(dateIso, false);
+      const upcoming = (games || []).filter((g) => !g.isCompleted);
+      if (upcoming.length > 0) {
+        return upcoming;
+      }
+    } catch {
+      // Try next date
+    }
+  }
+  return [];
+}
+
+async function translateNewsBatchWithGemini(
+  candidates: NbaNewsItem[]
+): Promise<
+  Map<
+    string,
+    {
+      headlineEs: string;
+      summaryEs: string;
+      bulletsEs?: string[];
+    }
+  >
+> {
+  const out = new Map<
+    string,
+    { headlineEs: string; summaryEs: string; bulletsEs?: string[] }
+  >();
+  if (candidates.length === 0) return out;
+
+  const ai = getGeminiClient(28_000);
+  if (!ai) return out;
+
+  const compactInput = candidates.map((it) => ({
+    id: it.id,
+    source: it.sourceName,
+    category: it.category,
+    headlineEn: it.rawHeadlineEn,
+    descriptionEn: (it.rawDescriptionEn || "").slice(0, 380),
+  }));
+
+  const prompt = [
+    "Eres el redactor jefe de RadarNBA en español (España). Traduce por completo al español periodístico natural, fluido y riguroso cada noticia NBA de la lista.",
+    "Reglas estrictas:",
+    "- TODO el texto devuelto (headlineEs, summaryEs y bulletsEs) debe estar 100% en español natural (solo conserva nombres propios de jugadores, equipos, premios NBA o términos técnicos como Play-In, All-Star, Draft, Two-Way, Trade Deadline).",
+    "- NO inventes datos, cifras ni lesiones que no figuren en headlineEn/descriptionEn.",
+    "- headlineEs: titular periodístico ágil y completo en español (máx 125 caracteres), sin prefijos repetitivos.",
+    "- summaryEs: resumen ejecutivo claro en 2-3 frases completas en español (máx 360 caracteres).",
+    "- bulletsEs: 2 claves breves en español basadas en los hechos de la noticia.",
+    `Noticias a traducir:\n${JSON.stringify(compactInput)}`,
+  ].join("\n");
+
+  // Dedicated secondary model (gemini-3.5-flash-lite) for Central de Noticias
+  const modelsToTry = getAvailableNewsModels([GEMINI_NEWS_LITE_MODEL]);
+  for (const modelName of modelsToTry) {
+    const maxAttempts = 2;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: prompt,
+          config: {
+            thinkingConfig: { thinkingLevel: getThinkingLevelForNewsModel(modelName) },
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                translations: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      id: { type: Type.STRING },
+                      headlineEs: { type: Type.STRING },
+                      summaryEs: { type: Type.STRING },
+                      bulletsEs: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                      },
+                    },
+                    required: ["id", "headlineEs", "summaryEs"],
+                  },
+                },
+              },
+              required: ["translations"],
+            },
+          },
+        });
+
+        const text = response.text?.trim();
+        if (!text) break;
+        const parsed = JSON.parse(text) as {
+          translations?: Array<{
+            id: string;
+            headlineEs: string;
+            summaryEs: string;
+            bulletsEs?: string[];
+          }>;
+        };
+        for (const t of parsed.translations || []) {
+          if (t?.id && t?.headlineEs && t?.summaryEs) {
+            out.set(t.id, t);
+          }
+        }
+        if (out.size > 0) return out;
+        break;
+      } catch (err) {
+        if (attempt < maxAttempts && isTransientOverload(err)) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          continue;
+        }
+        recordNewsModelFailure(modelName, err, "Batch translation");
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Batch-translates ALL untranslated English NBA news items into natural Spanish journalism
+ * via Gemini (`gemini-4-hydrogen`, fallback `gemini-3.5-flash-lite`), running batches in parallel.
+ */
+async function enrichNewsWithGeminiSpanish(items: NbaNewsItem[]): Promise<NbaNewsItem[]> {
+  const ai = getGeminiClient(28_000);
+  if (!ai) return items;
+
+  const candidates = items
+    .filter(
+      (it) =>
+        it.translationSource === "deterministic_es" &&
+        Boolean(it.rawHeadlineEn)
+    )
+    .slice(0, GEMINI_BATCH_SIZE * GEMINI_MAX_BATCHES_PER_REFRESH);
+
+  if (candidates.length === 0) return items;
+
+  const chunks: NbaNewsItem[][] = [];
+  for (let i = 0; i < candidates.length; i += GEMINI_BATCH_SIZE) {
+    chunks.push(candidates.slice(i, i + GEMINI_BATCH_SIZE));
+  }
+
+  const batchMaps: Array<
+    Map<string, { headlineEs: string; summaryEs: string; bulletsEs?: string[] }>
+  > = [];
+  const MAX_CONCURRENCY = 3;
+  for (let i = 0; i < chunks.length; i += MAX_CONCURRENCY) {
+    const wave = chunks.slice(i, i + MAX_CONCURRENCY);
+    const waveMaps = await Promise.all(
+      wave.map((chunk) => translateNewsBatchWithGemini(chunk))
+    );
+    batchMaps.push(...waveMaps);
+  }
+
+  const byId = new Map<
+    string,
+    { headlineEs: string; summaryEs: string; bulletsEs?: string[] }
+  >();
+  for (const map of batchMaps) {
+    for (const [k, v] of map.entries()) {
+      byId.set(k, v);
+    }
+  }
+
+  if (byId.size === 0) return items;
+
+  return items.map((it) => {
+    const tr = byId.get(it.id);
+    if (!tr) return it;
+    const cleanBullets = Array.isArray(tr.bulletsEs)
+      ? tr.bulletsEs.map((b) => String(b || "").trim()).filter(Boolean).slice(0, 3)
+      : undefined;
+    return {
+      ...it,
+      headlineEs: tr.headlineEs.trim(),
+      summaryEs: tr.summaryEs.trim(),
+      bulletsEs: cleanBullets && cleanBullets.length > 0 ? cleanBullets : it.bulletsEs,
+      translationSource: "gemini_ai",
+    };
+  });
+}
+
+async function fetchSafeArticleExcerpt(urlStr?: string): Promise<string> {
+  if (!urlStr) return "";
+  try {
+    const parsed = new URL(urlStr);
+    if (
+      parsed.protocol !== "https:" ||
+      !ALLOWED_ARTICLE_EXCERPT_HOSTS.has(parsed.hostname.toLowerCase())
+    ) {
+      return "";
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const res = await fetch(parsed.toString(), {
+        method: "GET",
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; RadarNBA/2.0)",
+          Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+        },
+      });
+      if (!res.ok) return "";
+      const html = await res.text();
+      // Extract clean paragraph text from the article body
+      const paragraphs: string[] = [];
+      const pRegex = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = pRegex.exec(html)) !== null && paragraphs.length < 14) {
+        const clean = stripHtmlTags(m[1]).replace(/\s+/g, " ").trim();
+        if (clean.length >= 60 && !/cookie|privacy policy|subscribe|sign up|terms of use/i.test(clean)) {
+          paragraphs.push(clean);
+        }
+      }
+      return paragraphs.join("\n").slice(0, 2200);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return "";
+  }
+}
+
+export async function summarizeNewsItemOnDemand(
+  input: OnDemandNewsSummaryInput
+): Promise<OnDemandNewsSummaryResult> {
+  const cachedMem = onDemandSummaryCache.get(input.id);
+  if (cachedMem) {
+    return { ...cachedMem, source: "cached_ai" };
+  }
+
+  const redisCfg = getRedisRestConfig();
+  if (redisCfg) {
+    try {
+      const raw = await executeUpstashCommand(
+        redisCfg,
+        ["GET", `${REDIS_SUMMARY_PREFIX}${input.id}`],
+        2500
+      );
+      if (typeof raw === "string" && raw.trim()) {
+        const parsed = JSON.parse(raw) as OnDemandNewsSummaryResult;
+        if (parsed?.ok && parsed?.detailedSummaryEs) {
+          onDemandSummaryCache.set(input.id, parsed);
+          return { ...parsed, source: "cached_ai" };
+        }
+      }
+    } catch {
+      // Continue to Gemini generation
+    }
+  }
+
+  const ai = getGeminiClient(25_000);
+  if (!ai) {
+    return {
+      ok: true,
+      id: input.id,
+      headlineEs: input.headlineEs,
+      detailedSummaryEs: input.summaryEs,
+      bulletsEs: input.bulletsEs || [],
+      source: "fallback",
+    };
+  }
+
+  // Dedicated secondary model (gemini-3.5-flash-lite) for Central de Noticias
+  const modelsToTry = getAvailableNewsModels([GEMINI_NEWS_LITE_MODEL]);
+  if (modelsToTry.length === 0) {
+    return {
+      ok: true,
+      id: input.id,
+      headlineEs: input.headlineEs,
+      detailedSummaryEs: input.summaryEs,
+      bulletsEs: input.bulletsEs || [],
+      source: "fallback",
+    };
+  }
+
+  const articleExcerpt = await fetchSafeArticleExcerpt(input.sourceUrl);
+
+  const prompt = [
+    "Eres el redactor jefe de RadarNBA en español (España). Elabora un resumen periodístico completo, riguroso y 100% en español para el panel de lectura de esta noticia NBA.",
+    "Reglas estrictas:",
+    "- Traduce y redacta TODO en español natural (España). Jamás dejes frases en inglés.",
+    "- NO inventes datos, cifras, resultados ni partes médicos que no aparezcan en el material proporcionado.",
+    "- headlineEs: titular claro, informativo y atractivo en español (máx 125 caracteres).",
+    "- detailedSummaryEs: resumen editorial bien redactado en 2 párrafos cortos separados por doble salto de línea (aprox. 70-130 palabras en total), explicando con claridad qué ha ocurrido y el contexto NBA.",
+    "- whyItMattersEs: 1 frase breve explicando por qué importa esta noticia en la liga o para la franquicia implicada.",
+    "- bulletsEs: exactamente 3 puntos clave concisos en español.",
+    `Fuente: ${input.sourceName}`,
+    `Categoría: ${input.category}`,
+    `Equipos implicados: ${(input.teamAbbrs || []).join(", ") || "NBA"}`,
+    `Titular actual: ${input.headlineEs}`,
+    input.rawHeadlineEn ? `Titular original (EN): ${input.rawHeadlineEn}` : "",
+    `Resumen base: ${input.summaryEs}`,
+    input.rawDescriptionEn ? `Descripción original (EN): ${input.rawDescriptionEn}` : "",
+    articleExcerpt ? `Extracto del artículo original:\n${articleExcerpt}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  for (const modelName of modelsToTry) {
+    const maxAttempts = 2;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: prompt,
+          config: {
+            thinkingConfig: { thinkingLevel: getThinkingLevelForNewsModel(modelName) },
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                headlineEs: { type: Type.STRING },
+                detailedSummaryEs: { type: Type.STRING },
+                whyItMattersEs: { type: Type.STRING },
+                bulletsEs: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+              },
+              required: ["headlineEs", "detailedSummaryEs", "bulletsEs"],
+            },
+          },
+        });
+
+        const text = response.text?.trim();
+        if (!text) break;
+        const parsed = JSON.parse(text) as {
+          headlineEs?: string;
+          detailedSummaryEs?: string;
+          whyItMattersEs?: string;
+          bulletsEs?: string[];
+        };
+
+        if (parsed?.detailedSummaryEs) {
+          const result: OnDemandNewsSummaryResult = {
+            ok: true,
+            id: input.id,
+            headlineEs: String(parsed.headlineEs || input.headlineEs).trim(),
+            detailedSummaryEs: String(parsed.detailedSummaryEs).trim(),
+            whyItMattersEs: parsed.whyItMattersEs
+              ? String(parsed.whyItMattersEs).trim()
+              : undefined,
+            bulletsEs: Array.isArray(parsed.bulletsEs)
+              ? parsed.bulletsEs.map((b) => String(b || "").trim()).filter(Boolean).slice(0, 4)
+              : input.bulletsEs || [],
+            source: "gemini_ai",
+          };
+
+          onDemandSummaryCache.set(input.id, result);
+
+          // Also upgrade matching item in memoryCache so feed shows translated headline immediately
+          if (memoryCache?.payload?.items) {
+            const target = memoryCache.payload.items.find((it) => it.id === input.id);
+            if (target) {
+              target.headlineEs = result.headlineEs;
+              target.detailedSummaryEs = result.detailedSummaryEs;
+              target.whyItMattersEs = result.whyItMattersEs;
+              if (result.bulletsEs.length > 0) target.bulletsEs = result.bulletsEs;
+              if (target.translationSource === "deterministic_es") {
+                target.translationSource = "gemini_ai";
+              }
+            }
+          }
+
+          if (redisCfg) {
+            await executeUpstashCommand(
+              redisCfg,
+              [
+                "SET",
+                `${REDIS_SUMMARY_PREFIX}${input.id}`,
+                JSON.stringify(result),
+                "EX",
+                String(60 * 60 * 24 * 7),
+              ],
+              3000
+            ).catch(() => {});
+          }
+          return result;
+        }
+        break;
+      } catch (err) {
+        if (attempt < maxAttempts && isTransientOverload(err)) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          continue;
+        }
+        recordNewsModelFailure(modelName, err, "On-demand summary");
+        break;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    id: input.id,
+    headlineEs: input.headlineEs,
+    detailedSummaryEs: input.summaryEs,
+    bulletsEs: input.bulletsEs || [],
+    source: "fallback",
+  };
+}
+
+async function buildFreshNewsPayload(): Promise<LeagueNewsPayload> {
+  const nowIso = new Date().toISOString();
+
+  // Load persisted archive + external feeds + internal RadarNBA streams in parallel
+  const [
+    redisArchive,
+    espnEsArticles,
+    espnEnArticles,
+    hoopsRumorsXml,
+    cbsXml,
+    bootstrapResult,
+    transactionsResult,
+    injuriesResult,
+    milestonesResult,
+  ] = await Promise.all([
+    readArchiveFromRedis(),
+    fetchEspnNewsRaw(ESPN_ES_NEWS_URL, "ESPN Deportes NBA"),
+    fetchEspnNewsRaw(ESPN_NEWS_URL, "ESPN NBA"),
+    fetchHoopsRumorsRssRaw(),
+    fetchCbsNbaRssRaw(),
+    getBootstrapPayload("continuous", false).catch(() => null as BootstrapPayload | null),
+    getLeagueTransactionsPayload(false).catch(() => null as LeagueTransactionsPayload | null),
+    getInjuriesReportPayload(false).catch(() => null as InjuriesRotationPayload | null),
+    getMilestoneNotificationsPayload(false).catch(() => null as MilestoneNotificationsPayload | null),
+  ]);
+
+  const diskArchive = readArchiveFromDisk();
+  const baseArchive =
+    redisArchive && diskArchive
+      ? (Date.parse(redisArchive.updatedAt || "") || 0) >=
+        (Date.parse(diskArchive.updatedAt || "") || 0)
+        ? redisArchive
+        : diskArchive
+      : redisArchive || diskArchive;
+
+  const players = bootstrapResult?.players || [];
+  const teams = bootstrapResult?.teams || [];
+  const upcomingGames = await resolveUpcomingPreviewGames(
+    bootstrapResult?.scoreboard || []
+  );
+  const catalog = buildNewsCatalogContext(players, teams);
+
+  // Build all unified streams (native-Spanish ESPN Deportes + ESPN EN + Hoops Rumors + CBS + RadarNBA engines)
+  const espnEsItems = parseEspnNewsArticles(espnEsArticles, catalog, nowIso, "es");
+  const espnEnItems = parseEspnNewsArticles(espnEnArticles, catalog, nowIso, "en");
+  const hoopsItems = parseExternalRssNews(
+    hoopsRumorsXml,
+    "hoops_rumors",
+    "Hoops Rumors",
+    catalog,
+    nowIso,
+    20
+  );
+  const cbsItems = parseExternalRssNews(
+    cbsXml,
+    "cbs_sports",
+    "CBS Sports NBA",
+    catalog,
+    nowIso,
+    20
+  );
+  const txItems = buildNewsFromTransactions(transactionsResult, catalog, 21);
+
+  // Injury Diff Engine: only brand-new injuries, DTD/status changes & medical clearances
+  const prevInjuryTracker = baseArchive?.injuryTracker || null;
+  const injuryItems = buildNewsFromInjuries(
+    injuriesResult,
+    catalog,
+    nowIso,
+    prevInjuryTracker
+  );
+  const nextInjuryTracker = buildInjuryTrackerSnapshot(
+    injuriesResult,
+    nowIso,
+    prevInjuryTracker
+  );
+
+  const milestoneItems = buildNewsFromMilestones(
+    milestonesResult?.notifications || [],
+    catalog,
+    nowIso
+  );
+  const previewItems = buildNewsFromNextDayPreviews(upcomingGames, catalog, nowIso);
+
+  const freshCombined: NbaNewsItem[] = [
+    ...espnEsItems,
+    ...espnEnItems,
+    ...hoopsItems,
+    ...cbsItems,
+    ...txItems,
+    ...injuryItems,
+    ...milestoneItems,
+    ...previewItems,
+  ];
+
+  const merged = mergeNewsArchive(baseArchive?.items || [], freshCombined, 30);
+  const enriched = await enrichNewsWithGeminiSpanish(merged);
+
+  const archiveToStore: StoredNewsArchive = {
+    schemaVersion: ARCHIVE_SCHEMA_VERSION,
+    season: SEASON_LABEL,
+    updatedAt: nowIso,
+    source: "espn_news+hoops_rumors+cbs_sports+radarnba_unified",
+    items: enriched,
+    injuryTracker: nextInjuryTracker,
+  };
+
+  const archiveStorage = await persistArchive(archiveToStore);
+  const summary = computeNewsSummary(enriched);
+  const aiTranslatedCount = enriched.filter(
+    (i) => i.translationSource === "gemini_ai"
+  ).length;
+
+  return {
+    season: SEASON_LABEL,
+    generatedAt: nowIso,
+    source: archiveToStore.source,
+    archiveStorage,
+    aiTranslatedCount,
+    summary,
+    items: enriched,
+  };
+}
+
+export async function getLeagueNewsPayload(
+  forceRefresh = false
+): Promise<LeagueNewsPayload> {
+  if (!forceRefresh && memoryCache && memoryCache.expiresAt > Date.now()) {
+    return memoryCache.payload;
+  }
+
+  if (inflightRefresh) {
+    return inflightRefresh;
+  }
+
+  inflightRefresh = buildFreshNewsPayload()
+    .then((payload) => {
+      memoryCache = {
+        payload,
+        expiresAt: Date.now() + MEMORY_TTL_MS,
+      };
+      return payload;
+    })
+    .finally(() => {
+      inflightRefresh = null;
+    });
+
+  return inflightRefresh;
+}

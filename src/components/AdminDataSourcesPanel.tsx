@@ -132,6 +132,27 @@ const DATA_SOURCES_CATALOG: DataSourceEntry[] = [
       'Sustituyó a ESPN como fuente principal porque ESPN omitía contratos nuevos o renovados del verano de 2026. Los jugadores cortados (dead cap) no ensucian la plantilla activa y los Two-Way no suman contra el Salary Cap.',
   },
   {
+    id: 'transactions_market',
+    category: 'contracts',
+    categoryLabel: 'Contratos y Cap',
+    moduleTitle: 'Centro de Fichajes, Renovaciones y Detalle de Traspasos NBA',
+    sectionsFed: [
+      'Contratos y Trade Machine — Centro de Fichajes',
+      'Desglose de Traspasos (2 a 4 bandas)',
+      'Exportación PNG Dual de Traspasos',
+    ],
+    primaryProvider: 'NBA.com Player Movement + ESPN Transactions',
+    primaryDomain: 'stats.nba.com · site.api.espn.com',
+    endpointsSummary:
+      '/js/data/playermovement/NBA_Player_Movement.json (traspasos agrupados por GroupSort oficial, fichajes, Two-Way, cortes y conversiones) cruzado con /apis/site/v2/sports/basketball/nba/transactions (extensiones, renovaciones, opciones y detalle de rondas/swaps/efectivo).',
+    fallbackStrategy:
+      'Archivo diario comprimido en disco (data/nba-transactions-archive.json.gz) con paridad en Upstash Redis + síntesis editorial en español por lotes cacheados con Gemini y respaldo determinista 100% offline-safe sin IA.',
+    cachePolicy:
+      'Caché HTTP (Brotli/Gzip + ETag/304, 5–15 min) + SWR en cliente + archivo diario permanente sincronizado en GitHub Actions.',
+    notes:
+      'Fusiona ambos feeds oficiales por fecha y franquicia para presentar cada traspaso multibanda como una operación única con impacto CBA Pre → Post y precarga directa en la Trade Machine.',
+  },
+  {
     id: 'injuries_rotations',
     category: 'injuries_rosters',
     categoryLabel: 'Lesiones y Plantillas',
@@ -254,6 +275,28 @@ const DATA_SOURCES_CATALOG: DataSourceEntry[] = [
       'Caché persistente aislada por versión (v1_classic vs v2_tactical) y evento/fecha, purgable al instante desde Admin.',
     notes:
       'El estilo, extensión, enfoque táctico y clichés prohibidos se gobiernan de forma centralizada desde Zona Admin.',
+  },
+  {
+    id: 'central_news_hub',
+    category: 'internal_engines',
+    categoryLabel: 'Cálculo Interno',
+    moduleTitle: 'Central de Noticias NBA (Feed Editorial Unificado en Español)',
+    sectionsFed: [
+      'Central de Noticias NBA',
+      'Resumen del Día (Bloque 00 · Actualidad y Noticias NBA)',
+    ],
+    primaryProvider:
+      'ESPN NBA News API + Hoops Rumors RSS + CBS Sports NBA RSS + Motores RadarNBA',
+    primaryDomain:
+      'site.api.espn.com · www.hoopsrumors.com · www.cbssports.com · /api/nba/news',
+    endpointsSummary:
+      'Agrega en paralelo titulares internacionales de ESPN NBA (/apis/site/v2/sports/basketball/nba/news), rumores de mercado de Hoops Rumors (RSS), titulares de CBS Sports NBA (RSS) y eventos verificados de RadarNBA (traspasos y fichajes de Fase 33, bajas de rotación, hitos/buzzer beaters y previas tácticas). Deduplica por entidad+fecha y enlaza jugadores y franquicias en vivo.',
+    fallbackStrategy:
+      'Traducción y síntesis editorial por lotes en español con Gemini (cacheadas permanentemente en archivo) más motor determinista en español instantáneo si la cuota de IA o alguna fuente RSS externa no responde.',
+    cachePolicy:
+      'Caché en memoria (10 min) + archivo comprimido 30 días en disco (data/nba-news-archive.json.gz / /tmp) + Upstash Redis con deduplicación inflight.',
+    notes:
+      'Respeta una allowlist estricta de hosts HTTPS públicos, sanitiza todo HTML/XML sin inyección y enlaza cada artículo a su fuente original verificada.',
   },
 ];
 
@@ -540,7 +583,7 @@ export const AdminDataSourcesPanel: React.FC = () => {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Buscar fuente, sección o dominio..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             />
           </div>
         </div>

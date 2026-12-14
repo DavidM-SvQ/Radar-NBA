@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { executeWithCircuitBreaker, identifyProviderFromUrl, isCircuitOpen } from "./circuitBreaker.ts";
 import {
   readNbaSeasonSnapshotFromDisk,
@@ -9,11 +8,10 @@ import {
   writeNbaHeroicShotsToDisk,
   writeNbaAdvancedSnapshotToDisk,
   type NbaAdvancedSnapshotPayload,
-  type NbaAdvancedCoreSnapshotPayload,
 } from "./nbaSnapshotStore.ts";
 import { NBA_TEAMS_MAP } from "../utils/teamLogos.ts";
 
-let memoryAdvancedCoreSnapshot: NbaAdvancedCoreSnapshotPayload | null = null;
+let memoryAdvancedCoreSnapshot: NbaAdvancedSnapshotPayload | null = null;
 
 export function getActiveAdvancedSnapshot(): NbaAdvancedSnapshotPayload | null {
   try {
@@ -24,7 +22,7 @@ export function getActiveAdvancedSnapshot(): NbaAdvancedSnapshotPayload | null {
   return null;
 }
 
-export function getActiveAdvancedCoreSnapshot(): NbaAdvancedCoreSnapshotPayload | null {
+export function getActiveAdvancedCoreSnapshot(): NbaAdvancedSnapshotPayload | null {
   if (memoryAdvancedCoreSnapshot) return memoryAdvancedCoreSnapshot;
   try {
     const snap = readNbaAdvancedCoreSnapshotFromDisk();
@@ -2802,8 +2800,9 @@ function buildHeroicCountsMaps(items: any[]) {
   };
   for (const shot of items || []) {
     const pBucket = ensure(playerCounts, String(shot.playerId || ""));
-    const tIdBucket = ensure(teamCounts, String(shot.teamId || ""));
-    const tAbbrBucket = ensure(teamCounts, String(shot.teamAbbr || "").toUpperCase());
+    const canonicalTeamKey =
+      String(shot.teamAbbr || "").trim().toUpperCase() || String(shot.teamId || "").trim();
+    const tBucket = ensure(teamCounts, canonicalTeamKey);
     const inc = (b: any) => {
       if (!b) return;
       if (shot.shotType === "buzzer_beater") {
@@ -2816,8 +2815,7 @@ function buildHeroicCountsMaps(items: any[]) {
       }
     };
     inc(pBucket);
-    inc(tIdBucket);
-    inc(tAbbrBucket);
+    inc(tBucket);
   }
   return { playerCounts, teamCounts };
 }
@@ -3158,12 +3156,6 @@ export async function getLeagueHeroicShots(seasonToken?: string, forceRefresh = 
     ((prevHeroic?.items?.length ?? -1) !== basePayload.items.length ||
       (prevHeroic?.scannedGameIds?.length ?? -1) !== (basePayload.scannedGameIds?.length ?? -1))
   ) {
-    if (memoryAdvancedSnapshot) {
-      memoryAdvancedSnapshot = {
-        ...memoryAdvancedSnapshot,
-        heroicShots: basePayload,
-      };
-    }
     if (memoryAdvancedCoreSnapshot) {
       memoryAdvancedCoreSnapshot = {
         ...memoryAdvancedCoreSnapshot,
@@ -3289,9 +3281,6 @@ export async function detectHeroicClinchersForMatchups(
           playerCounts,
           teamCounts,
         };
-        if (memoryAdvancedSnapshot) {
-          memoryAdvancedSnapshot = { ...memoryAdvancedSnapshot, heroicShots: updatedPayload };
-        }
         if (memoryAdvancedCoreSnapshot) {
           memoryAdvancedCoreSnapshot = { ...memoryAdvancedCoreSnapshot, heroicShots: updatedPayload };
         }

@@ -294,7 +294,7 @@ export default function ScatterCorrelationTab({
                   <select
                     value={corrTargetMetricId}
                     onChange={(e) => setCorrTargetMetricId(e.target.value)}
-                    className="bg-transparent text-xs font-semibold text-orange-300 focus:outline-none"
+                    className="bg-transparent text-xs font-semibold text-orange-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
                   >
                     {(corrScope === 'teams'
                       ? [

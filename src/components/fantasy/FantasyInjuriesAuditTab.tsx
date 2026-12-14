@@ -230,12 +230,12 @@ export function FantasyInjuriesAuditTab({
               value={auditSearch}
               onChange={(e) => setAuditSearch(e.target.value)}
               placeholder="Filtrar jugador a auditar..."
-              className="px-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500 w-44"
+              className="px-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 w-44"
             />
             <select
               value={auditedPlayerItem?.player.id || ''}
               onChange={(e) => setAuditPlayerId(e.target.value)}
-              className="px-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500 max-w-[250px]"
+              className="px-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 max-w-[250px]"
             >
               {enrichedCatalog
                 .filter((x) =>

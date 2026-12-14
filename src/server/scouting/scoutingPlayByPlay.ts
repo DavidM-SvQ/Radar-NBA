@@ -1,9 +1,8 @@
-// @ts-nocheck
 import { analyzeGamePlayByPlayHeroicShots } from "../nbaAdvancedStatsService.ts";
 import { translateHeroicShotActionCompactEs } from "../../utils/heroicPlayEs.ts";
 import {
   NBA_LIVE_HEADERS,
-  __name,
+  buildShortPlayerName,
   computeGameTimeRemaining,
   formatPbpPeriodLabel,
   normalizeEspnTeamAbbr,
@@ -16,8 +15,14 @@ export function createScoutingPlayByPlay(
   deps: any,
   resolveEspnEventIdForGame: (gameDate: any, awayAbbr: any, homeAbbr: any, forceRefresh?: boolean) => Promise<string>
 ) {
-  async function fetchPlayByPlayFoulOuts(eventId, fouledOutTargets, seasonLabel, forceRefresh = false, matchupMeta = null) {
-    const out = /* @__PURE__ */ new Map();
+  async function fetchPlayByPlayFoulOuts(
+    eventId: string,
+    fouledOutTargets: any[],
+    seasonLabel: string,
+    forceRefresh = false,
+    matchupMeta: { gameDate?: string; awayAbbr?: string; homeAbbr?: string } | null = null
+  ) {
+    const out = new Map();
     if (!Array.isArray(fouledOutTargets) || fouledOutTargets.length === 0 || !eventId) {
       return out;
     }
@@ -47,7 +52,7 @@ export function createScoutingPlayByPlay(
             const espnSummary = await deps.cachedFetchJson(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${espnEventId}`, ttl, {}, 7500, forceRefresh);
             const espnPlays = Array.isArray(espnSummary?.plays) ? espnSummary.plays : [];
             if (espnPlays.length > 0) {
-              actions = espnPlays.map((p) => ({
+              actions = espnPlays.map((p: any) => ({
                 period: Number(p?.period?.number) || 1,
                 clock: p?.clock?.displayValue || "",
                 teamTricode: normalizeEspnTeamAbbr(p?.team?.abbreviation || ""),
@@ -71,7 +76,7 @@ export function createScoutingPlayByPlay(
         const firstInitial = nameParts.length > 1 ? nameParts[0][0] : "";
         const lastName = nameParts.length > 1 ? nameParts.slice(1).join(" ") : nameParts[0] || "";
         const initialLast = nameParts.length > 1 ? `${firstInitial}. ${lastName}` : normTargetName;
-        const playerFouls = actions.filter((a) => {
+        const playerFouls = actions.filter((a: any) => {
           const actType = String(a?.actionType || "").toLowerCase();
           const descRaw = String(a?.description || "");
           const descLow = descRaw.toLowerCase();
@@ -100,7 +105,7 @@ export function createScoutingPlayByPlay(
         });
         if (playerFouls.length === 0) continue;
         const exactSixth =
-          playerFouls.find((a) => Number(a?.foulPersonalTotal) === 6 || /\b(?:P6|6\s*PF)\b/i.test(String(a?.description || ""))) ||
+          playerFouls.find((a: any) => Number(a?.foulPersonalTotal) === 6 || /\b(?:P6|6\s*PF)\b/i.test(String(a?.description || ""))) ||
           (playerFouls.length >= 6 ? playerFouls[5] : playerFouls[playerFouls.length - 1]);
         const pNum = Number(exactSixth?.period) || 4;
         const periodLabel = formatPbpPeriodLabel(pNum);
@@ -114,7 +119,16 @@ export function createScoutingPlayByPlay(
     }
     return out;
   }
-  async function fetchPlayByPlayHighlights(eventId, awayAbbr, homeAbbr, winnerAbbr, seasonLabel, forceRefresh = false, gameDate = "") {
+  async function fetchPlayByPlayHighlights(
+    eventId: string,
+    awayAbbr: string,
+    homeAbbr: string,
+    winnerAbbr: string,
+    seasonLabel: string,
+    forceRefresh = false,
+    gameDate = "",
+    closingContext: any = null
+  ) {
     const emptyRes = { keyRun: null, breakpoint: null, clutchPlays: [], playerHotSpurts: [], heroicClinchers: [], formattedDossierBlock: "" };
     if (!eventId) return emptyRes;
     let actions = [];
@@ -138,7 +152,7 @@ export function createScoutingPlayByPlay(
           : null;
         const espnPlays = Array.isArray(espnSummary?.plays) ? espnSummary.plays : [];
         if (espnPlays.length > 0) {
-          actions = espnPlays.map((p) => {
+          actions = espnPlays.map((p: any) => {
             const rawTextLow = String(p?.text || "").toLowerCase();
             const isMiss = rawTextLow.includes("misses") || rawTextLow.includes("falla");
             const isScoring = Boolean(p?.scoringPlay);
@@ -146,6 +160,7 @@ export function createScoutingPlayByPlay(
               period: Number(p?.period?.number) || 1,
               clock: p?.clock?.displayValue || "00:00",
               teamTricode: normalizeEspnTeamAbbr(p?.team?.abbreviation || ""),
+              personId: p?.athlete?.id ? String(p.athlete.id) : "",
               playerNameI: p?.athlete?.displayName || String(p?.text || "").split(" ")[0] || "",
               description: String(p?.text || "").trim(),
               scoreHome: String(p?.homeScore ?? 0),
@@ -162,7 +177,7 @@ export function createScoutingPlayByPlay(
     }
     if (actions.length === 0) return emptyRes;
 
-    const clockToSec = (clockStr) => {
+    const clockToSec = (clockStr: string) => {
       const parts = String(clockStr || "00:00").split(":");
       const m = Number(parts[0]) || 0;
       const s = Number(parts[1]) || 0;
@@ -513,9 +528,9 @@ export function createScoutingPlayByPlay(
 
     let clutchExecution = null;
     if (isClutchGame) {
-      const clutchStats = {
-        [awayAbbr]: { teamAbbr: awayAbbr, fgm: 0, fga: 0, fg3m: 0, fg3a: 0, ftm: 0, fta: 0, points: 0, turnovers: 0, playerShots: new Map() },
-        [homeAbbr]: { teamAbbr: homeAbbr, fgm: 0, fga: 0, fg3m: 0, fg3a: 0, ftm: 0, fta: 0, points: 0, turnovers: 0, playerShots: new Map() },
+      const clutchStats: Record<string, any> = {
+        [awayAbbr]: { teamAbbr: awayAbbr, fgm: 0, fga: 0, fg3m: 0, fg3a: 0, ftm: 0, fta: 0, points: 0, turnovers: 0, playerShots: new Map<string, any>() },
+        [homeAbbr]: { teamAbbr: homeAbbr, fgm: 0, fga: 0, fg3m: 0, fg3a: 0, ftm: 0, fta: 0, points: 0, turnovers: 0, playerShots: new Map<string, any>() },
       };
 
       for (const a of actions) {
@@ -590,13 +605,13 @@ export function createScoutingPlayByPlay(
         const winnerStats = clutchStats[winnerAbbr] || { fgm: 0, fga: 0, fg3m: 0, fg3a: 0, points: 0, turnovers: 0, playerShots: new Map() };
         const loserStats = clutchStats[loserAbbr] || { fgm: 0, fga: 0, fg3m: 0, fg3a: 0, points: 0, turnovers: 0, playerShots: new Map() };
 
-        const winnerPlayers = Array.from(winnerStats.playerShots.values())
-          .filter((p) => p.fga > 0 || p.points > 0 || p.turnovers > 0)
-          .sort((a, b) => (b.points * 2 + b.fgm) - (a.points * 2 + a.fgm));
+        const winnerPlayers: any[] = Array.from(winnerStats.playerShots.values())
+          .filter((p: any) => p.fga > 0 || p.points > 0 || p.turnovers > 0)
+          .sort((a: any, b: any) => (b.points * 2 + b.fgm) - (a.points * 2 + a.fgm));
 
-        const loserPlayers = Array.from(loserStats.playerShots.values())
-          .filter((p) => p.fga > 0 || p.points > 0 || p.turnovers > 0)
-          .sort((a, b) => (b.points * 2 + b.fgm + b.turnovers) - (a.points * 2 + a.fgm + a.turnovers));
+        const loserPlayers: any[] = Array.from(loserStats.playerShots.values())
+          .filter((p: any) => p.fga > 0 || p.points > 0 || p.turnovers > 0)
+          .sort((a: any, b: any) => (b.points * 2 + b.fgm + b.turnovers) - (a.points * 2 + a.fgm + a.turnovers));
 
         const winnerDetail = winnerPlayers.slice(0, 2).map((p) =>
           `${p.name} (${p.fgm}/${p.fga} TC${p.fg3m > 0 ? `, ${p.fg3m} T3` : ""}${p.points > 0 ? `, ${p.points} pts` : ""})`
@@ -620,8 +635,8 @@ export function createScoutingPlayByPlay(
           isClutchGame: true,
           summaryNarrative,
           breakdownLine: `${winnerAbbr}: ${winnerStats.fgm}/${winnerStats.fga} TC, ${winnerStats.points} PTS, ${winnerStats.turnovers} PER (${winnerDetail || "sin tiros"}) | ${loserAbbr}: ${loserStats.fgm}/${loserStats.fga} TC, ${loserStats.points} PTS, ${loserStats.turnovers} PER (${loserDetail || "sin tiros"})`,
-          winner: { teamAbbr: winnerAbbr, ...winnerStats },
-          loser: { teamAbbr: loserAbbr, ...loserStats },
+          winner: { ...winnerStats, teamAbbr: winnerAbbr },
+          loser: { ...loserStats, teamAbbr: loserAbbr },
           finalTimeout: finalTimeout ? { teamAbbr: finalTimeout.teamAbbr, clock: finalTimeout.clock } : null,
         };
       }
@@ -665,18 +680,173 @@ export function createScoutingPlayByPlay(
       lines.push(`- ACCIONES CLUTCH (ÚLTIMOS 5 MIN ≤5 PTS): ${clutchPlays.map((c) => `[${c.periodLabel} ${c.clock}] ${c.teamAbbr}: ${c.description} (margen ${c.scoreMargin} pts)`).join("; ")}`);
     }
 
-    // Mine closing-5 lineups (last 4 min of final period) and direct defensive duels (blocks & steals) from PBP
-    const maxPeriodNum = actions.reduce((acc, a) => Math.max(acc, Number(a?.period) || 1), 4);
-    const closingPlayersMap: Record<string, string[]> = { [awayAbbr]: [], [homeAbbr]: [] };
-    const pushClosingPlayer = (teamAbbr: string, rawName: string) => {
-      if (!teamAbbr || !closingPlayersMap[teamAbbr]) return;
-      const cleanName = String(rawName || "").trim();
-      if (!cleanName || cleanName.length < 3 || /^team\b/i.test(cleanName)) return;
-      const arr = closingPlayersMap[teamAbbr];
-      if (!arr.some((n) => n.toLowerCase() === cleanName.toLowerCase()) && arr.length < 5) {
-        arr.push(cleanName);
+    // Exact 0:00 closing-5 lineups (via full-game PBP substitution replay -> CDN oncourt -> reverse final-period scan)
+    // and direct defensive duels (blocks & steals) from PBP
+    const maxPeriodNum = actions.reduce((acc: number, a: any) => Math.max(acc, Number(a?.period) || 1), 4);
+    const resolveClosingLineupForTeam = (teamAbbr: string, boxPlayers: any[], cdnPlayers: any[]): string[] => {
+      const keyToDisplay = new Map<string, string>();
+      const normNameToKey = new Map<string, string>();
+
+      const registerPlayer = (rawId: any, rawDisplay: string, rawFullName?: string) => {
+        const cleanFull = String(rawFullName || rawDisplay || "").trim();
+        const cleanDisplay = String(rawDisplay || (cleanFull ? buildShortPlayerName(cleanFull) : "")).trim();
+        if (!cleanDisplay || cleanDisplay.length < 2 || /^team\b/i.test(cleanDisplay)) return "";
+        const idStr = rawId !== undefined && rawId !== null && String(rawId).trim() !== "" && String(rawId).trim() !== "0"
+          ? String(rawId).trim()
+          : "";
+        const normFull = normalizePlain(cleanFull || cleanDisplay);
+        const normShort = normalizePlain(cleanDisplay);
+        const key = idStr ? `id:${idStr}` : `name:${normShort || normFull}`;
+        if (!keyToDisplay.has(key)) {
+          keyToDisplay.set(key, cleanDisplay);
+        }
+        if (normFull && !normNameToKey.has(normFull)) normNameToKey.set(normFull, key);
+        if (normShort && !normNameToKey.has(normShort)) normNameToKey.set(normShort, key);
+        return key;
+      };
+
+      const starterKeys: string[] = [];
+      const cdnOnCourtKeys: string[] = [];
+
+      if (Array.isArray(boxPlayers)) {
+        for (const p of boxPlayers) {
+          const disp = p?.shortName || buildShortPlayerName(p?.name || "");
+          const key = registerPlayer(p?.playerId, disp, p?.name);
+          if (key && p?.isStarter && !starterKeys.includes(key)) {
+            starterKeys.push(key);
+          }
+        }
       }
+      if (Array.isArray(cdnPlayers)) {
+        for (const cp of cdnPlayers) {
+          const full = `${cp?.firstName || ""} ${cp?.familyName || ""}`.trim() || cp?.name || cp?.nameI || "";
+          const disp = cp?.nameI || buildShortPlayerName(full, cp?.firstName, cp?.familyName);
+          const key = registerPlayer(cp?.personId, disp, full);
+          if (key && String(cp?.starter || "") === "1" && !starterKeys.includes(key)) {
+            starterKeys.push(key);
+          }
+          if (key && String(cp?.oncourt || "") === "1" && !cdnOnCourtKeys.includes(key)) {
+            cdnOnCourtKeys.push(key);
+          }
+        }
+      }
+
+      const resolveActionPlayerKey = (rawPid: any, rawName: string): string => {
+        const pidStr = rawPid !== undefined && rawPid !== null && String(rawPid).trim() !== "" && String(rawPid).trim() !== "0"
+          ? String(rawPid).trim()
+          : "";
+        if (pidStr && keyToDisplay.has(`id:${pidStr}`)) return `id:${pidStr}`;
+        const cleanRaw = String(rawName || "").trim();
+        if (!cleanRaw || /^team\b/i.test(cleanRaw)) return "";
+        const normRaw = normalizePlain(cleanRaw);
+        if (normRaw && normNameToKey.has(normRaw)) return normNameToKey.get(normRaw)!;
+        const shortRaw = buildShortPlayerName(cleanRaw);
+        const normShort = normalizePlain(shortRaw);
+        if (normShort && normNameToKey.has(normShort)) return normNameToKey.get(normShort)!;
+        return registerPlayer(pidStr, cleanRaw.includes(".") ? cleanRaw : shortRaw, cleanRaw);
+      };
+
+      // Layer 1: Chronological full-game substitution replay from the 5 starters
+      if (starterKeys.length === 5) {
+        const onCourt = new Set<string>(starterKeys);
+        let subCount = 0;
+        for (const a of actions) {
+          const tAbbr = String(a?.teamTricode || "").toUpperCase();
+          if (tAbbr !== teamAbbr) continue;
+          const actType = String(a?.actionType || "").toLowerCase();
+          const subType = String(a?.subType || "").toLowerCase();
+          const desc = String(a?.description || "").trim();
+
+          if (actType === "substitution") {
+            const rawName =
+              String(a?.playerNameI || a?.playerName || "").trim() ||
+              desc.replace(/^SUB\s+(?:out|in):\s*/i, "").trim();
+            const pKey = resolveActionPlayerKey(a?.personId, rawName);
+            if (!pKey) continue;
+            if (subType === "out" || /^SUB\s+out:/i.test(desc)) {
+              onCourt.delete(pKey);
+              subCount++;
+            } else if (subType === "in" || /^SUB\s+in:/i.test(desc)) {
+              onCourt.add(pKey);
+              subCount++;
+            }
+          } else if (/enters the game for/i.test(desc)) {
+            const m = /^(.+?)\s+enters the game for\s+(.+?)\.?$/i.exec(desc);
+            if (m) {
+              const inKey = resolveActionPlayerKey("", m[1]);
+              const outKey = resolveActionPlayerKey("", m[2]);
+              if (outKey) onCourt.delete(outKey);
+              if (inKey) onCourt.add(inKey);
+              subCount++;
+            }
+          }
+        }
+        if (onCourt.size === 5 && subCount > 0) {
+          return Array.from(onCourt).map((k) => keyToDisplay.get(k) || k).filter(Boolean);
+        }
+      }
+
+      // Layer 2: Official NBA CDN boxscore oncourt="1" flag (when exactly 5)
+      if (cdnOnCourtKeys.length === 5) {
+        return cdnOnCourtKeys.map((k) => keyToDisplay.get(k) || k).filter(Boolean);
+      }
+
+      // Layer 3: Reverse-chronological scan from 0:00 backwards across the final period
+      const reverseClosingKeys: string[] = [];
+      const subbedOutBeforeBuzzer = new Set<string>();
+      for (let i = actions.length - 1; i >= 0; i--) {
+        const a = actions[i];
+        const pNum = Number(a?.period) || 1;
+        if (pNum < maxPeriodNum) break;
+        const tAbbr = String(a?.teamTricode || "").toUpperCase();
+        if (tAbbr !== teamAbbr) continue;
+        const actType = String(a?.actionType || "").toLowerCase();
+        const subType = String(a?.subType || "").toLowerCase();
+        const desc = String(a?.description || "").trim();
+        if (actType.includes("timeout")) continue;
+
+        if (actType === "substitution") {
+          const rawName =
+            String(a?.playerNameI || a?.playerName || "").trim() ||
+            desc.replace(/^SUB\s+(?:out|in):\s*/i, "").trim();
+          const pKey = resolveActionPlayerKey(a?.personId, rawName);
+          if (!pKey) continue;
+          if (subType === "out" || /^SUB\s+out:/i.test(desc)) {
+            if (!reverseClosingKeys.includes(pKey)) {
+              subbedOutBeforeBuzzer.add(pKey);
+            }
+          } else if (subType === "in" || /^SUB\s+in:/i.test(desc)) {
+            if (!subbedOutBeforeBuzzer.has(pKey) && !reverseClosingKeys.includes(pKey) && reverseClosingKeys.length < 5) {
+              reverseClosingKeys.push(pKey);
+            }
+          }
+        } else if (/enters the game for/i.test(desc)) {
+          const m = /^(.+?)\s+enters the game for\s+(.+?)\.?$/i.exec(desc);
+          if (m) {
+            const inKey = resolveActionPlayerKey("", m[1]);
+            const outKey = resolveActionPlayerKey("", m[2]);
+            if (outKey && !reverseClosingKeys.includes(outKey)) subbedOutBeforeBuzzer.add(outKey);
+            if (inKey && !subbedOutBeforeBuzzer.has(inKey) && !reverseClosingKeys.includes(inKey) && reverseClosingKeys.length < 5) {
+              reverseClosingKeys.push(inKey);
+            }
+          }
+        } else {
+          const pKey = resolveActionPlayerKey(a?.personId, String(a?.playerNameI || a?.playerName || "").trim());
+          if (pKey && !subbedOutBeforeBuzzer.has(pKey) && !reverseClosingKeys.includes(pKey) && reverseClosingKeys.length < 5) {
+            reverseClosingKeys.push(pKey);
+          }
+        }
+        if (reverseClosingKeys.length >= 5) break;
+      }
+
+      return reverseClosingKeys.map((k) => keyToDisplay.get(k) || k).filter(Boolean);
     };
+
+    const closingPlayersMap: Record<string, string[]> = {
+      [awayAbbr]: resolveClosingLineupForTeam(awayAbbr, closingContext?.awayPlayers, closingContext?.cdnAwayPlayers),
+      [homeAbbr]: resolveClosingLineupForTeam(homeAbbr, closingContext?.homePlayers, closingContext?.cdnHomePlayers),
+    };
+
     const duelCounts = new Map<string, { defender: string; defTeam: string; victim: string; vicTeam: string; type: "tapón" | "robo"; count: number; lastPeriod: string }>();
     const addDuel = (defender: string, defTeam: string, victim: string, vicTeam: string, type: "tapón" | "robo", periodLabel: string) => {
       const defClean = String(defender || "").trim();
@@ -698,15 +868,10 @@ export function createScoutingPlayByPlay(
       const pNum = Number(a?.period) || 1;
       const periodLabel = formatPbpPeriodLabel(pNum);
       const clockStr = parsePbpClockRemaining(a?.clock, pNum) || "0:00";
-      const cSec = clockToSec(clockStr);
       const tAbbr = String(a?.teamTricode || "").toUpperCase();
       const actType = String(a?.actionType || "").toLowerCase();
       const desc = String(a?.description || "").trim();
       const pName = String(a?.playerNameI || a?.playerName || "").trim();
-
-      if (pNum === maxPeriodNum && cSec <= 240 && tAbbr && !actType.includes("timeout") && !actType.includes("substitution")) {
-        pushClosingPlayer(tAbbr, pName);
-      }
 
       // 1) NBA CDN paired block (actionType === 'block' adjacent to a missed shot at same period+clock)
       if (actType === "block" && pName && (tAbbr === awayAbbr || tAbbr === homeAbbr)) {
@@ -771,6 +936,7 @@ export function createScoutingPlayByPlay(
       heroicClinchers: liveHeroicClinchers,
       closingLineupAway: closingPlayersMap[awayAbbr],
       closingLineupHome: closingPlayersMap[homeAbbr],
+      closingLineupVersion: 2,
       defensiveDuels,
       formattedDossierBlock: lines.join("\n"),
     };

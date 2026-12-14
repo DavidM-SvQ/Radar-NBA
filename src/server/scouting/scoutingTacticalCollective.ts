@@ -1,4 +1,3 @@
-// @ts-nocheck
 import {
   getActiveAdvancedCoreSnapshot,
 } from "../nbaAdvancedStatsService.ts";
@@ -590,7 +589,7 @@ export function buildRichDeterministicPizarrasSection(gd: any, computed: any): s
   if (paintLeader || fbLeader || tovLeader) {
     const chParts: string[] = [];
     if (paintLeader) {
-      const rPaint = rows.find((r) => r.abbr === paintLeader.teamAbbr && r.eventId === paintLeader.eventId);
+      const rPaint = rows.find((r: any) => r.abbr === paintLeader.teamAbbr && r.eventId === paintLeader.eventId);
       const trDrives = rPaint?.trackingProfile?.drives;
       chParts.push(
         `**${paintLeader.teamName}** dominó la zona pintada con ${paintLeader.value} puntos${
@@ -602,7 +601,7 @@ export function buildRichDeterministicPizarrasSection(gd: any, computed: any): s
       chParts.push(`**${fbLeader.teamName}** lideró la carrera a campo abierto con ${fbLeader.value} tantos al contraataque`);
     }
     if (tovLeader) {
-      const rTov = rows.find((r) => r.abbr === tovLeader.teamAbbr && r.eventId === tovLeader.eventId);
+      const rTov = rows.find((r: any) => r.abbr === tovLeader.teamAbbr && r.eventId === tovLeader.eventId);
       const defl = rTov?.hustleProfile?.deflections;
       chParts.push(
         `**${tovLeader.teamName}** castigó cada error ajeno sumando ${tovLeader.value} puntos tras pérdida${
@@ -615,7 +614,7 @@ export function buildRichDeterministicPizarrasSection(gd: any, computed: any): s
     );
   }
   if (mPaint || mFb || secLeader) {
-    const secRow = secLeader ? rows.find((r) => r.abbr === secLeader.teamAbbr && r.eventId === secLeader.eventId) : null;
+    const secRow = secLeader ? rows.find((r: any) => r.abbr === secLeader.teamAbbr && r.eventId === secLeader.eventId) : null;
     const hustleNote = secRow?.hustleProfile
       ? ` —sustentado en el trabajo sin balón de ${secRow.hustleProfile.boxOuts} bloqueos de rebote y ${secRow.hustleProfile.screenAssists} asistencias de pantalla de promedio anual`
       : "";
@@ -651,7 +650,7 @@ export function buildRichDeterministicPizarrasSection(gd: any, computed: any): s
   }
 
   // Paragraph 4: Season Baseline Deviations & Back-to-Back Context
-  const seasonWithDelta = rows.filter((r) => r.seasonAvgPtsFor > 0);
+  const seasonWithDelta = rows.filter((r: any) => r.seasonAvgPtsFor > 0);
   const topOver = [...seasonWithDelta].sort((a, b) => b.ptsDeltaVsSeason - a.ptsDeltaVsSeason)[0];
   const topUnder = [...seasonWithDelta].sort((a, b) => a.ptsDeltaVsSeason - b.ptsDeltaVsSeason)[0];
   const b2b = tc?.b2bSplit;

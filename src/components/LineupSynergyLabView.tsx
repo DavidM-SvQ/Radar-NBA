@@ -719,7 +719,7 @@ export function LineupSynergyLabView({
                 id="lineup-lab-team-select"
                 value={selectedTeamId}
                 onChange={(e) => setSelectedTeamId(e.target.value)}
-                className="min-h-[36px] bg-[#0B1120] border border-[#283548] rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-100 focus:outline-none focus:border-orange-500"
+                className="min-h-[36px] bg-[#0B1120] border border-[#283548] rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               >
                 {sortedTeams.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -2072,7 +2072,7 @@ export function LineupSynergyLabView({
                       <select
                         value={matrixMinFilter}
                         onChange={(e) => setMatrixMinFilter(Number(e.target.value))}
-                        className="bg-[#0B1120] border border-[#1E293B] rounded-md px-2 py-1 text-xs font-mono text-slate-200 focus:outline-none focus:border-orange-500"
+                        className="bg-[#0B1120] border border-[#1E293B] rounded-md px-2 py-1 text-xs font-mono text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                       >
                         <option value={0}>0+ min</option>
                         <option value={15}>15+ min</option>
@@ -2174,7 +2174,7 @@ export function LineupSynergyLabView({
                                     <div className="font-mono tabular-nums font-bold text-[11px] leading-tight">
                                       {visible && val !== null ? formatSigned(val) : '—'}
                                     </div>
-                                    <div className="font-mono tabular-nums text-[9px] text-slate-400/90 leading-tight mt-0.5">
+                                    <div className="font-mono tabular-nums text-[10.5px] text-slate-400/90 leading-tight mt-0.5">
                                       {visible ? `${cell.min.toFixed(0)}m` : ''}
                                     </div>
                                   </button>

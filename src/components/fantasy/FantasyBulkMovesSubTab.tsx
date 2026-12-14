@@ -592,7 +592,7 @@ export function FantasyBulkMovesSubTab({
                     setBulkDropPlayerId('');
                     setBulkFeedback(null);
                   }}
-                  className="w-full px-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500"
+                  className="w-full px-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   {bulkAllTeamOptions.map((opt) => (
                     <option key={opt.id} value={opt.id}>
@@ -713,7 +713,7 @@ export function FantasyBulkMovesSubTab({
                       value={bulkSearchQuery}
                       onChange={(e) => setBulkSearchQuery(e.target.value)}
                       placeholder="Buscar agente libre por nombre o equipo..."
-                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                     />
                   </div>
 
@@ -827,7 +827,7 @@ export function FantasyBulkMovesSubTab({
                   value={bulkBatchText}
                   onChange={(e) => setBulkBatchText(e.target.value)}
                   placeholder={`Rival 1: +Payton Pritchard / -Marcus Smart\nMi Equipo: +Trey Murphy III / -Cole Anthony`}
-                  className="w-full p-2.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 font-mono focus:outline-none focus:border-orange-500"
+                  className="w-full p-2.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 font-mono focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 />
                 <div className="flex justify-end">
                   <button
@@ -865,7 +865,7 @@ export function FantasyBulkMovesSubTab({
                     setBulkTradeFromAIds([]);
                     setBulkTradeExtraDropAIds([]);
                   }}
-                  className="w-full px-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500"
+                  className="w-full px-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   {bulkAllTeamOptions.map((opt) => (
                     <option key={opt.id} value={opt.id}>
@@ -891,7 +891,7 @@ export function FantasyBulkMovesSubTab({
                     setBulkTradeFromBIds([]);
                     setBulkTradeExtraDropBIds([]);
                   }}
-                  className="w-full px-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500"
+                  className="w-full px-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 >
                   {bulkAllTeamOptions.map((opt) => (
                     <option key={opt.id} value={opt.id}>

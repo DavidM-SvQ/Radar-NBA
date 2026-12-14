@@ -629,7 +629,7 @@ export function InjuriesRotationView({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Buscar jugador, equipo o lesión..."
-                className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-orange-500/60"
+                className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
               />
             </div>
 
@@ -637,7 +637,7 @@ export function InjuriesRotationView({
               aria-label="Filtrar por conferencia"
               value={confFilter}
               onChange={(e) => setConfFilter(e.target.value as 'all' | 'East' | 'West')}
-              className="h-9 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+              className="h-9 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
             >
               <option value="all">Todas las conf.</option>
               <option value="East">Conferencia Este</option>
@@ -648,7 +648,7 @@ export function InjuriesRotationView({
               aria-label="Filtrar por equipo"
               value={teamFilter}
               onChange={(e) => setTeamFilter(e.target.value)}
-              className="h-9 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+              className="h-9 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
             >
               <option value="all">Todos los equipos ({teamOptions.length})</option>
               {teamOptions.map((t) => (

@@ -68,7 +68,7 @@ for (const kw of requiredAppKeywords) {
 
 // 5. Anti-drift guard: modular snapshots must stay aligned between GitHub Actions CI & Vercel bundle
 const workflowPath = path.join(ROOT_DIR, '.github/workflows/sync-nba-snapshot.yml');
-const vercelEntryPath = path.join(ROOT_DIR, 'src/server/vercelEntry.ts');
+const vercelEntryPath = path.join(ROOT_DIR, 'api/index.js');
 const freshnessScriptPath = path.join(ROOT_DIR, 'scripts/verify-nba-snapshot-freshness.ts');
 
 if (!fs.existsSync(workflowPath)) {
@@ -76,7 +76,7 @@ if (!fs.existsSync(workflowPath)) {
   process.exit(1);
 }
 if (!fs.existsSync(vercelEntryPath)) {
-  console.error('[CRÍTICO - RadarNBA Guard] Falta el punto de entrada src/server/vercelEntry.ts.');
+  console.error('[CRÍTICO - RadarNBA Guard] Falta el punto de entrada api/index.js.');
   process.exit(1);
 }
 if (!fs.existsSync(freshnessScriptPath)) {
@@ -104,7 +104,7 @@ for (const snapFile of dailyModularSnapshots) {
   }
   if (!vercelEntryContent.includes(snapFile)) {
     console.error(
-      `[CRÍTICO - RadarNBA Guard] Desfase detectado: "${snapFile}" no está trazado en src/server/vercelEntry.ts.`
+      `[CRÍTICO - RadarNBA Guard] Desfase detectado: "${snapFile}" no está trazado en api/index.js.`
     );
     process.exit(1);
   }
@@ -118,7 +118,7 @@ const archivedSeasonSnapshots = [
 for (const snapFile of archivedSeasonSnapshots) {
   if (!vercelEntryContent.includes(snapFile)) {
     console.error(
-      `[CRÍTICO - RadarNBA Guard] Desfase detectado: el archivo histórico "${snapFile}" no está trazado en src/server/vercelEntry.ts.`
+      `[CRÍTICO - RadarNBA Guard] Desfase detectado: el archivo histórico "${snapFile}" no está trazado en api/index.js.`
     );
     process.exit(1);
   }

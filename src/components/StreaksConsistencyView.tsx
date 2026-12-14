@@ -1562,7 +1562,7 @@ export function StreaksConsistencyView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Buscar jugador o franquicia..."
-              className="w-full pl-9 pr-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500 transition-colors"
+              className="w-full pl-9 pr-3 py-2 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 transition-colors"
             />
           </div>
           {subTab !== 'history' && (
@@ -1763,7 +1763,7 @@ export function StreaksConsistencyView({
                   <select
                     value={secondaryMetricId}
                     onChange={(e) => handleSelectSecondaryMetric(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500"
+                    className="w-full px-3 py-1.5 text-xs bg-[#131C2E] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                   >
                     {STREAK_METRIC_GROUPS.map((grp) => {
                       const opts = allowedMetricOptions.filter((m) => m.group === grp.id);
@@ -1947,7 +1947,7 @@ export function StreaksConsistencyView({
               <select
                 value={selectedMetricId}
                 onChange={(e) => handleSelectMetric(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500 transition-colors"
+                className="w-full px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 transition-colors"
               >
                 {STREAK_METRIC_GROUPS.map((grp) => {
                   const opts = allowedMetricOptions.filter((m) => m.group === grp.id);

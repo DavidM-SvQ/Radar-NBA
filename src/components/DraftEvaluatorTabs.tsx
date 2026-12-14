@@ -529,7 +529,7 @@ export function DraftRedraftPanel({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filtrar jugador, equipo o pick..."
-                className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-orange-500/60"
+                className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
               />
             </div>
 
@@ -926,7 +926,7 @@ export function DraftStealsPanel({
               aria-label="Filtrar por periodo de camadas"
               value={eraFilter}
               onChange={(e) => setEraFilter(e.target.value as 'all' | 'modern' | 'recent')}
-              className="h-8 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+              className="h-8 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
             >
               <option value="all">
                 {viewMode === 'steals' ? 'Todas las camadas (2003–2026)' : 'Camadas maduras (2014–2024)'}
@@ -940,7 +940,7 @@ export function DraftStealsPanel({
                 aria-label="Filtrar por posición mínima de pick"
                 value={minPickFilter}
                 onChange={(e) => setMinPickFilter(Number(e.target.value))}
-                className="h-8 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+                className="h-8 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
               >
                 <option value={10}>Desde Pick #10+</option>
                 <option value={15}>Fuera de Lotería (#15+)</option>
@@ -952,7 +952,7 @@ export function DraftStealsPanel({
               aria-label="Filtrar por franquicia"
               value={teamFilter}
               onChange={(e) => setTeamFilter(e.target.value)}
-              className="h-8 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+              className="h-8 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
             >
               <option value="all">Todas las franquicias</option>
               {ALL_NBA_TEAM_ABBRS.map((abbr) => (
@@ -1417,7 +1417,7 @@ export function DraftComparePanel({
                       aria-label={`Seleccionar Camada ${side}`}
                       value={cls.year}
                       onChange={(e) => onSelect(Number(e.target.value))}
-                      className="h-8 px-2.5 rounded-md bg-[#131C2E] border border-[#1E293B] font-mono text-xs font-bold text-slate-100 focus:outline-none focus:border-orange-500"
+                      className="h-8 px-2.5 rounded-md bg-[#131C2E] border border-[#1E293B] font-mono text-xs font-bold text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                     >
                       {selectableClasses.map((opt) => (
                         <option key={opt.year} value={opt.year}>
@@ -1729,7 +1729,7 @@ export function DraftComparePanel({
                   e.target.value as '2014_2026' | '2014_2024' | '2020_2026'
                 )
               }
-              className="h-8 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+              className="h-8 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
             >
               <option value="2014_2026">Era moderna (2014–2026)</option>
               <option value="2014_2024">Camadas maduras (2014–2024)</option>
@@ -1749,7 +1749,7 @@ export function DraftComparePanel({
                     | 'active2027Picks'
                 )
               }
-              className="h-8 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+              className="h-8 px-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500/60"
             >
               <option value="avgValueOverExpected">Orden: ±Valor Medio / Pick</option>
               <option value="totalValueOverExpected">Orden: ±Valor Acumulado</option>

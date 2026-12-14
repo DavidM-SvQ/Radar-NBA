@@ -1,5 +1,4 @@
 // @ts-nocheck
-const __name = (fn, _n) => fn;
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -31,7 +30,7 @@ function sanitizeManualFantasyState(raw) {
   const updatedAt = typeof obj.updatedAt === "number" && Number.isFinite(obj.updatedAt) ? obj.updatedAt : Date.now();
   const myTeamName = typeof obj.myTeamName === "string" && obj.myTeamName.trim() ? obj.myTeamName.trim().slice(0, 80) : "Mi Equipo Fantasy";
   const roster = [];
-  const seenRoster = /* @__PURE__ */ new Set();
+  const seenRoster = new Set();
   if (Array.isArray(obj.roster)) {
     for (const item of obj.roster) {
       if (!item || typeof item !== "object") continue;
@@ -89,7 +88,31 @@ function sanitizeManualFantasyState(raw) {
       updatedAt: Date.now(),
     };
   }
-  return { updatedAt, myTeamName, roster, takenRivalIds, rivalRosters, rivalTeamNames, gameCorrections };
+  const excludedGames = {};
+  if (obj.excludedGames && typeof obj.excludedGames === "object") {
+    let count = 0;
+    for (const [k, v] of Object.entries(obj.excludedGames)) {
+      if (count >= 80) break;
+      const cleanKey = String(k || "").trim().slice(0, 48);
+      if (!cleanKey || !v || typeof v !== "object") continue;
+      if (cleanKey === "__proto__" || cleanKey === "constructor" || cleanKey === "prototype") continue;
+      const eventId = String(v.eventId || cleanKey).trim().slice(0, 48);
+      const date = typeof v.date === "string" ? v.date.trim().slice(0, 20) : "";
+      const awayAbbr = typeof v.awayAbbr === "string" && v.awayAbbr.trim() ? v.awayAbbr.trim().toUpperCase().slice(0, 10) : void 0;
+      const homeAbbr = typeof v.homeAbbr === "string" && v.homeAbbr.trim() ? v.homeAbbr.trim().toUpperCase().slice(0, 10) : void 0;
+      const reason = typeof v.reason === "string" && v.reason.trim() ? v.reason.trim().slice(0, 140) : "Partido excluido del Fantasy";
+      excludedGames[eventId] = {
+        eventId,
+        date,
+        ...(awayAbbr ? { awayAbbr } : {}),
+        ...(homeAbbr ? { homeAbbr } : {}),
+        reason,
+        excludedAt: typeof v.excludedAt === "number" && Number.isFinite(v.excludedAt) ? v.excludedAt : Date.now(),
+      };
+      count += 1;
+    }
+  }
+  return { updatedAt, myTeamName, roster, takenRivalIds, rivalRosters, rivalTeamNames, gameCorrections, excludedGames };
 }
 function readManualFantasyStateFromDisk() {
   const candidates = process.env.VERCEL ? [SERVERLESS_TMP_STATE_FILE, MANUAL_STATE_FILE] : [MANUAL_STATE_FILE];
@@ -303,8 +326,8 @@ async function buildFantasyEspnSyncPayload(params) {
   ) {
     return { ...cachedNbaContext.payloadBase, savedState, ...backendInfo };
   }
-  const playersByNorm = /* @__PURE__ */ new Map();
-  const playersByRawNorm = /* @__PURE__ */ new Map();
+  const playersByNorm = new Map();
+  const playersByRawNorm = new Map();
   for (const p of allPlayers) {
     const k1 = normalizePlayerLookupKey(p.name);
     const k2 = (p.name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9\s]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
@@ -319,14 +342,14 @@ async function buildFantasyEspnSyncPayload(params) {
       playersByRawNorm.set(k2, arr);
     }
   }
-  const resolveNbaPlayerId = __name((fullName) => {
+  const resolveNbaPlayerId = (fullName) => {
     let raw = fullName || "";
     if (/chet\s+holmgrem/i.test(raw)) raw = "Chet Holmgren";
     const kRaw = raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9\s]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
     const kClean = normalizePlayerLookupKey(raw);
     const cands = playersByRawNorm.get(kRaw) || playersByNorm.get(kClean) || [];
     return cands.length > 0 ? cands[0].id : null;
-  }, "resolveNbaPlayerId");
+  };
   const [scheduleGames, rawInjuriesMap] = await Promise.all([fetchLeagueScheduleGames(forceRefresh), fetchEspnInjuriesByName(forceRefresh)]);
   const effectiveScheduleGames = getEffectiveScheduleGames(scheduleGames, todayIso);
   const weeks = buildWeeklyWindowsFromSchedule(effectiveScheduleGames, todayIso);
@@ -361,7 +384,7 @@ async function buildFantasyEspnSyncPayload(params) {
     : null;
   const parsedLockMs = currentMondayFirstGame ? Date.parse(currentMondayFirstGame.dateTimeUtc) : NaN;
   const nextLockTransitionMs = Number.isFinite(parsedLockMs) && parsedLockMs > Date.now() ? parsedLockMs : null;
-  const payloadBase = { generatedAt: (/* @__PURE__ */ new Date()).toISOString(), injuriesByNormName, injuriesByPlayerId, weeks, seasonWeeks, defaultWeekId: "current" };
+  const payloadBase = { generatedAt: (new Date()).toISOString(), injuriesByNormName, injuriesByPlayerId, weeks, seasonWeeks, defaultWeekId: "current" };
   cachedNbaContext = { expiresAt: Date.now() + 5 * 60 * 1e3, todayIso, nextLockTransitionMs, payloadBase };
   return { ...payloadBase, savedState, ...backendInfo };
 }

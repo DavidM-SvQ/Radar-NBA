@@ -1,10 +1,11 @@
 import { useMemo, useState, type FocusEvent, type MouseEvent } from 'react';
-import { Star } from 'lucide-react';
+import { RotateCcw, Star } from 'lucide-react';
 import { useHoverPreview } from '../../context/HoverPreviewContext';
 import type { ExperienceMode } from '../../types/nba';
 import type {
   StandingsReport,
   TeamStandingRow,
+  WinLossSplit,
 } from '../../utils/standingsPlayoffsEngine';
 import {
   buildTableSnapshotBlob,
@@ -15,6 +16,8 @@ import { ExportImageButton } from '../ExportImageButton';
 import { TeamLogo } from '../NbaVisuals';
 import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
 import { SocialExportToolbar } from './SocialExportToolbar';
+import { SortableTh, type SortDirection } from './SortableTh';
+import { StandingsGlossaryLegend } from './StandingsGlossaryLegend';
 
 interface StandingsConferenceTabProps {
   report: StandingsReport;
@@ -26,6 +29,41 @@ interface StandingsConferenceTabProps {
 
 type ConferenceScope = 'both' | 'Este' | 'Oeste' | 'league';
 
+type StandingsSortKey =
+  | 'team'
+  | 'wins'
+  | 'losses'
+  | 'winPct'
+  | 'gb'
+  | 'home'
+  | 'road'
+  | 'conf'
+  | 'div'
+  | 'vsOver500'
+  | 'l10'
+  | 'l5'
+  | 'streak'
+  | 'diff'
+  | 'netRtg';
+
+const DEFAULT_SORT_DIR: Record<StandingsSortKey, SortDirection> = {
+  team: 'asc',
+  wins: 'desc',
+  losses: 'asc',
+  winPct: 'desc',
+  gb: 'asc',
+  home: 'desc',
+  road: 'desc',
+  conf: 'desc',
+  div: 'desc',
+  vsOver500: 'desc',
+  l10: 'desc',
+  l5: 'desc',
+  streak: 'desc',
+  diff: 'desc',
+  netRtg: 'desc',
+};
+
 function formatWinPct(pct: number): string {
   if (!Number.isFinite(pct)) return '.000';
   if (pct >= 0.9995) return '1.000';
@@ -36,6 +74,93 @@ function formatDiff(val: number): string {
   return `${val > 0 ? '+' : ''}${val.toFixed(1)}`;
 }
 
+function compareSplitAsc(a: WinLossSplit, b: WinLossSplit): number {
+  const aGp = a.wins + a.losses;
+  const bGp = b.wins + b.losses;
+  const aPct = aGp > 0 ? a.pct : -1;
+  const bPct = bGp > 0 ? b.pct : -1;
+  if (Math.abs(aPct - bPct) > 0.0001) return aPct - bPct;
+  if (a.wins !== b.wins) return a.wins - b.wins;
+  return aGp - bGp;
+}
+
+function l5NumericScore(seq: Array<'W' | 'L'>): number {
+  if (seq.length === 0) return -1;
+  let score = 0;
+  seq.forEach((res, idx) => {
+    if (res === 'W') score += 100 + idx;
+  });
+  return score;
+}
+
+function sortStandingsRows(
+  rows: TeamStandingRow[],
+  sortKey: StandingsSortKey | null,
+  sortDir: SortDirection,
+  isConferenceTable: boolean
+): TeamStandingRow[] {
+  if (!sortKey) return rows;
+  const factor = sortDir === 'asc' ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    let cmp = 0;
+    switch (sortKey) {
+      case 'team':
+        cmp = a.name.localeCompare(b.name, 'es');
+        break;
+      case 'wins':
+        cmp = a.wins - b.wins;
+        break;
+      case 'losses':
+        cmp = a.losses - b.losses;
+        break;
+      case 'winPct':
+        cmp = a.winPct - b.winPct;
+        break;
+      case 'gb': {
+        const aGb = isConferenceTable ? a.gb : a.leagueGb;
+        const bGb = isConferenceTable ? b.gb : b.leagueGb;
+        cmp = aGb - bGb;
+        if (Math.abs(cmp) < 0.001) {
+          cmp = (isConferenceTable ? a.confRank : a.leagueRank) - (isConferenceTable ? b.confRank : b.leagueRank);
+        }
+        break;
+      }
+      case 'home':
+        cmp = compareSplitAsc(a.home, b.home);
+        break;
+      case 'road':
+        cmp = compareSplitAsc(a.road, b.road);
+        break;
+      case 'conf':
+        cmp = compareSplitAsc(a.conf, b.conf);
+        break;
+      case 'div':
+        cmp = compareSplitAsc(a.div, b.div);
+        break;
+      case 'vsOver500':
+        cmp = compareSplitAsc(a.vsOver500, b.vsOver500);
+        break;
+      case 'l10':
+        cmp = compareSplitAsc(a.l10, b.l10);
+        break;
+      case 'l5':
+        cmp = l5NumericScore(a.l5Sequence) - l5NumericScore(b.l5Sequence);
+        break;
+      case 'streak':
+        cmp = a.streakSigned - b.streakSigned;
+        break;
+      case 'diff':
+        cmp = a.diffAvg - b.diffAvg;
+        break;
+      case 'netRtg':
+        cmp = a.netRtg - b.netRtg;
+        break;
+    }
+    if (Math.abs(cmp) > 0.0001) return cmp * factor;
+    return (isConferenceTable ? a.confRank : a.leagueRank) - (isConferenceTable ? b.confRank : b.leagueRank);
+  });
+}
+
 export function StandingsConferenceTab({
   report,
   experienceMode,
@@ -44,7 +169,10 @@ export function StandingsConferenceTab({
   onInspectTeam,
 }: StandingsConferenceTabProps) {
   const [scope, setScope] = useState<ConferenceScope>('both');
+  const [sortKey, setSortKey] = useState<StandingsSortKey | null>(null);
+  const [sortDir, setSortDir] = useState<SortDirection>('desc');
   const { showPreview, hidePreview } = useHoverPreview();
+
   const getTeamHoverProps = (teamId: string) => ({
     onMouseEnter: (e: MouseEvent<HTMLElement>) =>
       showPreview({ type: 'team', id: teamId, name: teamId }, e.currentTarget),
@@ -54,7 +182,24 @@ export function StandingsConferenceTab({
     onBlur: () => hidePreview(),
   });
 
-  const buildStandardExport = async (title: string, rows: TeamStandingRow[]) => {
+  const handleSort = (key: StandingsSortKey) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortKey(key);
+      setSortDir(DEFAULT_SORT_DIR[key]);
+    }
+  };
+
+  const resetSort = () => {
+    setSortKey(null);
+  };
+
+  const windowTag = report.windowMeta.isPartial
+    ? `${report.seasonLabel} · ${report.windowMeta.label}`
+    : report.seasonLabel;
+
+  const buildStandardExport = async (title: string, rows: TeamStandingRow[], isLeagueExport: boolean) => {
     const columns: TableSnapshotColumn[] = [
       { key: 'record', label: 'V-D', align: 'right' },
       { key: 'pct', label: '%V', align: 'right' },
@@ -69,9 +214,11 @@ export function StandingsConferenceTab({
     const leader = rows[0];
     return buildTableSnapshotBlob({
       filename: `radarnba-clasificacion-${scope.toLowerCase()}-${report.seasonLabel}.png`,
-      categoryTag: `CLASIFICACIÓN NBA · ${report.seasonLabel}`,
+      categoryTag: `CLASIFICACIÓN NBA · ${windowTag.toUpperCase()}`,
       title,
-      subtitle: 'Playoffs directos (1º–6º) · Torneo Play-In (7º–10º) · Desempates oficiales',
+      subtitle: report.windowMeta.isPartial
+        ? `Clasificación parcial (${report.windowMeta.label}) · Balance V-D, distancia GB y diferenciales`
+        : 'Playoffs directos (1º–6º) · Torneo Play-In (7º–10º) · Desempates oficiales',
       columns,
       showRank: true,
       rows: rows.map((r, i) => ({
@@ -82,7 +229,7 @@ export function StandingsConferenceTab({
         cells: {
           record: { text: `${r.wins}-${r.losses}`, tone: 'neutral' },
           pct: { text: formatWinPct(r.winPct), tone: r.winPct >= 0.5 ? 'positive' : 'muted' },
-          gb: { text: r.gbLabel, tone: 'muted' },
+          gb: { text: isLeagueExport ? r.leagueGbLabel : r.gbLabel, tone: 'muted' },
           home: { text: r.home.label, tone: 'neutral' },
           road: { text: r.road.label, tone: 'neutral' },
           over500: {
@@ -95,7 +242,7 @@ export function StandingsConferenceTab({
         },
       })),
       editorialVerdict: leader
-        ? `${leader.name} (${leader.wins}-${leader.losses}, ${formatDiff(leader.diffAvg)} dif.) lidera la tabla con ${leader.vsOver500.label} ante rivales >.500.`
+        ? `${leader.name} (${leader.wins}-${leader.losses}, ${formatDiff(leader.diffAvg)} dif.) lidera la tabla en ${report.windowMeta.label.toLowerCase()} con ${leader.vsOver500.label} ante rivales >.500.`
         : undefined,
     });
   };
@@ -115,7 +262,7 @@ export function StandingsConferenceTab({
     return {
       format,
       filename: `radarnba-clasificacion-${scope.toLowerCase()}-${format.replace(':', 'x')}.png`,
-      kicker: `CLASIFICACIÓN NBA EN VIVO · ${report.seasonLabel}`,
+      kicker: `CLASIFICACIÓN NBA · ${windowTag.toUpperCase()}`,
       title:
         scope === 'Este'
           ? 'Conferencia Este (1º–12º)'
@@ -124,7 +271,9 @@ export function StandingsConferenceTab({
           : scope === 'league'
           ? 'Top Liga NBA (Global)'
           : 'Líderes Este y Oeste · Zona Playoffs',
-      subtitle: 'Balance V-D · Distancia GB · Últimos 10 partidos y diferencial neto',
+      subtitle: report.windowMeta.isPartial
+        ? `Tramo: ${report.windowMeta.label} · Balance V-D, distancia GB y diferencial neto`
+        : 'Balance V-D · Distancia GB · Últimos 10 partidos y diferencial neto',
       highlightLeft: east1
         ? {
             label: 'Líder Conferencia Este',
@@ -147,25 +296,36 @@ export function StandingsConferenceTab({
         label: r.name,
         sublabel: `${r.conference} · Casa ${r.home.label} · Fuera ${r.road.label} · vs >.500: ${r.vsOver500.label}`,
         primaryValue: `${r.wins}-${r.losses}`,
-        secondaryValue: `GB ${r.gbLabel} · L10 ${r.l10.label}`,
+        secondaryValue: `GB ${scope === 'league' ? r.leagueGbLabel : r.gbLabel} · L10 ${r.l10.label}`,
         accent: r.zone === 'playoffs' ? 'emerald' : r.zone === 'playin' ? 'amber' : 'neutral',
       })),
       editorialVerdict:
         east1 && west1
-          ? `${east1.abbr} (${east1.wins}-${east1.losses}) y ${west1.abbr} (${west1.wins}-${west1.losses}) marcan el paso en la carrera hacia los Playoffs ${report.seasonLabel}.`
+          ? `${east1.abbr} (${east1.wins}-${east1.losses}) y ${west1.abbr} (${west1.wins}-${west1.losses}) marcan el paso en ${report.windowMeta.label.toLowerCase()}.`
           : undefined,
     };
   };
 
   const tablesToRender = useMemo(() => {
-    if (scope === 'Este') return [{ title: 'Conferencia Este', rows: report.east, showCutLines: true }];
-    if (scope === 'Oeste') return [{ title: 'Conferencia Oeste', rows: report.west, showCutLines: true }];
-    if (scope === 'league') return [{ title: 'Clasificación Global NBA (1º–30º)', rows: report.league, showCutLines: false }];
-    return [
-      { title: 'Conferencia Este', rows: report.east, showCutLines: true },
-      { title: 'Conferencia Oeste', rows: report.west, showCutLines: true },
-    ];
-  }, [scope, report]);
+    const baseTables =
+      scope === 'Este'
+        ? [{ title: 'Conferencia Este', rows: report.east, showCutLines: true }]
+        : scope === 'Oeste'
+        ? [{ title: 'Conferencia Oeste', rows: report.west, showCutLines: true }]
+        : scope === 'league'
+        ? [{ title: 'Clasificación Global NBA (1º–30º)', rows: report.league, showCutLines: false }]
+        : [
+            { title: 'Conferencia Este', rows: report.east, showCutLines: true },
+            { title: 'Conferencia Oeste', rows: report.west, showCutLines: true },
+          ];
+
+    return baseTables.map((t) => ({
+      ...t,
+      rows: sortStandingsRows(t.rows, sortKey, sortDir, t.showCutLines),
+    }));
+  }, [scope, report, sortKey, sortDir]);
+
+  const isPartial = report.windowMeta.isPartial;
 
   return (
     <div className="space-y-5">
@@ -210,7 +370,10 @@ export function StandingsConferenceTab({
             onBuildImage={() =>
               buildStandardExport(
                 tablesToRender[0].title,
-                scope === 'both' ? report.league : tablesToRender[0].rows
+                scope === 'both'
+                  ? sortStandingsRows(report.league, sortKey, sortDir, false)
+                  : tablesToRender[0].rows,
+                scope === 'both' || scope === 'league'
               )
             }
             label="Exportar tabla"
@@ -226,55 +389,184 @@ export function StandingsConferenceTab({
             key={title}
             className="bg-[#131C2E] border border-[#1E293B] rounded-xl overflow-hidden"
           >
-            <div className="px-4 py-3 border-b border-[#1E293B] flex items-center justify-between gap-2">
-              <h3 className="font-display text-sm sm:text-base font-bold text-slate-100">
-                {title}
-              </h3>
-              <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                {rows.length} equipos · Temporada {report.seasonLabel}
-              </span>
+            <div className="px-4 py-3 border-b border-[#1E293B] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <h3 className="font-display text-sm sm:text-base font-bold text-slate-100">
+                  {title}
+                </h3>
+                {isPartial && (
+                  <span className="text-[11px] font-medium text-orange-300">
+                    {report.windowMeta.label}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-3 text-[11px]">
+                {sortKey && (
+                  <button
+                    type="button"
+                    onClick={resetSort}
+                    className="inline-flex items-center gap-1 text-orange-300 hover:text-orange-200 font-semibold transition-colors whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Orden oficial</span>
+                  </button>
+                )}
+                <span className="font-mono tabular-nums text-slate-400">
+                  {rows.length} equipos · {report.windowMeta.shortLabel}
+                </span>
+              </div>
             </div>
 
             <StickyTableScrollContainer>
-              <table className="w-full text-xs border-collapse min-w-[820px]">
+              <table className="w-full text-xs border-collapse min-w-[850px]">
                 <thead>
                   <tr className="bg-[#0B1120] border-b border-[#1E293B] text-[11px] text-slate-400">
-                    <th className="sticky-col-first text-left py-2.5 pl-3 pr-3 font-semibold w-[220px]">
-                      Pos · Equipo
-                    </th>
-                    <th className="text-right py-2.5 px-2 font-semibold">V</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">D</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">%V</th>
-                    <th className="text-right py-2.5 px-2 font-semibold" title="Partidos de distancia respecto al líder">
-                      GB
-                    </th>
-                    <th className="text-right py-2.5 px-2 font-semibold">Casa</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">Fuera</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">Conf.</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">Div.</th>
-                    <th
-                      className="text-right py-2.5 px-2 font-semibold"
-                      title="Balance ante rivales con más del 50% de victorias"
-                    >
-                      vs &gt;.500
-                    </th>
-                    <th className="text-right py-2.5 px-2 font-semibold">L10</th>
-                    <th className="text-center py-2.5 px-2 font-semibold">Últ. 5</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">Racha</th>
-                    <th className="text-right py-2.5 px-2 font-semibold">Dif.</th>
+                    <SortableTh
+                      label={isPartial ? 'Pos · Δ · Equipo' : 'Pos · Equipo'}
+                      sortKey="team"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      align="left"
+                      className="sticky-col-first pl-3 pr-3 w-[240px]"
+                      title="Ordenar alfabéticamente por equipo"
+                    />
+                    <SortableTh
+                      label="V"
+                      sortKey="wins"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      title="Victorias"
+                    />
+                    <SortableTh
+                      label="D"
+                      sortKey="losses"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      title="Derrotas"
+                    />
+                    <SortableTh
+                      label="%V"
+                      sortKey="winPct"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      title="Porcentaje de victorias"
+                    />
+                    <SortableTh
+                      label="GB"
+                      sortKey="gb"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      title={
+                        showCutLines
+                          ? 'Partidos de distancia respecto al líder de conferencia'
+                          : 'Partidos de distancia respecto al líder global de la NBA'
+                      }
+                    />
+                    <SortableTh
+                      label="Casa"
+                      sortKey="home"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      title="Balance como local"
+                    />
+                    <SortableTh
+                      label="Fuera"
+                      sortKey="road"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      title="Balance como visitante"
+                    />
+                    <SortableTh
+                      label="Conf."
+                      sortKey="conf"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      title="Balance ante rivales de la misma conferencia"
+                    />
+                    <SortableTh
+                      label="Div."
+                      sortKey="div"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      title="Balance ante rivales de la misma división"
+                    />
+                    <SortableTh
+                      label="vs >.500"
+                      sortKey="vsOver500"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      title="Balance ante rivales con más del 50% de victorias en la temporada"
+                    />
+                    <SortableTh
+                      label="L10"
+                      sortKey="l10"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      title="Últimos 10 partidos del periodo mostrado"
+                    />
+                    <SortableTh
+                      label="Últ. 5"
+                      sortKey="l5"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      align="center"
+                      title="Últimos 5 partidos (V victoria, D derrota)"
+                    />
+                    <SortableTh
+                      label="Racha"
+                      sortKey="streak"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      title="Racha actual de victorias o derrotas consecutivas"
+                    />
+                    <SortableTh
+                      label="Dif."
+                      sortKey="diff"
+                      activeSortKey={sortKey}
+                      sortDir={sortDir}
+                      onSort={handleSort}
+                      className={experienceMode === 'advanced' ? '' : 'pr-3'}
+                      title="Diferencial medio de puntos por partido"
+                    />
                     {experienceMode === 'advanced' && (
-                      <th className="text-right py-2.5 pl-2 pr-3 font-semibold">NetRtg</th>
+                      <SortableTh
+                        label="NetRtg"
+                        sortKey="netRtg"
+                        activeSortKey={sortKey}
+                        sortDir={sortDir}
+                        onSort={handleSort}
+                        className="pr-3"
+                        title="Diferencial neto por 100 posesiones"
+                      />
                     )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1E293B]/65">
                   {rows.map((r, idx) => {
                     const isFav = watchlistIds.has(`team:${r.teamId}`);
-                    const rankNum = showCutLines ? r.confRank : r.leagueRank;
-                    const isPlayoffCut = showCutLines && idx === 5;
-                    const isPlayInCut = showCutLines && idx === 9;
+                    const officialRank = showCutLines ? r.confRank : r.leagueRank;
+                    const displayRank = sortKey ? idx + 1 : officialRank;
+                    const rankDelta = showCutLines ? r.confRankDelta : r.leagueRankDelta;
+                    const baseRank = showCutLines ? r.baseConfRank : r.baseLeagueRank;
+                    const gbDisplay = showCutLines ? r.gbLabel : r.leagueGbLabel;
+
+                    const isPlayoffCut = !sortKey && showCutLines && idx === 5;
+                    const isPlayInCut = !sortKey && showCutLines && idx === 9;
                     const rankTone =
-                      !showCutLines
+                      !showCutLines || Boolean(sortKey)
                         ? 'text-slate-300'
                         : r.zone === 'playoffs'
                         ? 'text-emerald-400'
@@ -294,10 +586,31 @@ export function StandingsConferenceTab({
                         }`}
                       >
                         <td className="sticky-col-first py-2 pl-3 pr-3">
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
                             <span className={`font-mono tabular-nums text-[11px] font-bold w-5 text-right shrink-0 ${rankTone}`}>
-                              {rankNum}
+                              {displayRank}
                             </span>
+                            {isPartial && (
+                              <span
+                                className={`font-mono tabular-nums text-[10px] font-semibold w-7 text-left shrink-0 ${
+                                  rankDelta > 0
+                                    ? 'text-emerald-400'
+                                    : rankDelta < 0
+                                    ? 'text-rose-400'
+                                    : 'text-slate-500'
+                                }`}
+                                title={`General: #${baseRank} · En este tramo: #${officialRank}`}
+                                aria-label={
+                                  rankDelta > 0
+                                    ? `Sube ${rankDelta} puestos respecto a la general`
+                                    : rankDelta < 0
+                                    ? `Baja ${Math.abs(rankDelta)} puestos respecto a la general`
+                                    : 'Misma posición que en la general'
+                                }
+                              >
+                                {rankDelta > 0 ? `▲${rankDelta}` : rankDelta < 0 ? `▼${Math.abs(rankDelta)}` : '='}
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => onToggleWatchlist(`team:${r.teamId}`)}
@@ -336,8 +649,8 @@ export function StandingsConferenceTab({
                         <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-slate-200">
                           {formatWinPct(r.winPct)}
                         </td>
-                        <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-400">
-                          {showCutLines ? r.gbLabel : '—'}
+                        <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-300">
+                          {gbDisplay}
                         </td>
                         <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-300">
                           {r.home.label}
@@ -366,7 +679,7 @@ export function StandingsConferenceTab({
                           className={`py-2 px-2 text-right font-mono tabular-nums font-semibold ${
                             r.l10.wins >= 7
                               ? 'text-emerald-300'
-                              : r.l10.wins <= 3
+                              : r.l10.wins <= 3 && r.l10.wins + r.l10.losses >= 5
                               ? 'text-rose-300'
                               : 'text-slate-300'
                           }`}
@@ -375,18 +688,22 @@ export function StandingsConferenceTab({
                         </td>
                         <td className="py-2 px-2">
                           <div className="inline-flex items-center justify-center gap-0.5 w-full">
-                            {r.l5Sequence.map((res, i) => (
-                              <span
-                                key={i}
-                                className={`w-4 h-4 rounded-[3px] font-mono text-[9px] font-bold inline-flex items-center justify-center ${
-                                  res === 'W'
-                                    ? 'bg-emerald-500/20 text-emerald-300'
-                                    : 'bg-rose-500/20 text-rose-300'
-                                }`}
-                              >
-                                {res === 'W' ? 'V' : 'D'}
-                              </span>
-                            ))}
+                            {r.l5Sequence.length > 0 ? (
+                              r.l5Sequence.map((res, i) => (
+                                <span
+                                  key={i}
+                                  className={`w-4 h-4 rounded-[3px] font-mono text-[10.5px] font-bold inline-flex items-center justify-center ${
+                                    res === 'W'
+                                      ? 'bg-emerald-500/20 text-emerald-300'
+                                      : 'bg-rose-500/20 text-rose-300'
+                                  }`}
+                                >
+                                  {res === 'W' ? 'V' : 'D'}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="font-mono text-[11px] text-slate-500">—</span>
+                            )}
                           </div>
                         </td>
                         <td
@@ -402,6 +719,8 @@ export function StandingsConferenceTab({
                         </td>
                         <td
                           className={`py-2 px-2 text-right font-mono tabular-nums font-semibold ${
+                            experienceMode === 'advanced' ? '' : 'pr-3'
+                          } ${
                             r.diffAvg > 0
                               ? 'text-emerald-300'
                               : r.diffAvg < 0
@@ -433,6 +752,13 @@ export function StandingsConferenceTab({
           </section>
         ))}
       </div>
+
+      {/* Bottom Glossary Legend */}
+      <StandingsGlossaryLegend
+        variant="standings"
+        experienceMode={experienceMode}
+        isPartial={isPartial}
+      />
     </div>
   );
 }

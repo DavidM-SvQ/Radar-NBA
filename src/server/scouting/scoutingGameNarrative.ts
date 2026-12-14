@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { getPlayerPriorCareerBaseline } from "../nbaCareerHistoryService.ts";
 import { buildEditorialDirectivesPromptBlock, loadEditorialConfig } from "../editorialConfigService.ts";
-import { __name, formatThousandsEs, isSeason2026OrLater, normalizePlain } from "./scoutingConstants.ts";
+import { formatThousandsEs, isSeason2026OrLater, normalizePlain } from "./scoutingConstants.ts";
 import {
   readSharedPersistedNarrative,
   reportInflight,
@@ -132,7 +132,7 @@ export function createScoutingGameNarrative(
     const gameFlowParagraphs = [openingPacePara, turningPointPara, closingExecutionPara, clutchClosingPara].filter(Boolean);
 
     const paintAndThreeBattle = wt.ptsPaint !== null && lt.ptsPaint !== null ? `En la pizarra de espacios, **${winner.name}** **dominó la selección de tiro interior y exterior** con un ${wt.efgPct.toFixed(1)}% en tiro efectivo (${wt.fg3m}/${wt.fg3a} en triples) y ${wt.ptsPaint} puntos en la pintura frente a los ${lt.ptsPaint} de **${loser.shortName}**, mientras que en el rebote el pulso cerró ${wt.reb}-${lt.reb} (${wt.oreb} capturas ofensivas del ganador por ${lt.oreb} del rival).` : `En el pulso de los Cuatro Factores, **${winner.name}** **marcó diferencias desde la eficiencia real de tiro** con un ${wt.efgPct.toFixed(1)}% de acierto efectivo (${wt.fg3m}/${wt.fg3a} desde el perímetro) frente al ${lt.efgPct.toFixed(1)}% de **${loser.name}**, acompañando el acierto con un balance reboteador de ${wt.reb}-${lt.reb}.`;
-    const isNonTechnicalAbsence = __name((a) => a.statusType !== "coach_decision" && a.statusType !== "gleague" && a.statusType !== "foul_out", "isNonTechnicalAbsence");
+    const isNonTechnicalAbsence = (a) => a.statusType !== "coach_decision" && a.statusType !== "gleague" && a.statusType !== "foul_out";
     const awayMedAbs = report.away.absencesAndDnp.filter(isNonTechnicalAbsence);
     const homeMedAbs = report.home.absencesAndDnp.filter(isNonTechnicalAbsence);
     const awayFoulOuts = report.away.absencesAndDnp.filter((a) => a.statusType === "foul_out");
@@ -162,7 +162,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
 
     const basePayload: any = {
       eventId: report.eventId,
-      generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      generatedAt: (new Date()).toISOString(),
       engineMode: "empirical_fallback",
       chronicleVersion,
       groundingUsed: false,
@@ -216,7 +216,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
     const editorialCfg = await loadEditorialConfig(forceRefresh);
     const gameVersion: "v1_classic" | "v2_tactical" =
       editorialCfg.gameChronicleVersion === "v1_classic" ? "v1_classic" : "v2_tactical";
-    const cacheSchemaTag = gameVersion === "v2_tactical" ? "game_narrative_v21" : "game_narrative_v19";
+    const cacheSchemaTag = gameVersion === "v2_tactical" ? "game_narrative_v22" : "game_narrative_v20";
     const cacheKey = `${cacheSchemaTag}:${gameVersion}:e${editorialCfg.cacheEpoch}:${eventId}`;
     if (!forceRefresh) {
       const persisted = await readSharedPersistedNarrative(cacheKey);
@@ -337,7 +337,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         ...(espnRecap?.url ? [{ uri: espnRecap.url, title: espnRecap.title }] : []),
         ...matchPress?.sources || [],
       ];
-      const formatPlayerDossier = __name((p) => `#${p.jersey} ${p.name} (${p.position}, ${p.isStarter ? "Titular" : "Suplente"}): ${p.points} PTS, ${p.rebounds} REB (${p.oreb} OR), ${p.assists} AST, ${p.steals} ROB, ${p.blocks} TAP, ${p.turnovers} PER, ${p.fgm}/${p.fga} TC, ${p.fg3m}/${p.fg3a} T3, ${p.ftm}/${p.fta} TL, ${p.minutesFormatted} MIN, +/- ${p.plusMinus >= 0 ? `+${p.plusMinus}` : p.plusMinus}, GmSc ${p.gameScore.toFixed(1)}${p.tripleDouble ? " [TRIPLE-DOBLE]" : p.doubleDouble ? " [DOBLE-DOBLE]" : ""}`, "formatPlayerDossier");
+      const formatPlayerDossier = (p) => `#${p.jersey} ${p.name} (${p.position}, ${p.isStarter ? "Titular" : "Suplente"}): ${p.points} PTS, ${p.rebounds} REB (${p.oreb} OR), ${p.assists} AST, ${p.steals} ROB, ${p.blocks} TAP, ${p.turnovers} PER, ${p.fgm}/${p.fga} TC, ${p.fg3m}/${p.fg3a} T3, ${p.ftm}/${p.fta} TL, ${p.minutesFormatted} MIN, +/- ${p.plusMinus >= 0 ? `+${p.plusMinus}` : p.plusMinus}, GmSc ${p.gameScore.toFixed(1)}${p.tripleDouble ? " [TRIPLE-DOBLE]" : p.doubleDouble ? " [DOBLE-DOBLE]" : ""}`;
       const verifiedGamePlayers = [...report.away.starters.map((p) => p.name), ...report.away.bench.map((p) => p.name), ...report.away.absencesAndDnp.map((p) => p.name), ...report.home.starters.map((p) => p.name), ...report.home.bench.map((p) => p.name), ...report.home.absencesAndDnp.map((p) => p.name)];
       const isRelevantTechnicalDnp = (a) => (a.statusType === "coach_decision" || a.statusType === "gleague") && ((a.minAvg ?? 0) >= 12 || (a.ptsAvg ?? 0) >= 5 || a.isSpanish);
       const formatRelevantDnp = (a) => `#${a.jersey} ${a.name} [${a.statusLabel || "Decisión técnica"}${a.minAvg !== undefined ? ` · media ${a.ptsAvg?.toFixed(1) ?? "0.0"} PTS y ${a.minAvg.toFixed(1)} MIN` : ""}]`;
@@ -435,7 +435,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
           const payload = {
             eventId: report.eventId,
             date: report.date,
-            generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+            generatedAt: (new Date()).toISOString(),
             engineMode: "gemini_search",
             chronicleVersion: "v1_classic" as const,
             groundingUsed: false,
@@ -492,7 +492,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         `FACTOR DECISIVO (FOUR FACTORS): ${tacticalProfile.decisiveFactorLabel} — ${tacticalProfile.decisiveFactorSummary}`,
         `- ${tacticalProfile.away.abbr} (Visitante): eFG% ${tacticalProfile.away.efgPct}% | TOV% ${tacticalProfile.away.tovPct}% | OREB% ${tacticalProfile.away.orebPct}% | FTr ${tacticalProfile.away.ftRate}% | AST% ${tacticalProfile.away.astPct}% (canastas asistidas) | 3PAr ${tacticalProfile.away.threePointRatePct}% | Pintura ${tacticalProfile.away.ptsPaint ?? "s/d"} pts${tacticalProfile.away.paintSharePct !== null ? ` (${tacticalProfile.away.paintSharePct}% del total)` : ""}`,
         `- ${tacticalProfile.home.abbr} (Local): eFG% ${tacticalProfile.home.efgPct}% | TOV% ${tacticalProfile.home.tovPct}% | OREB% ${tacticalProfile.home.orebPct}% | FTr ${tacticalProfile.home.ftRate}% | AST% ${tacticalProfile.home.astPct}% (canastas asistidas) | 3PAr ${tacticalProfile.home.threePointRatePct}% | Pintura ${tacticalProfile.home.ptsPaint ?? "s/d"} pts${tacticalProfile.home.paintSharePct !== null ? ` (${tacticalProfile.home.paintSharePct}% del total)` : ""}`,
-        `QUINTETOS DE CIERRE DETECTADOS (ÚLTIMOS MINUTOS): ${tacticalProfile.away.abbr}: ${tacticalProfile.closingLineupAway.join(", ")} | ${tacticalProfile.home.abbr}: ${tacticalProfile.closingLineupHome.join(", ")}`,
+        `QUINTETOS DE CIERRE EN PISTA AL FINAL DEL PARTIDO (0:00): ${tacticalProfile.away.abbr}: ${tacticalProfile.closingLineupAway.join(", ")} | ${tacticalProfile.home.abbr}: ${tacticalProfile.closingLineupHome.join(", ")}`,
         `</perfil_tactico_four_factors>`,
       ].join("\n");
 
@@ -652,7 +652,7 @@ Como Factor X emergi\xF3 ${wSecond ? `**#${wSecond.jersey} ${wSecond.name}** (${
         const payload = {
           eventId: report.eventId,
           date: report.date,
-          generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          generatedAt: (new Date()).toISOString(),
           engineMode: "gemini_search",
           chronicleVersion: "v2_tactical" as const,
           groundingUsed: Boolean(groundingUsed || espnRecap || officialTracking),

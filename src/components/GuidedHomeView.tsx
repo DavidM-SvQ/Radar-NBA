@@ -15,6 +15,8 @@ import {
   type AnomalySignal,
   type ExperienceMode,
   type InjuriesRotationPayload,
+  type LeagueNewsPayload,
+  type NbaNewsItem,
   type PlayerSummary,
   type SeasonAwardsPayload,
   type StreakEntry,
@@ -93,6 +95,11 @@ import {
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { useHoverPreview } from '../context/HoverPreviewContext';
 import type { PlayerQuickTradePayload } from './PlayerQuickActions';
+import { HomeNewsDigestBlock } from './news/HomeNewsDigestBlock';
+import {
+  DEFAULT_NEWS_HUB_CONFIG,
+  type NewsHubConfig,
+} from '../utils/newsHubConfig';
 
 interface GuidedHomeViewProps {
   players: PlayerSummary[];
@@ -112,7 +119,11 @@ interface GuidedHomeViewProps {
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
   onNavigateSection: (section: ActiveSection) => void;
   injuriesData?: InjuriesRotationPayload | null;
+  newsData?: LeagueNewsPayload | null;
+  newsLoading?: boolean;
+  onSelectNewsItem?: (item: NbaNewsItem) => void;
   dailySummaryConfig?: DailySummaryConfig;
+  newsHubConfig?: NewsHubConfig;
   formIndexConfig?: FormIndexConfig;
   seasonAwardsData?: SeasonAwardsPayload | null;
   onOpenMvpAwards?: () => void;
@@ -149,7 +160,11 @@ export function GuidedHomeView({
   onInspectEntity,
   onNavigateSection,
   injuriesData = null,
+  newsData = null,
+  newsLoading = false,
+  onSelectNewsItem,
   dailySummaryConfig = DEFAULT_DAILY_SUMMARY_CONFIG,
+  newsHubConfig = DEFAULT_NEWS_HUB_CONFIG,
   formIndexConfig = DEFAULT_FORM_INDEX_CONFIG,
   seasonAwardsData = null,
   onOpenMvpAwards,
@@ -1876,6 +1891,27 @@ export function GuidedHomeView({
         />
       </div>
 
+      {/* BLOCK 00: Actualidad y Noticias NBA (Top editorial zone right below KPIs) */}
+      {dailySummaryConfig.showNewsBlock !== false && (
+        <HomeNewsDigestBlock
+          newsData={newsData}
+          newsLoading={newsLoading}
+          teams={teams}
+          watchlistIds={watchlistIds}
+          onlyWatchlist={onlyWatchlist}
+          activeTeamFilterAbbr={
+            unifiedFilters.team && unifiedFilters.team !== 'all'
+              ? unifiedFilters.team
+              : null
+          }
+          limit={dailySummaryConfig.newsLimit ?? 5}
+          windowHours={dailySummaryConfig.newsWindowHours ?? 72}
+          newsHubConfig={newsHubConfig}
+          onSelectNewsItem={onSelectNewsItem}
+          onOpenNewsHub={() => onNavigateSection('news')}
+        />
+      )}
+
       {/* BLOCK 01: Top N Desviaciones Positivas y Negativas (Vs su Media Habitual | Vs Media NBA) */}
       <section className="space-y-3">
         <div className="space-y-2.5">
@@ -1996,7 +2032,7 @@ export function GuidedHomeView({
                       }
                     }}
                     aria-label="Ventana personalizada en partidos"
-                    className="w-11 py-0.5 px-1 text-center text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded text-orange-300 font-semibold focus:outline-none focus:border-orange-500"
+                    className="w-11 py-0.5 px-1 text-center text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded text-orange-300 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                   />
                   <span className="font-mono">PJ</span>
                 </label>

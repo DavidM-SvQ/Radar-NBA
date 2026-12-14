@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
+  Ban,
   Calendar,
   Check,
   ClipboardPaste,
@@ -86,6 +87,7 @@ import { FantasyInjuriesAuditTab } from './fantasy/FantasyInjuriesAuditTab';
 import { FantasyRulesTab } from './fantasy/FantasyRulesTab';
 import { FantasyLeagueManagerModal } from './fantasy/FantasyLeagueManagerModal';
 import { FantasyBreakdownAuditModal } from './fantasy/FantasyBreakdownAuditModal';
+import { FantasyExcludedGamesModal } from './fantasy/FantasyExcludedGamesModal';
 
 export type { FantasyTab };
 
@@ -249,6 +251,7 @@ export function FantasyEspnAssistantView({
 
   // Modal & Manual Manager State
   const [rosterModalOpen, setRosterModalOpen] = useState<boolean>(false);
+  const [excludedGamesModalOpen, setExcludedGamesModalOpen] = useState<boolean>(false);
   const [managerTab, setManagerTab] = useState<ManagerModalTab>('my_team');
   const [selectedRivalTeamId, setSelectedRivalTeamId] = useState<string>('team_1');
   const [extraRivalSlotsCount, setExtraRivalSlotsCount] = useState<number>(DEFAULT_RIVAL_COUNT);
@@ -647,7 +650,12 @@ export function FantasyEspnAssistantView({
   // Precompute official Fantasy profile + smart injury/B2B weekly schedule projection for all NBA players
   const enrichedCatalog = useMemo(() => {
     return effectivePlayers.map((p) => {
-      const stats = computePlayerOfficialFantasyStats(p, 0, leagueState.gameCorrections);
+      const stats = computePlayerOfficialFantasyStats(
+        p,
+        0,
+        leagueState.gameCorrections,
+        leagueState.excludedGames
+      );
       const teamSched = activeWeek?.teamSchedules?.[p.teamAbbr] || {
         gamesCount: 0,
         b2bCount: 0,
@@ -680,7 +688,15 @@ export function FantasyEspnAssistantView({
         weekly,
       };
     });
-  }, [effectivePlayers, activeWeek, getPlayerInjury, teamsByAbbr, projectionMode, leagueState.gameCorrections]);
+  }, [
+    effectivePlayers,
+    activeWeek,
+    getPlayerInjury,
+    teamsByAbbr,
+    projectionMode,
+    leagueState.gameCorrections,
+    leagueState.excludedGames,
+  ]);
 
   const enrichedById = useMemo(() => {
     const map = new Map<string, (typeof enrichedCatalog)[number]>();
@@ -1252,7 +1268,8 @@ export function FantasyEspnAssistantView({
       const recent = computePlayerRecentWindowStats(
         item.player,
         leagueState.gameCorrections,
-        latestActiveSeasonDateIso
+        latestActiveSeasonDateIso,
+        leagueState.excludedGames
       );
       const nextWeekSched = targetWaiverWeekWindow?.teamSchedules?.[item.player.teamAbbr] || null;
       const nextWeekGamesCount = nextWeekSched?.gamesCount ?? 0;
@@ -1347,6 +1364,7 @@ export function FantasyEspnAssistantView({
     effectiveDropMember,
     targetWaiverWeekWindow,
     leagueState.gameCorrections,
+    leagueState.excludedGames,
   ]);
 
   const topReplacementFreeAgent = useMemo(() => {
@@ -1778,6 +1796,53 @@ export function FantasyEspnAssistantView({
     setTradeReceiveIds([]);
   };
 
+  const excludedGamesCount = useMemo(
+    () => Object.keys(leagueState.excludedGames || {}).length,
+    [leagueState.excludedGames]
+  );
+
+  const handleToggleExcludeGame = useCallback(
+    (
+      game: { eventId: string; date: string; awayAbbr?: string; homeAbbr?: string },
+      exclude: boolean,
+      reason?: string
+    ) => {
+      const safeEventId = String(game.eventId || '').trim();
+      if (!safeEventId) return;
+      const matchupLabel =
+        game.awayAbbr && game.homeAbbr
+          ? `${game.awayAbbr} @ ${game.homeAbbr} (${game.date})`
+          : `Partido ${safeEventId} (${game.date})`;
+
+      commitLeagueState((prev) => {
+        const nextExcluded = { ...(prev.excludedGames || {}) };
+        if (exclude) {
+          nextExcluded[safeEventId] = {
+            eventId: safeEventId,
+            date: game.date || getEasternTodayIso(),
+            awayAbbr: game.awayAbbr,
+            homeAbbr: game.homeAbbr,
+            reason: (reason || 'Final NBA Cup (No puntúa en Fantasy)').trim().slice(0, 140),
+            excludedAt: Date.now(),
+          };
+        } else {
+          delete nextExcluded[safeEventId];
+        }
+        return {
+          ...prev,
+          excludedGames: nextExcluded,
+        };
+      });
+
+      setActionBannerMsg(
+        exclude
+          ? `${matchupLabel} marcado como excluido (0 pts en Fantasy) y guardado.`
+          : `${matchupLabel} restaurado: vuelve a sumar puntos en el Fantasy.`
+      );
+    },
+    [commitLeagueState]
+  );
+
   const handleUndoLastBulkBatch = () => {
     if (!bulkUndoSnapshot) return;
     const restored = cloneFantasyLeagueState(bulkUndoSnapshot);
@@ -2025,6 +2090,25 @@ export function FantasyEspnAssistantView({
 
             <button
               type="button"
+              onClick={() => setExcludedGamesModalOpen(true)}
+              className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors text-center border ${
+                excludedGamesCount > 0
+                  ? 'bg-rose-500/15 border-rose-500/45 hover:bg-rose-500/25 text-rose-200'
+                  : 'bg-[#0B1120] border-[#1E293B] hover:border-rose-500/50 text-slate-100'
+              }`}
+              title="Excluir partidos exactos que no cuentan en el Fantasy (ej. Final NBA Cup)"
+            >
+              <Ban className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <span className="truncate">Partidos excluidos</span>
+              {excludedGamesCount > 0 && (
+                <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded bg-rose-500 text-slate-950 shrink-0 tabular-nums">
+                  {excludedGamesCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               disabled={contextRefreshing || contextLoading}
               onClick={() => void fetchNbaFantasyContext(true)}
               className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#0B1120] border border-[#1E293B] hover:border-slate-600 text-slate-300 hover:text-white rounded-lg transition-colors disabled:opacity-60 text-center"
@@ -2050,7 +2134,7 @@ export function FantasyEspnAssistantView({
               <select
                 value={activeWeek?.id || selectedWeekId}
                 onChange={(e) => setSelectedWeekId(e.target.value)}
-                className="w-full sm:w-72 px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 font-medium focus:outline-none focus:border-orange-500"
+                className="w-full sm:w-72 px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               >
                 {effectiveWeeks.map((wk) => (
                   <option key={wk.id} value={wk.id}>
@@ -2484,6 +2568,17 @@ export function FantasyEspnAssistantView({
         />
       )}
 
+      {/* MODAL 2: EXCLUDED FANTASY GAMES (0 PTS — E.G. NBA CUP FINAL) */}
+      {excludedGamesModalOpen && (
+        <FantasyExcludedGamesModal
+          teams={teams}
+          activeSeasonLabel={activeSeasonLabel}
+          leagueState={leagueState}
+          onClose={() => setExcludedGamesModalOpen(false)}
+          onToggleExcludeGame={handleToggleExcludeGame}
+        />
+      )}
+
       {/* MODAL 3: PLAYER GAME-BY-GAME FPTS AUDIT BREAKDOWN */}
       {inspectedPlayerForLogsId && enrichedById.get(inspectedPlayerForLogsId) && (
         <FantasyBreakdownAuditModal
@@ -2492,6 +2587,7 @@ export function FantasyEspnAssistantView({
           leagueState={leagueState}
           onClose={() => setInspectedPlayerForLogsId(null)}
           onSaveGameCorrection={handleSaveGameCorrection}
+          onToggleExcludeGame={handleToggleExcludeGame}
         />
       )}
     </div>

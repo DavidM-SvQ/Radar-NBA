@@ -71,7 +71,7 @@ export const UnifiedEntityFilterBar: React.FC<UnifiedEntityFilterBarProps> = ({
   };
 
   const baseSelectCls =
-    'w-full h-9 bg-[#0B1120] border border-[#1E293B] hover:border-slate-700 focus:border-orange-500/70 focus:outline-none rounded-md px-2.5 text-xs text-slate-200 transition-colors truncate';
+    'w-full h-9 bg-[#0B1120] border border-[#1E293B] hover:border-slate-700 focus:border-orange-500/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 rounded-md px-2.5 text-xs text-slate-200 transition-colors truncate';
 
   const disabledSelectCls =
     'w-full h-9 bg-[#0B1120]/50 border border-[#1E293B]/60 rounded-md px-2.5 text-xs text-slate-500 opacity-50 cursor-not-allowed truncate';
@@ -90,7 +90,7 @@ export const UnifiedEntityFilterBar: React.FC<UnifiedEntityFilterBarProps> = ({
               ? 'Plegar bloque de filtros de tabla'
               : 'Abrir bloque de filtros de tabla'
           }
-          className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left group py-0.5 focus:outline-none"
+          className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left group py-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
         >
           <div className="flex items-center gap-2 min-w-0">
             <Filter className="w-3.5 h-3.5 text-orange-400 shrink-0" />
@@ -519,7 +519,7 @@ export const UnifiedEntityFilterBar: React.FC<UnifiedEntityFilterBarProps> = ({
                   !filters.statFilter1 || filters.statFilter1.metric === 'all'
                     ? 'border-[#1E293B]/60 text-slate-600 opacity-50 cursor-not-allowed'
                     : 'border-[#1E293B] text-slate-200 focus:border-orange-500/70'
-                } rounded-md px-2.5 text-xs focus:outline-none transition-colors font-mono`}
+                } rounded-md px-2.5 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 transition-colors font-mono`}
               />
             </div>
           </div>
@@ -625,7 +625,7 @@ export const UnifiedEntityFilterBar: React.FC<UnifiedEntityFilterBarProps> = ({
                   !filters.statFilter2 || filters.statFilter2.metric === 'all'
                     ? 'border-[#1E293B]/60 text-slate-600 opacity-50 cursor-not-allowed'
                     : 'border-[#1E293B] text-slate-200 focus:border-orange-500/70'
-                } rounded-md px-2.5 text-xs focus:outline-none transition-colors font-mono`}
+                } rounded-md px-2.5 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 transition-colors font-mono`}
               />
             </div>
           </div>

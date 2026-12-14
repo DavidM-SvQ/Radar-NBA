@@ -12,7 +12,6 @@ import {
   normalizeThresholdsConfig,
 } from "./nbaConfigStore.ts";
 import {
-  __name,
   compileUnifiedPlayerStreakRules,
   diffDaysIso,
   evaluateBrokenCareerHighs,
@@ -29,6 +28,7 @@ import {
   fetchLiveScoreboardGames,
   getFullLeagueMemory,
 } from "./nbaDatasetAndBootstrap.ts";
+import { getCompletedSpecialExhibitionGames2027 } from "../nbaSnapshotStore.ts";
 
 function buildIndividualMatchupKeys(params) {
   const { awaySide, homeSide, winner, loser, winnerLog, loserLog, winnerTeam, loserTeam, winnerPlayers, loserPlayers, roleShifts, streakShifts, usedFamilyCounts } = params;
@@ -167,7 +167,7 @@ function buildIndividualMatchupKeys(params) {
     return effB - effA || b.score - a.score;
   });
   const picked = [];
-  const usedAxes = /* @__PURE__ */ new Set();
+  const usedAxes = new Set();
   for (const cand of ranked) {
     if (picked.length >= 2) break;
     if (usedAxes.has(cand.axis)) continue;
@@ -213,25 +213,50 @@ function isPostponedOrCancelledStatus(statusText?: string): boolean {
   );
 }
 async function getAvailableGameDayDates(forceRefresh = false) {
-  const full = await getFullLeagueMemory(forceRefresh);
-  const dateEventMap = /* @__PURE__ */ new Map();
+  const [full, biosMap] = await Promise.all([
+    getFullLeagueMemory(forceRefresh),
+    getPlayerBiosMap(false),
+  ]);
+  const specialGames = await getCompletedSpecialExhibitionGames2027(biosMap, { forceRefresh });
+  const dateEventMap = new Map();
   for (const t of full.teams) {
     for (const g of t.games) {
       const d = g.date.slice(0, 10);
       if (!d) continue;
       let entry = dateEventMap.get(d);
       if (!entry) {
-        entry = { seasonLabel: g.seasonLabel, eventIds: /* @__PURE__ */ new Set() };
+        entry = { seasonLabel: g.seasonLabel, eventIds: new Set(), regularIds: new Set(), exhibitionIds: new Set(), specialEventLabel: "" };
         dateEventMap.set(d, entry);
       }
       entry.eventIds.add(g.eventId);
+      entry.regularIds.add(g.eventId);
+    }
+  }
+  for (const sg of specialGames) {
+    const d = String(sg?.date || "").slice(0, 10);
+    if (!d || !sg?.eventId) continue;
+    let entry = dateEventMap.get(d);
+    if (!entry) {
+      entry = { seasonLabel: sg.seasonLabel || "2026-27", eventIds: new Set(), regularIds: new Set(), exhibitionIds: new Set(), specialEventLabel: "" };
+      dateEventMap.set(d, entry);
+    }
+    entry.eventIds.add(sg.eventId);
+    entry.exhibitionIds.add(sg.eventId);
+    if (sg.competitionLabel && !entry.specialEventLabel) {
+      entry.specialEventLabel = sg.competitionLabel;
     }
   }
   const availableDates = [...dateEventMap.entries()]
-    .map(([date, info]) => ({ date, seasonLabel: info.seasonLabel, gamesCount: info.eventIds.size }))
+    .map(([date, info]) => ({
+      date,
+      seasonLabel: info.seasonLabel,
+      gamesCount: info.eventIds.size,
+      ...(info.exhibitionIds.size > 0 && info.regularIds.size === 0 ? { isExhibition: true } : {}),
+      ...(info.specialEventLabel ? { specialEventLabel: info.specialEventLabel } : {}),
+    }))
     .sort((a, b) => b.date.localeCompare(a.date));
   const liveOrScheduledToday = await fetchLiveScoreboardGames(void 0, forceRefresh);
-  const incompleteLiveDates = /* @__PURE__ */ new Set<string>();
+  const incompleteLiveDates = new Set<string>();
   for (const lg of liveOrScheduledToday || []) {
     const lgDate = String(lg?.date || "").slice(0, 10);
     if (lgDate && !lg.isCompleted && !isPostponedOrCancelledStatus(lg?.statusText)) {
@@ -247,23 +272,52 @@ async function getAvailableGameDayDates(forceRefresh = false) {
   };
 }
 async function getGameDayPayload(requestedDate, forceRefresh = false) {
-  const full = await getFullLeagueMemory(forceRefresh);
-  const dateEventMap = /* @__PURE__ */ new Map();
+  const [full, biosMap] = await Promise.all([
+    getFullLeagueMemory(forceRefresh),
+    getPlayerBiosMap(false),
+  ]);
+  const specialGames = await getCompletedSpecialExhibitionGames2027(biosMap, { forceRefresh });
+  const specialGamesByEventId = new Map();
+  const dateEventMap = new Map();
   for (const t of full.teams) {
     for (const g of t.games) {
       const d = g.date.slice(0, 10);
       if (!d) continue;
       let entry = dateEventMap.get(d);
       if (!entry) {
-        entry = { seasonLabel: g.seasonLabel, eventIds: /* @__PURE__ */ new Set() };
+        entry = { seasonLabel: g.seasonLabel, eventIds: new Set(), regularIds: new Set(), exhibitionIds: new Set(), specialEventLabel: "" };
         dateEventMap.set(d, entry);
       }
       entry.eventIds.add(g.eventId);
+      entry.regularIds.add(g.eventId);
     }
   }
-  const availableDates = [...dateEventMap.entries()].map(([date, info]) => ({ date, seasonLabel: info.seasonLabel, gamesCount: info.eventIds.size })).sort((a, b) => b.date.localeCompare(a.date));
+  for (const sg of specialGames) {
+    const d = String(sg?.date || "").slice(0, 10);
+    if (!d || !sg?.eventId) continue;
+    specialGamesByEventId.set(sg.eventId, sg);
+    let entry = dateEventMap.get(d);
+    if (!entry) {
+      entry = { seasonLabel: sg.seasonLabel || "2026-27", eventIds: new Set(), regularIds: new Set(), exhibitionIds: new Set(), specialEventLabel: "" };
+      dateEventMap.set(d, entry);
+    }
+    entry.eventIds.add(sg.eventId);
+    entry.exhibitionIds.add(sg.eventId);
+    if (sg.competitionLabel && !entry.specialEventLabel) {
+      entry.specialEventLabel = sg.competitionLabel;
+    }
+  }
+  const availableDates = [...dateEventMap.entries()]
+    .map(([date, info]) => ({
+      date,
+      seasonLabel: info.seasonLabel,
+      gamesCount: info.eventIds.size,
+      ...(info.exhibitionIds.size > 0 && info.regularIds.size === 0 ? { isExhibition: true } : {}),
+      ...(info.specialEventLabel ? { specialEventLabel: info.specialEventLabel } : {}),
+    }))
+    .sort((a, b) => b.date.localeCompare(a.date));
   const liveOrScheduledToday = await fetchLiveScoreboardGames(void 0, forceRefresh);
-  const incompleteLiveDates = /* @__PURE__ */ new Set<string>();
+  const incompleteLiveDates = new Set<string>();
   for (const lg of liveOrScheduledToday || []) {
     const lgDate = String(lg?.date || "").slice(0, 10);
     if (lgDate && !lg.isCompleted && !isPostponedOrCancelledStatus(lg?.statusText)) {
@@ -273,9 +327,9 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
   const latestCompletedOpt = availableDates.find((d) => !incompleteLiveDates.has(d.date)) || availableDates[0];
   const cleanReq = (requestedDate || "").slice(0, 10);
   const selectedOpt = (cleanReq ? availableDates.find((d) => d.date === cleanReq) : null) || latestCompletedOpt;
-  const selectedDate = selectedOpt?.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const selectedDate = selectedOpt?.date || (new Date()).toISOString().slice(0, 10);
   const seasonLabel = selectedOpt?.seasonLabel || "2026-27";
-  const eventIdsSet = dateEventMap.get(selectedDate)?.eventIds || /* @__PURE__ */ new Set();
+  const eventIdsSet = dateEventMap.get(selectedDate)?.eventIds || new Set();
   const seasonTotals = [];
   for (const t of full.teams) {
     for (const g of t.games) {
@@ -285,7 +339,7 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
     }
   }
   const leagueAvgTotalPoints = seasonTotals.length > 0 ? round1(meanNums(seasonTotals)) : 228.4;
-  const nightLinesByEventSide = /* @__PURE__ */ new Map();
+  const nightLinesByEventSide = new Map();
   const allNightLines = [];
   const explosions = [];
   const slumps = [];
@@ -294,12 +348,36 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
   const activeStreaksCfg = getAutoStreaksConfig();
   const activeNotifCfg = await loadMilestoneNotificationsConfig(forceRefresh);
   const compiledGamedayStreakRules = compileUnifiedPlayerStreakRules(activeStreaksCfg, 0);
+  const specialGamesForDate = specialGames.filter((sg) => String(sg?.date || "").slice(0, 10) === selectedDate);
+  const playersByIdMap = new Map();
+  for (const plMem of full.allPlayers) {
+    playersByIdMap.set(plMem.id, plMem);
+  }
+  const nightEvaluations = [];
   for (const p of full.allPlayers) {
     const nightIdx = p.games.findIndex((g2) => eventIdsSet.has(g2.eventId) || g2.date.slice(0, 10) === selectedDate);
     if (nightIdx === -1) continue;
-    const g = p.games[nightIdx];
+    nightEvaluations.push({ p, g: p.games[nightIdx], nightIdx, isExhibitionGame: false });
+  }
+  for (const sg of specialGamesForDate) {
+    for (const pl of sg.playerLogs || []) {
+      const existingP = playersByIdMap.get(String(pl.playerId));
+      const pRef = existingP || {
+        id: String(pl.playerId),
+        name: String(pl.playerName || pl.playerId),
+        teamAbbr: String(pl.teamAbbr || ""),
+        position: String(pl.position || "G-F"),
+        games: [],
+      };
+      nightEvaluations.push({ p: pRef, g: pl, nightIdx: -1, isExhibitionGame: true });
+    }
+  }
+  for (const evalItem of nightEvaluations) {
+    const { p, g, nightIdx, isExhibitionGame } = evalItem;
     const nightTeamAbbr = g.teamAbbr || p.teamAbbr;
-    const priorGames = p.games.filter((_, idx) => idx !== nightIdx).slice(0, 25);
+    const priorGames = isExhibitionGame
+      ? (p.games || []).slice(0, 25)
+      : p.games.filter((_, idx) => idx !== nightIdx).slice(0, 25);
     let baselinePool = [...priorGames];
 
     // Prior Supplementation: If active season sample is small (< 15 games),
@@ -347,10 +425,10 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
     const usgAvg = round1(meanNums(baselinePool.map((x) => x.usgEst)));
     const fgaAvg = round1(meanNums(baselinePool.map((x) => x.fga)));
     const ptsDelta = round1(g.points - ptsAvg);
-    const staticSched = staticScheduleByGameId.get(g.eventId);
+    const staticSched = isExhibitionGame ? null : staticScheduleByGameId.get(g.eventId);
     const resolvedIsHome = staticSched
       ? (nightTeamAbbr === staticSched.homeAbbr || p.teamAbbr === staticSched.homeAbbr)
-      : g.isHome;
+      : Boolean(g.isHome);
     const line = { playerId: p.id, playerName: p.name, teamAbbr: nightTeamAbbr, position: p.position, opponentAbbr: g.opponentAbbr, isHome: resolvedIsHome, result: g.result, isStarter: typeof g.isStarter === "boolean" ? g.isStarter : void 0, minutes: g.minutes, points: g.points, rebounds: g.rebounds, oreb: g.oreb, assists: g.assists, steals: g.steals, blocks: g.blocks, stocks: g.stocks, turnovers: g.turnovers, fgm: g.fgm, fga: g.fga, fg3m: g.fg3m, fg3a: g.fg3a, ftm: g.ftm, fta: g.fta, plusMinus: g.plusMinus, tsPct: g.tsPct, efgPct: g.efgPct, usgEst: g.usgEst, gameScore: g.gameScore, ptsBaselineAvg: ptsAvg, ptsDelta, gmScBaselineAvg: gmScAvg };
     allNightLines.push(line);
     const sideKey = `${g.eventId}:${resolvedIsHome ? "home" : "away"}`;
@@ -394,8 +472,9 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
       const isStocksExplosion = (nightStocks >= cfg.explosionStocksMinTotal && (nightStocks - stocksAvg) >= cfg.explosionStocksDelta) || (nightStocks >= (cfg.explosionStocksMinTotal + 1) && zStocks >= 1.6);
 
       // Evaluar Récord Personal de Carrera (Career High histórico unificado con los baremos de Notificaciones)
+      // Nota: partidos especiales de exhibición (006..., como Final NBA Cup) no computan como récord oficial de Temporada Regular
       let brokenCareerHighs = [];
-      if (seasonLabel === "2026-27") {
+      if (!isExhibitionGame && seasonLabel === "2026-27") {
         const chrono27 = p.games
           .filter((x) => !x.seasonLabel || x.seasonLabel === "2026-27")
           .slice()
@@ -769,6 +848,7 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
         roleShifts.push({ playerId: p.id, playerName: p.name, teamAbbr: nightTeamAbbr, position: p.position, opponentAbbr: g.opponentAbbr, isHome: g.isHome, result: g.result, minutes: g.minutes, minutesAvg: minAvg, minutesDelta: minDelta, usgEst: g.usgEst, usgAvg, usgDelta, points: g.points, rebounds: g.rebounds, assists: g.assists, fga: g.fga, fgaAvg, plusMinus: g.plusMinus, gameScore: g.gameScore, shiftType, headlineSimple: `Salto a ${g.minutes.toFixed(0)} minutos (+${minDelta.toFixed(1)} vs media) con ${g.points} PTS y ${g.fga} tiros.`, headlineAdvanced: `${g.minutes.toFixed(0)} MIN (+${minDelta.toFixed(1)}) \xB7 ${g.usgEst.toFixed(1)}% USG (${usgDelta >= 0 ? "+" : ""}${usgDelta.toFixed(1)} pp) \xB7 ${g.fga} FGA (base ${fgaAvg.toFixed(1)}).` });
       }
     }
+    if (isExhibitionGame || nightIdx < 0) continue;
     const olderChrono = p.games.slice(nightIdx + 1);
     let bestPlayerShift: any = null;
     let bestPlayerPriority = 999;
@@ -865,33 +945,43 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
   roleShifts.sort((a, b) => b.minutesDelta + b.usgDelta * 0.6 - (a.minutesDelta + a.usgDelta * 0.6));
   streakShifts.sort((a, b) => b.streakCount - a.streakCount);
   const rawMatchups = [];
-  const recordUpTo = __name((tm) => {
+  const recordUpTo = (tm) => {
     const sl = tm.games.filter((x) => x.seasonLabel === seasonLabel && x.date.slice(0, 10) <= selectedDate);
     const w = sl.filter((x) => x.result === "W").length;
     return `${w}-${sl.length - w}`;
-  }, "recordUpTo");
+  };
   for (const eventId of eventIdsSet) {
     let homeTeam;
     let homeLog;
     let awayTeam;
     let awayLog;
-    const staticSched = staticScheduleByGameId.get(eventId);
-    for (const tm of full.teams) {
-      const gl = tm.games.find((x) => x.eventId === eventId);
-      if (!gl) continue;
-      const isHomeTeam = staticSched
-        ? tm.abbreviation === staticSched.homeAbbr
-        : gl.isHome;
-      if (isHomeTeam) {
-        homeTeam = tm;
-        homeLog = { ...gl, isHome: true };
-      } else {
-        awayTeam = tm;
-        awayLog = { ...gl, isHome: false };
+    const specGame = specialGamesByEventId.get(eventId);
+    if (specGame) {
+      homeTeam = full.teams.find((tm) => tm.abbreviation === specGame.homeAbbr);
+      awayTeam = full.teams.find((tm) => tm.abbreviation === specGame.awayAbbr);
+      if (homeTeam && awayTeam) {
+        homeLog = { ...specGame.homeLog, isHome: true };
+        awayLog = { ...specGame.awayLog, isHome: false };
+      }
+    } else {
+      const staticSched = staticScheduleByGameId.get(eventId);
+      for (const tm of full.teams) {
+        const gl = tm.games.find((x) => x.eventId === eventId);
+        if (!gl) continue;
+        const isHomeTeam = staticSched
+          ? tm.abbreviation === staticSched.homeAbbr
+          : gl.isHome;
+        if (isHomeTeam) {
+          homeTeam = tm;
+          homeLog = { ...gl, isHome: true };
+        } else {
+          awayTeam = tm;
+          awayLog = { ...gl, isHome: false };
+        }
       }
     }
     if (!homeTeam || !homeLog || !awayTeam || !awayLog) continue;
-    const positionSortRank = __name((rawPos) => {
+    const positionSortRank = (rawPos) => {
       const pUp = String(rawPos || "").trim().toUpperCase();
       if (pUp === "PG") return 1;
       if (pUp === "G") return 2;
@@ -905,8 +995,8 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
       if (pUp === "C-F") return 10;
       if (pUp === "C") return 11;
       return 12;
-    }, "positionSortRank");
-    const selectStartersAndSixthMan = __name((rotPlayers) => {
+    };
+    const selectStartersAndSixthMan = (rotPlayers) => {
       if (!rotPlayers || rotPlayers.length === 0) return [];
       const explicitStarters = rotPlayers.filter((x) => x.isStarter === true);
       let startersPool = [];
@@ -946,22 +1036,37 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
         ? { ...benchCandidates[0], isStarter: false, isSixthMan: true }
         : null;
       return bestSixthMan ? [...orderedStarters, bestSixthMan] : orderedStarters;
-    }, "selectStartersAndSixthMan");
-    const buildMatchSide = __name((tm, lg, role) => {
+    };
+    const buildMatchSide = (tm, lg, role) => {
       const rot = [...nightLinesByEventSide.get(`${eventId}:${role}`) || []].sort((a, b) => b.gameScore - a.gameScore || b.points - a.points);
       const featuredSix = selectStartersAndSixthMan(rot);
       return { allRot: rot, side: { teamId: tm.id, abbr: tm.abbreviation, name: tm.name, shortName: tm.shortName, recordAfter: recordUpTo(tm), score: lg.pointsFor, isWinner: lg.result === "W", fg3m: lg.fg3m, fg3a: lg.fg3a, fg3Pct: lg.fg3Pct, efgPct: lg.efgPct, tsPct: lg.tsPct, reb: lg.reb, oreb: lg.oreb, orebPct: lg.orebPct, ast: lg.ast, tov: lg.tov, tovPct: lg.tovPct, ftm: lg.ftm, fta: lg.fta, offRtg: lg.offRtg, defRtg: lg.defRtg, netRtg: lg.netRtg, pace: lg.pace, isBackToBack: lg.isBackToBack, topPlayer: rot[0] || null, rotationPlayers: featuredSix } };
-    }, "buildMatchSide");
+    };
     const awayBuilt = buildMatchSide(awayTeam, awayLog, "away");
     const homeBuilt = buildMatchSide(homeTeam, homeLog, "home");
     const awaySide = awayBuilt.side;
     const homeSide = homeBuilt.side;
-    rawMatchups.push({ eventId, awayTeam, awayLog, awaySide, awayAllPlayers: awayBuilt.allRot, homeTeam, homeLog, homeSide, homeAllPlayers: homeBuilt.allRot, margin: Math.abs(awaySide.score - homeSide.score), totalPoints: awaySide.score + homeSide.score });
+    rawMatchups.push({
+      eventId,
+      awayTeam,
+      awayLog,
+      awaySide,
+      awayAllPlayers: awayBuilt.allRot,
+      homeTeam,
+      homeLog,
+      homeSide,
+      homeAllPlayers: homeBuilt.allRot,
+      margin: Math.abs(awaySide.score - homeSide.score),
+      totalPoints: awaySide.score + homeSide.score,
+      isExhibition: Boolean(specGame),
+      competitionType: specGame?.competitionType,
+      competitionLabel: specGame?.competitionLabel,
+    });
   }
   rawMatchups.sort((a, b) => a.margin - b.margin || b.totalPoints - a.totalPoints);
-  const usedFamilyCounts = /* @__PURE__ */ new Map();
+  const usedFamilyCounts = new Map();
   const matchups = rawMatchups.map((rm) => {
-    const { eventId, awayTeam, awayLog, awaySide, awayAllPlayers, homeTeam, homeLog, homeSide, homeAllPlayers, margin, totalPoints } = rm;
+    const { eventId, awayTeam, awayLog, awaySide, awayAllPlayers, homeTeam, homeLog, homeSide, homeAllPlayers, margin, totalPoints, isExhibition, competitionType, competitionLabel } = rm;
     const winner = awaySide.isWinner ? awaySide : homeSide;
     const loser = awaySide.isWinner ? homeSide : awaySide;
     const winnerLog = awaySide.isWinner ? awayLog : homeLog;
@@ -972,7 +1077,10 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
     const loserPlayers = awaySide.isWinner ? homeAllPlayers : awayAllPlayers;
     let contextTag = "Duelo de temporada regular";
     let contextTone = "slate";
-    if (margin <= 3) {
+    if (isExhibition) {
+      contextTag = competitionLabel || "Final Emirates NBA Cup";
+      contextTone = "amber";
+    } else if (margin <= 3) {
       contextTag = "Final de infarto (Clutch)";
       contextTone = "amber";
     } else if (margin <= 6) {
@@ -998,10 +1106,25 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
       contextTone = "slate";
     }
     const keys = buildIndividualMatchupKeys({ awaySide, homeSide, winner, loser, winnerLog, loserLog, winnerTeam, loserTeam, winnerPlayers, loserPlayers, roleShifts, streakShifts, usedFamilyCounts });
-    return { eventId, date: selectedDate, seasonLabel, contextTag, contextTone, margin, totalPoints, pace: homeLog.pace, away: awaySide, home: homeSide, keyTakeawaysSimple: keys.simple, keyTakeawaysAdvanced: keys.advanced, heroicClinchers: [] };
+    return {
+      eventId,
+      date: selectedDate,
+      seasonLabel,
+      contextTag,
+      contextTone,
+      margin,
+      totalPoints,
+      pace: homeLog.pace,
+      away: awaySide,
+      home: homeSide,
+      keyTakeawaysSimple: keys.simple,
+      keyTakeawaysAdvanced: keys.advanced,
+      heroicClinchers: [],
+      ...(isExhibition ? { isExhibition: true, competitionType, competitionLabel } : {}),
+    };
   });
   try {
-    const closeMatchups = matchups.filter((m) => m.margin <= 5 && /^002\d{7}$/.test(String(m.eventId || "")));
+    const closeMatchups = matchups.filter((m) => m.margin <= 5 && /^(002|006)\d{7}$/.test(String(m.eventId || "")));
     if (closeMatchups.length > 0) {
       const playerLookupById = new Map();
       for (const pl of full.allPlayers || []) {
@@ -1077,7 +1200,36 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
   const gamesCount = matchups.length;
   const avgTotalPoints = gamesCount > 0 ? round1(meanNums(matchups.map((m) => m.totalPoints))) : leagueAvgTotalPoints;
   const avgPace = gamesCount > 0 ? round1(meanNums(matchups.map((m) => m.pace))) : 99.6;
-  return { generatedAt: (/* @__PURE__ */ new Date()).toISOString(), dataSource: full.s2027.dataSource, selectedDate, seasonLabel, availableDates, pulse: { gamesCount, avgTotalPoints, leagueAvgTotalPoints, closeGamesCount: matchups.filter((m) => m.margin <= 5).length, blowoutsCount: matchups.filter((m) => m.margin >= 15).length, roadWinsCount: matchups.filter((m) => m.away.isWinner).length, avgPace }, mvpOfTheNight, topExplosion: explosions[0] || null, statementTeamWin, idealFive, matchups, explosions: explosions.slice(0, 12), slumps: slumps.slice(0, 12), roleShifts: roleShifts.slice(0, 12), streakShifts: streakShifts.slice(0, 16), liveOrScheduledToday };
+  const isExhibitionSlate = matchups.length > 0 && matchups.every((m) => Boolean(m.isExhibition));
+  const specialEventLabel = specialGamesForDate[0]?.competitionLabel || undefined;
+  return {
+    generatedAt: (new Date()).toISOString(),
+    dataSource: full.s2027.dataSource,
+    selectedDate,
+    seasonLabel,
+    availableDates,
+    ...(isExhibitionSlate ? { isExhibitionSlate: true } : {}),
+    ...(specialEventLabel ? { specialEventLabel } : {}),
+    pulse: {
+      gamesCount,
+      avgTotalPoints,
+      leagueAvgTotalPoints,
+      closeGamesCount: matchups.filter((m) => m.margin <= 5).length,
+      blowoutsCount: matchups.filter((m) => m.margin >= 15).length,
+      roadWinsCount: matchups.filter((m) => m.away.isWinner).length,
+      avgPace,
+    },
+    mvpOfTheNight,
+    topExplosion: explosions[0] || null,
+    statementTeamWin,
+    idealFive,
+    matchups,
+    explosions: explosions.slice(0, 12),
+    slumps: slumps.slice(0, 12),
+    roleShifts: roleShifts.slice(0, 12),
+    streakShifts: streakShifts.slice(0, 16),
+    liveOrScheduledToday,
+  };
 }
 
 async function getGamedayThresholdsSeasonCounts(rawConfig) {

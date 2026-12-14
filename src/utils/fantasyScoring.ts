@@ -1,5 +1,6 @@
 import type {
   FantasyAbsenceTier,
+  FantasyExcludedGame,
   FantasyInjurySeverity,
   FantasyProjectionMode,
   PlayerGameLog,
@@ -269,10 +270,27 @@ export interface PlayerOfficialFantasyStats {
   avgTurnovers: number;
 }
 
+export function getFantasyGameExclusion(
+  eventId: string | undefined,
+  excludedGames?: Record<string, FantasyExcludedGame>
+): FantasyExcludedGame | null {
+  if (!eventId || !excludedGames) return null;
+  const hit = excludedGames[eventId];
+  return hit ? hit : null;
+}
+
+export function isFantasyGameExcluded(
+  eventId: string | undefined,
+  excludedGames?: Record<string, FantasyExcludedGame>
+): boolean {
+  return Boolean(getFantasyGameExclusion(eventId, excludedGames));
+}
+
 export function computePlayerOfficialFantasyStats(
   player: PlayerSummary,
   seasonEjections = 0,
-  gameCorrections?: Record<string, { fptsDelta: number; reason?: string }>
+  gameCorrections?: Record<string, { fptsDelta: number; reason?: string }>,
+  excludedGames?: Record<string, FantasyExcludedGame>
 ): PlayerOfficialFantasyStats {
   const allGames = player.games || [];
   if (allGames.length === 0) {
@@ -328,7 +346,33 @@ export function computePlayerOfficialFantasyStats(
     };
   }
 
-  const evalGames = g2027;
+  const evalGames = excludedGames
+    ? g2027.filter((g) => !isFantasyGameExcluded(g.eventId, excludedGames))
+    : g2027;
+  if (evalGames.length === 0) {
+    return {
+      gamesPlayed: 0,
+      currentSeasonGamesPlayed: g2027.length,
+      minutesAvg: 0,
+      seasonTotalFpts: 0,
+      seasonAvgFpts: 0,
+      last5AvgFpts: 0,
+      last10AvgFpts: 0,
+      formDeltaLast5: 0,
+      weightedFptsPerGame: 0,
+      stdDevFpts: 0,
+      floorFpts: 0,
+      ceilingFpts: 0,
+      avgShootingMakePts: 0,
+      avgShootingMissPenaltyPts: 0,
+      avgReboundPts: 0,
+      avgOreb: 0,
+      avgDreb: 0,
+      avgPlaymakingDefensePts: 0,
+      avgNegativeDisciplinePts: 0,
+      avgTurnovers: 0,
+    };
+  }
   const breakdowns = evalGames.map((g) => {
     const base = computeOfficialGameFptsBreakdown(g, 0);
     if (!gameCorrections) return base;

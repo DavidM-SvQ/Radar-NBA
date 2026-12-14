@@ -1,11 +1,17 @@
 import crypto from "crypto";
+import { promisify } from "util";
 import zlib from "zlib";
 import type { NextFunction, Request, Response } from "express";
+
+const brotliCompressAsync = promisify(zlib.brotliCompress);
+const gzipCompressAsync = promisify(zlib.gzip);
 
 export interface PreserializedJsonBuffers {
   jsonBuffer: Buffer;
   gzipBuffer?: Buffer;
   brBuffer?: Buffer;
+  gzipPromise?: Promise<Buffer>;
+  brPromise?: Promise<Buffer>;
   etag?: string;
 }
 
@@ -17,6 +23,8 @@ interface CachedHttpEntry {
   jsonBuffer: Buffer;
   gzipBuffer: Buffer | null;
   brBuffer: Buffer | null;
+  gzipPromise?: Promise<Buffer>;
+  brPromise?: Promise<Buffer>;
   byteWeight: number;
   expiresAt: number;
 }
@@ -66,8 +74,8 @@ function etagMatchesHeader(ifNoneMatchHeader: string | string[] | undefined, eta
   return false;
 }
 
-function compressBrotli(buf: Buffer): Buffer {
-  return zlib.brotliCompressSync(buf, {
+async function compressBrotliAsync(buf: Buffer): Promise<Buffer> {
+  return brotliCompressAsync(buf, {
     params: {
       [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
       [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
@@ -75,8 +83,8 @@ function compressBrotli(buf: Buffer): Buffer {
   });
 }
 
-function compressGzip(buf: Buffer): Buffer {
-  return zlib.gzipSync(buf, { level: 6 });
+async function compressGzipAsync(buf: Buffer): Promise<Buffer> {
+  return gzipCompressAsync(buf, { level: 6 });
 }
 
 function resolvePreferredEncoding(req: Request): "br" | "gzip" | "identity" {
@@ -124,6 +132,20 @@ function evictEntry(key: string) {
   httpResponseLru.delete(key);
 }
 
+function enforceLruBudget(protectedKey?: string) {
+  while (httpResponseLru.size > MAX_CACHE_ENTRIES || totalCachedBytes > MAX_CACHE_TOTAL_BYTES) {
+    let keyToEvict: string | undefined;
+    for (const candidateKey of httpResponseLru.keys()) {
+      if (candidateKey !== protectedKey || httpResponseLru.size === 1) {
+        keyToEvict = candidateKey;
+        break;
+      }
+    }
+    if (!keyToEvict) break;
+    evictEntry(keyToEvict);
+  }
+}
+
 function setLruEntry(entry: CachedHttpEntry) {
   evictEntry(entry.urlKey);
   if (entry.byteWeight > MAX_CACHE_TOTAL_BYTES / 2) {
@@ -131,12 +153,7 @@ function setLruEntry(entry: CachedHttpEntry) {
   }
   httpResponseLru.set(entry.urlKey, entry);
   totalCachedBytes += entry.byteWeight;
-
-  while (httpResponseLru.size > MAX_CACHE_ENTRIES || totalCachedBytes > MAX_CACHE_TOTAL_BYTES) {
-    const oldestKey = httpResponseLru.keys().next().value;
-    if (!oldestKey) break;
-    evictEntry(oldestKey);
-  }
+  enforceLruBudget(entry.urlKey);
 }
 
 function stripRefreshParam(originalUrl: string): string {
@@ -149,6 +166,113 @@ function stripRefreshParam(originalUrl: string): string {
   } catch {
     return originalUrl;
   }
+}
+
+function writeBufferResponse(
+  res: Response,
+  payload: Buffer,
+  encoding?: "br" | "gzip"
+) {
+  if (res.writableEnded || res.destroyed) return;
+  if (encoding) {
+    res.setHeader("Content-Encoding", encoding);
+  }
+  res.setHeader("Content-Length", String(payload.byteLength));
+  res.end(payload);
+}
+
+async function getOrCompressEntryBuffer(
+  entry: CachedHttpEntry,
+  enc: "br" | "gzip"
+): Promise<Buffer> {
+  if (enc === "br") {
+    if (entry.brBuffer) return entry.brBuffer;
+    if (!entry.brPromise) {
+      entry.brPromise = compressBrotliAsync(entry.jsonBuffer)
+        .then((buf) => {
+          entry.brBuffer = buf;
+          entry.brPromise = undefined;
+          const added = buf.byteLength;
+          entry.byteWeight += added;
+          if (httpResponseLru.get(entry.urlKey) === entry) {
+            totalCachedBytes += added;
+            if (entry.byteWeight > MAX_CACHE_TOTAL_BYTES / 2) {
+              evictEntry(entry.urlKey);
+            } else {
+              enforceLruBudget(entry.urlKey);
+            }
+          }
+          return buf;
+        })
+        .catch((err) => {
+          entry.brPromise = undefined;
+          throw err;
+        });
+    }
+    return entry.brPromise;
+  }
+
+  if (entry.gzipBuffer) return entry.gzipBuffer;
+  if (!entry.gzipPromise) {
+    entry.gzipPromise = compressGzipAsync(entry.jsonBuffer)
+      .then((buf) => {
+        entry.gzipBuffer = buf;
+        entry.gzipPromise = undefined;
+        const added = buf.byteLength;
+        entry.byteWeight += added;
+        if (httpResponseLru.get(entry.urlKey) === entry) {
+          totalCachedBytes += added;
+          if (entry.byteWeight > MAX_CACHE_TOTAL_BYTES / 2) {
+            evictEntry(entry.urlKey);
+          } else {
+            enforceLruBudget(entry.urlKey);
+          }
+        }
+        return buf;
+      })
+      .catch((err) => {
+        entry.gzipPromise = undefined;
+        throw err;
+      });
+  }
+  return entry.gzipPromise;
+}
+
+async function getOrCompressPreserializedBuffer(
+  buffers: PreserializedJsonBuffers,
+  enc: "br" | "gzip"
+): Promise<Buffer> {
+  if (enc === "br") {
+    if (buffers.brBuffer) return buffers.brBuffer;
+    if (!buffers.brPromise) {
+      buffers.brPromise = compressBrotliAsync(buffers.jsonBuffer)
+        .then((buf) => {
+          buffers.brBuffer = buf;
+          buffers.brPromise = undefined;
+          return buf;
+        })
+        .catch((err) => {
+          buffers.brPromise = undefined;
+          throw err;
+        });
+    }
+    return buffers.brPromise;
+  }
+
+  if (buffers.gzipBuffer) return buffers.gzipBuffer;
+  if (!buffers.gzipPromise) {
+    buffers.gzipPromise = compressGzipAsync(buffers.jsonBuffer)
+      .then((buf) => {
+        buffers.gzipBuffer = buf;
+        buffers.gzipPromise = undefined;
+        return buf;
+      })
+      .catch((err) => {
+        buffers.gzipPromise = undefined;
+        throw err;
+      });
+  }
+  return buffers.gzipPromise;
 }
 
 function sendCompressedEntry(req: Request, res: Response, entry: CachedHttpEntry, cacheStatus: "HIT" | "MISS") {
@@ -167,45 +291,38 @@ function sendCompressedEntry(req: Request, res: Response, entry: CachedHttpEntry
   }
 
   const enc = entry.jsonBuffer.byteLength >= MIN_COMPRESS_BYTES ? resolvePreferredEncoding(req) : "identity";
-  if (enc === "br") {
-    if (!entry.brBuffer) {
-      entry.brBuffer = compressBrotli(entry.jsonBuffer);
-      const added = entry.brBuffer.byteLength;
-      entry.byteWeight += added;
-      if (httpResponseLru.has(entry.urlKey)) totalCachedBytes += added;
+  if (enc === "br" || enc === "gzip") {
+    const readyBuffer = enc === "br" ? entry.brBuffer : entry.gzipBuffer;
+    if (readyBuffer) {
+      if (enc === "br") metrics.brotliResponses += 1;
+      else metrics.gzipResponses += 1;
+      metrics.rawBytesBeforeCompression += entry.jsonBuffer.byteLength;
+      metrics.compressedBytesSent += readyBuffer.byteLength;
+      writeBufferResponse(res, readyBuffer, enc);
+      return;
     }
-    metrics.brotliResponses += 1;
-    metrics.rawBytesBeforeCompression += entry.jsonBuffer.byteLength;
-    metrics.compressedBytesSent += entry.brBuffer.byteLength;
-    res.setHeader("Content-Encoding", "br");
-    res.setHeader("Content-Length", String(entry.brBuffer.byteLength));
-    res.end(entry.brBuffer);
+
+    void getOrCompressEntryBuffer(entry, enc)
+      .then((compressed) => {
+        if (res.writableEnded || res.destroyed) return;
+        if (enc === "br") metrics.brotliResponses += 1;
+        else metrics.gzipResponses += 1;
+        metrics.rawBytesBeforeCompression += entry.jsonBuffer.byteLength;
+        metrics.compressedBytesSent += compressed.byteLength;
+        writeBufferResponse(res, compressed, enc);
+      })
+      .catch(() => {
+        writeBufferResponse(res, entry.jsonBuffer);
+      });
     return;
   }
 
-  if (enc === "gzip") {
-    if (!entry.gzipBuffer) {
-      entry.gzipBuffer = compressGzip(entry.jsonBuffer);
-      const added = entry.gzipBuffer.byteLength;
-      entry.byteWeight += added;
-      if (httpResponseLru.has(entry.urlKey)) totalCachedBytes += added;
-    }
-    metrics.gzipResponses += 1;
-    metrics.rawBytesBeforeCompression += entry.jsonBuffer.byteLength;
-    metrics.compressedBytesSent += entry.gzipBuffer.byteLength;
-    res.setHeader("Content-Encoding", "gzip");
-    res.setHeader("Content-Length", String(entry.gzipBuffer.byteLength));
-    res.end(entry.gzipBuffer);
-    return;
-  }
-
-  res.setHeader("Content-Length", String(entry.jsonBuffer.byteLength));
-  res.end(entry.jsonBuffer);
+  writeBufferResponse(res, entry.jsonBuffer);
 }
 
 /**
  * Sends pre-serialized JSON buffers (e.g. /api/nba/bootstrap & /api/nba/scoreboard)
- * with Brotli/Gzip negotiation and ETag/304 conditional response support.
+ * with non-blocking async Brotli/Gzip negotiation and ETag/304 conditional response support.
  */
 export function sendPreserializedJsonBuffers(
   req: Request,
@@ -226,34 +343,33 @@ export function sendPreserializedJsonBuffers(
   }
 
   const enc = buffers.jsonBuffer.byteLength >= MIN_COMPRESS_BYTES ? resolvePreferredEncoding(req) : "identity";
-  if (enc === "br") {
-    if (!buffers.brBuffer) {
-      buffers.brBuffer = compressBrotli(buffers.jsonBuffer);
+  if (enc === "br" || enc === "gzip") {
+    const readyBuffer = enc === "br" ? buffers.brBuffer : buffers.gzipBuffer;
+    if (readyBuffer) {
+      if (enc === "br") metrics.brotliResponses += 1;
+      else metrics.gzipResponses += 1;
+      metrics.rawBytesBeforeCompression += buffers.jsonBuffer.byteLength;
+      metrics.compressedBytesSent += readyBuffer.byteLength;
+      writeBufferResponse(res, readyBuffer, enc);
+      return;
     }
-    metrics.brotliResponses += 1;
-    metrics.rawBytesBeforeCompression += buffers.jsonBuffer.byteLength;
-    metrics.compressedBytesSent += buffers.brBuffer.byteLength;
-    res.setHeader("Content-Encoding", "br");
-    res.setHeader("Content-Length", String(buffers.brBuffer.byteLength));
-    res.end(buffers.brBuffer);
+
+    void getOrCompressPreserializedBuffer(buffers, enc)
+      .then((compressed) => {
+        if (res.writableEnded || res.destroyed) return;
+        if (enc === "br") metrics.brotliResponses += 1;
+        else metrics.gzipResponses += 1;
+        metrics.rawBytesBeforeCompression += buffers.jsonBuffer.byteLength;
+        metrics.compressedBytesSent += compressed.byteLength;
+        writeBufferResponse(res, compressed, enc);
+      })
+      .catch(() => {
+        writeBufferResponse(res, buffers.jsonBuffer);
+      });
     return;
   }
 
-  if (enc === "gzip") {
-    if (!buffers.gzipBuffer) {
-      buffers.gzipBuffer = compressGzip(buffers.jsonBuffer);
-    }
-    metrics.gzipResponses += 1;
-    metrics.rawBytesBeforeCompression += buffers.jsonBuffer.byteLength;
-    metrics.compressedBytesSent += buffers.gzipBuffer.byteLength;
-    res.setHeader("Content-Encoding", "gzip");
-    res.setHeader("Content-Length", String(buffers.gzipBuffer.byteLength));
-    res.end(buffers.gzipBuffer);
-    return;
-  }
-
-  res.setHeader("Content-Length", String(buffers.jsonBuffer.byteLength));
-  res.end(buffers.jsonBuffer);
+  writeBufferResponse(res, buffers.jsonBuffer);
 }
 
 /**

@@ -1,11 +1,11 @@
 // @ts-nocheck
-import { __name, normalizePlain, round1 } from "./scoutingConstants.ts";
+import { normalizePlain, round1 } from "./scoutingConstants.ts";
 
 const KNOWN_NBA_COACH_NAMES = ["Tom Thibodeau", "Coach Thibs", "Thibodeau", "Thibs", "Mike Brown", "Joe Mazzulla", "Mazzulla", "Kenny Atkinson", "JB Bickerstaff", "J.B. Bickerstaff", "Bickerstaff", "Erik Spoelstra", "Spoelstra", "Rick Carlisle", "Carlisle", "Nick Nurse", "Doc Rivers", "Billy Donovan", "Jamahl Mosley", "Quin Snyder", "Charles Lee", "Jordi Fern\xE1ndez", "Jordi Fernandez", "Darko Rajakovic", "Darko Rajakovi\u0107", "Rajakovic", "Rajakovi\u0107", "Brian Keefe", "Mark Daigneault", "Daigneault", "Chris Finch", "JJ Redick", "J.J. Redick", "Redick", "Steve Kerr", "Tyronn Lue", "Ty Lue", "Ime Udoka", "Udoka", "Jason Kidd", "Michael Malone", "Mike Malone", "David Adelman", "Taylor Jenkins", "Tuomas Iisalo", "Iisalo", "Mike Budenholzer", "Budenholzer", "Frank Vogel", "Darvin Ham", "Monty Williams", "Adrian Griffin", "Jacque Vaughn", "Gregg Popovich", "Popovich", "Mitch Johnson", "Willie Green", "Will Hardy", "Chauncey Billups", "Doug Christie", "Jordan Ott", "James Borrego", "Terry Stotts", "Tiago Splitter", "Sam Cassell", "Micah Nori", "Chris Quinn", "Jeff Van Gundy", "Stan Van Gundy", "Brad Stevens", "Pat Riley", "Leon Rose", "Rob Pelinka", "Sam Presti", "Daryl Morey", "Masai Ujiri", "Danny Ainge"].sort((a, b) => b.length - a.length);
 const NBA_TEAM_SAFE_TOKENS = ["atlanta", "hawks", "atl", "boston", "celtics", "bos", "brooklyn", "nets", "bkn", "charlotte", "hornets", "cha", "chicago", "bulls", "chi", "cleveland", "cavaliers", "cavs", "cle", "dallas", "mavericks", "mavs", "dal", "denver", "nuggets", "den", "detroit", "pistons", "det", "golden state", "warriors", "gsw", "houston", "rockets", "hou", "indiana", "pacers", "ind", "los angeles", "clippers", "lakers", "lac", "lal", "memphis", "grizzlies", "mem", "miami", "heat", "mia", "milwaukee", "bucks", "mil", "minnesota", "timberwolves", "wolves", "min", "new orleans", "pelicans", "nop", "new york", "knicks", "nyk", "oklahoma city", "thunder", "okc", "orlando", "magic", "orl", "philadelphia", "sixers", "76ers", "phi", "phoenix", "suns", "phx", "portland", "trail blazers", "blazers", "por", "sacramento", "kings", "sac", "san antonio", "spurs", "sas", "toronto", "raptors", "tor", "utah", "jazz", "uta", "washington", "wizards", "was", "nba"];
 function buildVerifiedPlayerTokenSet(playerNames) {
-  const set = /* @__PURE__ */ new Set();
-  const suffixes = /* @__PURE__ */ new Set(["jr", "jr.", "sr", "sr.", "ii", "iii", "iv"]);
+  const set = new Set();
+  const suffixes = new Set(["jr", "jr.", "sr", "sr.", "ii", "iii", "iv"]);
   for (const raw of playerNames) {
     const clean = normalizePlain(raw);
     if (!clean) continue;
@@ -30,7 +30,7 @@ export function sanitizeUnverifiedCoachClaims(text, verifiedPlayerNames = [], ve
   const coachTokens = buildVerifiedPlayerTokenSet(verifiedCoachNames.flatMap((c) => [c, String(c || "").replace(/\./g, "")]));
   const normSourceText = normalizePlain(String(verifiedSourceText || "")).replace(/\./g, "");
   const teamTokens = new Set(NBA_TEAM_SAFE_TOKENS.map((t) => normalizePlain(t)));
-  const isVerifiedCoachInSource = __name((normCandidate) => {
+  const isVerifiedCoachInSource = (normCandidate) => {
     if (!normCandidate) return false;
     const flat = normCandidate.replace(/\./g, "");
     if (coachTokens.has(normCandidate) || coachTokens.has(flat)) return true;
@@ -41,8 +41,8 @@ export function sanitizeUnverifiedCoachClaims(text, verifiedPlayerNames = [], ve
       }
     }
     return false;
-  }, "isVerifiedCoachInSource");
-  const isVerifiedPlayerOrTeam = __name((candidate) => {
+  };
+  const isVerifiedPlayerOrTeam = (candidate) => {
     const norm = normalizePlain(candidate.replace(/\*/g, "")).replace(/^(?:los|las|el|la|de|del)\s+/, "");
     if (!norm) return true;
     if (playerTokens.has(norm) || teamTokens.has(norm) || isVerifiedCoachInSource(norm)) return true;
@@ -50,7 +50,7 @@ export function sanitizeUnverifiedCoachClaims(text, verifiedPlayerNames = [], ve
       if (t.length >= 4 && norm.includes(t)) return true;
     }
     return false;
-  }, "isVerifiedPlayerOrTeam");
+  };
   let out = text;
   out = out.replace(/\b([Ee]l|[Ss]u)\s+(?:[Ee]ntrenador(?:\s+jefe)?|[Tt]écnico|[Pp]reparador)\s+de\s+((?:los\s+|las\s+)?[\p{L}\d\s]{2,26}?),\s*([A-ZÁÉÍÓÚÑ][\p{L}.'-]+(?:\s+[A-ZÁÉÍÓÚÑ][\p{L}.'-]+){0,2})\s*,?/gu, (match, determiner, teamPhrase, person) => {
     if (isVerifiedPlayerOrTeam(person)) return match;
@@ -1093,6 +1093,7 @@ export function computeGameTacticalProfile(report: any) {
     decisiveFactorSummary: topFactor.summary,
     closingLineupAway: pbpClosingAway.length >= 3 ? pbpClosingAway.slice(0, 5) : fallbackClosing(report.away),
     closingLineupHome: pbpClosingHome.length >= 3 ? pbpClosingHome.slice(0, 5) : fallbackClosing(report.home),
+    closingLineupVersion: report.pbpHighlights?.closingLineupVersion || 2,
     defensiveDuels: Array.isArray(report.pbpHighlights?.defensiveDuels) ? report.pbpHighlights.defensiveDuels.slice(0, 6) : [],
   };
 }

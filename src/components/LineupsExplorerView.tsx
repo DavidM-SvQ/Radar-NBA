@@ -1278,7 +1278,7 @@ export function LineupsExplorerView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Buscar jugador o franquicia en la alineación (Jokic, BOS, Doncic)..."
-              className="w-full h-9 pl-9 pr-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500 transition-colors"
+              className="w-full h-9 pl-9 pr-3 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500 transition-colors"
             />
           </div>
 

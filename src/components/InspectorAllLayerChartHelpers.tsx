@@ -152,7 +152,7 @@ export function NbaAggregateDistributionChart({
                       x={x}
                       y={97}
                       textAnchor="middle"
-                      className={`text-[9.5px] font-mono ${
+                      className={`text-[10.5px] font-mono ${
                         tick.z === 0 ? 'fill-slate-200 font-semibold' : 'fill-slate-500'
                       }`}
                     >

@@ -988,7 +988,7 @@ export default function PlayerChartsTab({
                                   y={13}
                                   textAnchor="end"
                                   fill={tr.leftCurrent ? '#FB923C' : '#38BDF8'}
-                                  className="text-[9.5px] font-mono font-semibold"
+                                  className="text-[10.5px] font-mono font-semibold"
                                 >
                                   {tr.leftLabel}
                                 </text>
@@ -997,7 +997,7 @@ export default function PlayerChartsTab({
                                   y={13}
                                   textAnchor="start"
                                   fill={tr.rightCurrent ? '#FB923C' : '#38BDF8'}
-                                  className="text-[9.5px] font-mono font-semibold"
+                                  className="text-[10.5px] font-mono font-semibold"
                                 >
                                   {tr.rightLabel}
                                 </text>
@@ -1178,7 +1178,7 @@ export default function PlayerChartsTab({
                             x={padX}
                             y={svgH - 3}
                             textAnchor="start"
-                            className="fill-slate-500 text-[9.5px] font-mono"
+                            className="fill-slate-500 text-[10.5px] font-mono"
                           >
                             PJ 1
                           </text>
@@ -1187,7 +1187,7 @@ export default function PlayerChartsTab({
                               x={pToX(Math.floor(parallelChartData.slotCount / 2))}
                               y={svgH - 3}
                               textAnchor="middle"
-                              className="fill-slate-500 text-[9.5px] font-mono"
+                              className="fill-slate-500 text-[10.5px] font-mono"
                             >
                               PJ {Math.floor(parallelChartData.slotCount / 2) + 1}
                             </text>
@@ -1196,7 +1196,7 @@ export default function PlayerChartsTab({
                             x={svgW - padX}
                             y={svgH - 3}
                             textAnchor="end"
-                            className="fill-slate-500 text-[9.5px] font-mono"
+                            className="fill-slate-500 text-[10.5px] font-mono"
                           >
                             PJ {parallelChartData.slotCount}
                           </text>

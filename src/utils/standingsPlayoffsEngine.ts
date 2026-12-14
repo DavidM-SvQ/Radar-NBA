@@ -18,6 +18,29 @@ export interface WinLossSplit {
   label: string;
 }
 
+export type StandingsWindowMode = 'season' | 'lastN' | 'dateRange';
+
+export interface StandingsWindowFilter {
+  mode: StandingsWindowMode;
+  lastN?: number;
+  dateFrom?: string; // YYYY-MM-DD
+  dateTo?: string; // YYYY-MM-DD
+}
+
+export interface StandingsWindowMeta {
+  mode: StandingsWindowMode;
+  isPartial: boolean;
+  label: string;
+  shortLabel: string;
+  lastN: number | null;
+  dateFrom: string | null;
+  dateTo: string | null;
+  minDate: string | null;
+  maxDate: string | null;
+  maxTeamGames: number;
+  totalUniqueGames: number;
+}
+
 export interface TeamStandingRow {
   teamId: string;
   abbr: string;
@@ -28,6 +51,10 @@ export interface TeamStandingRow {
   confRank: number;
   leagueRank: number;
   divRank: number;
+  baseConfRank: number;
+  baseLeagueRank: number;
+  confRankDelta: number;
+  leagueRankDelta: number;
   zone: PostseasonZone;
   wins: number;
   losses: number;
@@ -35,6 +62,8 @@ export interface TeamStandingRow {
   winPct: number;
   gb: number;
   gbLabel: string;
+  leagueGb: number;
+  leagueGbLabel: string;
   divGb: number;
   divGbLabel: string;
   home: WinLossSplit;
@@ -109,6 +138,7 @@ export interface DivisionsMatrixReport {
 
 export interface StandingsReport {
   seasonLabel: string;
+  windowMeta: StandingsWindowMeta;
   east: TeamStandingRow[];
   west: TeamStandingRow[];
   league: TeamStandingRow[];
@@ -150,9 +180,21 @@ function makeSplit(wins: number, losses: number): WinLossSplit {
   };
 }
 
-function formatGb(gb: number): string {
-  if (!Number.isFinite(gb) || gb <= 0.01) return '—';
-  return Number.isInteger(gb) ? String(gb) : gb.toFixed(1);
+function formatGb(gb: number, isLeader: boolean, leaderHasGames = true): string {
+  if (isLeader || !leaderHasGames || !Number.isFinite(gb)) return '—';
+  const safe = Math.max(0, Math.round(gb * 2) / 2);
+  return safe.toFixed(1);
+}
+
+function normalizeIsoDate(raw?: string | null): string {
+  const s = String(raw || '').trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+}
+
+function formatDateEsShort(iso: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
 }
 
 function parseTeamSeasonGames(team: TeamSummary): TeamGameLog[] {
@@ -211,27 +253,90 @@ function computeStreak(gamesNewestFirst: TeamGameLog[]): { code: string; signed:
 
 export function buildStandingsReport(
   teams: TeamSummary[],
-  seasonLabel = '2026-27'
+  seasonLabel = '2026-27',
+  filter?: StandingsWindowFilter,
+  baseReport?: StandingsReport
 ): StandingsReport {
+  const effectiveMode: StandingsWindowMode = filter?.mode ?? 'season';
+  const isPartial = effectiveMode !== 'season';
+
+  // Ensure full-season baseline exists when building a partial window (for Δ Pos & vs >.500 accuracy)
+  const resolvedBaseReport =
+    isPartial && !baseReport
+      ? buildStandingsReport(teams, seasonLabel, { mode: 'season' })
+      : baseReport;
+
   const teamMap = new Map<string, TeamSummary>();
-  const gamesByAbbr = new Map<string, TeamGameLog[]>();
+  const fullGamesByAbbr = new Map<string, TeamGameLog[]>();
   const preliminaryWinPct = new Map<string, number>();
+
+  let minDate: string | null = null;
+  let maxDate: string | null = null;
+  let maxTeamGames = 0;
 
   for (const t of teams) {
     const abbr = t.abbreviation.toUpperCase();
     teamMap.set(abbr, t);
     const games = parseTeamSeasonGames(t);
-    gamesByAbbr.set(abbr, games);
-    const w = games.length > 0 ? games.filter((g) => g.result === 'W').length : t.wins || 0;
-    const l = games.length > 0 ? games.length - w : t.losses || 0;
-    preliminaryWinPct.set(abbr, w + l > 0 ? w / (w + l) : 0.5);
+    fullGamesByAbbr.set(abbr, games);
+    if (games.length > maxTeamGames) maxTeamGames = games.length;
+
+    for (const g of games) {
+      const iso = normalizeIsoDate(g.date);
+      if (!iso) continue;
+      if (!minDate || iso < minDate) minDate = iso;
+      if (!maxDate || iso > maxDate) maxDate = iso;
+    }
+
+    const baseRow = resolvedBaseReport?.byAbbr[abbr];
+    if (baseRow) {
+      preliminaryWinPct.set(abbr, baseRow.winPct);
+    } else {
+      const w = games.length > 0 ? games.filter((g) => g.result === 'W').length : t.wins || 0;
+      const l = games.length > 0 ? games.length - w : t.losses || 0;
+      preliminaryWinPct.set(abbr, w + l > 0 ? w / (w + l) : 0.5);
+    }
+  }
+
+  const clampedLastN =
+    effectiveMode === 'lastN'
+      ? Math.max(1, Math.min(Math.max(1, maxTeamGames || 82), Math.round(filter?.lastN || 10)))
+      : null;
+
+  const normalizedFrom =
+    effectiveMode === 'dateRange' ? normalizeIsoDate(filter?.dateFrom) || minDate || '' : '';
+  const normalizedTo =
+    effectiveMode === 'dateRange' ? normalizeIsoDate(filter?.dateTo) || maxDate || '' : '';
+  const effectiveDateFrom =
+    normalizedFrom && normalizedTo && normalizedFrom > normalizedTo ? normalizedTo : normalizedFrom;
+  const effectiveDateTo =
+    normalizedFrom && normalizedTo && normalizedFrom > normalizedTo ? normalizedFrom : normalizedTo;
+
+  const gamesByAbbr = new Map<string, TeamGameLog[]>();
+  for (const [abbr, allGames] of fullGamesByAbbr.entries()) {
+    if (effectiveMode === 'lastN' && clampedLastN) {
+      gamesByAbbr.set(abbr, allGames.slice(0, clampedLastN));
+    } else if (effectiveMode === 'dateRange') {
+      gamesByAbbr.set(
+        abbr,
+        allGames.filter((g) => {
+          const iso = normalizeIsoDate(g.date);
+          if (!iso) return false;
+          if (effectiveDateFrom && iso < effectiveDateFrom) return false;
+          if (effectiveDateTo && iso > effectiveDateTo) return false;
+          return true;
+        })
+      );
+    } else {
+      gamesByAbbr.set(abbr, allGames);
+    }
   }
 
   // Head-to-head map: h2h[A][B] = { wins, losses, marginSum } from A's perspective
   const h2hMap: Record<string, Record<string, { wins: number; losses: number; marginSum: number }>> =
     {};
 
-  // Deduplicated unique completed games for East vs West and Division vs Division matrices
+  // Deduplicated unique completed games for East vs West, Division vs Division, and window game count
   const seenGameKeys = new Set<string>();
   let eastWins = 0;
   let westWins = 0;
@@ -339,20 +444,28 @@ export function buildStandingsReport(
         h2hMap[abbr][oppAbbr].marginSum += margin;
       }
 
-      // Deduplicate league-wide unique games (count strictly once from home side)
-      if (g.isHome && oppAbbr && oppConf && oppDiv) {
+      // Deduplicate league-wide unique games (works for full season, date ranges, and last-N windows)
+      if (oppAbbr && oppConf && oppDiv) {
+        const homeAbbr = g.isHome ? abbr : oppAbbr;
+        const awayAbbr = g.isHome ? oppAbbr : abbr;
+        const homeConf = g.isHome ? conf : oppConf;
+        const awayConf = g.isHome ? oppConf : conf;
+        const homeDiv = g.isHome ? div : oppDiv;
+        const awayDiv = g.isHome ? oppDiv : div;
+        const homeWon = g.isHome ? isWin : !isWin;
+        const homeMargin = g.isHome ? margin : -margin;
+
         const gKey = g.eventId
           ? `id:${g.eventId}`
-          : `${String(g.date || '').slice(0, 10)}|${oppAbbr}@${abbr}`;
+          : `${String(g.date || '').slice(0, 10)}|${awayAbbr}@${homeAbbr}`;
         if (!seenGameKeys.has(gKey)) {
           seenGameKeys.add(gKey);
-          const homeWon = isWin;
 
           // Interconference East vs West
-          if (conf !== oppConf) {
-            const eastIsHome = conf === 'Este';
+          if (homeConf !== awayConf) {
+            const eastIsHome = homeConf === 'Este';
             const eastWon = eastIsHome ? homeWon : !homeWon;
-            const eastMargin = eastIsHome ? margin : -margin;
+            const eastMargin = eastIsHome ? homeMargin : -homeMargin;
             eastMarginSum += eastMargin;
             if (eastWon) eastWins += 1;
             else westWins += 1;
@@ -367,26 +480,26 @@ export function buildStandingsReport(
           }
 
           // Division vs Division matrix
-          if (div === oppDiv) {
+          if (homeDiv === awayDiv) {
             // Intra-division: record once as total internal games
-            divAccum[div][div].wins += 1;
-            divAccum[div][div].marginSum += Math.abs(margin);
+            divAccum[homeDiv][homeDiv].wins += 1;
+            divAccum[homeDiv][homeDiv].marginSum += Math.abs(homeMargin);
           } else {
             if (homeWon) {
-              divAccum[div][oppDiv].wins += 1;
-              divAccum[oppDiv][div].losses += 1;
+              divAccum[homeDiv][awayDiv].wins += 1;
+              divAccum[awayDiv][homeDiv].losses += 1;
             } else {
-              divAccum[div][oppDiv].losses += 1;
-              divAccum[oppDiv][div].wins += 1;
+              divAccum[homeDiv][awayDiv].losses += 1;
+              divAccum[awayDiv][homeDiv].wins += 1;
             }
-            divAccum[div][oppDiv].marginSum += margin;
-            divAccum[oppDiv][div].marginSum -= margin;
+            divAccum[homeDiv][awayDiv].marginSum += homeMargin;
+            divAccum[awayDiv][homeDiv].marginSum -= homeMargin;
           }
         }
       }
     }
 
-    if (games.length === 0) {
+    if (!isPartial && games.length === 0) {
       wins = t.wins || 0;
       losses = t.losses || 0;
     }
@@ -408,6 +521,8 @@ export function buildStandingsReport(
     const interConfDiffAvg =
       interConfGp > 0 ? Math.round((interConfMarginSum / interConfGp) * 10) / 10 : 0;
 
+    const baseRow = resolvedBaseReport?.byAbbr[abbr];
+
     rawRows.push({
       teamId: t.id,
       abbr,
@@ -418,6 +533,10 @@ export function buildStandingsReport(
       confRank: 0,
       leagueRank: 0,
       divRank: 0,
+      baseConfRank: baseRow?.confRank || 0,
+      baseLeagueRank: baseRow?.leagueRank || 0,
+      confRankDelta: 0,
+      leagueRankDelta: 0,
       zone: 'lottery',
       wins,
       losses,
@@ -425,6 +544,8 @@ export function buildStandingsReport(
       winPct,
       gb: 0,
       gbLabel: '—',
+      leagueGb: 0,
+      leagueGbLabel: '—',
       divGb: 0,
       divGbLabel: '—',
       home: makeSplit(homeW, homeL),
@@ -451,6 +572,10 @@ export function buildStandingsReport(
 
   // Official NBA-inspired tiebreaker comparator
   const compareTeams = (a: TeamStandingRow, b: TeamStandingRow): number => {
+    if ((a.gp > 0) !== (b.gp > 0)) return a.gp > 0 ? -1 : 1;
+    if (a.gp === 0 && b.gp === 0 && a.baseLeagueRank && b.baseLeagueRank) {
+      return a.baseLeagueRank - b.baseLeagueRank;
+    }
     if (Math.abs(b.winPct - a.winPct) > 0.0001) return b.winPct - a.winPct;
     // Direct H2H between A and B
     const ab = h2hMap[a.abbr]?.[b.abbr];
@@ -475,21 +600,48 @@ export function buildStandingsReport(
 
   const assignConferenceMeta = (list: TeamStandingRow[]) => {
     const leader = list[0];
+    const leaderHasGames = Boolean(leader && leader.gp > 0);
     list.forEach((row, idx) => {
       row.confRank = idx + 1;
+      if (!isPartial || !row.baseConfRank) {
+        row.baseConfRank = row.confRank;
+        row.confRankDelta = 0;
+      } else {
+        row.confRankDelta = row.baseConfRank - row.confRank;
+      }
       row.zone = idx < 6 ? 'playoffs' : idx < 10 ? 'playin' : 'lottery';
-      if (leader) {
+      if (leader && leaderHasGames) {
         const gb = ((leader.wins - row.wins) + (row.losses - leader.losses)) / 2;
-        row.gb = Math.max(0, gb);
-        row.gbLabel = formatGb(row.gb);
+        row.gb = idx === 0 ? 0 : Math.max(0, gb);
+        row.gbLabel = formatGb(row.gb, idx === 0, leaderHasGames);
+      } else {
+        row.gb = 0;
+        row.gbLabel = '—';
       }
     });
   };
 
   assignConferenceMeta(east);
   assignConferenceMeta(west);
+
+  const leagueLeader = league[0];
+  const leagueLeaderHasGames = Boolean(leagueLeader && leagueLeader.gp > 0);
   league.forEach((row, idx) => {
     row.leagueRank = idx + 1;
+    if (!isPartial || !row.baseLeagueRank) {
+      row.baseLeagueRank = row.leagueRank;
+      row.leagueRankDelta = 0;
+    } else {
+      row.leagueRankDelta = row.baseLeagueRank - row.leagueRank;
+    }
+    if (leagueLeader && leagueLeaderHasGames) {
+      const lgb = ((leagueLeader.wins - row.wins) + (row.losses - leagueLeader.losses)) / 2;
+      row.leagueGb = idx === 0 ? 0 : Math.max(0, lgb);
+      row.leagueGbLabel = formatGb(row.leagueGb, idx === 0, leagueLeaderHasGames);
+    } else {
+      row.leagueGb = 0;
+      row.leagueGbLabel = '—';
+    }
   });
 
   // Assign division ranks and division GB
@@ -500,12 +652,16 @@ export function buildStandingsReport(
       : 'Oeste';
     const divTeams = rawRows.filter((r) => r.division === div).sort(compareTeams);
     const leader = divTeams[0] || null;
+    const divLeaderHasGames = Boolean(leader && leader.gp > 0);
     divTeams.forEach((row, idx) => {
       row.divRank = idx + 1;
-      if (leader) {
+      if (leader && divLeaderHasGames) {
         const dgb = ((leader.wins - row.wins) + (row.losses - leader.losses)) / 2;
-        row.divGb = Math.max(0, dgb);
-        row.divGbLabel = formatGb(row.divGb);
+        row.divGb = idx === 0 ? 0 : Math.max(0, dgb);
+        row.divGbLabel = formatGb(row.divGb, idx === 0, divLeaderHasGames);
+      } else {
+        row.divGb = 0;
+        row.divGbLabel = '—';
       }
     });
 
@@ -589,8 +745,35 @@ export function buildStandingsReport(
   const byAbbr: Record<string, TeamStandingRow> = {};
   for (const r of rawRows) byAbbr[r.abbr] = r;
 
+  const windowLabel =
+    effectiveMode === 'lastN' && clampedLastN
+      ? `Últimos ${clampedLastN} partidos`
+      : effectiveMode === 'dateRange'
+      ? `${formatDateEsShort(effectiveDateFrom)} – ${formatDateEsShort(effectiveDateTo)}`
+      : 'Temporada completa';
+
+  const windowShortLabel =
+    effectiveMode === 'lastN' && clampedLastN
+      ? `Últ. ${clampedLastN} PJ`
+      : effectiveMode === 'dateRange'
+      ? `${formatDateEsShort(effectiveDateFrom)} – ${formatDateEsShort(effectiveDateTo)}`
+      : `Temporada ${seasonLabel}`;
+
   return {
     seasonLabel,
+    windowMeta: {
+      mode: effectiveMode,
+      isPartial,
+      label: windowLabel,
+      shortLabel: windowShortLabel,
+      lastN: clampedLastN,
+      dateFrom: effectiveMode === 'dateRange' ? effectiveDateFrom || null : null,
+      dateTo: effectiveMode === 'dateRange' ? effectiveDateTo || null : null,
+      minDate,
+      maxDate,
+      maxTeamGames,
+      totalUniqueGames: seenGameKeys.size,
+    },
     east,
     west,
     league,

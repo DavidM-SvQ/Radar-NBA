@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Loader2,
+  Newspaper,
   RotateCcw,
   Save,
   Shield,
@@ -55,6 +56,9 @@ function toValues(cfg: DailySummaryConfig): DailySummaryConfigValues {
     streaksLimit: cfg.streaksLimit,
     teamsPerColumn: cfg.teamsPerColumn,
     injuriesPerColumn: cfg.injuriesPerColumn,
+    showNewsBlock: cfg.showNewsBlock,
+    newsLimit: cfg.newsLimit,
+    newsWindowHours: cfg.newsWindowHours,
     kpiOrder: normalizeHomeKpiOrder(cfg.kpiOrder),
   };
 }
@@ -121,6 +125,9 @@ export const AdminDailySummaryPanel: React.FC<AdminDailySummaryPanelProps> = ({
       draft.streaksLimit !== savedValues.streaksLimit ||
       draft.teamsPerColumn !== savedValues.teamsPerColumn ||
       draft.injuriesPerColumn !== savedValues.injuriesPerColumn ||
+      draft.showNewsBlock !== savedValues.showNewsBlock ||
+      draft.newsLimit !== savedValues.newsLimit ||
+      draft.newsWindowHours !== savedValues.newsWindowHours ||
       draft.kpiOrder.join('|') !== savedValues.kpiOrder.join('|')
     );
   }, [draft, savedValues]);
@@ -252,7 +259,7 @@ export const AdminDailySummaryPanel: React.FC<AdminDailySummaryPanelProps> = ({
             onChange(Math.min(max, Math.max(min, Math.round(parsed))));
           }}
           aria-label={label}
-          className="w-16 min-h-[30px] px-2 py-1 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+          className="w-16 min-h-[30px] px-2 py-1 text-xs font-mono tabular-nums text-center bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
         />
       </div>
     </div>
@@ -474,7 +481,7 @@ export const AdminDailySummaryPanel: React.FC<AdminDailySummaryPanelProps> = ({
                     );
                   }}
                   aria-label="Ventana de partidos por defecto personalizada"
-                  className="w-14 min-h-[28px] px-1.5 py-0.5 text-xs font-mono tabular-nums text-center bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus:border-orange-500"
+                  className="w-14 min-h-[28px] px-1.5 py-0.5 text-xs font-mono tabular-nums text-center bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                 />
               </div>
             </div>
@@ -581,6 +588,81 @@ export const AdminDailySummaryPanel: React.FC<AdminDailySummaryPanelProps> = ({
             [3, 5, 8, 10],
             (val) => updateField('injuriesPerColumn', val)
           )}
+
+          {/* Bloque 00: Noticias NBA en Portada */}
+          <div className="p-4 bg-[#0B1120]/70 border border-[#1E293B] rounded-lg space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
+                  <Newspaper className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Bloque 00 · Actualidad y Noticias NBA (zona alta de Portada)</span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Muestra un resumen editorial con las noticias más relevantes justo debajo de los KPIs superiores del Resumen del Día.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => updateField('showNewsBlock', !draft.showNewsBlock)}
+                className={`min-h-[30px] px-3 py-1 rounded-md text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                  draft.showNewsBlock
+                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                    : 'bg-[#131C2E] border-[#1E293B] text-slate-400 hover:text-white'
+                }`}
+              >
+                {draft.showNewsBlock ? 'Visible en Portada' : 'Oculto en Portada'}
+              </button>
+            </div>
+
+            {draft.showNewsBlock && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#1E293B]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-300">Noticias visibles (3–8)</span>
+                  <div className="flex items-center gap-1">
+                    {[3, 4, 5, 6, 8].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => updateField('newsLimit', n)}
+                        className={`min-h-[28px] px-2 py-0.5 text-xs font-mono tabular-nums rounded border transition-colors ${
+                          draft.newsLimit === n
+                            ? 'bg-orange-500 border-orange-500 text-slate-950 font-semibold'
+                            : 'bg-[#131C2E] border-[#1E293B] text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-300">Ventana temporal (horas)</span>
+                  <div className="flex items-center gap-1">
+                    {[
+                      { h: 24, label: '24h' },
+                      { h: 48, label: '48h' },
+                      { h: 72, label: '72h' },
+                      { h: 168, label: '7d' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.h}
+                        type="button"
+                        onClick={() => updateField('newsWindowHours', opt.h)}
+                        className={`min-h-[28px] px-2 py-0.5 text-xs font-mono tabular-nums rounded border transition-colors ${
+                          draft.newsWindowHours === opt.h
+                            ? 'bg-orange-500 border-orange-500 text-slate-950 font-semibold'
+                            : 'bg-[#131C2E] border-[#1E293B] text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -650,7 +732,7 @@ export const AdminDailySummaryPanel: React.FC<AdminDailySummaryPanelProps> = ({
                       moveKpiSlot(idx, nextPos);
                     }}
                     aria-label={`Posición para ${meta.label}`}
-                    className="min-h-[34px] px-2 py-1 text-xs font-mono tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-200 focus:outline-none focus:border-orange-500"
+                    className="min-h-[34px] px-2 py-1 text-xs font-mono tabular-nums bg-[#131C2E] border border-[#1E293B] rounded-md text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
                   >
                     {draft.kpiOrder.map((_, optIdx) => (
                       <option key={optIdx} value={optIdx + 1}>

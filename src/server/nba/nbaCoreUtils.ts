@@ -1,5 +1,4 @@
 // @ts-nocheck
-export const __name = (fn, _name) => fn;
 import { NBA_TEAMS_MAP } from "../../utils/teamLogos.ts";
 import { readNbaBiosSnapshotFromDisk } from "../nbaSnapshotStore.ts";
 import { enrichBiosWithEspnRosters } from "../seasonAwardsService.ts";
@@ -201,9 +200,9 @@ function isSnapshotOnlyRuntime() {
 }
 const staticScheduleByGameId = new Map(STATIC_SCHEDULE_2027.map((s) => [s.gameId, s]));
 const NBA_STATS_HEADERS = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36", Referer: "https://www.nba.com/", Origin: "https://www.nba.com", Accept: "application/json, text/plain, */*", "x-nba-stats-origin": "stats", "x-nba-stats-token": "true", "Accept-Language": "en-US,en;q=0.9" };
-const EAST_TEAM_ABBRS = /* @__PURE__ */ new Set(["ATL", "BOS", "BKN", "CHA", "CHI", "CLE", "DET", "IND", "MIA", "MIL", "NYK", "ORL", "PHI", "TOR", "WAS"]);
-const jsonCache = /* @__PURE__ */ new Map();
-const jsonInflight = /* @__PURE__ */ new Map();
+const EAST_TEAM_ABBRS = new Set(["ATL", "BOS", "BKN", "CHA", "CHI", "CLE", "DET", "IND", "MIA", "MIL", "NYK", "ORL", "PHI", "TOR", "WAS"]);
+const jsonCache = new Map();
+const jsonInflight = new Map();
 function round1(val) {
   return Math.round((Number(val) || 0) * 10) / 10;
 }
@@ -337,12 +336,12 @@ function diffDaysIso(olderIso, newerIso) {
   return Math.max(0, days);
 }
 let cachedBios = null;
-async function getPlayerBiosMap(forceRefresh = false, options) {
+async function getPlayerBiosMap(forceRefresh = false, options: any = {}) {
   const forceLive = Boolean(options?.forceLiveStats);
   if (!forceRefresh && !forceLive && cachedBios && cachedBios.expiresAt > Date.now()) {
     return cachedBios.map;
   }
-  const map = /* @__PURE__ */ new Map();
+  const map = new Map();
   const biosList = readNbaBiosSnapshotFromDisk();
   if (biosList?.length) {
     for (const b of biosList) {

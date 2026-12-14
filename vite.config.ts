@@ -13,6 +13,12 @@ export default defineConfig(() => {
       dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
     },
     optimizeDeps: {
+      // All client dependencies are explicitly listed below. Disabling runtime
+      // discovery prevents Vite from rotating `browserHash` (?v=...) mid-session
+      // when navigating to React.lazy routes while HMR is disabled, which would
+      // otherwise load a second copy of React and break hooks.
+      noDiscovery: true,
+      holdUntilCrawlEnd: true,
       include: [
         'react',
         'react-dom',

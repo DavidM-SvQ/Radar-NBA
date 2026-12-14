@@ -738,6 +738,11 @@ export function GameDayAnalyzerView({
                 </>
               )}
             </p>
+            {!viewingNextDayPreview && data.isExhibitionSlate && (
+              <p className="mt-1.5 text-[11px] text-amber-300/95">
+                {data.specialEventLabel || 'Final Emirates NBA Cup'} · Partido especial de campeonato: marcador y boxscore oficiales, sin cómputo en clasificación ni estadísticas de Temporada Regular.
+              </p>
+            )}
           </div>
 
           {/* Prev / Calendar Select / Next Controls */}
@@ -763,7 +768,7 @@ export function GameDayAnalyzerView({
                 aria-label="Seleccionar fecha del calendario NBA"
                 value={viewingNextDayPreview && nextDaySlate ? '__NEXT_DAY__' : data.selectedDate}
                 onChange={(e) => handleSelectDate(e.target.value)}
-                className="w-full min-h-[42px] sm:min-h-[36px] px-3 py-1.5 text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500"
+                className="w-full min-h-[42px] sm:min-h-[36px] px-3 py-1.5 text-xs font-mono tabular-nums bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               >
                 {nextDaySlate && (
                   <optgroup label="Próxima jornada (Previas tácticas)">
@@ -778,7 +783,8 @@ export function GameDayAnalyzerView({
                       const fmt = formatCalendarChipDate(d.date);
                       return (
                         <option key={d.date} value={d.date}>
-                          {fmt.fullLabel} ({d.gamesCount} PJ)
+                          {fmt.fullLabel}
+                          {d.specialEventLabel ? ` · ${d.specialEventLabel}` : ''} ({d.gamesCount} PJ)
                         </option>
                       );
                     })}
@@ -837,6 +843,7 @@ export function GameDayAnalyzerView({
           <div className="pt-2.5 border-t border-[#1E293B] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             {quickStripDates.map((d) => {
               const active = !viewingNextDayPreview && d.date === data.selectedDate;
+              const isSpecial = Boolean(d.isExhibition || d.specialEventLabel);
               const fmt = formatCalendarChipDate(d.date);
               return (
                 <button
@@ -846,6 +853,8 @@ export function GameDayAnalyzerView({
                   className={`min-h-[44px] px-3 py-1.5 rounded-lg border text-left transition-colors whitespace-nowrap shrink-0 flex-1 min-w-[104px] ${
                     active
                       ? 'bg-orange-500 border-orange-500 text-slate-950 font-semibold'
+                      : isSpecial
+                      ? 'bg-[#0B1120] border-amber-500/45 text-amber-100 hover:bg-[#182338] hover:text-white'
                       : 'bg-[#0B1120] border-[#1E293B] text-slate-300 hover:bg-[#182338] hover:text-white'
                   }`}
                 >
@@ -853,10 +862,14 @@ export function GameDayAnalyzerView({
                     <span>{fmt.weekday}</span>
                     <span
                       className={`font-mono tabular-nums ${
-                        active ? 'text-slate-950/85' : 'text-slate-400'
+                        active
+                          ? 'text-slate-950/85'
+                          : isSpecial
+                          ? 'text-amber-300'
+                          : 'text-slate-400'
                       }`}
                     >
-                      {d.gamesCount} PJ
+                      {isSpecial ? 'Copa' : `${d.gamesCount} PJ`}
                     </span>
                   </div>
                   <div className="text-xs font-mono tabular-nums mt-0.5">

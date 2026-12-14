@@ -1910,6 +1910,46 @@ function verifyDiskArchiveIntegrity(): {
   };
 }
 
+export const DAILY_ARCHIVE_SCHEDULE_UTC_HOUR = 9;
+export const DAILY_ARCHIVE_GRACE_CUTOFF_UTC_MINUTES = 10 * 60 + 15; // 10:15 UTC (09:10 UTC CI cron + 65m buffer before 10:30 UTC verifier)
+
+/**
+ * Determines whether an unarchived latest completed NBA date is genuinely overdue
+ * (past the scheduled 09:10 UTC daily CI consolidation + 65m execution/jitter buffer)
+ * or simply awaiting today's scheduled consolidation.
+ */
+export function isLatestDateOverdueForArchive(
+  latestDateIso: string,
+  todayIso: string,
+  now: Date = new Date()
+): boolean {
+  const daysSinceLatest = computeDaysBetweenIsoDates(latestDateIso, todayIso);
+  if (daysSinceLatest <= 0) return false;
+  if (daysSinceLatest >= 2) return true;
+  const utcMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+  return utcMinutes >= DAILY_ARCHIVE_GRACE_CUTOFF_UTC_MINUTES;
+}
+
+/**
+ * Checks if a previous verify_cron failure was strictly a premature/now-resolved
+ * LATEST_DATE_NOT_ARCHIVED error so the monitor does not show duplicate false-positive
+ * red errors while awaiting the 10:00 UTC daily CI job (or after the date was archived).
+ */
+export function shouldSuppressStaleVerifyRunError(
+  lastRun: GameDayArchiveRunLogEntry | null,
+  latestDateArchived: boolean,
+  latestDateOverdue: boolean
+): boolean {
+  if (!lastRun || lastRun.status !== "error") return false;
+  if (lastRun.source !== "verify_cron") return false;
+  if (lastRun.errors.length === 0) return false;
+  const isOnlyLatestNotArchived = lastRun.errors.every((e) =>
+    e.includes("LATEST_DATE_NOT_ARCHIVED")
+  );
+  if (!isOnlyLatestNotArchived) return false;
+  return latestDateArchived || !latestDateOverdue;
+}
+
 export async function verifyArchiveHealth(
   availableDates: Array<{ date: string; seasonLabel: string; gamesCount: number }>,
   options?: {
@@ -1917,9 +1957,11 @@ export async function verifyArchiveHealth(
     verifyDiskGzip?: boolean;
     latestCompletedDateOverride?: string | null;
     inProgressDates?: string[];
+    now?: Date;
   }
 ): Promise<GameDayArchiveHealthReport> {
-  const checkedAt = new Date().toISOString();
+  const now = options?.now ?? new Date();
+  const checkedAt = now.toISOString();
   const todayIso = getEasternTodayIso();
   const [config, index, runLogStore] = await Promise.all([
     loadArchiveConfig(true),
@@ -2083,6 +2125,10 @@ export async function verifyArchiveHealth(
   const latestDateStatus: GameDayArchiveStatus = latestEntry ? latestEntry.status : "pending";
   const latestDateMissingItems: string[] = [];
 
+  const latestDateOverdue = latestAvail
+    ? isLatestDateOverdueForArchive(latestAvail.date, todayIso, now)
+    : false;
+
   if (latestAvail && config.enabled) {
     if (!latestEntry || !latestEntry.hasGameDay) {
       latestDateMissingItems.push("Resultados y radiografía de jornada");
@@ -2106,16 +2152,17 @@ export async function verifyArchiveHealth(
     }
 
     if (latestDateMissingItems.length > 0) {
-      const daysSinceLatest = computeDaysBetweenIsoDates(latestAvail.date, todayIso);
       const hasAnyArchivedDates = Object.keys(index.dates).length > 0;
-      // Escalate to error if the latest date is >= 1 day old AND we already have an active archive (or missed CI run)
-      const isEscalatedError = !latestDateArchived && daysSinceLatest >= 1 && hasAnyArchivedDates;
+      // Escalate to error only once the daily 09:00 UTC CI consolidation window (+45m grace) has passed
+      const isEscalatedError = !latestDateArchived && latestDateOverdue && hasAnyArchivedDates;
       issues.push({
         severity: isEscalatedError ? "error" : "warning",
         code: latestDateArchived ? "LATEST_DATE_INCOMPLETE" : "LATEST_DATE_NOT_ARCHIVED",
         message: latestDateArchived
           ? `La última jornada (${latestAvail.date}) está archivada parcialmente. Falta: ${latestDateMissingItems.join(", ")}.`
-          : `La última jornada NBA (${latestAvail.date}, ${latestAvail.gamesCount} PJ) aún no está consolidada en el archivo permanente.`,
+          : isEscalatedError
+          ? `La última jornada NBA (${latestAvail.date}, ${latestAvail.gamesCount} PJ) aún no está consolidada en el archivo permanente.`
+          : `La última jornada NBA (${latestAvail.date}, ${latestAvail.gamesCount} PJ) espera la consolidación automática programada a las 09:10 UTC (puedes consolidarla manualmente ahora si lo prefieres).`,
       });
     }
   }
@@ -2142,11 +2189,13 @@ export async function verifyArchiveHealth(
   // 6. Surface failure from the most recent consolidation/CI run
   const lastRun = runLogStore.recentRuns[0] || null;
   if (lastRun && lastRun.status === "error") {
-    issues.push({
-      severity: "error",
-      code: "LAST_RUN_FAILED",
-      message: `La última ejecución (${lastRun.source === "github_actions" ? "GitHub Actions" : lastRun.source === "verify_cron" ? "Verificador periódico" : "Admin"}) registró un error: ${lastRun.errors[0] || lastRun.summary}`,
-    });
+    if (!shouldSuppressStaleVerifyRunError(lastRun, latestDateArchived, latestDateOverdue)) {
+      issues.push({
+        severity: "error",
+        code: "LAST_RUN_FAILED",
+        message: `La última ejecución (${lastRun.source === "github_actions" ? "GitHub Actions" : lastRun.source === "verify_cron" ? "Verificador periódico" : "Admin"}) registró un error: ${lastRun.errors[0] || lastRun.summary}`,
+      });
+    }
   } else if (lastRun && lastRun.status === "warning" && lastRun.errors.length > 0) {
     issues.push({
       severity: "warning",

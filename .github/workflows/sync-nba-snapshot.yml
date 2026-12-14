@@ -2,9 +2,9 @@ name: Sync Daily NBA Snapshot
 
 on:
   schedule:
-    # 10:00 UTC = 11:00 CET (invierno) / 12:00 CEST (verano) en España,
-    # cuando todos los partidos de la madrugada NBA ya son Final.
-    - cron: '0 10 * * *'
+    # 09:10 UTC = 10:10 CET (invierno) / 11:10 CEST (verano) en España,
+    # fuera del pico :00 de GitHub Actions y cuando todos los partidos de la madrugada NBA ya son Final.
+    - cron: '10 9 * * *'
   workflow_dispatch:
     inputs:
       force_full_2026:
@@ -29,7 +29,7 @@ jobs:
   sync-snapshot:
     name: Consolidar jornada NBA en snapshots y archivo permanente
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repositorio
@@ -44,6 +44,7 @@ jobs:
           cache: 'npm'
 
       - name: Instalar dependencias
+        id: install_deps
         run: npm ci || npm install
 
       - name: Capturar huella previa de los snapshots modulares
@@ -87,6 +88,8 @@ jobs:
           '
 
       - name: Sincronizar estadísticas NBA en snapshots modulares
+        id: sync_step
+        continue-on-error: true
         env:
           CI: 'true'
         run: |
@@ -97,12 +100,16 @@ jobs:
           fi
 
       - name: Validar integridad, continuidad y frescura de snapshots (<=36h)
+        id: freshness_step
+        if: ${{ steps.sync_step.outcome == 'success' }}
+        continue-on-error: true
         run: |
           PREV_GAMES=$(node -e 'const m = JSON.parse(require("fs").readFileSync("/tmp/prev-nba-snap-meta.json", "utf8")); process.stdout.write(String(m.games27 || 0));')
           npx tsx scripts/verify-nba-snapshot-freshness.ts --max-age-hours=36 --prev-games="${PREV_GAMES}"
 
       - name: Consolidar resultados, crónicas y sellado definitivo tras X días (Fase 29)
         id: archive_step
+        if: ${{ !cancelled() && steps.install_deps.outcome == 'success' }}
         continue-on-error: true
         env:
           CI: 'true'
@@ -117,7 +124,15 @@ jobs:
           fi
 
       - name: Verificar cambios reales y publicar en main
+        id: push_step
+        if: ${{ !cancelled() && steps.install_deps.outcome == 'success' }}
+        continue-on-error: true
         run: |
+          SNAPSHOTS_OK="no"
+          if [ "${{ steps.sync_step.outcome }}" = "success" ] && [ "${{ steps.freshness_step.outcome }}" = "success" ]; then
+            SNAPSHOTS_OK="yes"
+          fi
+
           DATA_CHANGED=$(node -e '
             const fs = require("fs");
             const zlib = require("zlib");
@@ -174,6 +189,14 @@ jobs:
             "data/nba-advanced-snapshot.json.gz"
           )
 
+          if [ "$SNAPSHOTS_OK" != "yes" ]; then
+            echo "[RadarNBA CI] Snapshots no validados en esta ejecución; se descartan cambios parciales de snapshots y solo se publicará data/archive si hubo cambios."
+            for f in "${SNAPSHOT_FILES[@]}"; do
+              git checkout -- "$f" 2>/dev/null || true
+            done
+            STATUS="no"
+          fi
+
           ARCHIVE_CHANGED=$(git status --porcelain data/archive 2>/dev/null | wc -l | tr -d ' ')
 
           if [ "$STATUS" != "yes" ] && [ "$ARCHIVE_CHANGED" = "0" ]; then
@@ -187,11 +210,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          for f in "${SNAPSHOT_FILES[@]}"; do
-            if [ -f "$f" ]; then
-              git add "$f"
-            fi
-          done
+          if [ "$SNAPSHOTS_OK" = "yes" ]; then
+            for f in "${SNAPSHOT_FILES[@]}"; do
+              if [ -f "$f" ]; then
+                git add "$f"
+              fi
+            done
+          fi
           if [ -d "data/archive" ]; then
             git add "data/archive"
           fi
@@ -203,11 +228,16 @@ jobs:
 
           TODAY_UTC=$(date -u +"%Y-%m-%d")
           git commit -m "chore(data): actualizar snapshot diario y archivo histórico NBA (${TODAY_UTC} · ${GAMES27} PJ 26-27)"
-          git pull origin "${GITHUB_REF_NAME}" --rebase -X theirs || true
+          if ! git pull origin "${GITHUB_REF_NAME}" --rebase -X theirs; then
+            echo "[RadarNBA CI] Rebase en conflicto; abortando rebase y aplicando merge seguro priorizando datos recién generados..."
+            git rebase --abort 2>/dev/null || true
+            git pull origin "${GITHUB_REF_NAME}" --no-rebase -X ours --no-edit
+          fi
           git push origin "HEAD:${GITHUB_REF_NAME}"
           echo "[RadarNBA CI] Snapshots y archivo histórico permanente actualizados y enviados a ${GITHUB_REF_NAME}."
 
       - name: Verificar salud e integridad del archivo histórico (notifica por correo en caso de fallo)
+        if: ${{ !cancelled() && steps.install_deps.outcome == 'success' }}
         env:
           CI: 'true'
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -216,5 +246,6 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
         run: |
-          npm run archive:verify -- --require-latest --fail-if-step-failed="${{ steps.archive_step.outcome }}"
+          npm run archive:verify -- --require-latest --fail-if-step-failed="${{ steps.archive_step.outcome }}" --sync-outcome="${{ steps.sync_step.outcome }}" --freshness-outcome="${{ steps.freshness_step.outcome }}" --push-outcome="${{ steps.push_step.outcome }}"
+
 

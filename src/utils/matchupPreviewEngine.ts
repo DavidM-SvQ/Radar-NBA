@@ -1053,9 +1053,32 @@ export function buildNextDaySlatePreview(params: {
   const todayEt = getEasternTodayIso();
   const nowMs = Date.now();
 
+  // Merge STATIC_SCHEDULE_2027 with any dynamic upcoming games (e.g. NBA Cup knockout / Final 00626...) from live scoreboard
+  const mergedCandidatesById = new Map<string, StaticScheduledGame>();
+  for (const sg of STATIC_SCHEDULE_2027) {
+    if (!/^00226\d{5}$/.test(sg.gameId)) continue;
+    mergedCandidatesById.set(sg.gameId, sg);
+  }
+  for (const lg of scoreboard || []) {
+    const gid = String(lg.id || '').trim();
+    const d = String(lg.date || '').slice(0, 10);
+    if (!/^(00226|00626)\d{5}$/.test(gid) || !d || lg.isCompleted) continue;
+    if (!NBA_TEAMS_MAP[lg.awayAbbr] || !NBA_TEAMS_MAP[lg.homeAbbr]) continue;
+    if (!mergedCandidatesById.has(gid)) {
+      mergedCandidatesById.set(gid, {
+        gameId: gid,
+        dateIso: d,
+        dateTimeUtc: '',
+        awayAbbr: lg.awayAbbr,
+        homeAbbr: lg.homeAbbr,
+        ...(gid.startsWith('006') ? { gameLabel: 'Final Emirates NBA Cup' } : {}),
+      });
+    }
+  }
+
   // Discover ONLY the single next NBA game day with upcoming/unplayed games
-  const upcomingCandidates = STATIC_SCHEDULE_2027.filter((sg) => {
-    if (!/^00226\d{5}$/.test(sg.gameId)) return false;
+  const upcomingCandidates = [...mergedCandidatesById.values()].filter((sg) => {
+    if (!/^(00226|00626)\d{5}$/.test(sg.gameId)) return false;
     if (sg.dateIso < todayEt) return false;
     if (completedEventIds.has(sg.gameId)) return false;
     const sbMatch =

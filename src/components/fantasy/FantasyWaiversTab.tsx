@@ -149,7 +149,7 @@ export function FantasyWaiversTab({
             <select
               value={effectiveDropMember?.player.id || ''}
               onChange={(e) => setSelectedDropPlayerId(e.target.value)}
-              className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500"
+              className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
             >
               {myRosterEnriched
                 .slice()
@@ -513,7 +513,7 @@ export function FantasyWaiversTab({
                 value={waiverQuery}
                 onChange={(e) => setWaiverQuery(e.target.value)}
                 placeholder="Buscar agente libre..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
             <button
@@ -765,7 +765,7 @@ export function FantasyWaiversTab({
                             </button>
                             {item.injury && item.injury.severity !== 'healthy' && (
                               <span
-                                className={`px-1 rounded-[3px] text-[9px] font-bold uppercase tracking-wider shrink-0 ${
+                                className={`px-1 rounded-[3px] text-[10.5px] font-bold uppercase tracking-wider shrink-0 ${
                                   item.injury.absenceTier === 'long_term' ||
                                   item.injury.severity === 'ir'
                                     ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
@@ -1041,7 +1041,8 @@ export function FantasyWaiversTab({
             const recent = computePlayerRecentWindowStats(
               item.player,
               leagueState.gameCorrections,
-              latestActiveSeasonDateIso
+              latestActiveSeasonDateIso,
+              leagueState.excludedGames
             );
             const gamesDesc = recent.gamesDesc;
 
@@ -1096,10 +1097,12 @@ export function FantasyWaiversTab({
                       Sin partidos {activeSeasonLabel}
                     </div>
                   ) : (
-                    gamesDesc.map(({ game, totalFpts }) => (
+                    gamesDesc.map(({ game, totalFpts, rawFpts, excluded }) => (
                       <div
                         key={game.eventId || game.date}
-                        className="py-1.5 flex items-center justify-between font-mono text-[11px]"
+                        className={`py-1.5 flex items-center justify-between font-mono text-[11px] ${
+                          excluded ? 'opacity-80' : ''
+                        }`}
                       >
                         <div>
                           <span className="text-slate-200 font-semibold">
@@ -1116,12 +1119,26 @@ export function FantasyWaiversTab({
                           <span className="text-slate-500 text-[10px] ml-1">
                             {game.minutes}m
                           </span>
+                          {excluded && (
+                            <span className="block text-[10.5px] font-sans text-rose-400">
+                              Excluido · 0 pts
+                            </span>
+                          )}
                         </div>
                         <div className="text-right">
-                          <span className="text-amber-300 font-bold">
-                            {formatFptsExact(totalFpts)}
-                          </span>
-                          <span className="text-slate-500 text-[9px] block">
+                          {excluded ? (
+                            <>
+                              <span className="text-rose-300 font-bold">0</span>
+                              <span className="text-slate-500 text-[10.5px] ml-1 line-through">
+                                {formatFptsExact(rawFpts)}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-amber-300 font-bold">
+                              {formatFptsExact(totalFpts)}
+                            </span>
+                          )}
+                          <span className="text-slate-500 text-[10.5px] block">
                             {game.points}p · {game.rebounds}r · {game.assists}a ·{' '}
                             {game.steals + game.blocks}st
                           </span>

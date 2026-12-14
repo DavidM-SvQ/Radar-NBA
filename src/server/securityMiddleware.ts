@@ -1,5 +1,4 @@
 // @ts-nocheck
-const __name = (fn, _n) => fn;
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
@@ -57,7 +56,7 @@ const MIN_DEV_TOKEN_SECRET_LENGTH = 16;
 const SCRYPT_KEYLEN = 64;
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 };
 
-const FORBIDDEN_PLACEHOLDER_SECRETS = /* @__PURE__ */ new Set([
+const FORBIDDEN_PLACEHOLDER_SECRETS = new Set([
   "change_me_admin_passcode",
   "change_me_random_hmac_secret",
   "changeme",
@@ -84,8 +83,6 @@ const DEFAULT_ADMIN_SECURITY_CONFIG = { ...DEFAULT_ADMIN_SECURITY_VALUES, update
 function isProductionSecurityRuntime() {
   return process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
 }
-__name(isProductionSecurityRuntime, "isProductionSecurityRuntime");
-
 function isHttpsOrProductionRequest(req) {
   if (isProductionSecurityRuntime()) return true;
   if (req?.secure) return true;
@@ -96,25 +93,40 @@ function isHttpsOrProductionRequest(req) {
   }
   return false;
 }
-__name(isHttpsOrProductionRequest, "isHttpsOrProductionRequest");
-
+function isEmbeddedCrossSiteRequest(req) {
+  const secFetchDest = extractFirstHeaderToken(req?.headers?.["sec-fetch-dest"]).toLowerCase();
+  const secFetchSite = extractFirstHeaderToken(req?.headers?.["sec-fetch-site"]).toLowerCase();
+  if (secFetchDest === "iframe" || secFetchSite === "cross-site") {
+    return true;
+  }
+  const referer = extractFirstHeaderToken(req?.headers?.referer).toLowerCase();
+  if (referer && (referer.includes("aistudio.google.com") || referer.includes(".googleusercontent.com"))) {
+    return true;
+  }
+  return false;
+}
+function isStandaloneSecureCookieContext(req) {
+  return Boolean(process.env.VERCEL) && isHttpsOrProductionRequest(req) && !isEmbeddedCrossSiteRequest(req);
+}
 function buildAdminSessionCookieHeader(token, maxAgeSec, req) {
   const safeMaxAge = Math.max(60, Math.floor(maxAgeSec));
+  if (isStandaloneSecureCookieContext(req)) {
+    return `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${safeMaxAge}; HttpOnly; Secure; SameSite=Strict`;
+  }
   if (isHttpsOrProductionRequest(req)) {
     return `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${safeMaxAge}; HttpOnly; Secure; SameSite=None; Partitioned`;
   }
   return `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${safeMaxAge}; HttpOnly; SameSite=Lax`;
 }
-__name(buildAdminSessionCookieHeader, "buildAdminSessionCookieHeader");
-
 function buildClearAdminSessionCookieHeader(req) {
+  if (isStandaloneSecureCookieContext(req)) {
+    return `${ADMIN_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Strict`;
+  }
   if (isHttpsOrProductionRequest(req)) {
     return `${ADMIN_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=None; Partitioned`;
   }
   return `${ADMIN_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax`;
 }
-__name(buildClearAdminSessionCookieHeader, "buildClearAdminSessionCookieHeader");
-
 let claimedAdminAuthRecord = null;
 let rotatedAdminAuthRecord = null;
 let rotatedAdminStorageKind = "memory";
@@ -147,8 +159,6 @@ function parseClaimedAdminAuthRecord(raw) {
   }
   return null;
 }
-__name(parseClaimedAdminAuthRecord, "parseClaimedAdminAuthRecord");
-
 function readRotatedAdminHashFromDisk() {
   const candidates = process.env.VERCEL
     ? [SERVERLESS_TMP_ADMIN_PASSCODE_HASH_FILE, ADMIN_PASSCODE_HASH_FILE]
@@ -164,8 +174,6 @@ function readRotatedAdminHashFromDisk() {
   }
   return null;
 }
-__name(readRotatedAdminHashFromDisk, "readRotatedAdminHashFromDisk");
-
 function writeRotatedAdminHashToDisk(record) {
   try {
     const payload = JSON.stringify(record, null, 2);
@@ -185,8 +193,6 @@ function writeRotatedAdminHashToDisk(record) {
     return false;
   }
 }
-__name(writeRotatedAdminHashToDisk, "writeRotatedAdminHashToDisk");
-
 async function hydrateRotatedAdminHashIfNeeded() {
   if (rotatedAdminHashHydrated) return rotatedAdminAuthRecord;
   if (inflightRotatedAdminHydration) {
@@ -224,8 +230,6 @@ async function hydrateRotatedAdminHashIfNeeded() {
   })();
   return inflightRotatedAdminHydration;
 }
-__name(hydrateRotatedAdminHashIfNeeded, "hydrateRotatedAdminHashIfNeeded");
-
 async function hydrateClaimedAdminHashIfNeeded() {
   if (claimedAdminHashHydrated) return claimedAdminAuthRecord;
   const redisCfg = getRedisRestConfig();
@@ -253,8 +257,6 @@ async function hydrateClaimedAdminHashIfNeeded() {
   })();
   return inflightClaimedAdminHydration;
 }
-__name(hydrateClaimedAdminHashIfNeeded, "hydrateClaimedAdminHashIfNeeded");
-
 function resolveEffectiveTokenSecret(envPasscode) {
   const isProd = isProductionSecurityRuntime();
   const rawTokenSecret = (process.env.ADMIN_TOKEN_SECRET || "").trim();
@@ -270,8 +272,6 @@ function resolveEffectiveTokenSecret(envPasscode) {
   }
   return { valid: true, tokenSecret: EPHEMERAL_DEV_TOKEN_SECRET };
 }
-__name(resolveEffectiveTokenSecret, "resolveEffectiveTokenSecret");
-
 function resolveValidatedAdminSecrets() {
   if (rotatedAdminAuthRecord) {
     const tokenSecretRes = resolveEffectiveTokenSecret("");
@@ -348,8 +348,6 @@ function resolveValidatedAdminSecrets() {
     reason: "Todav\xEDa no se ha configurado ADMIN_PASSCODE en los secretos del servidor. Define tu clave inicial en este entorno de desarrollo o config\xFArala en Settings \u2192 Secrets."
   };
 }
-__name(resolveValidatedAdminSecrets, "resolveValidatedAdminSecrets");
-
 function getAdminAuthReadiness() {
   const resolved = resolveValidatedAdminSecrets();
   if (!resolved.configured) {
@@ -362,8 +360,6 @@ function getAdminAuthReadiness() {
   }
   return { configured: true, needsSetup: false, source: resolved.source };
 }
-__name(getAdminAuthReadiness, "getAdminAuthReadiness");
-
 async function getAdminAuthReadinessAsync() {
   await hydrateRotatedAdminHashIfNeeded();
   if (!rotatedAdminAuthRecord && !isProductionSecurityRuntime() && !(process.env.ADMIN_PASSCODE || "").trim()) {
@@ -371,8 +367,6 @@ async function getAdminAuthReadinessAsync() {
   }
   return getAdminAuthReadiness();
 }
-__name(getAdminAuthReadinessAsync, "getAdminAuthReadinessAsync");
-
 function getAdminPasscodeSourceInfo() {
   const resolved = resolveValidatedAdminSecrets();
   if (!resolved.configured) {
@@ -394,8 +388,6 @@ function getAdminPasscodeSourceInfo() {
     updatedAt: resolved.hashRecord?.createdAt || 0
   };
 }
-__name(getAdminPasscodeSourceInfo, "getAdminPasscodeSourceInfo");
-
 async function claimInitialAdminPasscode(rawPasscode) {
   if (isProductionSecurityRuntime()) {
     return {
@@ -492,8 +484,6 @@ async function claimInitialAdminPasscode(rawPasscode) {
   cachedAdminCryptoMaterial = null;
   return { ok: true };
 }
-__name(claimInitialAdminPasscode, "claimInitialAdminPasscode");
-
 async function changeAdminPasscode(currentPasscodeRaw, newPasscodeRaw) {
   await getAdminAuthReadinessAsync();
   const currentOk = await verifyAdminPasscodeConstantTime(currentPasscodeRaw);
@@ -582,8 +572,6 @@ async function changeAdminPasscode(currentPasscodeRaw, newPasscodeRaw) {
     updatedAt: now
   };
 }
-__name(changeAdminPasscode, "changeAdminPasscode");
-
 function deriveScryptKeyAsync(secret, salt) {
   return new Promise((resolve, reject) => {
     crypto.scrypt(secret, salt, SCRYPT_KEYLEN, SCRYPT_OPTIONS, (err, derivedKey) => {
@@ -595,8 +583,6 @@ function deriveScryptKeyAsync(secret, salt) {
     });
   });
 }
-__name(deriveScryptKeyAsync, "deriveScryptKeyAsync");
-
 let cachedAdminCryptoMaterial = null;
 function getDerivedAdminCryptoMaterial() {
   const resolved = resolveValidatedAdminSecrets();
@@ -640,8 +626,6 @@ function getDerivedAdminCryptoMaterial() {
   };
   return cachedAdminCryptoMaterial;
 }
-__name(getDerivedAdminCryptoMaterial, "getDerivedAdminCryptoMaterial");
-
 function parseValidatedSecurityConfigObject(parsed) {
   if (!parsed || typeof parsed !== "object") return null;
   const { updatedAt: rawUpdatedAt, ...rest } = parsed;
@@ -650,8 +634,6 @@ function parseValidatedSecurityConfigObject(parsed) {
   const updatedAt = typeof rawUpdatedAt === "number" && Number.isFinite(rawUpdatedAt) && rawUpdatedAt >= 0 ? rawUpdatedAt : Date.now();
   return { ...check.data, updatedAt };
 }
-__name(parseValidatedSecurityConfigObject, "parseValidatedSecurityConfigObject");
-
 function readSecurityConfigFromDisk() {
   const candidates = process.env.VERCEL ? [SERVERLESS_TMP_SECURITY_CONFIG_FILE, SECURITY_CONFIG_FILE] : [SECURITY_CONFIG_FILE];
   for (const target of candidates) {
@@ -666,8 +648,6 @@ function readSecurityConfigFromDisk() {
   }
   return { ...DEFAULT_ADMIN_SECURITY_CONFIG };
 }
-__name(readSecurityConfigFromDisk, "readSecurityConfigFromDisk");
-
 function writeSecurityConfigToDisk(config) {
   try {
     if (process.env.VERCEL) {
@@ -684,15 +664,11 @@ function writeSecurityConfigToDisk(config) {
     console.error("Error writing admin-security-config.json:", err);
   }
 }
-__name(writeSecurityConfigToDisk, "writeSecurityConfigToDisk");
-
 function extractFirstHeaderToken(raw) {
   const val = Array.isArray(raw) ? raw[0] : raw;
   if (typeof val !== "string" || !val.trim()) return "";
   return val.split(",")[0].trim();
 }
-__name(extractFirstHeaderToken, "extractFirstHeaderToken");
-
 function resolveClientRateLimitKey(req) {
   let candidate = "";
   if (Boolean(process.env.VERCEL)) {
@@ -714,8 +690,6 @@ function resolveClientRateLimitKey(req) {
     return candidate || "127.0.0.1";
   }
 }
-__name(resolveClientRateLimitKey, "resolveClientRateLimitKey");
-
 function computeRetryAfterSecondsFromRateLimit(req, fallbackWindowMs) {
   const resetTime = req.rateLimit?.resetTime;
   if (resetTime instanceof Date) {
@@ -724,8 +698,6 @@ function computeRetryAfterSecondsFromRateLimit(req, fallbackWindowMs) {
   }
   return Math.ceil(fallbackWindowMs / 1e3);
 }
-__name(computeRetryAfterSecondsFromRateLimit, "computeRetryAfterSecondsFromRateLimit");
-
 function buildNbaApiInMemoryLimiter(cfg) {
   const nbaApiWindowMs = cfg.nbaApiWindowMinutes * 60 * 1e3;
   return rateLimit({
@@ -734,8 +706,8 @@ function buildNbaApiInMemoryLimiter(cfg) {
     standardHeaders: "draft-7",
     legacyHeaders: false,
     validate: false,
-    keyGenerator: __name((req) => `nba_api:${resolveClientRateLimitKey(req)}`, "keyGenerator"),
-    handler: __name((req, res) => {
+    keyGenerator: (req) => `nba_api:${resolveClientRateLimitKey(req)}`,
+    handler: (req, res) => {
       const retryAfterSeconds = computeRetryAfterSecondsFromRateLimit(req, nbaApiWindowMs);
       res.setHeader("Retry-After", String(retryAfterSeconds));
       res.status(429).json({
@@ -743,18 +715,16 @@ function buildNbaApiInMemoryLimiter(cfg) {
         code: "NBA_API_RATE_LIMIT",
         retryAfterSeconds
       });
-    }, "handler")
+    }
   });
 }
-__name(buildNbaApiInMemoryLimiter, "buildNbaApiInMemoryLimiter");
-
 let currentSecurityConfig = readSecurityConfigFromDisk();
 let activeNbaApiLimiter = buildNbaApiInMemoryLimiter(currentSecurityConfig);
 let rateLimitEpoch = 1;
 let lastRedisSecuritySyncAt = 0;
 let inflightRedisSecuritySync = null;
 
-const localFixedWindowCounters = /* @__PURE__ */ new Map();
+const localFixedWindowCounters = new Map();
 
 function pruneLocalCountersIfNeeded(now) {
   if (localFixedWindowCounters.size <= MAX_LOCAL_COUNTER_ENTRIES) return;
@@ -773,13 +743,9 @@ function pruneLocalCountersIfNeeded(now) {
     }
   }
 }
-__name(pruneLocalCountersIfNeeded, "pruneLocalCountersIfNeeded");
-
 function buildDistributedRateLimitKey(scope, ipKey) {
   return `${REDIS_RATE_LIMIT_KEY_PREFIX}:e${rateLimitEpoch}:${scope}:${ipKey}`;
 }
-__name(buildDistributedRateLimitKey, "buildDistributedRateLimitKey");
-
 function applyDraft7RateLimitHeaders(res, limit, remaining, resetSeconds, windowMs) {
   const windowSec = Math.max(1, Math.ceil(windowMs / 1e3));
   const safeRemaining = Math.max(0, remaining);
@@ -787,8 +753,6 @@ function applyDraft7RateLimitHeaders(res, limit, remaining, resetSeconds, window
   res.setHeader("RateLimit-Policy", `${limit};w=${windowSec}`);
   res.setHeader("RateLimit", `limit=${limit}, remaining=${safeRemaining}, reset=${safeReset}`);
 }
-__name(applyDraft7RateLimitHeaders, "applyDraft7RateLimitHeaders");
-
 async function syncSecurityStateFromRedisIfStale(force = false) {
   const redisCfg = getRedisRestConfig();
   if (!redisCfg) return;
@@ -825,8 +789,6 @@ async function syncSecurityStateFromRedisIfStale(force = false) {
   })();
   await inflightRedisSecuritySync;
 }
-__name(syncSecurityStateFromRedisIfStale, "syncSecurityStateFromRedisIfStale");
-
 async function persistSecurityStateToRedis(config, epoch) {
   const redisCfg = getRedisRestConfig();
   if (!redisCfg) return;
@@ -838,8 +800,6 @@ async function persistSecurityStateToRedis(config, epoch) {
     console.error("[RadarNBA Security] Error persisting security state to Upstash Redis:", err);
   }
 }
-__name(persistSecurityStateToRedis, "persistSecurityStateToRedis");
-
 async function incrementDistributedCounter(scope, ipKey, windowMs) {
   await syncSecurityStateFromRedisIfStale(false);
   const fullKey = buildDistributedRateLimitKey(scope, ipKey);
@@ -881,8 +841,6 @@ async function incrementDistributedCounter(scope, ipKey, windowMs) {
     backend: "memory"
   };
 }
-__name(incrementDistributedCounter, "incrementDistributedCounter");
-
 async function peekDistributedCounter(scope, ipKey, windowMs) {
   await syncSecurityStateFromRedisIfStale(false);
   const fullKey = buildDistributedRateLimitKey(scope, ipKey);
@@ -923,8 +881,6 @@ async function peekDistributedCounter(scope, ipKey, windowMs) {
     backend: "memory"
   };
 }
-__name(peekDistributedCounter, "peekDistributedCounter");
-
 async function deleteDistributedCounter(scope, ipKey) {
   const fullKey = buildDistributedRateLimitKey(scope, ipKey);
   localFixedWindowCounters.delete(fullKey);
@@ -937,8 +893,6 @@ async function deleteDistributedCounter(scope, ipKey) {
     }
   }
 }
-__name(deleteDistributedCounter, "deleteDistributedCounter");
-
 function getRateLimitBackendInfo() {
   const configured = getRedisRestConfig() !== null;
   return {
@@ -946,14 +900,10 @@ function getRateLimitBackendInfo() {
     distributedRateLimit: configured
   };
 }
-__name(getRateLimitBackendInfo, "getRateLimitBackendInfo");
-
 async function getAdminSecurityConfig() {
   await syncSecurityStateFromRedisIfStale(true);
   return { ...currentSecurityConfig };
 }
-__name(getAdminSecurityConfig, "getAdminSecurityConfig");
-
 async function saveAdminSecurityConfig(nextValues) {
   await syncSecurityStateFromRedisIfStale(true);
   const updated = { ...nextValues, updatedAt: Date.now() };
@@ -963,8 +913,6 @@ async function saveAdminSecurityConfig(nextValues) {
   await persistSecurityStateToRedis(updated, rateLimitEpoch);
   return { ...updated };
 }
-__name(saveAdminSecurityConfig, "saveAdminSecurityConfig");
-
 async function resetAdminSecurityConfigToDefaults() {
   await syncSecurityStateFromRedisIfStale(true);
   const restored = { ...DEFAULT_ADMIN_SECURITY_VALUES, updatedAt: Date.now() };
@@ -974,8 +922,6 @@ async function resetAdminSecurityConfigToDefaults() {
   await persistSecurityStateToRedis(restored, rateLimitEpoch);
   return { ...restored };
 }
-__name(resetAdminSecurityConfigToDefaults, "resetAdminSecurityConfigToDefaults");
-
 async function resetAllRateLimitCounters() {
   await syncSecurityStateFromRedisIfStale(true);
   rateLimitEpoch = Math.max(rateLimitEpoch + 1, Date.now());
@@ -983,15 +929,11 @@ async function resetAllRateLimitCounters() {
   activeNbaApiLimiter = buildNbaApiInMemoryLimiter(currentSecurityConfig);
   await persistSecurityStateToRedis(currentSecurityConfig, rateLimitEpoch);
 }
-__name(resetAllRateLimitCounters, "resetAllRateLimitCounters");
-
 async function recordAdminLoginFailure(req) {
   const windowMs = currentSecurityConfig.adminBruteForceWindowMinutes * 60 * 1e3;
   const ipKey = resolveClientRateLimitKey(req);
   return incrementDistributedCounter("admin_login", ipKey, windowMs);
 }
-__name(recordAdminLoginFailure, "recordAdminLoginFailure");
-
 async function resetAdminBruteForceForRequest(req) {
   const ipKey = resolveClientRateLimitKey(req);
   await Promise.all([
@@ -999,13 +941,9 @@ async function resetAdminBruteForceForRequest(req) {
     deleteDistributedCounter("admin_flood", ipKey),
   ]);
 }
-__name(resetAdminBruteForceForRequest, "resetAdminBruteForceForRequest");
-
 function nbaApiRateLimiter(req, res, next) {
   void activeNbaApiLimiter(req, res, next);
 }
-__name(nbaApiRateLimiter, "nbaApiRateLimiter");
-
 async function nbaHeavyRefreshLimiter(req, res, next) {
   const flag = String(req.query.refresh || "").toLowerCase();
   if (flag !== "1" && flag !== "true") {
@@ -1033,8 +971,6 @@ async function nbaHeavyRefreshLimiter(req, res, next) {
     next(err);
   }
 }
-__name(nbaHeavyRefreshLimiter, "nbaHeavyRefreshLimiter");
-
 async function adminEndpointFloodLimiter(req, res, next) {
   try {
     const token = extractAdminTokenFromRequest(req);
@@ -1062,8 +998,29 @@ async function adminEndpointFloodLimiter(req, res, next) {
     next(err);
   }
 }
-__name(adminEndpointFloodLimiter, "adminEndpointFloodLimiter");
-
+async function adminHeavyActionLimiter(req, res, next) {
+  try {
+    const limit = 25;
+    const windowMs = 5 * 60 * 1e3;
+    const ipKey = resolveClientRateLimitKey(req);
+    const { count, pttlMs } = await incrementDistributedCounter("admin_heavy", ipKey, windowMs);
+    const retryAfterSeconds = Math.max(1, Math.ceil(pttlMs / 1e3));
+    applyDraft7RateLimitHeaders(res, limit, limit - count, retryAfterSeconds, windowMs);
+    if (count > limit) {
+      res.setHeader("Retry-After", String(retryAfterSeconds));
+      res.status(429).json({
+        ok: false,
+        error: "Demasiadas operaciones administrativas intensivas en pocos minutos. Espera unos instantes antes de reintentar.",
+        code: "ADMIN_HEAVY_ACTION_RATE_LIMIT",
+        retryAfterSeconds
+      });
+      return;
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
 async function adminBruteForceLimiter(req, res, next) {
   try {
     const cfg = currentSecurityConfig;
@@ -1094,8 +1051,6 @@ async function adminBruteForceLimiter(req, res, next) {
     next(err);
   }
 }
-__name(adminBruteForceLimiter, "adminBruteForceLimiter");
-
 async function verifyAdminPasscodeConstantTime(candidateRaw) {
   if (typeof candidateRaw !== "string") return false;
   const candidate = candidateRaw.trim();
@@ -1107,8 +1062,6 @@ async function verifyAdminPasscodeConstantTime(candidateRaw) {
   if (candidateKey.length !== material.expectedPasscodeKey.length) return false;
   return crypto.timingSafeEqual(candidateKey, material.expectedPasscodeKey);
 }
-__name(verifyAdminPasscodeConstantTime, "verifyAdminPasscodeConstantTime");
-
 function issueAdminSessionToken() {
   const material = getDerivedAdminCryptoMaterial();
   if (!material) {
@@ -1122,8 +1075,6 @@ function issueAdminSessionToken() {
   const sigB64 = crypto.createHmac("sha256", material.sessionSigningKey).update(`v2.${payloadB64}`, "utf8").digest("base64url");
   return { token: `v2.${payloadB64}.${sigB64}`, expiresAt };
 }
-__name(issueAdminSessionToken, "issueAdminSessionToken");
-
 function verifyAdminSessionToken(rawToken) {
   if (!rawToken || typeof rawToken !== "string") return { valid: false };
   const material = getDerivedAdminCryptoMaterial();
@@ -1152,8 +1103,6 @@ function verifyAdminSessionToken(rawToken) {
     return { valid: false };
   }
 }
-__name(verifyAdminSessionToken, "verifyAdminSessionToken");
-
 function parseCookieValue(cookieHeader, name) {
   if (!cookieHeader) return null;
   const pairs = cookieHeader.split(";");
@@ -1171,8 +1120,6 @@ function parseCookieValue(cookieHeader, name) {
   }
   return null;
 }
-__name(parseCookieValue, "parseCookieValue");
-
 function extractAdminTokenFromRequest(req) {
   const authHdr = req.headers.authorization;
   if (typeof authHdr === "string" && authHdr.trim().toLowerCase().startsWith("bearer ")) {
@@ -1181,10 +1128,8 @@ function extractAdminTokenFromRequest(req) {
   }
   return parseCookieValue(req.headers.cookie, ADMIN_COOKIE_NAME);
 }
-__name(extractAdminTokenFromRequest, "extractAdminTokenFromRequest");
-
 function getTrustedExpectedHosts(req) {
-  const hosts = /* @__PURE__ */ new Set();
+  const hosts = new Set();
   const hostHdr = extractFirstHeaderToken(req.headers.host);
   if (hostHdr) {
     hosts.add(hostHdr.toLowerCase());
@@ -1208,8 +1153,6 @@ function getTrustedExpectedHosts(req) {
   }
   return hosts;
 }
-__name(getTrustedExpectedHosts, "getTrustedExpectedHosts");
-
 function extractUrlHostSafe(rawUrl) {
   if (typeof rawUrl !== "string") return null;
   const trimmed = rawUrl.trim();
@@ -1220,8 +1163,6 @@ function extractUrlHostSafe(rawUrl) {
     return null;
   }
 }
-__name(extractUrlHostSafe, "extractUrlHostSafe");
-
 function requireAdminCsrfProtection(req, res, next) {
   const method = String(req.method || "GET").toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
@@ -1289,8 +1230,6 @@ function requireAdminCsrfProtection(req, res, next) {
 
   next();
 }
-__name(requireAdminCsrfProtection, "requireAdminCsrfProtection");
-
 async function requireAdminAuth(req, res, next) {
   try {
     const readiness = await getAdminAuthReadinessAsync();
@@ -1322,8 +1261,6 @@ async function requireAdminAuth(req, res, next) {
     next(err);
   }
 }
-__name(requireAdminAuth, "requireAdminAuth");
-
 export {
   ADMIN_COOKIE_NAME,
   ADMIN_CSRF_HEADER_NAME,
@@ -1332,6 +1269,7 @@ export {
   DEFAULT_ADMIN_SECURITY_VALUES,
   adminBruteForceLimiter,
   adminEndpointFloodLimiter,
+  adminHeavyActionLimiter,
   buildAdminSessionCookieHeader,
   buildClearAdminSessionCookieHeader,
   changeAdminPasscode,
@@ -1342,6 +1280,8 @@ export {
   getAdminPasscodeSourceInfo,
   getAdminSecurityConfig,
   getRateLimitBackendInfo,
+  getTrustedExpectedHosts,
+  isStandaloneSecureCookieContext,
   issueAdminSessionToken,
   nbaApiRateLimiter,
   nbaHeavyRefreshLimiter,

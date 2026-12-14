@@ -617,7 +617,7 @@ export function FantasyTradesTab({
                 value={tradeSearchQuery}
                 onChange={(e) => setTradeSearchQuery(e.target.value)}
                 placeholder="Buscar jugador NBA..."
-                className="w-full pl-9 pr-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus:border-orange-500"
+                className="w-full pl-9 pr-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
 

@@ -12,13 +12,13 @@ import {
   readNbaSeasonSnapshotFromDisk,
   readNbaSnapshotFromDisk,
   serializeSeasonDatasetForSnapshot,
+  syncSpecialExhibitionGames2027ToDisk,
   writeNbaBiosSnapshotToDisk,
   writeNbaSeasonSnapshotToDisk,
 } from "../nbaSnapshotStore.ts";
 import { syncNbaAdvancedSnapshotToDisk } from "../nbaAdvancedStatsService.ts";
 import { isCircuitOpen } from "../circuitBreaker.ts";
 import {
-  __name,
   EAST_TEAM_ABBRS,
   NBA_STATS_HEADERS,
   cachedFetchJson,
@@ -40,9 +40,9 @@ import {
   toPct100,
 } from "./nbaCoreUtils.ts";
 
-const seasonDatasetCache = /* @__PURE__ */ new Map();
-const seasonDatasetInflight = /* @__PURE__ */ new Map();
-async function buildSingleSeasonDataset(seasonCode, forceRefresh = false, options) {
+const seasonDatasetCache = new Map();
+const seasonDatasetInflight = new Map();
+async function buildSingleSeasonDataset(seasonCode: string, forceRefresh = false, options: any = {}) {
   const forceLive = Boolean(options?.forceLiveStats);
   const ttlMs = seasonCode === "2026-27" ? 4 * 60 * 1e3 : 6 * 60 * 60 * 1e3;
   if (!forceRefresh && !forceLive) {
@@ -68,13 +68,13 @@ async function buildSingleSeasonDataset(seasonCode, forceRefresh = false, option
     }
     const biosMap = await getPlayerBiosMap(forceRefresh, { forceLiveStats: forceLive });
     if (isSnapshotOnlyRuntime() && !forceLive) {
-      const createEmptyTeamsMap = __name(() => new Map(Object.values(NBA_TEAMS_MAP).map((tm) => [tm.abbr, { id: tm.id, name: tm.name, shortName: tm.abbr === "POR" ? "Trail Blazers" : tm.name.split(" ").slice(-1)[0] || tm.name, abbreviation: tm.abbr, conference: EAST_TEAM_ABBRS.has(tm.abbr) ? "Este" : "Oeste", wins: 0, losses: 0, winPct: 0, playoffSeed: 0, gamesBehind: "-", streakCode: "-", homeRecord: "0-0", roadRecord: "0-0", lastTenRecord: "0-0", avgPointsFor: 0, avgPointsAgainst: 0, differential: 0, games: [] }])), "createEmptyTeamsMap");
+      const createEmptyTeamsMap = () => new Map(Object.values(NBA_TEAMS_MAP).map((tm) => [tm.abbr, { id: tm.id, name: tm.name, shortName: tm.abbr === "POR" ? "Trail Blazers" : tm.name.split(" ").slice(-1)[0] || tm.name, abbreviation: tm.abbr, conference: EAST_TEAM_ABBRS.has(tm.abbr) ? "Este" : "Oeste", wins: 0, losses: 0, winPct: 0, playoffSeed: 0, gamesBehind: "-", streakCode: "-", homeRecord: "0-0", roadRecord: "0-0", lastTenRecord: "0-0", avgPointsFor: 0, avgPointsAgainst: 0, differential: 0, games: [] }]));
       if (seasonCode === "2025-26" || seasonCode === "2024-25" || seasonCode === "2023-24") {
-        const fallbackClosed = seasonSnap ? hydrateSeasonDatasetFromSnapshot(seasonSnap) : { seasonCode, dataSource: "espn_fallback", teamsByAbbr: createEmptyTeamsMap(), playersById: /* @__PURE__ */ new Map() };
+        const fallbackClosed = seasonSnap ? hydrateSeasonDatasetFromSnapshot(seasonSnap) : { seasonCode, dataSource: "espn_fallback", teamsByAbbr: createEmptyTeamsMap(), playersById: new Map() };
         seasonDatasetCache.set(seasonCode, { expiresAt: Date.now() + ttlMs, data: fallbackClosed });
         return fallbackClosed;
       }
-      const hydrated27 = seasonSnap ? hydrateSeasonDatasetFromSnapshot(seasonSnap) : { seasonCode: "2026-27", dataSource: "nba_official_hybrid", teamsByAbbr: createEmptyTeamsMap(), playersById: /* @__PURE__ */ new Map() };
+      const hydrated27 = seasonSnap ? hydrateSeasonDatasetFromSnapshot(seasonSnap) : { seasonCode: "2026-27", dataSource: "nba_official_hybrid", teamsByAbbr: createEmptyTeamsMap(), playersById: new Map() };
       await applyCdnDeltaGamesTo2027(hydrated27, biosMap, { maxGamesToFetch: options?.cdnMaxGames ?? 64, timeoutBudgetMs: options?.cdnTimeoutMs ?? 5500, forceRefresh });
       seasonDatasetCache.set(seasonCode, { expiresAt: Date.now() + ttlMs, data: hydrated27 });
       return hydrated27;
@@ -116,13 +116,13 @@ async function buildSingleSeasonDataset(seasonCode, forceRefresh = false, option
     const rawPlayerAdv = playerAdvRes.status === "fulfilled" ? parseNbaResultSet(playerAdvRes.value) : [];
     const rawPlayerMisc = playerMiscRes.status === "fulfilled" ? parseNbaResultSet(playerMiscRes.value) : [];
     const rawPlayerHustle = playerHustleRes.status === "fulfilled" ? parseNbaResultSet(playerHustleRes.value) : [];
-    const teamsByAbbr = /* @__PURE__ */ new Map();
-    const teamIdToAbbr = /* @__PURE__ */ new Map();
+    const teamsByAbbr = new Map();
+    const teamIdToAbbr = new Map();
     for (const [abbr, meta] of Object.entries(NBA_TEAMS_MAP)) {
       teamIdToAbbr.set(meta.id, abbr);
       teamsByAbbr.set(abbr, { id: meta.id, name: meta.name, shortName: getShortTeamName(abbr, meta.name), abbreviation: abbr, conference: EAST_TEAM_ABBRS.has(abbr) ? "Este" : "Oeste", wins: 0, losses: 0, winPct: 0, playoffSeed: 8, gamesBehind: "0.0", streakCode: "\u2014", homeRecord: "0-0", roadRecord: "0-0", lastTenRecord: "0-0", avgPointsFor: 0, avgPointsAgainst: 0, differential: 0, games: [] });
     }
-    const byGameId = /* @__PURE__ */ new Map();
+    const byGameId = new Map();
     for (const r of rawTeamLogs) {
       const gid = String(r.GAME_ID || "").trim();
       if (!gid) continue;
@@ -130,7 +130,7 @@ async function buildSingleSeasonDataset(seasonCode, forceRefresh = false, option
       list.push(r);
       byGameId.set(gid, list);
     }
-    const teamGameContextMap = /* @__PURE__ */ new Map();
+    const teamGameContextMap = new Map();
     for (const [gid, pair] of byGameId.entries()) {
       for (const row of pair) {
         const abbr = String(row.TEAM_ABBREVIATION || "").trim().toUpperCase();
@@ -255,9 +255,9 @@ async function buildSingleSeasonDataset(seasonCode, forceRefresh = false, option
         }
       });
     }
-    const teamMiscById = /* @__PURE__ */ new Map();
+    const teamMiscById = new Map();
     for (const r of rawTeamMisc) teamMiscById.set(String(r.TEAM_ID), r);
-    const teamHustleById = /* @__PURE__ */ new Map();
+    const teamHustleById = new Map();
     for (const r of rawTeamHustle) teamHustleById.set(String(r.TEAM_ID), r);
     for (const r of rawTeamAdv) {
       const tid = String(r.TEAM_ID || "").trim();
@@ -270,13 +270,13 @@ async function buildSingleSeasonDataset(seasonCode, forceRefresh = false, option
       const adv = { gp: Number(r.GP) || tm.games.length, offRtg: round1(Number(r.OFF_RATING) || 0), defRtg: round1(Number(r.DEF_RATING) || 0), netRtg: round1(Number(r.NET_RATING) || 0), pace: round1(Number(r.PACE) || 99.5), pie: toPct100(r.PIE), efgPct: toPct100(r.EFG_PCT), tsPct: toPct100(r.TS_PCT), astPct: toPct100(r.AST_PCT), astTo: round2(Number(r.AST_TO) || 0), astRatio: round1(Number(r.AST_RATIO) || 0), orebPct: toPct100(r.OREB_PCT), drebPct: toPct100(r.DREB_PCT), rebPct: toPct100(r.REB_PCT), tovPct: toPct100(r.TM_TOV_PCT), ptsPaint: round1(Number(misc.PTS_PAINT) || 0), oppPtsPaint: round1(Number(misc.OPP_PTS_PAINT) || 0), pts2ndChance: round1(Number(misc.PTS_2ND_CHANCE) || 0), oppPts2ndChance: round1(Number(misc.OPP_PTS_2ND_CHANCE) || 0), ptsFastBreak: round1(Number(misc.PTS_FB) || 0), oppPtsFb: round1(Number(misc.OPP_PTS_FB) || 0), ptsOffTov: round1(Number(misc.PTS_OFF_TOV) || 0), oppPtsOffTov: round1(Number(misc.OPP_PTS_OFF_TOV) || 0), blka: round1(Number(misc.BLKA) || 0), pf: round1(Number(misc.PF) || 0), pfd: round1(Number(misc.PFD) || 0), contestedShots: round1(Number(hus.CONTESTED_SHOTS) || 0), contestedShots2pt: round1(Number(hus.CONTESTED_SHOTS_2PT) || 0), contestedShots3pt: round1(Number(hus.CONTESTED_SHOTS_3PT) || 0), deflections: round1(Number(hus.DEFLECTIONS) || 0), chargesDrawn: round2(Number(hus.CHARGES_DRAWN) || 0), screenAssists: round1(Number(hus.SCREEN_ASSISTS) || 0), screenAstPts: round1(Number(hus.SCREEN_AST_PTS) || 0), looseBalls: round1(Number(hus.LOOSE_BALLS_RECOVERED) || 0), offLooseBalls: round1(Number(hus.OFF_LOOSE_BALLS_RECOVERED) || 0), defLooseBalls: round1(Number(hus.DEF_LOOSE_BALLS_RECOVERED) || 0), boxOuts: round1(Number(hus.BOX_OUTS) || 0), offBoxOuts: round1(Number(hus.OFF_BOXOUTS) || 0), defBoxOuts: round1(Number(hus.DEF_BOXOUTS) || 0), boxOutTeamRebs: round1(Number(hus.BOX_OUT_PLAYER_TEAM_REBS ?? hus.BOX_OUT_TEAM_REBS) || 0), boxOutPlayerRebs: round1(Number(hus.BOX_OUT_PLAYER_REBS) || 0) };
       tm.advanced = adv;
     }
-    const playerAdvById = /* @__PURE__ */ new Map();
+    const playerAdvById = new Map();
     for (const r of rawPlayerAdv) playerAdvById.set(String(r.PLAYER_ID), r);
-    const playerMiscById = /* @__PURE__ */ new Map();
+    const playerMiscById = new Map();
     for (const r of rawPlayerMisc) playerMiscById.set(String(r.PLAYER_ID), r);
-    const playerHustleById = /* @__PURE__ */ new Map();
+    const playerHustleById = new Map();
     for (const r of rawPlayerHustle) playerHustleById.set(String(r.PLAYER_ID), r);
-    const playersById = /* @__PURE__ */ new Map();
+    const playersById = new Map();
     for (const row of rawPlayerLogs) {
       const pid = String(row.PLAYER_ID || "").trim();
       if (!pid) continue;
@@ -394,7 +394,7 @@ async function getFullLeagueMemory(forceRefresh = false) {
     teams.push(populateTeamComputedFields({ ...base, advanced: t27?.advanced || t26?.advanced, games: combinedGames }));
   }
   teams.sort((a, b) => b.winPct - a.winPct || b.wins - a.wins || b.differential - a.differential);
-  const allPids = /* @__PURE__ */ new Set([...s2027.playersById.keys(), ...s2026.playersById.keys()]);
+  const allPids = new Set([...s2027.playersById.keys(), ...s2026.playersById.keys()]);
   const allPlayers = [];
   for (const pid of allPids) {
     const p27 = s2027.playersById.get(pid);
@@ -591,33 +591,33 @@ async function getBootstrapPayload(seasonMode = "continuous", forceRefresh = fal
     const teams = [...s2027.teamsByAbbr.values()].map((t) => populateTeamComputedFields(t)).sort((a, b) => b.winPct - a.winPct || b.wins - a.wins || b.differential - a.differential);
     const players = enrichPlayersWithBiosMeta([...s2027.playersById.values()].sort((a, b) => meanNums(b.games.map((g) => g.points)) - meanNums(a.games.map((g) => g.points))), biosMap2);
     const dataIntegrity = getDataIntegrityStatus(s2027);
-    return { seasonMode, dataSource: s2027.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap2.size, players.length), allPlayersLoaded: true, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), teams, players, scoreboard: scoreboard2, dataIntegrity };
+    return { seasonMode, dataSource: s2027.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap2.size, players.length), allPlayersLoaded: true, generatedAt: (new Date()).toISOString(), teams, players, scoreboard: scoreboard2, dataIntegrity };
   }
   if (seasonMode === "2026") {
     const [s2026, biosMap2, scoreboard2] = await Promise.all([buildSingleSeasonDataset("2025-26", false), getPlayerBiosMap(false), fetchLiveScoreboardGames(void 0, false)]);
     const teams = [...s2026.teamsByAbbr.values()].map((t) => populateTeamComputedFields(t)).sort((a, b) => b.winPct - a.winPct || b.wins - a.wins || b.differential - a.differential);
     const players = enrichPlayersWithBiosMeta([...s2026.playersById.values()].sort((a, b) => meanNums(b.games.map((g) => g.points)) - meanNums(a.games.map((g) => g.points))), biosMap2);
-    return { seasonMode, dataSource: s2026.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap2.size, players.length), allPlayersLoaded: true, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), teams, players, scoreboard: scoreboard2 };
+    return { seasonMode, dataSource: s2026.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap2.size, players.length), allPlayersLoaded: true, generatedAt: (new Date()).toISOString(), teams, players, scoreboard: scoreboard2 };
   }
   if (seasonMode === "2025") {
     const [s2025, biosMap2, scoreboard2] = await Promise.all([buildSingleSeasonDataset("2024-25", false), getPlayerBiosMap(false), fetchLiveScoreboardGames(void 0, false)]);
     const teams = [...s2025.teamsByAbbr.values()].map((t) => populateTeamComputedFields(t)).sort((a, b) => b.winPct - a.winPct || b.wins - a.wins || b.differential - a.differential);
     const players = enrichPlayersWithBiosMeta([...s2025.playersById.values()].sort((a, b) => meanNums(b.games.map((g) => g.points)) - meanNums(a.games.map((g) => g.points))), biosMap2);
-    return { seasonMode, dataSource: s2025.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap2.size, players.length), allPlayersLoaded: true, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), teams, players, scoreboard: scoreboard2 };
+    return { seasonMode, dataSource: s2025.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap2.size, players.length), allPlayersLoaded: true, generatedAt: (new Date()).toISOString(), teams, players, scoreboard: scoreboard2 };
   }
   if (seasonMode === "2024") {
     const [s2024, biosMap2, scoreboard2] = await Promise.all([buildSingleSeasonDataset("2023-24", false), getPlayerBiosMap(false), fetchLiveScoreboardGames(void 0, false)]);
     const teams = [...s2024.teamsByAbbr.values()].map((t) => populateTeamComputedFields(t)).sort((a, b) => b.winPct - a.winPct || b.wins - a.wins || b.differential - a.differential);
     const players = enrichPlayersWithBiosMeta([...s2024.playersById.values()].sort((a, b) => meanNums(b.games.map((g) => g.points)) - meanNums(a.games.map((g) => g.points))), biosMap2);
-    return { seasonMode, dataSource: s2024.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap2.size, players.length), allPlayersLoaded: true, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), teams, players, scoreboard: scoreboard2 };
+    return { seasonMode, dataSource: s2024.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap2.size, players.length), allPlayersLoaded: true, generatedAt: (new Date()).toISOString(), teams, players, scoreboard: scoreboard2 };
   }
   const [full, biosMap, scoreboard] = await Promise.all([getFullLeagueMemory(forceRefresh), getPlayerBiosMap(false), fetchLiveScoreboardGames(void 0, forceRefresh)]);
   enrichPlayersWithBiosMeta(full.allPlayers, biosMap);
   const dataIntegrity = getDataIntegrityStatus(full.s2027);
-  return { seasonMode, dataSource: full.s2027.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap.size, full.allPlayers.length), allPlayersLoaded: true, generatedAt: (/* @__PURE__ */ new Date()).toISOString(), teams: full.teams, players: full.allPlayers, scoreboard, dataIntegrity };
+  return { seasonMode, dataSource: full.s2027.dataSource, totalLeaguePlayersAvailable: Math.max(biosMap.size, full.allPlayers.length), allPlayersLoaded: true, generatedAt: (new Date()).toISOString(), teams: full.teams, players: full.allPlayers, scoreboard, dataIntegrity };
 }
-const bootstrapWireBuffersCache = /* @__PURE__ */ new Map();
-const bootstrapWireInflight = /* @__PURE__ */ new Map();
+const bootstrapWireBuffersCache = new Map();
+const bootstrapWireInflight = new Map();
 async function getBootstrapWireBuffers(seasonMode = "continuous", forceRefresh = false) {
   if (forceRefresh) {
     bootstrapWireBuffersCache.delete("2027");
@@ -666,7 +666,7 @@ async function searchLeaguePlayers(query) {
   const norm = normalizeText(query);
   if (norm.length < 2) return [];
   const [biosMap, full] = await Promise.all([getPlayerBiosMap(false), getFullLeagueMemory(false)]);
-  const seen = /* @__PURE__ */ new Set();
+  const seen = new Set();
   const out = [];
   for (const p of full.allPlayers) {
     if (normalizeText(`${p.name} ${p.teamAbbr} ${p.teamName}`).includes(norm)) {
@@ -752,7 +752,7 @@ async function getPlayerInspectorDossier(playerId) {
       }
     }
     if (!latestLeagueDate2027) {
-      latestLeagueDate2027 = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      latestLeagueDate2027 = (new Date()).toISOString().slice(0, 10);
     }
     const cutoffCycle = seasonCycleDay(latestLeagueDate2027);
     const players2027 = [...full.s2027.playersById.values()];
@@ -770,7 +770,7 @@ async function getTeamRoster(teamId) {
   const targetAbbr = matchedMeta?.abbr || "";
   const targetId = matchedMeta?.id || String(teamId || "");
   const roster = [];
-  const seen = /* @__PURE__ */ new Set();
+  const seen = new Set();
   for (const b of biosMap.values()) {
     if (b.teamId === targetId || (targetAbbr && b.teamAbbr === targetAbbr)) {
       seen.add(b.id);
@@ -827,7 +827,7 @@ async function syncNbaSnapshotToDisk(options) {
     }
   }
 
-  const generatedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const generatedAt = (new Date()).toISOString();
   const lastSyncedSource = statsLiveSucceeded ? "nba_stats_live" : "cdn_delta_only";
   const serialized2027 = serializeSeasonDatasetForSnapshot(s2027);
   const teamGames2027 = Math.round(serialized2027.teams.reduce((acc, t) => acc + t.games.length, 0) / 2);
@@ -840,6 +840,11 @@ async function syncNbaSnapshotToDisk(options) {
   const biosList = [...biosMap.values()];
   const biosWritten = writeNbaBiosSnapshotToDisk(biosList, { generatedAt, lastSyncedSource });
   const s2027Written = writeNbaSeasonSnapshotToDisk("2026-27", serialized2027, { generatedAt, lastSyncedSource });
+  try {
+    await syncSpecialExhibitionGames2027ToDisk(biosMap, { generatedAt });
+  } catch (specErr) {
+    console.warn("[RadarNBA] Aviso secundario sincronizando partidos especiales NBA Cup (006...):", specErr);
+  }
 
   // 2. Solo reescribir 2025-26 si se solicitó --full o si no existía el archivo modular en disco
   let serialized2026 = null;

@@ -252,7 +252,7 @@ function CourtDistanceMeter({
           />
         ) : null}
       </div>
-      <div className="relative h-3.5 text-[9.5px] sm:text-[10px] font-mono tabular-nums text-slate-400">
+      <div className="relative h-3.5 text-[10.5px] sm:text-[10px] font-mono tabular-nums text-slate-400">
         <span className="absolute left-0 top-0">Aro (0 ft)</span>
         <span
           style={{ left: `${threePtLinePct}%` }}
@@ -1274,7 +1274,7 @@ export function HeroicShotsView({
                       ? 'Buscar franquicia (BOS, Lakers...)'
                       : 'Buscar jugador, franquicia, jugada...'
                   }
-                  className="w-full h-9 pl-8 pr-8 bg-[#0B1120] border border-[#1E293B] focus:border-orange-500 rounded-md text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                  className="w-full h-9 pl-8 pr-8 bg-[#0B1120] border border-[#1E293B] focus:border-orange-500 rounded-md text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
                 />
                 {searchQuery && (
                   <button
@@ -1292,7 +1292,7 @@ export function HeroicShotsView({
                 value={teamFilter}
                 onChange={(e) => setTeamFilter(e.target.value)}
                 aria-label="Filtrar por franquicia NBA"
-                className="h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] focus:border-orange-500 rounded-md text-xs text-slate-200 focus:outline-none"
+                className="h-9 px-2.5 bg-[#0B1120] border border-[#1E293B] focus:border-orange-500 rounded-md text-xs text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
               >
                 <option value="all">Todas las franquicias (30)</option>
                 {sortedTeamsList.map((t) => (

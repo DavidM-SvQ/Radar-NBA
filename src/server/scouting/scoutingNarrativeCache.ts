@@ -1,12 +1,11 @@
-// @ts-nocheck
 import fs from "fs";
 import path from "path";
 import { executeUpstashCommand, getRedisRestConfig } from "../upstashRedis.ts";
 import { bumpEditorialCacheEpoch, loadEditorialConfig } from "../editorialConfigService.ts";
 
-export const reportMemoryCache = /* @__PURE__ */ new Map();
-export const reportInflight = /* @__PURE__ */ new Map();
-export const reportInflightStartedAt = /* @__PURE__ */ new Map();
+export const reportMemoryCache = new Map();
+export const reportInflight = new Map();
+export const reportInflightStartedAt = new Map();
 const NARRATIVE_DISK_CACHE_FILE = process.env.VERCEL
   ? "/tmp/radarnba-narratives-cache.json"
   : path.resolve(process.cwd(), "data", "scouting-narratives-cache.json");
@@ -181,8 +180,10 @@ export async function purgeSharedPersistedNarrativeCache(opts: {
     }
   } else if (scope === "game" && opts.eventId) {
     targetKeys.push(
+      `game_narrative_v22:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v21:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v20:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,
+      `game_narrative_v20:v1_classic:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v19:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v19:v1_classic:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v18:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,

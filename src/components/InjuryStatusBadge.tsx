@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { InjuryPlayerReportItem } from '../types/nba';
 import { getInjuryStatusVisualMeta } from '../utils/injuriesClient';
 
@@ -7,7 +8,7 @@ interface InjuryStatusBadgeProps {
   showDetail?: boolean;
 }
 
-export function InjuryStatusBadge({
+export const InjuryStatusBadge = memo(function InjuryStatusBadge({
   injury,
   compact = false,
   showDetail = false,
@@ -52,4 +53,4 @@ export function InjuryStatusBadge({
       )}
     </span>
   );
-}
+});

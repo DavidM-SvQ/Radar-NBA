@@ -1,9 +1,10 @@
-// @ts-nocheck
 import { z } from "zod";
-function stripControlChars(raw) {
+import type { NextFunction, Request, Response } from "express";
+
+function stripControlChars(raw: string): string {
   return raw.replace(/[\x00-\x1F\x7F]+/g, " ").trim();
 }
-const FORBIDDEN_PROTOTYPE_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+const FORBIDDEN_PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const safeEntityIdSchema = z.string({ error: "Identificador requerido." }).trim().min(1, "El identificador no puede estar vac\xEDo.").max(48, "Identificador demasiado largo (m\xE1x. 48 caracteres).").regex(/^[a-zA-Z0-9:_-]+$/, 'Formato de identificador no v\xE1lido (solo letras, n\xFAmeros, ":", "_" o "-").').refine((val) => !val.includes("..") && !FORBIDDEN_PROTOTYPE_KEYS.has(val.toLowerCase()), "Identificador reservado o secuencia no permitida.");
 const seasonModeSchema = z.enum(["continuous", "2027", "2026", "2025", "2024"], { error: "Modo de temporada no v\xE1lido (permitidos: continuous, 2027, 2026, 2025, 2024)." });
 const booleanQueryFlagSchema = z.enum(["0", "1", "true", "false"], { error: "Par\xE1metro booleano no v\xE1lido (usa 0 o 1)." }).optional().transform((val) => val === "1" || val === "true");
@@ -19,6 +20,9 @@ const isoDateSchema = z.string({ error: "Fecha no v\xE1lida." }).trim().regex(/^
   return dt.getUTCFullYear() === y && dt.getUTCMonth() + 1 === m && dt.getUTCDate() === d;
 }, "Fecha fuera de rango o inexistente en el calendario.");
 const emptyQuerySchema = z.strictObject({});
+const adminAuditLogQuerySchema = z.strictObject({
+  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
+});
 const refreshOnlyQuerySchema = z.strictObject({ refresh: booleanQueryFlagSchema });
 const awardsQuerySchema = z.strictObject({ season: z.enum(["2027", "2026"], { error: "Temporada de premios no v\xE1lida (permitidos: 2027, 2026)." }).optional().default("2027"), refresh: booleanQueryFlagSchema });
 const bootstrapQuerySchema = z.strictObject({ seasonMode: seasonModeSchema.optional(), season: seasonModeSchema.optional(), refresh: booleanQueryFlagSchema, wire: z.enum(["compact", "v2", "legacy"], { error: "Formato wire no v\xE1lido (permitidos: compact, v2, legacy)." }).optional(), full: booleanQueryFlagSchema }).transform((q) => ({ seasonMode: q.seasonMode ?? q.season ?? "continuous", refresh: Boolean(q.refresh), wire: q.wire ?? "compact" }));
@@ -72,11 +76,37 @@ const gamedayThresholdsBodySchema = z.strictObject({
   slumpRebDropDelta: z.coerce.number().min(1).max(12),
   slumpMinutesCutDelta: z.coerce.number().min(2).max(25),
 });
+const specialEventOverrideEntrySchema = z.strictObject({
+  enabled: z.boolean().optional(),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inicial no válida (YYYY-MM-DD).").nullable().optional(),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha final no válida (YYYY-MM-DD).").nullable().optional(),
+});
+const specialEventIdEnumValues = [
+  "opening_night",
+  "global_games",
+  "nba_cup",
+  "christmas_day",
+  "mlk_day",
+  "rivals_week",
+  "pioneers_classic",
+  "trade_deadline",
+  "presidents_day",
+  "all_star",
+  "play_in",
+  "playoffs",
+  "draft_lottery",
+  "conf_finals",
+  "nba_finals",
+  "nba_draft",
+] as const;
 const webFeatureFlagsBodySchema = z.strictObject({
   showHeroicBadges: z.boolean({ error: "El estado de insignias debe ser booleano." }).optional(),
   themeStyle: z.enum(["v3_broadcast", "v2_editorial", "classic"], { error: "Estilo visual no válido (permitidos: v3_broadcast, v2_editorial, classic)." }).optional(),
   defaultVisualDensity: z.enum(["editorial", "compact"], { error: "Densidad visual no válida (permitidos: editorial, compact)." }).optional(),
   defaultColorMode: z.enum(["dark", "light"], { error: "Modo de color no válido (permitidos: dark, light)." }).optional(),
+  specialEventMode: z.enum(["auto", "off", ...specialEventIdEnumValues], { error: "Modo de evento especial no válido." }).optional(),
+  specialEventPixelArt: z.boolean({ error: "El indicador de pixel art debe ser booleano." }).optional(),
+  specialEventOverrides: z.record(z.enum(specialEventIdEnumValues), specialEventOverrideEntrySchema).optional(),
   defaultSeasonMode: z.enum(["2027", "2026", "2025", "2024"], { error: "Temporada por defecto no válida." }).optional(),
   defaultPlayerMatchWindow: z.coerce.number().int().min(3).max(82).optional(),
   minZScore: z.coerce.number().min(0.5).max(3.0).optional(),
@@ -88,6 +118,9 @@ const webFeatureFlagsBodySchema = z.strictObject({
     data.themeStyle !== undefined ||
     data.defaultVisualDensity !== undefined ||
     data.defaultColorMode !== undefined ||
+    data.specialEventMode !== undefined ||
+    data.specialEventPixelArt !== undefined ||
+    data.specialEventOverrides !== undefined ||
     data.defaultSeasonMode !== undefined ||
     data.defaultPlayerMatchWindow !== undefined ||
     data.minZScore !== undefined ||
@@ -100,6 +133,31 @@ const experienceMetricsConfigBodySchema = z.strictObject({
     .array(z.string().trim().min(1).max(64))
     .min(1, "Debe haber al menos una estadística activa en Modo Sencillo.")
     .max(150, "Demasiadas métricas en Modo Sencillo."),
+});
+const adminMenuSectionEnumValues = [
+  "fantasy",
+  "daily_summary",
+  "news_hub",
+  "thresholds",
+  "notifications",
+  "editorial",
+  "form_index",
+  "career_pace",
+  "streaks",
+  "experience_metrics",
+  "web_config",
+  "special_events",
+  "sidebar_menu",
+  "games",
+  "archive",
+  "data_sources",
+  "security",
+] as const;
+const adminMenuOrderBodySchema = z.strictObject({
+  order: z
+    .array(z.enum(adminMenuSectionEnumValues, { error: "Sección del menú admin no válida." }))
+    .min(1, "El orden del menú admin no puede estar vacío.")
+    .max(32, "Demasiadas secciones en el orden del menú admin."),
 });
 const sidebarMenuConfigBodySchema = z.strictObject({
   groups: z
@@ -127,6 +185,9 @@ const dailySummaryConfigBodySchema = z.strictObject({
   streaksLimit: z.coerce.number().int().min(4).max(30),
   teamsPerColumn: z.coerce.number().int().min(2).max(15),
   injuriesPerColumn: z.coerce.number().int().min(2).max(15),
+  showNewsBlock: z.boolean().optional(),
+  newsLimit: z.coerce.number().int().min(3).max(8).optional(),
+  newsWindowHours: z.coerce.number().int().min(24).max(168).optional(),
   kpiOrder: z
     .array(
       z.enum([
@@ -145,6 +206,64 @@ const dailySummaryConfigBodySchema = z.strictObject({
       message: "El orden de los KPIs no puede contener elementos duplicados.",
     })
     .optional(),
+});
+const newsCategoryEnumValues = [
+  "breaking_news",
+  "trade_market",
+  "rumor",
+  "injury",
+  "milestone",
+  "preview",
+  "coaching_league",
+] as const;
+const newsRecordTypeEnumValues = [
+  "heroic",
+  "career_high",
+  "triple_double",
+  "scoring_explosion",
+  "cumulative",
+  "twenty_twenty",
+  "season_high",
+  "double_double",
+  "defense",
+  "streak",
+  "team_milestone",
+  "imminent",
+] as const;
+const newsHubConfigBodySchema = z.strictObject({
+  defaultWindow: z.enum(["24h", "72h", "7d", "30d"]),
+  defaultImpact: z.enum(["all", "breaking", "featured"]),
+  defaultTeam: z
+    .string()
+    .trim()
+    .transform((s) => s.toUpperCase())
+    .refine((s) => s === "ALL" || /^[A-Z]{2,4}$/.test(s), {
+      message: "Equipo por defecto no válido.",
+    }),
+  tabOrder: z
+    .array(z.enum(newsCategoryEnumValues))
+    .min(1)
+    .max(7)
+    .refine((arr) => new Set(arr).size === arr.length, {
+      message: "El orden de pestañas no puede tener duplicados.",
+    }),
+  allTabCategories: z
+    .array(z.enum(newsCategoryEnumValues))
+    .min(1, "Debe haber al menos una categoría incluida en Todas.")
+    .max(7),
+  allowedRecordTypes: z.array(z.enum(newsRecordTypeEnumValues)).max(12),
+});
+const newsSummarizeBodySchema = z.strictObject({
+  id: z.string().trim().min(1).max(128),
+  headlineEs: z.string().trim().min(1).max(320),
+  summaryEs: z.string().trim().max(1500),
+  rawHeadlineEn: z.string().trim().max(360).optional(),
+  rawDescriptionEn: z.string().trim().max(1500).optional(),
+  sourceName: z.string().trim().min(1).max(80),
+  sourceUrl: z.string().trim().max(600).optional(),
+  category: z.enum(newsCategoryEnumValues),
+  teamAbbrs: z.array(z.string().trim().max(6)).max(10).optional(),
+  bulletsEs: z.array(z.string().trim().max(320)).max(6).optional(),
 });
 const formIndexConfigBodySchema = z.strictObject({
   levelWeightPct: z.coerce.number().int().min(10).max(80),
@@ -325,6 +444,14 @@ const gameCorrectionItemSchema = z.object({
   reason: z.string().max(200).optional().default(""),
   updatedAt: z.number().finite().nonnegative().optional(),
 });
+const excludedGameItemSchema = z.object({
+  eventId: safeEntityIdSchema,
+  date: z.string().trim().max(20).optional().default(""),
+  awayAbbr: z.string().trim().max(10).optional(),
+  homeAbbr: z.string().trim().max(10).optional(),
+  reason: z.string().max(140).transform(stripControlChars).optional().default("Partido excluido del Fantasy"),
+  excludedAt: z.number().finite().nonnegative().optional(),
+});
 const manualFantasyStateBodySchema = z.object({
   updatedAt: z.number().finite().nonnegative().optional(),
   myTeamName: z.string().max(80, "El nombre del equipo no puede superar 80 caracteres.").transform(stripControlChars).optional(),
@@ -333,20 +460,21 @@ const manualFantasyStateBodySchema = z.object({
   rivalRosters: z.record(safeRivalKeySchema, z.array(safeEntityIdSchema).max(30)),
   rivalTeamNames: z.record(safeRivalKeySchema, z.string().max(80).transform(stripControlChars)),
   gameCorrections: z.record(safeGameCorrectionKeySchema, gameCorrectionItemSchema).optional(),
+  excludedGames: z.record(safeEntityIdSchema, excludedGameItemSchema).refine((rec) => Object.keys(rec).length <= 80, "Máximo 80 partidos excluidos.").optional(),
 }).passthrough();
-function getValidated(req) {
+function getValidated(req: Request & { __validated?: { params: any; query: any; body: any } }) {
   const bag = req.__validated;
   if (bag) {
     return bag;
   }
   return { params: req.params ?? {}, query: req.query ?? {}, body: req.body };
 }
-function validateRequest(schemas) {
-  return (req, res, next) => {
-    const issues = [];
-    let parsedParams = req.params;
-    let parsedQuery = req.query;
-    let parsedBody = req.body;
+function validateRequest(schemas: { params?: z.ZodTypeAny; query?: z.ZodTypeAny; body?: z.ZodTypeAny }) {
+  return (req: Request & { __validated?: { params: any; query: any; body: any } }, res: Response, next: NextFunction) => {
+    const issues: Array<{ field: string; message: string }> = [];
+    let parsedParams: any = req.params;
+    let parsedQuery: any = req.query;
+    let parsedBody: any = req.body;
     if (schemas.params) {
       const r = schemas.params.safeParse(req.params ?? {});
       if (!r.success) {
@@ -360,7 +488,7 @@ function validateRequest(schemas) {
     }
     if (schemas.query) {
       const rawQueryObj = req.query && typeof req.query === "object" ? req.query : {};
-      const cleanedQuery = {};
+      const cleanedQuery: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(rawQueryObj)) {
         if (k === "__api_path" || k === "path" || k.startsWith("__vercel") || k.startsWith("nxtP")) {
           continue;
@@ -545,6 +673,7 @@ export {
   adminChangePasscodeBodySchema,
   adminLoginBodySchema,
   adminSetupBodySchema,
+  adminAuditLogQuerySchema,
   adminSecurityConfigBodySchema,
   awardsQuerySchema,
   booleanQueryFlagSchema,
@@ -577,7 +706,10 @@ export {
   webFeatureFlagsBodySchema,
   experienceMetricsConfigBodySchema,
   sidebarMenuConfigBodySchema,
+  adminMenuOrderBodySchema,
   dailySummaryConfigBodySchema,
+  newsHubConfigBodySchema,
+  newsSummarizeBodySchema,
   formIndexConfigBodySchema,
   inspectorKpiDefaultsBodySchema,
   autoStreaksConfigBodySchema,

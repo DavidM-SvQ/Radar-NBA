@@ -504,7 +504,7 @@ export default function TeamChartsTab({
                                   y={13}
                                   textAnchor="end"
                                   fill={tr.leftCurrent ? '#FB923C' : '#38BDF8'}
-                                  className="text-[9.5px] font-mono font-semibold"
+                                  className="text-[10.5px] font-mono font-semibold"
                                 >
                                   {tr.leftLabel}
                                 </text>
@@ -513,7 +513,7 @@ export default function TeamChartsTab({
                                   y={13}
                                   textAnchor="start"
                                   fill={tr.rightCurrent ? '#FB923C' : '#38BDF8'}
-                                  className="text-[9.5px] font-mono font-semibold"
+                                  className="text-[10.5px] font-mono font-semibold"
                                 >
                                   {tr.rightLabel}
                                 </text>

@@ -25,10 +25,10 @@ for (const file of [
   'nba-snapshot-2026.json.gz',
   'nba-snapshot-2025.json.gz',
   'nba-snapshot-2024.json.gz',
+  'nba-special-games-2027.json.gz',
   'nba-heroic-shots.json.gz',
   'nba-advanced-core.json.gz',
   'nba-advanced-snapshot.json.gz',
-  'nba-snapshot.json.gz',
 ]) {
   void fs.existsSync(path.join(__dirname, '..', 'data', file));
 }
@@ -36,7 +36,6 @@ for (const archiveFile of [
   'archive-index.json',
   'archive-config.json',
   'archive-health.json',
-  'months/2026-12.json.gz',
 ]) {
   void fs.existsSync(path.join(__dirname, '..', 'data', 'archive', archiveFile));
 }

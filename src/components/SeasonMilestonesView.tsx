@@ -722,7 +722,7 @@ export function SeasonMilestonesView({
         type="button"
         onClick={() => onInspectEntity(entityType, perf.entityId)}
         title={`${perf.entityName} (${perf.teamAbbr}) · ${perf.value.toFixed(decimals)} ${unit} · ${perf.context} · ${formatShortDate(perf.date)}`}
-        className="w-full flex items-center gap-2 text-left group focus:outline-none min-w-0"
+        className="w-full flex items-center gap-2 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 min-w-0"
       >
         <EntityBadge
           entityType={entityType}
@@ -766,7 +766,7 @@ export function SeasonMilestonesView({
         type="button"
         onClick={() => onInspectEntity(entityType, holder.entityId)}
         title={`${holder.entityName} (${holder.teamAbbr}) · ${holder.value.toFixed(decimals)} ${unit} · ${holder.secondaryLabel}`}
-        className="w-full flex items-center gap-2 text-left group focus:outline-none min-w-0"
+        className="w-full flex items-center gap-2 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 min-w-0"
       >
         <EntityBadge
           entityType={entityType}
@@ -1030,7 +1030,7 @@ export function SeasonMilestonesView({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Buscar hito, jugador o equipo..."
-                className="w-full h-9 pl-8 pr-2.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
+                className="w-full h-9 pl-8 pr-2.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
               />
             </div>
           </div>

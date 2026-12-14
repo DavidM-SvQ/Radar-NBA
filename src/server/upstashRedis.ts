@@ -1,7 +1,10 @@
-// @ts-nocheck
-const __name = (fn, _n) => fn;
+export interface UpstashRedisConfig {
+  url: string;
+  token: string;
+  source: string;
+}
 
-function stripEnvQuotes(raw) {
+function stripEnvQuotes(raw: unknown): string {
   if (typeof raw !== "string") return "";
   let clean = raw.trim();
   if ((clean.startsWith('"') && clean.endsWith('"')) || (clean.startsWith("'") && clean.endsWith("'"))) {
@@ -10,8 +13,8 @@ function stripEnvQuotes(raw) {
   return clean;
 }
 
-function getRedisRestConfig() {
-  const explicitPairs = [
+function getRedisRestConfig(): UpstashRedisConfig | null {
+  const explicitPairs: Array<[string, string | undefined, string | undefined]> = [
     ["UPSTASH_REDIS_REST_URL", process.env.UPSTASH_REDIS_REST_URL, process.env.UPSTASH_REDIS_REST_TOKEN],
     ["KV_REST_API_URL", process.env.KV_REST_API_URL, process.env.KV_REST_API_TOKEN],
     ["REDIS_REST_URL", process.env.REDIS_REST_URL, process.env.REDIS_REST_TOKEN],
@@ -48,14 +51,14 @@ function getRedisRestConfig() {
   }
   return null;
 }
-__name(getRedisRestConfig, "getRedisRestConfig");
-
 function isUpstashRedisConfigured() {
   return getRedisRestConfig() !== null;
 }
-__name(isUpstashRedisConfigured, "isUpstashRedisConfigured");
-
-async function executeUpstashCommand(redisCfg, commandArgs, timeoutMs = 5e3) {
+async function executeUpstashCommand(
+  redisCfg: UpstashRedisConfig,
+  commandArgs: Array<string | number>,
+  timeoutMs = 5e3
+): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -82,9 +85,11 @@ async function executeUpstashCommand(redisCfg, commandArgs, timeoutMs = 5e3) {
     clearTimeout(timer);
   }
 }
-__name(executeUpstashCommand, "executeUpstashCommand");
-
-async function executeUpstashPipeline(redisCfg, commandsList, timeoutMs = 5e3) {
+async function executeUpstashPipeline(
+  redisCfg: UpstashRedisConfig,
+  commandsList: Array<Array<string | number>>,
+  timeoutMs = 5e3
+): Promise<any[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -116,8 +121,6 @@ async function executeUpstashPipeline(redisCfg, commandsList, timeoutMs = 5e3) {
     clearTimeout(timer);
   }
 }
-__name(executeUpstashPipeline, "executeUpstashPipeline");
-
 export {
   executeUpstashCommand,
   executeUpstashPipeline,
