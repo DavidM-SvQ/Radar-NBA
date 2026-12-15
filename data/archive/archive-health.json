@@ -1,8 +1,109 @@
 {
   "version": 1,
-  "updatedAt": 1797212046118,
-  "lastVerifiedAt": "2026-12-13T08:25:10.144Z",
+  "updatedAt": 1797365642920,
+  "lastVerifiedAt": "2026-12-15T14:58:35.973Z",
   "recentRuns": [
+    {
+      "id": "github_actions-1797365642920",
+      "timestamp": "2026-12-15T20:14:02.920Z",
+      "source": "github_actions",
+      "status": "ok",
+      "summary": "2 jornada(s) procesada(s): 2026-12-14, 2026-12-12.",
+      "datesProcessed": [
+        "2026-12-14",
+        "2026-12-12"
+      ],
+      "errors": [],
+      "durationMs": 29084
+    },
+    {
+      "id": "verify_cron-1797346715973",
+      "timestamp": "2026-12-15T14:58:35.973Z",
+      "source": "verify_cron",
+      "status": "error",
+      "summary": "Comprobación periódica fallida (1 error(es)).",
+      "datesProcessed": [
+        "2026-12-14"
+      ],
+      "errors": [
+        "[LATEST_DATE_NOT_ARCHIVED] La última jornada NBA (2026-12-14, 11 PJ) aún no está consolidada en el archivo permanente."
+      ],
+      "durationMs": 13741
+    },
+    {
+      "id": "admin_manual-1797283301101",
+      "timestamp": "2026-12-14T21:21:41.101Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (consolidate) 2026-12-13: 6/6 actas, 0/6 crónicas.",
+      "datesProcessed": [
+        "2026-12-13"
+      ],
+      "errors": [],
+      "durationMs": 2269
+    },
+    {
+      "id": "admin_manual-1797283297554",
+      "timestamp": "2026-12-14T21:21:37.554Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (seal) 2026-12-11: 1/1 actas, 1/1 crónicas.",
+      "datesProcessed": [
+        "2026-12-11"
+      ],
+      "errors": [],
+      "durationMs": 2235
+    },
+    {
+      "id": "admin_manual-1797262961256",
+      "timestamp": "2026-12-14T15:42:41.256Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (consolidate) 2026-12-11: 1/1 actas, 1/1 crónicas.",
+      "datesProcessed": [
+        "2026-12-11"
+      ],
+      "errors": [],
+      "durationMs": 992
+    },
+    {
+      "id": "admin_manual-1797262954460",
+      "timestamp": "2026-12-14T15:42:34.460Z",
+      "source": "admin_manual",
+      "status": "ok",
+      "summary": "Admin (consolidate) 2026-12-12: 8/8 actas, 0/8 crónicas.",
+      "datesProcessed": [
+        "2026-12-12"
+      ],
+      "errors": [],
+      "durationMs": 528
+    },
+    {
+      "id": "verify_cron-1797238581371",
+      "timestamp": "2026-12-14T08:56:21.371Z",
+      "source": "verify_cron",
+      "status": "error",
+      "summary": "Comprobación periódica fallida (1 error(es)).",
+      "datesProcessed": [
+        "2026-12-13"
+      ],
+      "errors": [
+        "[LATEST_DATE_NOT_ARCHIVED] La última jornada NBA (2026-12-13, 6 PJ) aún no está consolidada en el archivo permanente."
+      ],
+      "durationMs": 12397
+    },
+    {
+      "id": "verify_cron-1797215821409",
+      "timestamp": "2026-12-14T02:37:01.409Z",
+      "source": "verify_cron",
+      "status": "ok",
+      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
+      "datesProcessed": [
+        "2026-12-12"
+      ],
+      "errors": [],
+      "durationMs": 12155
+    },
     {
       "id": "github_actions-1797212046118",
       "timestamp": "2026-12-14T01:34:06.118Z",
@@ -52,98 +153,6 @@
       ],
       "errors": [],
       "durationMs": 12250
-    },
-    {
-      "id": "github_actions-1797126466005",
-      "timestamp": "2026-12-13T01:47:46.005Z",
-      "source": "github_actions",
-      "status": "ok",
-      "summary": "Revisión diaria sin jornadas pendientes (última: 2026-12-10).",
-      "datesProcessed": [],
-      "errors": [],
-      "durationMs": 12368
-    },
-    {
-      "id": "verify_cron-1797071239313",
-      "timestamp": "2026-12-12T10:27:19.313Z",
-      "source": "verify_cron",
-      "status": "ok",
-      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
-      "datesProcessed": [
-        "2026-12-10"
-      ],
-      "errors": [],
-      "durationMs": 12048
-    },
-    {
-      "id": "verify_cron-1797049637825",
-      "timestamp": "2026-12-12T04:27:17.825Z",
-      "source": "verify_cron",
-      "status": "ok",
-      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
-      "datesProcessed": [
-        "2026-12-10"
-      ],
-      "errors": [],
-      "durationMs": 12177
-    },
-    {
-      "id": "github_actions-1797044507321",
-      "timestamp": "2026-12-12T03:01:47.321Z",
-      "source": "github_actions",
-      "status": "ok",
-      "summary": "Revisión diaria sin jornadas pendientes (última: 2026-12-10).",
-      "datesProcessed": [],
-      "errors": [],
-      "durationMs": 13293
-    },
-    {
-      "id": "admin_manual-1796995017627",
-      "timestamp": "2026-12-11T13:16:57.627Z",
-      "source": "admin_manual",
-      "status": "ok",
-      "summary": "Admin (seal) 2026-04-05: 11/11 actas, 0/11 crónicas.",
-      "datesProcessed": [
-        "2026-04-05"
-      ],
-      "errors": [],
-      "durationMs": 1819
-    },
-    {
-      "id": "admin_manual-1796995015754",
-      "timestamp": "2026-12-11T13:16:55.754Z",
-      "source": "admin_manual",
-      "status": "ok",
-      "summary": "Admin (seal) 2026-04-06: 5/5 actas, 0/5 crónicas.",
-      "datesProcessed": [
-        "2026-04-06"
-      ],
-      "errors": [],
-      "durationMs": 1339
-    },
-    {
-      "id": "admin_manual-1796995014359",
-      "timestamp": "2026-12-11T13:16:54.359Z",
-      "source": "admin_manual",
-      "status": "ok",
-      "summary": "Admin (seal) 2026-04-07: 10/10 actas, 0/10 crónicas.",
-      "datesProcessed": [
-        "2026-04-07"
-      ],
-      "errors": [],
-      "durationMs": 1841
-    },
-    {
-      "id": "admin_manual-1796995012465",
-      "timestamp": "2026-12-11T13:16:52.465Z",
-      "source": "admin_manual",
-      "status": "ok",
-      "summary": "Admin (seal) 2026-04-08: 7/7 actas, 0/7 crónicas.",
-      "datesProcessed": [
-        "2026-04-08"
-      ],
-      "errors": [],
-      "durationMs": 1353
     }
   ]
 }
