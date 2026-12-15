@@ -34,6 +34,7 @@ import type {
   SearchPlayerResult,
   TeamCareerHistory,
   TeamSummary,
+  TradeExceptionRecord,
   WindowSize,
 } from '../types/nba';
 import type { LeagueBenchmarks } from '../utils/humanize';
@@ -140,8 +141,14 @@ interface EntityInspectorDrawerProps {
   }) => void;
   onOpenInDuel?: (playerId: string) => void;
   onOpenTeamCapSheet?: (teamAbbr: string) => void;
+  onOpenTeamTradeExceptions?: (teamAbbr: string) => void;
+  onUseTpeInTradeMachine?: (tpe: TradeExceptionRecord) => void;
   onOpenDraftClass?: (year: number) => void;
   onOpenLineupLab?: (teamId: string) => void;
+  onOpenZeroCostHub?: (
+    scope: import('../types/nba').ZeroCostScope,
+    metricId: import('../types/nba').ZeroCostMetricId
+  ) => void;
   careerPaceConfig?: CareerHighPaceConfig;
   shortcutsBlocked?: boolean;
 }
@@ -175,8 +182,11 @@ export function EntityInspectorDrawer({
   onOpenTradeMachine,
   onOpenInDuel,
   onOpenTeamCapSheet,
+  onOpenTeamTradeExceptions,
+  onUseTpeInTradeMachine,
   onOpenDraftClass,
   onOpenLineupLab,
+  onOpenZeroCostHub,
   careerPaceConfig,
   shortcutsBlocked = false,
 }: EntityInspectorDrawerProps) {
@@ -193,9 +203,13 @@ export function EntityInspectorDrawer({
   }, [entityType, entityId]);
 
   useEffect(() => {
-    if (entityType !== 'player' || !entityId) return;
-    if (!contractsData) onEnsureContractsLoaded?.();
-    if (!draftData) onEnsureDraftLoaded?.();
+    if (!entityId) return;
+    if (entityType === 'player' || entityType === 'team') {
+      if (!contractsData) onEnsureContractsLoaded?.();
+    }
+    if (entityType === 'player' && !draftData) {
+      onEnsureDraftLoaded?.();
+    }
   }, [
     entityType,
     entityId,
@@ -1381,6 +1395,7 @@ export function EntityInspectorDrawer({
                   setOwnCustomK={setOwnCustomK}
                   ownBaselineSelection={ownBaselineSelection}
                   setActiveInspectorTab={setActiveInspectorTab}
+                  onOpenZeroCostHub={onOpenZeroCostHub}
                 />
               )}
 
@@ -1567,6 +1582,15 @@ export function EntityInspectorDrawer({
                   teamCareerHighKpis={teamCareerHighKpis}
                   onSelectRosterPlayer={onSelectRosterPlayer}
                   setActiveInspectorTab={setActiveInspectorTab}
+                  teamCapSheet={
+                    contractsData?.teams.find(
+                      (s) => s.teamAbbr.toUpperCase() === team.abbreviation.toUpperCase()
+                    ) ?? null
+                  }
+                  onOpenTeamCapSheet={onOpenTeamCapSheet}
+                  onOpenTeamTradeExceptions={onOpenTeamTradeExceptions}
+                  onUseTpeInTradeMachine={onUseTpeInTradeMachine}
+                  onOpenZeroCostHub={onOpenZeroCostHub}
                 />
               )}
 

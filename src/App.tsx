@@ -46,6 +46,8 @@ import type {
   DraftHistoryPayload,
   ExperienceMetricsConfig,
   ExperienceMode,
+  ZeroCostMetricId,
+  ZeroCostScope,
   FutureDraftPicksPayload,
   InjuriesRotationPayload,
   LeagueContractsPayload,
@@ -91,6 +93,7 @@ import {
 import { useAppShortcuts } from './hooks/useAppShortcuts';
 import { SectionErrorBoundary } from './components/SectionErrorBoundary';
 import { ExperienceMetricsProvider } from './context/ExperienceMetricsContext';
+import { SidebarMenuConfigProvider } from './context/SidebarMenuConfigContext';
 
 const SECTION_ERROR_LABELS: Partial<Record<ActiveSection, string>> = {
   home: 'Resumen del Día',
@@ -118,6 +121,7 @@ const SECTION_ERROR_LABELS: Partial<Record<ActiveSection, string>> = {
 import { DEFAULT_EXPERIENCE_METRICS_CONFIG } from './utils/experienceMetricsCatalog';
 import {
   DEFAULT_SIDEBAR_MENU_CONFIG,
+  getSectionDisplayLabel,
   readLocalSidebarMenuConfig,
   type SidebarMenuConfig,
 } from './utils/sidebarMenuConfig';
@@ -399,15 +403,21 @@ export default function App() {
   const [futurePicksError, setFuturePicksError] = useState<string | null>(null);
   const [preselectTradeTeamAbbr, setPreselectTradeTeamAbbr] = useState<string | null>(null);
   const [preselectContractTarget, setPreselectContractTarget] = useState<{
-    mode: 'sheets' | 'trademachine' | 'transactions';
+    mode: 'sheets' | 'tpe' | 'trademachine' | 'transactions';
     teamAbbr: string;
     contractRecordId?: string | null;
     playerId?: string | null;
     playerName?: string | null;
+    tpeId?: string | null;
   } | null>(null);
   const [preselectDraftTarget, setPreselectDraftTarget] = useState<{
     year: number;
     tab?: 'class' | 'redraft';
+  } | null>(null);
+  const [preselectZeroCostNav, setPreselectZeroCostNav] = useState<{
+    scope: ZeroCostScope;
+    metricId: ZeroCostMetricId;
+    nonce: number;
   } | null>(null);
   const [awardsByScope, setAwardsByScope] = useState<
     Record<AwardSeasonScope, SeasonAwardsPayload | null>
@@ -1964,74 +1974,74 @@ export default function App() {
   }> = [
     {
       id: 'home',
-      label: 'Resumen del Día',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'home', 'Resumen del Día'),
       icon: Compass,
     },
     {
       id: 'news',
-      label: 'Central de Noticias',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'news', 'Central de Noticias'),
       count: newsData?.summary.last24hCount,
       icon: Newspaper,
     },
     {
       id: 'gameday',
-      label: 'Analizador de Jornadas',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'gameday', 'Analizador de Jornadas'),
       icon: CalendarDays,
     },
     {
       id: 'standings',
-      label: 'Clasificación y Playoffs',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'standings', 'Clasificación y Playoffs'),
       icon: ListOrdered,
     },
     {
       id: 'injuries',
-      label: 'Parte de Lesiones',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'injuries', 'Parte de Lesiones'),
       count: injuriesData?.summary.outOrIrCount,
       icon: HeartPulse,
     },
     {
       id: 'contracts',
-      label: 'Contratos y Trade Machine',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'contracts', 'Contratos y Trade Machine'),
       count: contractsData?.summary.totalTeams,
       icon: DollarSign,
     },
     {
       id: 'draft',
-      label: 'Draft NBA',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'draft', 'Draft NBA'),
       count: draftData?.summary.totalClasses,
       icon: GraduationCap,
     },
     {
       id: 'anomalies',
-      label: 'Radar de Anomalías',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'anomalies', 'Radar de Anomalías'),
       count: workerAnalytics.hasComputedAnomalies ? anomalies.length : undefined,
       icon: Activity,
     },
     {
       id: 'streaks',
-      label: 'Rachas y Consistencia',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'streaks', 'Rachas y Consistencia'),
       count: workerAnalytics.hasComputedStreaks ? streaks.length : undefined,
       icon: Flame,
     },
     {
       id: 'duel',
-      label: 'Duelo Directo 1v1',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'duel', 'Duelo Directo 1v1'),
       icon: Swords,
     },
     {
       id: 'comparator',
-      label: 'Comparador de Tramos',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'comparator', 'Comparador de Tramos'),
       icon: ArrowLeftRight,
     },
     {
       id: 'awards',
-      label: 'Premios de Temporada',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'awards', 'Premios de Temporada'),
       count: 8,
       icon: Award,
     },
     {
       id: 'milestones',
-      label: 'Hitos de Temporada',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'milestones', 'Hitos de Temporada'),
       count: milestonesData
         ? milestonesData.singleGameRecords.length +
           milestonesData.seasonLeaders.length
@@ -2040,34 +2050,34 @@ export default function App() {
     },
     {
       id: 'heroic',
-      label: 'Buzzer Beaters',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'heroic', 'Buzzer Beaters'),
       icon: Zap,
     },
     {
       id: 'teams',
-      label: 'Equipos NBA',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'teams', 'Equipos NBA'),
       count: teams.length,
       icon: Shield,
     },
     {
       id: 'players',
-      label: 'Jugadores NBA',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'players', 'Jugadores NBA'),
       count: players.length,
       icon: Users,
     },
     {
       id: 'lineups',
-      label: 'Alineaciones',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'lineups', 'Alineaciones'),
       icon: Users,
     },
     {
       id: 'scatter',
-      label: 'Explorador Analítico',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'scatter', 'Explorador Analítico'),
       icon: LayoutGrid,
     },
     {
       id: 'glossary',
-      label: 'Glosario y Guía',
+      label: getSectionDisplayLabel(sidebarMenuConfig, 'glossary', 'Glosario y Guía'),
       icon: BookOpen,
     },
   ];
@@ -2121,6 +2131,7 @@ export default function App() {
       experienceMode={experienceMode}
       config={experienceMetricsConfig}
     >
+      <SidebarMenuConfigProvider config={sidebarMenuConfig}>
       <HoverPreviewProvider
         players={players}
         teams={teams}
@@ -2661,6 +2672,7 @@ export default function App() {
                     onToggleWatchlist={handleToggleWatchlist}
                     onInspectEntity={handleInspectEntity}
                     windowSize={settings.windowSize}
+                    initialZeroCostNav={preselectZeroCostNav}
                   />
                 )}
 
@@ -2894,12 +2906,34 @@ export default function App() {
                 handleCloseInspector();
                 handleNavigateSection('contracts');
               }}
+              onOpenTeamTradeExceptions={(teamAbbr) => {
+                setPreselectContractTarget({
+                  mode: 'tpe',
+                  teamAbbr,
+                });
+                handleCloseInspector();
+                handleNavigateSection('contracts');
+              }}
+              onUseTpeInTradeMachine={(tpe) => {
+                setPreselectContractTarget({
+                  mode: 'trademachine',
+                  teamAbbr: tpe.teamAbbr,
+                  tpeId: tpe.id,
+                });
+                handleCloseInspector();
+                handleNavigateSection('contracts');
+              }}
               onOpenDraftClass={(year) => {
                 setPreselectDraftTarget({ year, tab: 'class' });
                 handleCloseInspector();
                 handleNavigateSection('draft');
               }}
               onOpenLineupLab={handleOpenLineupLab}
+              onOpenZeroCostHub={(scope, metricId) => {
+                setPreselectZeroCostNav({ scope, metricId, nonce: Date.now() });
+                handleCloseInspector();
+                handleNavigateSection('scatter');
+              }}
               careerPaceConfig={careerPaceConfig}
               shortcutsBlocked={commandPaletteOpen || shortcutsHelpOpen}
             />
@@ -2933,6 +2967,16 @@ export default function App() {
               onNavigateCareerPace={handleNavigateCareerPaceFromPalette}
               onNavigateIdealLineups={handleNavigateIdealLineupsFromPalette}
               onNavigateLineupLab={handleOpenLineupLab}
+              onNavigateTradeExceptions={() => {
+                setPreselectContractTarget({
+                  mode: 'tpe',
+                  teamAbbr: '',
+                });
+                if (!contractsData) {
+                  void fetchContractsReport(false);
+                }
+                handleNavigateSection('contracts');
+              }}
               onToggleExperienceMode={() =>
                 handleChangeExperienceMode(
                   experienceMode === 'simple' ? 'advanced' : 'simple'
@@ -3005,6 +3049,7 @@ export default function App() {
       <KeyboardChordToast visible={chordPending} />
       </div>
       </HoverPreviewProvider>
+      </SidebarMenuConfigProvider>
     </ExperienceMetricsProvider>
   );
 }

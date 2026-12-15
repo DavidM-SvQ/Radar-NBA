@@ -5,8 +5,10 @@ import type {
   PlayerContractRecord,
   TeamCapSheet,
   TeamFutureDraftInventory,
+  TradeExceptionRecord,
 } from '../types/nba';
 import { formatSalaryCompact, formatSalaryShort, formatSignedSalaryShort } from './contractsClient';
+import { TPE_CBA_ALLOWANCE } from './tradeExceptionsEngine';
 
 export interface TradeIncomingItem {
   player: PlayerContractRecord;
@@ -14,6 +16,18 @@ export interface TradeIncomingItem {
   fromAbbr: string;
   effectiveIncomingSalary: number;
   kickerBonus: number;
+  assignedTpeId?: string;
+  assignedTpeLabel?: string;
+}
+
+export interface TradeTpeUsageItem {
+  tpe: TradeExceptionRecord;
+  absorbedPlayers: TradeIncomingItem[];
+  totalAbsorbedSalary: number;
+  maxAllowedByTpe: number;
+  remainingTpeAfterUse: number;
+  isValid: boolean;
+  errorEs?: string;
 }
 
 export interface TradeIncomingPickItem {
@@ -31,6 +45,9 @@ export interface TradeTeamEvaluation {
   incomingItems: TradeIncomingItem[];
   outgoingPicks: FutureDraftPickItem[];
   incomingPicks: TradeIncomingPickItem[];
+  usedTradeExceptions: TradeTpeUsageItem[];
+  tpeAbsorbedSalary: number;
+  hardCappedAtFirstApron: boolean;
   netFirstRoundDelta: number;
   netSecondRoundDelta: number;
   totalOutgoingSalary: number;
@@ -150,6 +167,7 @@ function getSeasonSalary(
 /**
  * Evaluates a 2-, 3-, or 4-team NBA trade against CBA 2023 (2026-27 season) rules:
  * - Cap Space absorption (postPayroll <= salaryCap)
+ * - Manual Traded Player Exception (TPE) absorption (<= TPE + $250K, non-aggregable, blocked in 1st/2nd Apron, Hard Cap at 1st Apron)
  * - Standard Over-Cap / Tax matching tiers (200% + $250K / +$8.5M cushion / 125% + $250K)
  * - Minimum Salary Exception (minimum contracts exempt from matching)
  * - 1st Apron strict 100% matching + Hard Wall (cannot cross 1st Apron by taking back more salary)
@@ -164,6 +182,7 @@ export function evaluateMultiTeamTrade(params: {
   playerDestinations: Record<string, number>;
   outgoingPickIds?: Record<number, Set<string>>;
   pickDestinations?: Record<string, number>;
+  tpeAssignmentsByTeam?: Record<number, Record<string, string>>;
   futurePicksTeams?: TeamFutureDraftInventory[];
   teamsList: TeamCapSheet[];
   thresholds: CbaSeasonThresholds;
@@ -176,6 +195,7 @@ export function evaluateMultiTeamTrade(params: {
     playerDestinations,
     outgoingPickIds = {},
     pickDestinations = {},
+    tpeAssignmentsByTeam = {},
     futurePicksTeams = [],
     teamsList,
     thresholds,
@@ -313,20 +333,50 @@ export function evaluateMultiTeamTrade(params: {
 
     totalSalaryMoved += totalOutgoingSalary;
 
-    // Exclude Minimum Salary Exception players from matching requirement (standard CBA rule)
+    const prePayroll = sheet?.activePayroll || 0;
+    const salaryDelta = totalEffectiveIncomingSalary - totalOutgoingSalary;
+    const postPayroll = Math.max(0, prePayroll + salaryDelta);
+    const preTier = sheet?.cbaTier || classifyPayrollCbaTier(prePayroll, thresholds);
+    const postTier = classifyPayrollCbaTier(postPayroll, thresholds);
+
+    // Resolve manual Trade Exception (TPE) assignments for this team's incoming players
+    const availableTpes = Array.isArray(sheet?.tradeExceptions)
+      ? sheet.tradeExceptions.filter((ex) => ex.amount > 0 && ex.urgency !== 'expired')
+      : [];
+    const tpeById = new Map<string, TradeExceptionRecord>(
+      availableTpes.map((ex) => [ex.id, ex])
+    );
+    const teamTpeMap = tpeAssignmentsByTeam[teamIdx] || {};
+    const playersByTpeId = new Map<string, TradeIncomingItem[]>();
+    const tpeAssignedPlayerIds = new Set<string>();
+
+    for (const item of incomingItems) {
+      const assignedId = teamTpeMap[item.player.id];
+      if (!assignedId) continue;
+      const tpe = tpeById.get(assignedId);
+      if (!tpe) continue;
+      item.assignedTpeId = tpe.id;
+      item.assignedTpeLabel = tpe.originPlayerName
+        ? `TPE ${tpe.originPlayerName} (${formatSalaryCompact(tpe.amount)})`
+        : `TPE ${formatSalaryCompact(tpe.amount)}`;
+      tpeAssignedPlayerIds.add(item.player.id);
+      const bucket = playersByTpeId.get(tpe.id) || [];
+      bucket.push(item);
+      playersByTpeId.set(tpe.id, bucket);
+    }
+
+    const usedTradeExceptions: TradeTpeUsageItem[] = [];
+    let tpeAbsorbedSalary = 0;
+
+    // Exclude Minimum Salary Exception players AND TPE-assigned players from standard salary matching
     const nonMinIncomingSalary = incomingItems.reduce((sum, item) => {
+      if (tpeAssignedPlayerIds.has(item.player.id)) return sum;
       const isMinExempt =
         item.player.minimumSalaryException ||
         item.player.isTwoWay ||
         item.effectiveIncomingSalary <= thresholds.veteranMinimum;
       return isMinExempt ? sum : sum + item.effectiveIncomingSalary;
     }, 0);
-
-    const prePayroll = sheet?.activePayroll || 0;
-    const salaryDelta = totalEffectiveIncomingSalary - totalOutgoingSalary;
-    const postPayroll = Math.max(0, prePayroll + salaryDelta);
-    const preTier = sheet?.cbaTier || classifyPayrollCbaTier(prePayroll, thresholds);
-    const postTier = classifyPayrollCbaTier(postPayroll, thresholds);
 
     const preTaxBill = estimateLuxuryTaxBill(prePayroll, thresholds);
     const postTaxBill = estimateLuxuryTaxBill(postPayroll, thresholds);
@@ -363,10 +413,10 @@ export function evaluateMultiTeamTrade(params: {
     const warningsEs: string[] = [];
     let appliedRuleEs = 'Sin jugadores seleccionados para esta franquicia.';
     let maxAllowedIncomingSalary = totalOutgoingSalary;
+    let hardCappedAtFirstApron = false;
 
     const hasSalaryActivity = outgoingPlayers.length > 0 || incomingItems.length > 0;
     const hasPickActivity = outgoingPicks.length > 0 || incomingPicks.length > 0;
-    const hasActivity = hasSalaryActivity || hasPickActivity;
 
     if (hasPickActivity && !hasSalaryActivity) {
       appliedRuleEs =
@@ -374,6 +424,83 @@ export function evaluateMultiTeamTrade(params: {
     }
 
     if (hasSalaryActivity && sheet) {
+      // 0) Validate manual TPE assignments first (CBA 2023 Article VII, Section 6)
+      if (playersByTpeId.size > 0) {
+        hardCappedAtFirstApron = true;
+        const isApronBlocked =
+          preTier === 'first_apron' || preTier === 'second_apron';
+
+        for (const [tpeId, absorbedPlayers] of playersByTpeId.entries()) {
+          const tpe = tpeById.get(tpeId)!;
+          const totalAbsorbed = absorbedPlayers.reduce(
+            (s, i) => s + i.effectiveIncomingSalary,
+            0
+          );
+          const maxAllowedByTpe = tpe.amount + TPE_CBA_ALLOWANCE;
+          const remainingTpeAfterUse = Math.max(0, tpe.amount - totalAbsorbed);
+          tpeAbsorbedSalary += totalAbsorbed;
+
+          if (isApronBlocked) {
+            const tierLabel = preTier === 'second_apron' ? '2º Apron' : '1er Apron';
+            const errorEs = `Bloqueada en ${tierLabel}: el CBA 2023 prohíbe usar TPEs preexistentes.`;
+            usedTradeExceptions.push({
+              tpe,
+              absorbedPlayers,
+              totalAbsorbedSalary: totalAbsorbed,
+              maxAllowedByTpe,
+              remainingTpeAfterUse,
+              isValid: false,
+              errorEs,
+            });
+            violationsEs.push(
+              `Equipo sobre el ${tierLabel}: el CBA 2023 prohíbe utilizar la TPE de ${formatSalaryShort(tpe.amount)} (${tpe.originSummaryEs}).`
+            );
+          } else if (totalAbsorbed > maxAllowedByTpe) {
+            const excess = totalAbsorbed - maxAllowedByTpe;
+            const names = absorbedPlayers.map((p) => p.player.name).join(', ');
+            const errorEs = `Excede la TPE (${formatSalaryShort(maxAllowedByTpe)}) por ${formatSalaryShort(excess)}.`;
+            usedTradeExceptions.push({
+              tpe,
+              absorbedPlayers,
+              totalAbsorbedSalary: totalAbsorbed,
+              maxAllowedByTpe,
+              remainingTpeAfterUse: 0,
+              isValid: false,
+              errorEs,
+            });
+            violationsEs.push(
+              `TPE insuficiente (${formatSalaryShort(tpe.amount)} + $250K = ${formatSalaryShort(maxAllowedByTpe)}): ${names} suma ${formatSalaryShort(totalAbsorbed)} (sobran ${formatSalaryShort(excess)}). Una TPE no puede combinarse con salarios salientes ni con otra TPE.`
+            );
+          } else {
+            usedTradeExceptions.push({
+              tpe,
+              absorbedPlayers,
+              totalAbsorbedSalary: totalAbsorbed,
+              maxAllowedByTpe,
+              remainingTpeAfterUse,
+              isValid: true,
+            });
+          }
+        }
+
+        warningsEs.push(
+          `Hard Cap activado al 1er Apron (${formatSalaryShort(thresholds.firstApron)}): al usar una TPE previa, ${abbr} no puede superar el 1er Apron durante toda la temporada.`
+        );
+
+        if (preTier === 'under_cap' || preTier === 'under_floor') {
+          warningsEs.push(
+            `Nota CBA: ${abbr} parte bajo el Salary Cap; mantener una TPE activa requiere operar sobre el Cap (o absorber directamente con Cap Space).`
+          );
+        }
+
+        if (!isApronBlocked && postPayroll > thresholds.firstApron) {
+          const overFirstApron = postPayroll - thresholds.firstApron;
+          violationsEs.push(
+            `Incumple el Hard Cap del 1er Apron: usar una TPE fija el techo absoluto en ${formatSalaryShort(thresholds.firstApron)}, pero la nómina resultante sube a ${formatSalaryShort(postPayroll)} (+${formatSalaryShort(overFirstApron)}).`
+          );
+        }
+      }
+
       // 1) Check Two-Way contracts included
       const twoWayOut = outgoingPlayers.filter((p) => p.isTwoWay);
       const twoWayIn = incomingItems.filter((i) => i.player.isTwoWay);
@@ -416,12 +543,19 @@ export function evaluateMultiTeamTrade(params: {
         );
       }
 
-      // 4) Determine exact CBA salary matching ceiling
+      // 4) Determine exact CBA salary matching ceiling for non-TPE incoming salary
+      const validTpeCapacityTotal = usedTradeExceptions
+        .filter((u) => u.isValid)
+        .reduce((sum, u) => sum + u.maxAllowedByTpe, 0);
+
       if (postPayroll <= thresholds.salaryCap) {
         // Absorbing via Cap Space
         const capRoomBeforeTrade = Math.max(0, thresholds.salaryCap - prePayroll);
         maxAllowedIncomingSalary = totalOutgoingSalary + capRoomBeforeTrade;
-        appliedRuleEs = `Absorción con Cap Space: la nómina resultante (${formatSalaryShort(postPayroll)}) queda bajo el Salary Cap (${formatSalaryShort(thresholds.salaryCap)}).`;
+        appliedRuleEs =
+          usedTradeExceptions.length > 0
+            ? `Absorción con TPE (${formatSalaryShort(tpeAbsorbedSalary)}) y margen bajo Salary Cap (${formatSalaryShort(thresholds.salaryCap)}).`
+            : `Absorción con Cap Space: la nómina resultante (${formatSalaryShort(postPayroll)}) queda bajo el Salary Cap (${formatSalaryShort(thresholds.salaryCap)}).`;
       } else if (preTier === 'second_apron' || postTier === 'second_apron') {
         // Second Apron strict wall
         const startsBelowSecond = preTier !== 'second_apron';
@@ -432,7 +566,7 @@ export function evaluateMultiTeamTrade(params: {
 
         if (preTier === 'second_apron') {
           appliedRuleEs =
-            'Regla del 2º Apron: emparejamiento 100% estricto (entrante ≤ saliente) y prohibición de agregar contratos.';
+            'Regla del 2º Apron: emparejamiento 100% estricto (entrante ≤ saliente), prohibición de agregar contratos y sin uso de TPE previas.';
 
           if (nonMinIncomingSalary > totalOutgoingSalary) {
             const excess = nonMinIncomingSalary - totalOutgoingSalary;
@@ -448,6 +582,7 @@ export function evaluateMultiTeamTrade(params: {
             );
             const violatingIncoming = incomingItems.find(
               (item) =>
+                !tpeAssignedPlayerIds.has(item.player.id) &&
                 !item.player.minimumSalaryException &&
                 item.effectiveIncomingSalary > thresholds.veteranMinimum &&
                 item.effectiveIncomingSalary > maxSingleOutgoing
@@ -485,11 +620,13 @@ export function evaluateMultiTeamTrade(params: {
           // Started under 1st Apron, taking more salary crosses 1st Apron
           const allowedBeforeWall = Math.max(
             totalOutgoingSalary,
-            thresholds.firstApron - (prePayroll - totalOutgoingSalary)
+            thresholds.firstApron - (prePayroll - totalOutgoingSalary + tpeAbsorbedSalary)
           );
-          maxAllowedIncomingSalary = allowedBeforeWall;
+          maxAllowedIncomingSalary = allowedBeforeWall + validTpeCapacityTotal;
           appliedRuleEs =
-            'Muro del 1er Apron: un equipo por debajo del 1er Apron no puede superarlo absorbiendo más salario del que envía.';
+            usedTradeExceptions.length > 0
+              ? `Hard Cap del 1er Apron (${formatSalaryShort(thresholds.firstApron)}): al utilizar TPE, la nómina resultante no puede superar el 1er Apron.`
+              : 'Muro del 1er Apron: un equipo por debajo del 1er Apron no puede superarlo absorbiendo más salario del que envía.';
           if (nonMinIncomingSalary > allowedBeforeWall) {
             const excess = nonMinIncomingSalary - allowedBeforeWall;
             violationsEs.push(
@@ -498,12 +635,15 @@ export function evaluateMultiTeamTrade(params: {
           }
         }
       } else {
-        // Over Cap or Luxury Tax (staying below 1st Apron): Standard CBA 2023 Simultaneous Trade Exception
+        // Over Cap or Luxury Tax (staying below 1st Apron): Standard CBA 2023 Simultaneous Trade Exception + optional TPE leg
         let bracketLimit = 0;
         let bracketLabel = '';
         if (totalOutgoingSalary <= 0) {
           bracketLimit = 0;
-          bracketLabel = 'Sin salario saliente (solo absorbe mínimos o Cap Space)';
+          bracketLabel =
+            usedTradeExceptions.length > 0
+              ? 'Absorción directa vía Trade Exception (TPE)'
+              : 'Sin salario saliente (solo absorbe mínimos, TPE o Cap Space)';
         } else if (totalOutgoingSalary <= 7_500_000) {
           bracketLimit = Math.round(totalOutgoingSalary * 2 + 250_000);
           bracketLabel = 'Tramo bajo CBA (200% + $250K)';
@@ -515,18 +655,33 @@ export function evaluateMultiTeamTrade(params: {
           bracketLabel = 'Tramo alto CBA (125% + $250K)';
         }
 
-        // Also cannot cross 1st Apron if taking extra money
-        const capBeforeFirstApron = Math.max(
+        // Also cannot cross 1st Apron if taking extra money (account for TPE absorbed salary in room to 1st Apron)
+        const roomToFirstApronForStandard = Math.max(
+          totalOutgoingSalary,
+          thresholds.firstApron - (prePayroll - totalOutgoingSalary + tpeAbsorbedSalary)
+        );
+        const standardAllowed = Math.min(bracketLimit, roomToFirstApronForStandard);
+        const capBeforeFirstApronTotal = Math.max(
           totalOutgoingSalary,
           thresholds.firstApron - (prePayroll - totalOutgoingSalary)
         );
-        maxAllowedIncomingSalary = Math.min(bracketLimit, capBeforeFirstApron);
-        appliedRuleEs = `${bracketLabel}: permite recibir hasta ${formatSalaryShort(maxAllowedIncomingSalary)} (sin cruzar el 1er Apron).`;
+        maxAllowedIncomingSalary = Math.min(
+          standardAllowed + validTpeCapacityTotal,
+          capBeforeFirstApronTotal
+        );
 
-        if (nonMinIncomingSalary > maxAllowedIncomingSalary) {
-          const excess = nonMinIncomingSalary - maxAllowedIncomingSalary;
+        if (usedTradeExceptions.length > 0 && nonMinIncomingSalary === 0) {
+          appliedRuleEs = `Absorción con Trade Exception (${formatSalaryShort(tpeAbsorbedSalary)} vía TPE; activa Hard Cap al 1er Apron de ${formatSalaryShort(thresholds.firstApron)}).`;
+        } else if (usedTradeExceptions.length > 0) {
+          appliedRuleEs = `${bracketLabel} + absorción TPE (${formatSalaryShort(tpeAbsorbedSalary)}): tope combinado ${formatSalaryShort(maxAllowedIncomingSalary)} (Hard Cap al 1er Apron).`;
+        } else {
+          appliedRuleEs = `${bracketLabel}: permite recibir hasta ${formatSalaryShort(maxAllowedIncomingSalary)} (sin cruzar el 1er Apron).`;
+        }
+
+        if (nonMinIncomingSalary > standardAllowed) {
+          const excess = nonMinIncomingSalary - standardAllowed;
           violationsEs.push(
-            `Supera el tope de emparejamiento salarial en ${formatSalaryShort(excess)} (recibe ${formatSalaryShort(nonMinIncomingSalary)} frente al máximo legal de ${formatSalaryShort(maxAllowedIncomingSalary)}).`
+            `Supera el tope de emparejamiento salarial en ${formatSalaryShort(excess)} (recibe ${formatSalaryShort(nonMinIncomingSalary)} fuera de TPE frente al máximo legal de ${formatSalaryShort(standardAllowed)}).`
           );
         }
       }
@@ -586,6 +741,9 @@ export function evaluateMultiTeamTrade(params: {
       incomingItems,
       outgoingPicks,
       incomingPicks,
+      usedTradeExceptions,
+      tpeAbsorbedSalary,
+      hardCappedAtFirstApron,
       netFirstRoundDelta,
       netSecondRoundDelta,
       totalOutgoingSalary,
@@ -633,21 +791,29 @@ export function evaluateMultiTeamTrade(params: {
       totalPicksMoved > 0
         ? ` y ${totalPicksMoved} ronda${totalPicksMoved > 1 ? 's' : ''} del Draft`
         : '';
+    const totalTpesUsed = teamResults.reduce(
+      (sum, r) => sum + r.usedTradeExceptions.length,
+      0
+    );
+    const tpeSuffix =
+      totalTpesUsed > 0
+        ? ` con ${totalTpesUsed} TPE activa${totalTpesUsed > 1 ? 's' : ''}`
+        : '';
 
     if (!strictMode) {
-      editorialVerdictEs = `Simulación Sandbox (${teamAbbrs}): ${totalPlayersMoved} jugadores${picksSuffix} y ${formatSalaryCompact(totalSalaryMoved)} en movimiento. ${biggestPtsGainer.teamAbbr} gana ${biggestPtsGainer.ptsDelta >= 0 ? '+' : ''}${biggestPtsGainer.ptsDelta.toFixed(1)} PTS/P y ${biggestSaver.teamAbbr} ajusta su nómina en ${formatSignedSalaryShort(biggestSaver.salaryDelta)}.`;
+      editorialVerdictEs = `Simulación Sandbox (${teamAbbrs}): ${totalPlayersMoved} jugadores${picksSuffix}${tpeSuffix} y ${formatSalaryCompact(totalSalaryMoved)} en movimiento. ${biggestPtsGainer.teamAbbr} gana ${biggestPtsGainer.ptsDelta >= 0 ? '+' : ''}${biggestPtsGainer.ptsDelta.toFixed(1)} PTS/P y ${biggestSaver.teamAbbr} ajusta su nómina en ${formatSignedSalaryShort(biggestSaver.salaryDelta)}.`;
     } else if (isOverallValid) {
       const saverText =
         biggestSaver.salaryDelta < -500_000
           ? ` con ahorro de ${formatSalaryCompact(Math.abs(biggestSaver.salaryDelta))} para ${biggestSaver.teamAbbr}`
           : '';
-      editorialVerdictEs = `Traspaso VÁLIDO bajo el CBA 2026–27 (${teamAbbrs}): mueve ${totalPlayersMoved} contratos${picksSuffix} (${formatSalaryCompact(totalSalaryMoved)})${saverText}; mayor impulso anotador para ${biggestPtsGainer.teamAbbr} (${biggestPtsGainer.ptsDelta >= 0 ? '+' : ''}${biggestPtsGainer.ptsDelta.toFixed(1)} PTS/P).`;
+      editorialVerdictEs = `Traspaso VÁLIDO bajo el CBA 2026–27 (${teamAbbrs}): mueve ${totalPlayersMoved} contratos${picksSuffix}${tpeSuffix} (${formatSalaryCompact(totalSalaryMoved)})${saverText}; mayor impulso anotador para ${biggestPtsGainer.teamAbbr} (${biggestPtsGainer.ptsDelta >= 0 ? '+' : ''}${biggestPtsGainer.ptsDelta.toFixed(1)} PTS/P).`;
     } else {
       const offending = teamResults
         .filter((r) => !r.isCbaValid)
         .map((r) => r.teamAbbr)
         .join(', ');
-      editorialVerdictEs = `Traspaso INVÁLIDO en modo estricto CBA (${totalViolations} infracción${totalViolations > 1 ? 'es' : ''} en ${offending}): revisa los márgenes salariales, Aprons y la Regla Ted Stepien.`;
+      editorialVerdictEs = `Traspaso INVÁLIDO en modo estricto CBA (${totalViolations} infracción${totalViolations > 1 ? 'es' : ''} en ${offending}): revisa los márgenes salariales, TPEs, Aprons y la Regla Ted Stepien.`;
     }
   }
 

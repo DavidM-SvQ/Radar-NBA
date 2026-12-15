@@ -9,6 +9,7 @@ import {
 import { EastWestDivisionsTab } from './EastWestDivisionsTab';
 import { PlayoffsBracketSimulatorTab } from './PlayoffsBracketSimulatorTab';
 import { StandingsConferenceTab } from './StandingsConferenceTab';
+import { useResolvedSubmenus } from '../../context/SidebarMenuConfigContext';
 
 export type StandingsSubTab = 'standings' | 'interconf' | 'playoffs';
 
@@ -39,9 +40,20 @@ export function StandingsPlayoffsHubView({
   watchlistIds,
   onToggleWatchlist,
   onInspectEntity,
-  initialTab = 'standings',
+  initialTab,
 }: StandingsPlayoffsHubViewProps) {
-  const [activeTab, setActiveTab] = useState<StandingsSubTab>(initialTab);
+  const baseSubmenuTabs = useMemo(
+    () => [
+      { id: 'standings' as const, label: 'Clasificación Este / Oeste', icon: ListOrdered },
+      { id: 'interconf' as const, label: 'Este vs Oeste y Divisiones', icon: Globe2 },
+      { id: 'playoffs' as const, label: 'Play-In y Simulador Playoffs', icon: GitBranch },
+    ],
+    []
+  );
+  const resolvedSubmenus = useResolvedSubmenus('standings', baseSubmenuTabs);
+  const [activeTab, setActiveTab] = useState<StandingsSubTab>(
+    initialTab ?? resolvedSubmenus.defaultTabId
+  );
   const [windowMode, setWindowMode] = useState<StandingsWindowMode>('season');
   const [lastN, setLastN] = useState<number>(10);
   const [lastNInput, setLastNInput] = useState<string>('10');
@@ -49,8 +61,16 @@ export function StandingsPlayoffsHubView({
   const [dateTo, setDateTo] = useState<string>('');
 
   useEffect(() => {
-    setActiveTab(initialTab);
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
   }, [initialTab]);
+
+  useEffect(() => {
+    if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === activeTab)) {
+      setActiveTab(resolvedSubmenus.defaultTabId);
+    }
+  }, [resolvedSubmenus, activeTab]);
 
   // Always compute full-season baseline (used by Playoffs simulator & as Δ Pos reference)
   const baseReport = useMemo(
@@ -221,13 +241,7 @@ export function StandingsPlayoffsHubView({
 
       {/* Main 3-Tab Navigation */}
       <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0D1526] border border-[#1E293B]">
-        {(
-          [
-            { id: 'standings', label: 'Clasificación Este / Oeste', icon: ListOrdered },
-            { id: 'interconf', label: 'Este vs Oeste y Divisiones', icon: Globe2 },
-            { id: 'playoffs', label: 'Play-In y Simulador Playoffs', icon: GitBranch },
-          ] as const
-        ).map((tab) => {
+        {resolvedSubmenus.visibleItems.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (

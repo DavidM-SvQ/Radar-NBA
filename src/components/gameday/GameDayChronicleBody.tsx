@@ -20,7 +20,9 @@ import {
   renderHighlightedInline,
 } from '../editorialTextRenderers';
 import { PlayerAvatar, TeamLogo } from '../NbaVisuals';
+import { GameDayShotMapSection } from '../shotmap/GameDayShotMapSection';
 import { useThemeStyle } from '../../context/ThemeStyleContext';
+import { formatChronicleDynamicSections } from '../../utils/chronicleHeadingsFormatter';
 import type { CalendarChipDate } from './gamedayHelpers';
 
 interface GameDayChronicleBodyProps {
@@ -152,6 +154,9 @@ export default function GameDayChronicleBody({
                   })),
                   { id: 'chron-sec-pizarras', label: `${String(anchorIdx++).padStart(2, '0')}. Pizarras` },
                   ...(ch.tacticalRadar ? [{ id: 'chron-sec-radar', label: `${String(anchorIdx++).padStart(2, '0')}. Radar Táctico` }] : []),
+                  ...(ch.engineMode !== 'upcoming_not_played'
+                    ? [{ id: 'chronicle-shotmap', label: `${String(anchorIdx++).padStart(2, '0')}. Mapa de Tiro` }]
+                    : []),
                   { id: 'chron-sec-hitos', label: `${String(anchorIdx++).padStart(2, '0')}. Hitos` },
                   { id: 'chron-sec-espanoles', label: `${String(anchorIdx++).padStart(2, '0')}. Españoles` },
                   ...(hasNightQuotes ? [{ id: 'chron-sec-voces', label: `${String(anchorIdx++).padStart(2, '0')}. Voces` }] : []),
@@ -355,35 +360,13 @@ export default function GameDayChronicleBody({
                     </header>
 
                     {/* DYNAMIC CHAPTERS (1-3 AI-Curated Chapters for Tonight's Slate) */}
-                    {ch.dynamicSections.map((sec, idx) => {
-                      const isPanoramaSec =
-                        idx >= 2 || /panorama de la cartelera/i.test(String(sec.kicker || ''));
-                      const rawTitle = String(sec.title || '').trim();
-                      const rawBody = String(sec.body || '').trim();
-                      const titleIsMatchupScoreline =
-                        isPanoramaSec && /\b\d{2,3}\s*[-–—]\s*\d{2,3}\b/.test(rawTitle);
-                      const displayTitle = titleIsMatchupScoreline
-                        ? 'Resumen del resto de la cartelera'
-                        : rawTitle;
-                      const rawParagraphs = rawBody
+                    {formatChronicleDynamicSections(ch.dynamicSections, data.matchups).map((sec, idx) => {
+                      const displayTitle = String(sec.title || '').trim();
+                      const displayParagraphs = String(sec.body || '')
+                        .trim()
                         .split(/\n{2,}/)
                         .map((b) => b.trim().replace(/^\*{1,2}\s+(?=\S)/, ''))
                         .filter(Boolean);
-                      const displayParagraphs = rawParagraphs.map((para, pIdx) => {
-                        if (titleIsMatchupScoreline && pIdx === 0) {
-                          const cleanLead = rawTitle.replace(/[.:—–-]+$/, '').trim();
-                          return `**${cleanLead}.** ${para}`;
-                        }
-                        if (isPanoramaSec) {
-                          const sepMatch = /^([^\n:]{4,120}?)\s*::\s*(.+)$/s.exec(para);
-                          if (sepMatch) {
-                            const lead = sepMatch[1].replace(/\*\*/g, '').replace(/[.:—–-]+$/, '').trim();
-                            const rest = sepMatch[2].trim().replace(/^\*{1,2}\s+(?=\S)/, '');
-                            if (lead && rest) return `**${lead}.** ${rest}`;
-                          }
-                        }
-                        return para;
-                      });
 
                       return (
                       <section
@@ -732,6 +715,17 @@ export default function GameDayChronicleBody({
                           )}
                       </div>
                     </section>
+
+                    {/* FASE 36: MAPA DE DISPAROS DE LA JORNADA (Zonas + Dominadores Absoluto/Relativo) */}
+                    {ch.engineMode !== 'upcoming_not_played' && data.selectedDate && (
+                      <div className="pt-6 border-t border-[#1E293B]">
+                        <GameDayShotMapSection
+                          date={data.selectedDate}
+                          onOpenReport={onOpenReport}
+                          onInspectPlayer={(pid) => onInspectEntity('player', pid)}
+                        />
+                      </div>
+                    )}
 
                     {/* FIXED SECTION: HITOS (70% Prose / 30% Explosions & Streaks Card) */}
                     <section

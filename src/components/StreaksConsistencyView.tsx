@@ -62,6 +62,7 @@ import {
   type UnifiedTableFiltersState,
 } from '../utils/entityFilters';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
+import { useResolvedSubmenus } from '../context/SidebarMenuConfigContext';
 
 const PlayerStreakHistoryChart = lazy(() =>
   import('./PlayerStreakHistoryChart').then((m) => ({
@@ -358,7 +359,30 @@ export function StreaksConsistencyView({
     [isMetricAllowed]
   );
 
-  const [subTab, setSubTab] = useState<SubTab>('streaks');
+  const baseStreakTabs = useMemo(
+    () => [
+      { id: 'streaks' as const, label: 'Rachas seguidas' },
+      {
+        id: 'consistency' as const,
+        label:
+          experienceMode === 'simple'
+            ? 'Más regulares'
+            : 'Índice consistencia',
+      },
+      { id: 'history' as const, label: 'Historial de rachas' },
+    ],
+    [experienceMode]
+  );
+  const resolvedSubmenus = useResolvedSubmenus('streaks', baseStreakTabs);
+  const [subTab, setSubTab] = useState<SubTab>(
+    () => resolvedSubmenus.defaultTabId
+  );
+
+  useEffect(() => {
+    if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === subTab)) {
+      setSubTab(resolvedSubmenus.defaultTabId);
+    }
+  }, [resolvedSubmenus, subTab]);
   const [streakEvalMode, setStreakEvalMode] =
     useState<StreakEvalMode>('auto');
   const [streakSpanMode, setStreakSpanMode] = useState<StreakSpanMode>('active');
@@ -1442,46 +1466,34 @@ export function StreaksConsistencyView({
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 max-w-full">
           <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
-            <button
-              type="button"
-              onClick={() => setSubTab('streaks')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                subTab === 'streaks'
-                  ? 'bg-orange-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-              }`}
-            >
-              Rachas seguidas (
-              {streakEvalMode === 'custom'
-                ? customEvaluatedRows.length
-                : streaks.length}
-              )
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('consistency')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                subTab === 'consistency'
-                  ? 'bg-orange-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-              }`}
-            >
-              {experienceMode === 'simple'
-                ? `Más regulares (${consistencyRows.length})`
-                : `Índice consistencia (${consistencyRows.length})`}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('history')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                subTab === 'history'
-                  ? 'bg-orange-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-              }`}
-            >
-              <LineChart className="w-3.5 h-3.5" />
-              <span>Historial de rachas</span>
-            </button>
+            {resolvedSubmenus.visibleItems.map((tab) => {
+              const active = subTab === tab.id;
+              const streakCount =
+                streakEvalMode === 'custom'
+                  ? customEvaluatedRows.length
+                  : streaks.length;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSubTab(tab.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  {tab.id === 'history' && <LineChart className="w-3.5 h-3.5" />}
+                  <span>
+                    {tab.id === 'streaks'
+                      ? `${tab.label} (${streakCount})`
+                      : tab.id === 'consistency'
+                      ? `${tab.label} (${consistencyRows.length})`
+                      : tab.label}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           {subTab !== 'history' && (

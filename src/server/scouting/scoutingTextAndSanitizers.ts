@@ -386,6 +386,86 @@ export function resolveBareJerseysInNarrative(
   return result;
 }
 
+function formatConvertedFeetToMetersEs(feetVal: number): string {
+  const meters = feetVal * 0.3048;
+  if (meters >= 10) {
+    return `${Math.round(meters)} metros`;
+  }
+  const rounded = Number(meters.toFixed(1));
+  return `${Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)} metros`;
+}
+
+/**
+ * Corrige traducciones literales imposibles de pies (feet/ft) a metros en crónicas NBA.
+ * Una cancha NBA mide 28.65 m (94 pies) de largo y la línea de triple está a 7.24 m (23.75 pies).
+ * - Cualquier distancia de 29 a 94 metros en una jugada de pista es inequívocamente una
+ *   traducción literal de pies (ej. "pase de 75 metros" <- "75-foot pass" -> "pase de 23 metros").
+ * - En contexto de tiro/triple/suspensión (sin mencionar campo propio), 16 a 28.9 metros es
+ *   también un calco directo de pies (ej. "triple de 27 metros" <- "27-foot 3-pointer" -> "8.2 metros").
+ */
+export function sanitizeImperialCourtDistancesEs(text: string): string {
+  if (!text || !/\b\d{2}(?:[.,]\d+)?\s*metros\b/i.test(text)) return text;
+
+  const shotContextRx =
+    /\b(?:triple|triplazo|lanzamiento(?:\s+de\s+tres|\s+exterior|\s+lejano)?|tiro(?:\s+de\s+tres|\s+exterior|\s+en\s+suspensi[oó]n|\s+lejano|\s+de\s+media\s+distancia)?|suspensi[oó]n|step-?back|pull-?up|fadeaway|flotadora|bomba|gancho|bandeja|canasta)\b/i;
+  const fullCourtHintRx =
+    /\b(?:propia\s+pista|propio\s+campo|media\s+cancha|medio\s+campo|cancha\s+a\s+cancha|campo\s+a\s+campo|desde\s+su\s+(?:propio\s+)?aro|desde\s+su\s+zona)\b/i;
+
+  return String(text).replace(
+    /\b(\d{2}(?:[.,]\d+)?)\s*metros\b/giu,
+    (match, numStr, offset, fullStr) => {
+      const val = Number(String(numStr).replace(",", "."));
+      if (!Number.isFinite(val)) return match;
+      // 1) Físicamente imposible en una cancha NBA de 28.65 m (94 pies): 29..94 -> convertir desde pies
+      if (val >= 29 && val <= 94) {
+        return formatConvertedFeetToMetersEs(val);
+      }
+      // 2) Tiros/triples imposibles de 16..28.9 m (calco típico de "26-foot 3-pointer" -> "triple de 26 metros")
+      if (val >= 16 && val < 29) {
+        const beforeCtx = fullStr.slice(Math.max(0, offset - 42), offset);
+        const afterCtx = fullStr.slice(offset + match.length, Math.min(fullStr.length, offset + match.length + 36));
+        const aroundCtx = `${beforeCtx} ${afterCtx}`;
+        if (shotContextRx.test(beforeCtx) && !fullCourtHintRx.test(aroundCtx)) {
+          return formatConvertedFeetToMetersEs(val);
+        }
+      }
+      return match;
+    }
+  );
+}
+
+export function sanitizeNarrativePayloadCourtDistances<T>(payload: T): T {
+  if (!payload || typeof payload !== "object") return payload;
+  const visit = (node: any): any => {
+    if (typeof node === "string") {
+      return /\b\d{2}(?:[.,]\d+)?\s*metros\b/i.test(node)
+        ? sanitizeImperialCourtDistancesEs(node)
+        : node;
+    }
+    if (Array.isArray(node)) {
+      let changed = false;
+      const nextArr = node.map((item) => {
+        const nextItem = visit(item);
+        if (nextItem !== item) changed = true;
+        return nextItem;
+      });
+      return changed ? nextArr : node;
+    }
+    if (node && typeof node === "object") {
+      let changed = false;
+      const nextObj: Record<string, any> = {};
+      for (const [k, v] of Object.entries(node)) {
+        const nextV = visit(v);
+        if (nextV !== v) changed = true;
+        nextObj[k] = nextV;
+      }
+      return changed ? nextObj : node;
+    }
+    return node;
+  };
+  return visit(payload) as T;
+}
+
 export function sanitizeEditorialSpanishGrammar(text) {
   if (!text) return text;
   const preserveLeadCase = (match, phrase) => {
@@ -395,7 +475,7 @@ export function sanitizeEditorialSpanishGrammar(text) {
     }
     return phrase;
   };
-  const cleaned = stripUnverifiedMetaDisclaimers(text);
+  const cleaned = sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text));
   return cleaned
     .replace(/\b(de|a|ante|contra|para|por|con|sobre|entre)\s+los\s+(\*\*)?Los\s+Angeles\b/giu, (_m, prep, stars) => `${prep} ${stars || ""}Los Angeles`)
     .replace(/\b[Ll]os\s+(\*\*)?Los\s+Angeles\b/gu, (_m, stars) => `${stars || ""}Los Angeles`)

@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   DollarSign,
   HelpCircle,
   Layers,
@@ -21,7 +22,9 @@ import {
   Scale,
   Search,
   Shield,
+  ShieldCheck,
   Sparkles,
+  Ticket,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -33,6 +36,7 @@ import type {
   LeagueContractsPayload,
   LeagueTransactionsPayload,
   NbaTransactionItem,
+  TradeExceptionRecord,
 } from '../types/nba';
 import {
   formatSalaryCompact,
@@ -42,6 +46,13 @@ import {
   getCbaTierVisualMeta,
   getEfficiencyTierMeta,
 } from '../utils/contractsClient';
+import {
+  TPE_CBA_ALLOWANCE,
+  computeTpeLifeRemainingPct,
+  flattenLeagueTradeExceptions,
+  formatTpeDateEs,
+  summarizeLeagueTradeExceptions,
+} from '../utils/tradeExceptionsEngine';
 import {
   fetchLeagueTransactionsClient,
   peekCachedTransactionsClient,
@@ -62,15 +73,20 @@ import {
 import { TeamLogo, PlayerAvatar } from './NbaVisuals';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { useHoverPreview } from '../context/HoverPreviewContext';
+import {
+  useResolvedSubmenus,
+  useSectionTitle,
+} from '../context/SidebarMenuConfigContext';
 
 import { normalizeSearchText } from '../utils/analytics';
 
 export interface PreselectContractTarget {
-  mode: 'sheets' | 'trademachine' | 'transactions';
+  mode: 'sheets' | 'tpe' | 'trademachine' | 'transactions';
   teamAbbr: string;
   contractRecordId?: string | null;
   playerId?: string | null;
   playerName?: string | null;
+  tpeId?: string | null;
 }
 
 interface ContractsHubViewProps {
@@ -88,7 +104,7 @@ interface ContractsHubViewProps {
   onRefresh: () => void;
 }
 
-type ContractsTab = 'sheets' | 'transactions' | 'guide' | 'trademachine';
+type ContractsTab = 'sheets' | 'tpe' | 'transactions' | 'guide' | 'trademachine';
 type TeamSortMode = 'payroll_desc' | 'payroll_asc' | 'apron_margin' | 'alpha';
 type RosterTableView = 'current' | 'multiyear';
 
@@ -121,6 +137,7 @@ const CBA_TIER_ORDER: CbaTeamTier[] = [
 
 const CbaGuideTab = lazy(() => import('./contracts/CbaGuideTab'));
 const TransactionsCenterTab = lazy(() => import('./contracts/TransactionsCenterTab'));
+const TradeExceptionsTab = lazy(() => import('./contracts/TradeExceptionsTab'));
 
 function formatDeltaStat(value: number, suffix = ''): string {
   const rounded = Math.round(value * 10) / 10;
@@ -143,7 +160,27 @@ export function ContractsHubView({
   onRefresh,
 }: ContractsHubViewProps) {
   const { showPreview, hidePreview } = useHoverPreview();
-  const [activeTab, setActiveTab] = useState<ContractsTab>('sheets');
+  const sectionTitle = useSectionTitle('contracts', 'Contratos y Trade Machine');
+  const baseContractsTabs = useMemo(
+    () => [
+      { id: 'transactions' as const, label: 'Centro de Fichajes', icon: Briefcase },
+      { id: 'sheets' as const, label: 'Nóminas y Cap Sheets', icon: Layers },
+      { id: 'tpe' as const, label: 'Trade Exceptions', icon: Ticket },
+      { id: 'trademachine' as const, label: 'Trade Machine', icon: ArrowLeftRight },
+      { id: 'guide' as const, label: 'Guía CBA y Aprons', icon: HelpCircle },
+    ],
+    []
+  );
+  const resolvedSubmenus = useResolvedSubmenus('contracts', baseContractsTabs);
+  const [activeTab, setActiveTab] = useState<ContractsTab>(
+    () => resolvedSubmenus.defaultTabId
+  );
+
+  useEffect(() => {
+    if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === activeTab)) {
+      setActiveTab(resolvedSubmenus.defaultTabId);
+    }
+  }, [resolvedSubmenus, activeTab]);
 
   // Tab: Centro de Fichajes (lazy loaded on demand)
   const [transactionsData, setTransactionsData] =
@@ -217,11 +254,32 @@ export function ContractsHubView({
     2: '',
     3: '',
   });
+  // Manual TPE assignment per receiving team slot: teamIdx -> { [incomingPlayerId]: tpeId }
+  const [tpeAssignmentsByTeam, setTpeAssignmentsByTeam] = useState<
+    Record<number, Record<string, string>>
+  >({
+    0: {},
+    1: {},
+    2: {},
+    3: {},
+  });
+  const [highlightedTpeId, setHighlightedTpeId] = useState<string | null>(null);
 
   const th = contractsData?.thresholds || DEFAULT_THRESHOLDS;
   const teamsList = contractsData?.teams || [];
   const summary = contractsData?.summary;
   const futurePicksTeams = futurePicksData?.teams || [];
+  const allTradeExceptions = useMemo(
+    () => flattenLeagueTradeExceptions(contractsData),
+    [contractsData]
+  );
+  const tpeSummary = useMemo(
+    () =>
+      contractsData?.tradeExceptionsSummary ||
+      summarizeLeagueTradeExceptions(allTradeExceptions),
+    [contractsData, allTradeExceptions]
+  );
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
   const selectedTeamSheet = useMemo(() => {
     return (
@@ -284,6 +342,7 @@ export function ContractsHubView({
         playerDestinations,
         outgoingPickIds,
         pickDestinations,
+        tpeAssignmentsByTeam,
         futurePicksTeams,
         teamsList,
         thresholds: th,
@@ -296,6 +355,7 @@ export function ContractsHubView({
       playerDestinations,
       outgoingPickIds,
       pickDestinations,
+      tpeAssignmentsByTeam,
       futurePicksTeams,
       teamsList,
       th,
@@ -322,6 +382,8 @@ export function ContractsHubView({
       3: new Set(),
     });
     setPickDestinations({});
+    setTpeAssignmentsByTeam({ 0: {}, 1: {}, 2: {}, 3: {} });
+    setHighlightedTpeId(null);
   };
 
   const handleChangeTradeTeam = (slotIdx: number, nextAbbr: string) => {
@@ -344,6 +406,11 @@ export function ContractsHubView({
       ...prev,
       [slotIdx]: new Set(),
     }));
+    setTpeAssignmentsByTeam((prev) => ({
+      ...prev,
+      [slotIdx]: {},
+    }));
+    setHighlightedTpeId(null);
   };
 
   const handleSwapTwoTeams = () => {
@@ -358,9 +425,14 @@ export function ContractsHubView({
       0: new Set(prev[1] || []),
       1: new Set(prev[0] || []),
     }));
+    setTpeAssignmentsByTeam((prev) => ({
+      ...prev,
+      0: { ...(prev[1] || {}) },
+      1: { ...(prev[0] || {}) },
+    }));
   };
 
-  const handlePreloadTeamIntoTradeMachine = (abbr: string) => {
+  const handlePreloadTeamIntoTradeMachine = (abbr: string, tpeId?: string | null) => {
     setTradeTeams((prev) => {
       const copy = [...prev] as [string, string, string, string];
       const existingIdx = copy.indexOf(abbr);
@@ -374,9 +446,21 @@ export function ContractsHubView({
       return copy;
     });
     handleClearTrade();
+    setHighlightedTpeId(tpeId || null);
     setExpandedPicksSlot((prev) => ({ ...prev, 0: true }));
     setActiveTab('trademachine');
   };
+
+  const handleUseTpeInTradeMachine = useCallback(
+    (tpe: TradeExceptionRecord) => {
+      handlePreloadTeamIntoTradeMachine(tpe.teamAbbr.toUpperCase(), tpe.id);
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
 
   useEffect(() => {
     if (!preselectTradeTeamAbbr) return;
@@ -392,6 +476,12 @@ export function ContractsHubView({
     if (preselectContractTarget.mode === 'sheets') {
       setSelectedTeamAbbr(upperAbbr);
       setActiveTab('sheets');
+      onClearPreselectContractTarget?.();
+      return;
+    }
+
+    if (preselectContractTarget.mode === 'tpe') {
+      setActiveTab('tpe');
       onClearPreselectContractTarget?.();
       return;
     }
@@ -413,7 +503,6 @@ export function ContractsHubView({
     } else if (existingIdx === -1) {
       nextTeams[0] = upperAbbr;
     }
-    const destAbbr = nextTeams[1] === upperAbbr ? nextTeams[2] || 'BOS' : nextTeams[1];
 
     const teamSheet = contractsData.teams.find(
       (t) => t.teamAbbr.toUpperCase() === upperAbbr
@@ -442,6 +531,8 @@ export function ContractsHubView({
     setPlayerDestinations(matchedPlayer ? { [matchedPlayer.id]: 1 } : {});
     setOutgoingPickIds({ 0: new Set(), 1: new Set(), 2: new Set(), 3: new Set() });
     setPickDestinations({});
+    setTpeAssignmentsByTeam({ 0: {}, 1: {}, 2: {}, 3: {} });
+    setHighlightedTpeId(preselectContractTarget.tpeId || null);
     setTradeRosterSearch({ 0: '', 1: '', 2: '', 3: '' });
     setActiveTab('trademachine');
     onClearPreselectContractTarget?.();
@@ -461,6 +552,8 @@ export function ContractsHubView({
     setPlayerDestinations({ ...preset.destinations });
     setOutgoingPickIds({ 0: new Set(), 1: new Set(), 2: new Set(), 3: new Set() });
     setPickDestinations({});
+    setTpeAssignmentsByTeam({ 0: {}, 1: {}, 2: {}, 3: {} });
+    setHighlightedTpeId(null);
     setTradeRosterSearch({ 0: '', 1: '', 2: '', 3: '' });
   };
 
@@ -635,7 +728,7 @@ export function ContractsHubView({
           const incomingAssets: TradeMachineSnapshotAsset[] = [
             ...res.incomingItems.map((item) => ({
               name: item.player.name,
-              meta: item.fromAbbr,
+              meta: item.assignedTpeId ? `${item.fromAbbr} · TPE` : item.fromAbbr,
               valueText: formatSalaryShort(item.effectiveIncomingSalary),
               isPick: false,
             })),
@@ -663,9 +756,19 @@ export function ContractsHubView({
 
           const hasPicksDelta =
             res.outgoingPicks.length > 0 || res.incomingPicks.length > 0;
-          const picksBalanceText = hasPicksDelta
-            ? `Balance Draft: 1ªR ${res.netFirstRoundDelta > 0 ? `+${res.netFirstRoundDelta}` : res.netFirstRoundDelta} · 2ªR ${res.netSecondRoundDelta > 0 ? `+${res.netSecondRoundDelta}` : res.netSecondRoundDelta}`
-            : undefined;
+          const balanceParts: string[] = [];
+          if (hasPicksDelta) {
+            balanceParts.push(
+              `Draft: 1ªR ${res.netFirstRoundDelta > 0 ? `+${res.netFirstRoundDelta}` : res.netFirstRoundDelta} · 2ªR ${res.netSecondRoundDelta > 0 ? `+${res.netSecondRoundDelta}` : res.netSecondRoundDelta}`
+            );
+          }
+          if (res.usedTradeExceptions.length > 0) {
+            balanceParts.push(
+              `TPE usada: ${formatSalaryShort(res.tpeAbsorbedSalary)} (Hard Cap 1er Apron)`
+            );
+          }
+          const picksBalanceText =
+            balanceParts.length > 0 ? balanceParts.join(' · ') : undefined;
 
           return {
             teamAbbr: res.teamAbbr,
@@ -720,6 +823,91 @@ export function ContractsHubView({
         }),
         editorialVerdict: tradeEvaluation.editorialVerdictEs,
         editorialVerdictTone: statusTone,
+      });
+    }
+
+    // 1B) Trade Exceptions (TPE) Official Inventory PNG Export Card
+    if (activeTab === 'tpe') {
+      const topTpes = allTradeExceptions.slice(0, 15);
+      return buildTableSnapshotBlob({
+        filename: `radarnba-trade-exceptions-${dateSlug}.png`,
+        categoryTag: 'INVENTARIO OFICIAL DE TRADE EXCEPTIONS (TPE) · CBA 2026-27',
+        title: 'Mapa de Trade Exceptions Activas de la NBA (Top 15)',
+        subtitle: `${tpeSummary.totalActiveCount} TPEs vigentes en ${tpeSummary.teamsWithExceptionsCount} equipos · Capital total ${formatSalaryCompact(tpeSummary.totalActiveAmount)}`,
+        entityColumnLabel: 'FRANQUICIA / ORIGEN',
+        entityColumnWeight: 2.3,
+        kpis: [
+          {
+            label: 'TPES ACTIVAS',
+            value: `${tpeSummary.totalActiveCount}`,
+            sublabel: `${tpeSummary.usableCount} utilizables hoy`,
+            tone: 'accent',
+          },
+          {
+            label: 'CAPITAL TOTAL',
+            value: formatSalaryCompact(tpeSummary.totalActiveAmount),
+            sublabel: `Utilizable: ${formatSalaryCompact(tpeSummary.usableAmount)}`,
+            tone: 'positive',
+          },
+          {
+            label: 'MAYOR TPE',
+            value: tpeSummary.largestException
+              ? formatSalaryShort(tpeSummary.largestException.amount)
+              : '—',
+            sublabel: tpeSummary.largestException
+              ? `${tpeSummary.largestException.teamAbbr} · ${tpeSummary.largestException.originPlayerName || 'Traspaso'}`
+              : 'Sin datos',
+            tone: 'sky',
+          },
+          {
+            label: 'CADUCAN ≤30D',
+            value: `${tpeSummary.expiringSoon30dCount}`,
+            sublabel: `${tpeSummary.alertCandidatesCount} de ≥$5M`,
+            tone: tpeSummary.expiringSoon30dCount > 0 ? 'warning' : 'neutral',
+          },
+        ],
+        columns: [
+          { key: 'amount', label: 'IMPORTE', align: 'right', widthWeight: 0.95 },
+          { key: 'expiry', label: 'CADUCIDAD', align: 'right', widthWeight: 1.05 },
+          { key: 'cba', label: 'ESTADO CBA', align: 'left', widthWeight: 1.15 },
+        ],
+        rows: topTpes.map((ex, idx) => ({
+          rank: idx + 1,
+          teamAbbr: ex.teamAbbr,
+          entityName: ex.teamName,
+          entitySubtext: ex.originSummaryEs,
+          cells: {
+            amount: {
+              text: formatSalaryShort(ex.amount),
+              subtext: `Máx ${formatSalaryShort(ex.amount + TPE_CBA_ALLOWANCE)}`,
+              tone: 'accent',
+            },
+            expiry: {
+              text: formatTpeDateEs(ex.expirationDate),
+              subtext: ex.daysRemaining === 0 ? 'Caduca hoy' : `${ex.daysRemaining}d`,
+              tone:
+                ex.urgency === 'expiring_7d'
+                  ? 'negative'
+                  : ex.urgency === 'expiring_30d'
+                  ? 'warning'
+                  : 'positive',
+            },
+            cba: {
+              text:
+                ex.cbaEligibility === 'usable'
+                  ? 'Utilizable'
+                  : ex.cbaEligibility === 'blocked_second_apron'
+                  ? 'Bloqueada (2º Apron)'
+                  : 'Bloqueada (1er Apron)',
+              subtext:
+                ex.cbaEligibility === 'usable'
+                  ? 'Hard Cap 1er Apron'
+                  : 'Restricción CBA',
+              tone: ex.cbaEligibility === 'usable' ? 'positive' : 'negative',
+            },
+          },
+        })),
+        editorialVerdict: `La NBA acumula ${tpeSummary.totalActiveCount} Trade Exceptions oficiales por valor de ${formatSalaryCompact(tpeSummary.totalActiveAmount)}, con ${tpeSummary.usableCount} utilizables bajo el CBA 2023 y ${tpeSummary.expiringSoon30dCount} próximas a caducar en ≤30 días.`,
       });
     }
 
@@ -968,7 +1156,7 @@ export function ContractsHubView({
             </span>
           </div>
           <h2 className="font-display text-xl md:text-2xl font-bold text-slate-100 mt-1">
-            Contratos, Límites Salariales y Trade Machine
+            {sectionTitle}
           </h2>
           <p className="text-xs text-slate-400 mt-1 max-w-3xl">
             Nóminas plurianuales oficiales de las 30 franquicias, guía interactiva de Aprons y simulador de traspasos (2 a 4 equipos) con validación real del CBA y exportación PNG.
@@ -1050,19 +1238,18 @@ export function ContractsHubView({
       {/* Hub Tabs Navigation */}
       <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-3">
         <div className="inline-flex items-center gap-1.5 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg overflow-x-auto max-w-full">
-          {[
-            { id: 'sheets', label: 'Nóminas y Cap Sheets (30 Equipos)', icon: Layers },
-            { id: 'transactions', label: 'Centro de Fichajes', icon: Briefcase },
-            { id: 'guide', label: 'Guía Visual CBA y Aprons', icon: HelpCircle },
-            { id: 'trademachine', label: 'Trade Machine (2–4 Equipos)', icon: ArrowLeftRight },
-          ].map((tab) => {
+          {resolvedSubmenus.visibleItems.map((tab) => {
             const active = activeTab === tab.id;
             const Icon = tab.icon;
+            const displayLabel =
+              tab.id === 'tpe' && tpeSummary.totalActiveCount > 0
+                ? `${tab.label} (${tpeSummary.totalActiveCount})`
+                : tab.label;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id as ContractsTab)}
+                onClick={() => setActiveTab(tab.id)}
                 className={`h-9 px-4 rounded-md text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
                   active
                     ? 'bg-orange-500 text-slate-950 shadow-sm'
@@ -1070,12 +1257,32 @@ export function ContractsHubView({
                 }`}
               >
                 <Icon className="w-4 h-4" />
-                <span>{tab.label}</span>
+                <span>{displayLabel}</span>
               </button>
             );
           })}
         </div>
       </div>
+
+      {/* ========================================================================= */}
+      {/* TAB: INVENTARIO OFICIAL DE TRADE EXCEPTIONS (TPE) — LAZY                  */}
+      {/* ========================================================================= */}
+      {activeTab === 'tpe' && (
+        <Suspense
+          fallback={
+            <div className="h-72 bg-[#131C2E] border border-[#1E293B] rounded-lg p-6 animate-pulse" />
+          }
+        >
+          <TradeExceptionsTab
+            contractsData={contractsData}
+            watchlistIds={watchlistIds}
+            onInspectEntity={onInspectEntity}
+            onOpenCapSheet={handleOpenCapSheetFromMarket}
+            onUseInTradeMachine={handleUseTpeInTradeMachine}
+            onOpenTransactionsCenter={() => setActiveTab('transactions')}
+          />
+        </Suspense>
+      )}
 
       {/* ========================================================================= */}
       {/* TAB: CENTRO DE FICHAJES, RENOVACIONES Y DETALLE DE TRASPASOS (LAZY)       */}
@@ -1390,6 +1597,126 @@ export function ContractsHubView({
                       {selectedTeamSheet.expiringCount} contratos expiran en 2027 · {selectedTeamSheet.standardContractsCount} estándar · {selectedTeamSheet.twoWayCount} two-way
                     </div>
                   </div>
+                </div>
+
+                {/* Active Team Trade Exceptions (TPE) Block */}
+                <div className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Ticket className="w-4 h-4 text-orange-400 shrink-0" />
+                      <h4 className="text-xs font-bold text-slate-100">
+                        Trade Exceptions activas (TPE)
+                      </h4>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                        · {(selectedTeamSheet.tradeExceptions || []).length} vigente
+                        {(selectedTeamSheet.tradeExceptions || []).length === 1 ? '' : 's'}
+                        {(selectedTeamSheet.totalTradeExceptionAmount || 0) > 0
+                          ? ` · Total ${formatSalaryCompact(selectedTeamSheet.totalTradeExceptionAmount || 0)}`
+                          : ''}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('tpe')}
+                      className="text-[11px] font-semibold text-orange-300 hover:text-orange-200 inline-flex items-center gap-1 self-start sm:self-auto"
+                    >
+                      Ver mapa global de la liga
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  {selectedTeamSheet.tradeExceptions &&
+                  selectedTeamSheet.tradeExceptions.length > 0 ? (
+                    <div className="divide-y divide-[#1E293B]/70 border-t border-[#1E293B]">
+                      {selectedTeamSheet.tradeExceptions.map((tpe) => {
+                        const lifePct = computeTpeLifeRemainingPct(
+                          tpe.createdDate,
+                          tpe.expirationDate,
+                          todayIso
+                        );
+                        const isUsable = tpe.cbaEligibility === 'usable';
+                        const urgencyColor =
+                          tpe.urgency === 'expiring_7d'
+                            ? 'text-rose-400'
+                            : tpe.urgency === 'expiring_30d'
+                            ? 'text-amber-300'
+                            : 'text-emerald-400';
+                        const barColor =
+                          tpe.urgency === 'expiring_7d'
+                            ? 'bg-rose-500'
+                            : tpe.urgency === 'expiring_30d'
+                            ? 'bg-amber-400'
+                            : 'bg-emerald-500';
+                        return (
+                          <div
+                            key={tpe.id}
+                            className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0 space-y-1 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono tabular-nums text-sm font-bold text-slate-100">
+                                  {formatSalaryShort(tpe.amount)}
+                                </span>
+                                <span className="text-[11px] text-slate-400 font-mono tabular-nums">
+                                  (máx. {formatSalaryShort(tpe.amount + TPE_CBA_ALLOWANCE)})
+                                </span>
+                                <span aria-hidden="true" className="text-slate-600">
+                                  ·
+                                </span>
+                                {isUsable ? (
+                                  <span className="text-[11px] font-semibold text-emerald-400 inline-flex items-center gap-1">
+                                    <ShieldCheck className="w-3 h-3" />
+                                    Utilizable (Hard Cap 1er Apron)
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] font-semibold text-rose-400 inline-flex items-center gap-1">
+                                    <Lock className="w-3 h-3" />
+                                    {tpe.cbaEligibility === 'blocked_second_apron'
+                                      ? 'Bloqueada (2º Apron)'
+                                      : 'Bloqueada (1er Apron)'}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-300 truncate">
+                                {tpe.originSummaryEs} ·{' '}
+                                <span className="text-slate-400 font-mono">
+                                  Creada {formatTpeDateEs(tpe.createdDate)}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 max-w-xs">
+                                <div className="h-1.5 flex-1 bg-[#1E293B] rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${barColor}`}
+                                    style={{ width: `${Math.max(4, lifePct)}%` }}
+                                  />
+                                </div>
+                                <span className={`text-[10px] font-mono tabular-nums font-bold ${urgencyColor}`}>
+                                  Cad. {formatTpeDateEs(tpe.expirationDate)} ({tpe.daysRemaining}d)
+                                </span>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleUseTpeInTradeMachine(tpe)}
+                              className={`h-7 px-3 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center ${
+                                isUsable
+                                  ? 'bg-orange-500 hover:bg-orange-400 text-slate-950'
+                                  : 'bg-[#131C2E] border border-rose-500/40 text-rose-300 hover:border-rose-400'
+                              }`}
+                            >
+                              <ArrowLeftRight className="w-3 h-3" />
+                              Usar en Trade Machine
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400 pt-1 border-t border-[#1E293B]">
+                      {selectedTeamSheet.teamName} no dispone de Trade Exceptions activas en el registro oficial de esta temporada.
+                    </p>
+                  )}
                 </div>
 
                 {/* Player Salary Table with Current vs Multi-Year Switch */}
@@ -1966,13 +2293,48 @@ export function ContractsHubView({
 
                   {/* Team Payroll + Tier Sub-line */}
                   {teamSheet && tierMeta && (
-                    <div className="flex items-center justify-between text-[11px] gap-2">
-                      <span className={`font-semibold ${tierMeta.textClass}`}>
-                        {tierMeta.shortLabel}
-                      </span>
-                      <span className="font-mono tabular-nums text-slate-300">
-                        Nómina: {formatSalaryShort(teamSheet.activePayroll)}
-                      </span>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] gap-2">
+                        <span className={`font-semibold ${tierMeta.textClass}`}>
+                          {tierMeta.shortLabel}
+                        </span>
+                        <span className="font-mono tabular-nums text-slate-300">
+                          Nómina: {formatSalaryShort(teamSheet.activePayroll)}
+                        </span>
+                      </div>
+                      {teamSheet.tradeExceptions && teamSheet.tradeExceptions.length > 0 && (
+                        <div className="flex items-center justify-between gap-2 text-[10px] px-2 py-1 rounded bg-[#0B1120] border border-[#1E293B]">
+                          <span className="inline-flex items-center gap-1 text-slate-300 font-medium">
+                            <Ticket className="w-3 h-3 text-orange-400 shrink-0" />
+                            <span>
+                              {teamSheet.tradeExceptions.length} TPE activa
+                              {teamSheet.tradeExceptions.length === 1 ? '' : 's'}
+                            </span>
+                          </span>
+                          <span
+                            className={`font-mono tabular-nums font-semibold ${
+                              teamSheet.cbaTier === 'first_apron' ||
+                              teamSheet.cbaTier === 'second_apron'
+                                ? 'text-rose-400'
+                                : 'text-emerald-400'
+                            }`}
+                          >
+                            {teamSheet.cbaTier === 'first_apron' ||
+                            teamSheet.cbaTier === 'second_apron'
+                              ? 'Bloqueadas Apron'
+                              : `Máx ${formatSalaryShort(teamSheet.tradeExceptions[0].amount)}`}
+                          </span>
+                        </div>
+                      )}
+                      {highlightedTpeId &&
+                        teamSheet.tradeExceptions?.some((e) => e.id === highlightedTpeId) && (
+                          <div className="text-[10px] px-2 py-1.5 rounded bg-orange-500/10 border border-orange-500/35 text-orange-200 flex items-center gap-1.5">
+                            <Clock className="w-3 h-3 text-orange-400 shrink-0" />
+                            <span>
+                              TPE lista: marca un jugador del equipo rival y asígnala en el desplegable «Recibe» de {teamSheet.teamAbbr}.
+                            </span>
+                          </div>
+                        )}
                     </div>
                   )}
 
@@ -2416,23 +2778,76 @@ export function ContractsHubView({
                           </span>
                         </div>
                         {res.incomingItems.length > 0 || res.incomingPicks.length > 0 ? (
-                          <ul className="space-y-1 text-[11px] text-slate-300">
-                            {res.incomingItems.map((item) => (
-                              <li
-                                key={item.player.id}
-                                className="flex items-center justify-between gap-2 py-0.5"
-                              >
-                                <span className="truncate">
-                                  {item.player.name}{' '}
-                                  <span className="text-slate-500 font-mono text-[10px]">
-                                    ({item.fromAbbr})
-                                  </span>
-                                </span>
-                                <span className="font-mono tabular-nums text-slate-400 shrink-0">
-                                  {formatSalaryShort(item.effectiveIncomingSalary)}
-                                </span>
-                              </li>
-                            ))}
+                          <ul className="space-y-1.5 text-[11px] text-slate-300">
+                            {res.incomingItems.map((item) => {
+                              const teamTpes = res.teamSheet?.tradeExceptions || [];
+                              const currentAssignedTpeId =
+                                tpeAssignmentsByTeam[res.teamIdx]?.[item.player.id] || '';
+                              const isMinExempt =
+                                item.player.minimumSalaryException ||
+                                item.player.isTwoWay ||
+                                item.effectiveIncomingSalary <= th.veteranMinimum;
+                              return (
+                                <li
+                                  key={item.player.id}
+                                  className="space-y-1 py-0.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="truncate">
+                                      {item.player.name}{' '}
+                                      <span className="text-slate-500 font-mono text-[10px]">
+                                        ({item.fromAbbr})
+                                      </span>
+                                    </span>
+                                    <span className="font-mono tabular-nums text-slate-400 shrink-0">
+                                      {formatSalaryShort(item.effectiveIncomingSalary)}
+                                    </span>
+                                  </div>
+                                  {teamTpes.length > 0 && !isMinExempt && (
+                                    <select
+                                      aria-label={`Asignar Trade Exception para ${item.player.name} en ${res.teamAbbr}`}
+                                      value={currentAssignedTpeId}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setTpeAssignmentsByTeam((prev) => {
+                                          const teamCopy = { ...(prev[res.teamIdx] || {}) };
+                                          if (val) {
+                                            teamCopy[item.player.id] = val;
+                                          } else {
+                                            delete teamCopy[item.player.id];
+                                          }
+                                          return { ...prev, [res.teamIdx]: teamCopy };
+                                        });
+                                        if (val) setHighlightedTpeId(null);
+                                      }}
+                                      className={`w-full h-7 px-2 rounded border text-[10px] font-mono focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 ${
+                                        currentAssignedTpeId
+                                          ? 'bg-orange-500/10 border-orange-500/50 text-orange-200'
+                                          : 'bg-[#131C2E] border-[#1E293B] text-slate-300'
+                                      }`}
+                                    >
+                                      <option value="">
+                                        Emparejamiento salarial estándar
+                                      </option>
+                                      {teamTpes.map((tpe) => {
+                                        const blocked = tpe.cbaEligibility !== 'usable';
+                                        const labelOrigin =
+                                          tpe.originPlayerName ||
+                                          (tpe.originFromTeamAbbr
+                                            ? `vs ${tpe.originFromTeamAbbr}`
+                                            : 'Traspaso');
+                                        return (
+                                          <option key={tpe.id} value={tpe.id}>
+                                            TPE {formatSalaryShort(tpe.amount)} · {labelOrigin} · Cad. {formatTpeDateEs(tpe.expirationDate)}
+                                            {blocked ? ' [Bloqueada Apron]' : ''}
+                                          </option>
+                                        );
+                                      })}
+                                    </select>
+                                  )}
+                                </li>
+                              );
+                            })}
                             {res.incomingPicks.map((ip) => (
                               <li
                                 key={ip.pick.id}
@@ -2458,6 +2873,40 @@ export function ContractsHubView({
                         )}
                       </div>
                     </div>
+
+                    {/* Active TPE Usage Summary inside Team Audit Card */}
+                    {res.usedTradeExceptions.length > 0 && (
+                      <div className="space-y-1.5 px-2.5 py-2 rounded bg-[#131C2E] border border-orange-500/35 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-orange-300 inline-flex items-center gap-1.5">
+                            <Ticket className="w-3.5 h-3.5" />
+                            Absorción con Trade Exception (TPE)
+                          </span>
+                          <span className="font-mono tabular-nums text-[10px] font-bold text-amber-300">
+                            HARD CAP 1er APRON ({formatSalaryShort(th.firstApron)})
+                          </span>
+                        </div>
+                        {res.usedTradeExceptions.map((u) => (
+                          <div
+                            key={u.tpe.id}
+                            className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums"
+                          >
+                            <span className="text-slate-300 truncate">
+                              {u.tpe.originPlayerName || u.tpe.originSummaryEs}:{' '}
+                              <strong className={u.isValid ? 'text-emerald-400' : 'text-rose-400'}>
+                                {formatSalaryShort(u.totalAbsorbedSalary)}
+                              </strong>{' '}
+                              / {formatSalaryShort(u.maxAllowedByTpe)}
+                            </span>
+                            <span className="text-slate-400 shrink-0">
+                              {u.isValid
+                                ? `Restante: ${formatSalaryShort(u.remainingTpeAfterUse)}`
+                                : 'Inválida CBA'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Net Draft Capital Delta Summary (only when picks moved for this team) */}
                     {(res.outgoingPicks.length > 0 || res.incomingPicks.length > 0) && (

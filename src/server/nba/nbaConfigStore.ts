@@ -493,6 +493,15 @@ function initSidebarMenuConfigFromDisk() {
 initSidebarMenuConfigFromDisk();
 
 function getSidebarMenuConfig() {
+  const clonedSubmenus: Record<string, { order: string[]; labels: Record<string, string>; hiddenIds: string[] }> = {};
+  for (const [secId, subCfg] of Object.entries(activeSidebarMenuConfig.submenus || {})) {
+    if (!subCfg) continue;
+    clonedSubmenus[secId] = {
+      order: [...subCfg.order],
+      labels: { ...subCfg.labels },
+      hiddenIds: [...subCfg.hiddenIds],
+    };
+  }
   return {
     groups: activeSidebarMenuConfig.groups.map((g) => ({
       id: g.id,
@@ -500,6 +509,8 @@ function getSidebarMenuConfig() {
       itemIds: [...g.itemIds],
     })),
     hiddenIds: [...activeSidebarMenuConfig.hiddenIds],
+    sectionLabels: { ...(activeSidebarMenuConfig.sectionLabels || {}) },
+    submenus: clonedSubmenus,
     updatedAt: activeSidebarMenuConfig.updatedAt,
   };
 }

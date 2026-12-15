@@ -291,7 +291,8 @@ export type StatLayerCategory =
   | 'defense'
   | 'clutch'
   | 'playtypes'
-  | 'violations';
+  | 'violations'
+  | 'zero_cost';
 
 export interface FilterableMetricDef {
   id: string;
@@ -335,6 +336,8 @@ export function getStatLayerCategoryLabel(
         return '9. Playtypes (Synergy)';
       case 'violations':
         return '10. Infracciones y Faltas';
+      case 'zero_cost':
+        return '11. Métricas Pro (Coste Cero)';
       default:
         return categoryId;
     }
@@ -362,6 +365,8 @@ export function getStatLayerCategoryLabel(
         return '9. Playtypes (Synergy)';
       case 'violations':
         return '10. Infracciones, Faltas y Pintura';
+      case 'zero_cost':
+        return '11. Métricas Pro (Coste Cero)';
       default:
         return categoryId;
     }
@@ -389,6 +394,8 @@ export function getStatLayerCategoryLabel(
       return '9. Playtypes (Synergy)';
     case 'violations':
       return '10. Infracciones y Faltas';
+    case 'zero_cost':
+      return '11. Métricas Pro (Coste Cero)';
     default:
       return categoryId;
   }

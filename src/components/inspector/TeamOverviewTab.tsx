@@ -1,20 +1,28 @@
 import { useMemo } from 'react';
+import { ArrowLeftRight, CalendarClock, ShieldAlert, Ticket } from 'lucide-react';
 import type {
   NbaTeamDossierAdvancedResponse,
   PlayerSummary,
   SearchPlayerResult,
+  TeamCapSheet,
   TeamInjuryRotationImpact,
   TeamSummary,
+  TradeExceptionRecord,
+  ZeroCostMetricId,
+  ZeroCostScope,
 } from '../../types/nba';
 import { mean, round1 } from '../../utils/analytics';
 import { getImpactTierMeta } from '../../utils/injuriesClient';
 import type { InspectorStatScale } from '../../utils/nbaInspectorAllKpis';
+import { formatTpeDateEs } from '../../utils/tradeExceptionsEngine';
+import { formatSalaryShort } from '../../utils/contractsClient';
 import type { CareerHighKpiBadge } from '../CareerHistoryPanel';
 import { InjuryStatusBadge } from '../InjuryStatusBadge';
 import { InspectorAllNbaKpisPanel } from '../InspectorAllNbaKpisPanel';
 import { MetricInfoTooltip } from '../MetricUiHelpers';
 import { TeamSeasonLeadersPanel } from '../TeamSeasonLeadersPanel';
 import { KpiPercentileCard } from './inspectorHelpers';
+import { ZeroCostInspectorBlock } from './ZeroCostInspectorBlock';
 
 export interface TeamOverviewTabProps {
   team: TeamSummary;
@@ -35,6 +43,11 @@ export interface TeamOverviewTabProps {
   setActiveInspectorTab: (
     tab: 'overview' | 'charts' | 'gamelog' | 'career' | 'contract_draft' | 'roster' | 'nba_lab'
   ) => void;
+  teamCapSheet?: TeamCapSheet | null;
+  onOpenTeamCapSheet?: (teamAbbr: string) => void;
+  onOpenTeamTradeExceptions?: (teamAbbr: string) => void;
+  onUseTpeInTradeMachine?: (tpe: TradeExceptionRecord) => void;
+  onOpenZeroCostHub?: (scope: ZeroCostScope, metricId: ZeroCostMetricId) => void;
 }
 
 export function TeamOverviewTab({
@@ -54,7 +67,22 @@ export function TeamOverviewTab({
   teamCareerHighKpis,
   onSelectRosterPlayer,
   setActiveInspectorTab,
+  teamCapSheet = null,
+  onOpenTeamCapSheet,
+  onOpenTeamTradeExceptions,
+  onUseTpeInTradeMachine,
+  onOpenZeroCostHub,
 }: TeamOverviewTabProps) {
+  const teamTradeExceptions = useMemo(
+    () => teamCapSheet?.tradeExceptions ?? [],
+    [teamCapSheet]
+  );
+  const totalTpeAmount = useMemo(
+    () =>
+      teamCapSheet?.totalTradeExceptionAmount ??
+      teamTradeExceptions.reduce((acc, item) => acc + item.amount, 0),
+    [teamCapSheet, teamTradeExceptions]
+  );
   const leagueTeamStats = useMemo(() => {
     if (!teams || teams.length === 0) return {};
     return {
@@ -265,6 +293,117 @@ export function TeamOverviewTab({
                     </section>
                   )}
 
+                  {/* 0.25. TRADE EXCEPTIONS (TPE) VIGENTES DEL EQUIPO (Fase 35) */}
+                  {teamTradeExceptions.length > 0 && (
+                    <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-4 sm:p-5 space-y-3 shadow-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B] pb-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Ticket className="w-4 h-4 text-orange-400 shrink-0" />
+                            <h3 className="text-sm font-bold text-slate-100">
+                              Trade Exceptions vigentes (TPE)
+                            </h3>
+                            <span className="text-[11px] font-mono text-slate-300">
+                              · {teamTradeExceptions.length}{' '}
+                              {teamTradeExceptions.length === 1 ? 'activa' : 'activas'} ·{' '}
+                              {formatSalaryShort(totalTpeAmount)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-400 mt-0.5">
+                            Créditos salariales CBA generados por traspasos previos para absorber contratos sin cuadrar salarios.
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {onOpenTeamTradeExceptions && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenTeamTradeExceptions(team.abbreviation)}
+                              className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#0B1120] border border-[#334155] text-slate-200 hover:border-orange-500/60 hover:text-orange-300 transition-colors"
+                            >
+                              Ver inventario TPE
+                            </button>
+                          )}
+                          {onOpenTeamCapSheet && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenTeamCapSheet(team.abbreviation)}
+                              className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#0B1120] border border-[#334155] text-slate-300 hover:border-slate-500 hover:text-white transition-colors"
+                            >
+                              Cap Sheet
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="divide-y divide-[#1E293B] bg-[#0B1120] border border-[#1E293B] rounded-md">
+                        {teamTradeExceptions.slice(0, 4).map((tpe) => {
+                          const isBlocked = tpe.cbaEligibility !== 'usable';
+                          const urgencyClass =
+                            tpe.urgency === 'expiring_7d'
+                              ? 'text-rose-400'
+                              : tpe.urgency === 'expiring_30d'
+                              ? 'text-amber-300'
+                              : 'text-slate-300';
+                          return (
+                            <div
+                              key={tpe.id}
+                              className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+                            >
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-mono font-bold text-slate-100 tabular-nums">
+                                    {formatSalaryShort(tpe.amount)}
+                                  </span>
+                                  <span className="text-slate-500">·</span>
+                                  <span className="text-slate-200 truncate">
+                                    {tpe.originSummaryEs}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-3 flex-wrap text-[11px] text-slate-400">
+                                  <span className={`inline-flex items-center gap-1 font-mono ${urgencyClass}`}>
+                                    <CalendarClock className="w-3 h-3" />
+                                    Caduca {formatTpeDateEs(tpe.expirationDate)} ({tpe.daysRemaining}d)
+                                  </span>
+                                  {isBlocked ? (
+                                    <span className="inline-flex items-center gap-1 text-rose-400 font-medium">
+                                      <ShieldAlert className="w-3 h-3" />
+                                      Bloqueada ({tpe.cbaEligibility === 'blocked_second_apron' ? '2º Apron' : '1er Apron'})
+                                    </span>
+                                  ) : (
+                                    <span className="text-emerald-400 font-medium">
+                                      Utilizable · Hard Cap 1er Apron
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              {onUseTpeInTradeMachine && (
+                                <button
+                                  type="button"
+                                  onClick={() => onUseTpeInTradeMachine(tpe)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-orange-500/10 border border-orange-500/30 text-orange-300 hover:bg-orange-500/20 transition-colors shrink-0"
+                                >
+                                  <ArrowLeftRight className="w-3 h-3" />
+                                  <span>Usar en Trade</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {teamTradeExceptions.length > 4 && onOpenTeamTradeExceptions && (
+                        <div className="text-right">
+                          <button
+                            type="button"
+                            onClick={() => onOpenTeamTradeExceptions(team.abbreviation)}
+                            className="text-[11px] font-semibold text-orange-400 hover:text-orange-300 transition-colors"
+                          >
+                            Ver las {teamTradeExceptions.length} Trade Exceptions de {team.abbreviation} →
+                          </button>
+                        </div>
+                      )}
+                    </section>
+                  )}
+
                   {/* 0.5. TEAM SEASON LEADERS BLOCK */}
                   <TeamSeasonLeadersPanel
                     team={team}
@@ -387,6 +526,14 @@ export function TeamOverviewTab({
                         Balance {team.wins}-{team.losses} (Win% {(team.winPct * 100).toFixed(1)}%)
                       </span>
                     }
+                  />
+
+                  {/* 3. Perfil Avanzado · 10 Métricas Pro (Coste Cero — Fase 37A) */}
+                  <ZeroCostInspectorBlock
+                    entityType="team"
+                    entityId={team.id}
+                    teamAbbr={team.abbreviation}
+                    onOpenZeroCostHub={onOpenZeroCostHub}
                   />
                 </>
   );

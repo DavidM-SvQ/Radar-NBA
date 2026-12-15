@@ -60,6 +60,7 @@ import {
   NbaComparisonBar,
   SortableTh,
 } from './MetricUiHelpers';
+import { useIsSectionHidden } from '../context/SidebarMenuConfigContext';
 import {
   STICKY_THEAD_CLASS,
   sortRows,
@@ -172,6 +173,7 @@ export function GuidedHomeView({
   onOpenTradeMachine,
 }: GuidedHomeViewProps) {
   const { showPreview, hidePreview } = useHoverPreview();
+  const isNewsHidden = useIsSectionHidden('news');
   const resolvedFormConfig = useMemo(
     () => normalizeFormIndexConfig(formIndexConfig),
     [formIndexConfig]
@@ -1892,7 +1894,7 @@ export function GuidedHomeView({
       </div>
 
       {/* BLOCK 00: Actualidad y Noticias NBA (Top editorial zone right below KPIs) */}
-      {dailySummaryConfig.showNewsBlock !== false && (
+      {dailySummaryConfig.showNewsBlock !== false && !isNewsHidden && (
         <HomeNewsDigestBlock
           newsData={newsData}
           newsLoading={newsLoading}

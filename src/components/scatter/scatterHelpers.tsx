@@ -10,8 +10,9 @@ import type {
   PlayerWithSnapshot,
   TeamWithSnapshot,
 } from '../../utils/scatterMetricsCatalog';
+import type { IndexedZeroCostAnalytics } from '../../utils/zeroCostClient';
 
-export type ScatterTabId = 'teams' | 'players' | 'correlation';
+export type ScatterTabId = 'teams' | 'players' | 'correlation' | 'zero_cost';
 export type AdvSnapshotCacheMap = Record<string, Record<string, any>>;
 export type HeroicSnapshotCacheMap = Record<
   string,
@@ -25,7 +26,8 @@ export function attachTeamSnapshotData(
   t: TeamSummary,
   tok: string,
   teamAdvCache: AdvSnapshotCacheMap,
-  heroicCache: HeroicSnapshotCacheMap
+  heroicCache: HeroicSnapshotCacheMap,
+  zeroCostData?: IndexedZeroCostAnalytics | null
 ): TeamWithSnapshot {
   const lookup = <T,>(map: Record<string, T> | undefined): T | undefined => {
     if (!map) return undefined;
@@ -35,6 +37,9 @@ export function attachTeamSnapshotData(
   const heroicCount = heroicEntry
     ? heroicEntry[t.id] || heroicEntry[String(t.abbreviation || '').toUpperCase()]
     : undefined;
+  const zeroCostTeam =
+    zeroCostData?.teamsById[String(t.id)] ||
+    zeroCostData?.teamsByAbbr[String(t.abbreviation || '').toUpperCase()];
 
   return {
     ...t,
@@ -49,6 +54,7 @@ export function attachTeamSnapshotData(
     buzzerBeaters: heroicCount?.buzzerBeaters ?? 0,
     gameWinners: heroicCount?.gameWinners ?? 0,
     heroicLoaded: Boolean(heroicEntry),
+    zeroCostTeam,
   };
 }
 
@@ -56,10 +62,12 @@ export function attachPlayerSnapshotData(
   p: PlayerSummary,
   tok: string,
   playerAdvCache: AdvSnapshotCacheMap,
-  heroicCache: HeroicSnapshotCacheMap
+  heroicCache: HeroicSnapshotCacheMap,
+  zeroCostData?: IndexedZeroCostAnalytics | null
 ): PlayerWithSnapshot {
   const heroicEntry = heroicCache[tok]?.playerCounts;
   const heroicCount = heroicEntry ? heroicEntry[p.id] : undefined;
+  const zeroCostPlayer = zeroCostData?.playersById[String(p.id)];
   return {
     ...p,
     advFourFactors: playerAdvCache[`${tok}:four_factors`]?.[p.id],
@@ -73,6 +81,7 @@ export function attachPlayerSnapshotData(
     buzzerBeaters: heroicCount?.buzzerBeaters ?? 0,
     gameWinners: heroicCount?.gameWinners ?? 0,
     heroicLoaded: Boolean(heroicEntry),
+    zeroCostPlayer,
   };
 }
 

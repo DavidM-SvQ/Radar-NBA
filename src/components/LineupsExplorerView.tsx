@@ -42,6 +42,7 @@ import { Top10LeadersHubView } from './Top10LeadersHubView';
 import { LineupSynergyLabView } from './LineupSynergyLabView';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { useHoverPreview } from '../context/HoverPreviewContext';
+import { useResolvedSubmenus } from '../context/SidebarMenuConfigContext';
 
 export type LineupsHubTab = 'real' | 'quintetos' | 'lab';
 
@@ -509,13 +510,30 @@ export function LineupsExplorerView({
   onConsumeRequestedLabTeamId,
 }: LineupsExplorerViewProps) {
   const { showPreview, hidePreview } = useHoverPreview();
-  const [hubTab, setHubTab] = useState<LineupsHubTab>(requestedTab ?? 'real');
+  const baseLineupTabs = useMemo(
+    () => [
+      { id: 'real' as const, label: 'Alineaciones Reales (5/3/2)', icon: Layers },
+      { id: 'quintetos' as const, label: 'Quintetos Ideales por Tramo', icon: Crown },
+      { id: 'lab' as const, label: 'Laboratorio On/Off', icon: FlaskConical },
+    ],
+    []
+  );
+  const resolvedSubmenus = useResolvedSubmenus('lineups', baseLineupTabs);
+  const [hubTab, setHubTab] = useState<LineupsHubTab>(
+    () => requestedTab ?? resolvedSubmenus.defaultTabId
+  );
 
   useEffect(() => {
     if (!requestedTab) return;
     setHubTab(requestedTab);
     onConsumeRequestedTab?.();
   }, [requestedTab, onConsumeRequestedTab]);
+
+  useEffect(() => {
+    if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === hubTab)) {
+      setHubTab(resolvedSubmenus.defaultTabId);
+    }
+  }, [resolvedSubmenus, hubTab]);
 
   const injuriesIndex = useMemo(
     () => buildInjuriesLookupIndex(injuriesData),
@@ -1047,42 +1065,25 @@ export function LineupsExplorerView({
   const topHubSwitcher = (
     <div className="flex flex-wrap items-center justify-between gap-3 bg-[#131C2E] border border-[#1E293B] rounded-xl px-4 py-3">
       <div className="inline-flex items-center gap-1 rounded-lg bg-[#0B1120] border border-[#1E293B] p-1 overflow-x-auto max-w-full no-scrollbar">
-        <button
-          type="button"
-          onClick={() => setHubTab('real')}
-          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-            hubTab === 'real'
-              ? 'bg-orange-500 text-slate-950'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5 shrink-0" />
-          <span>Alineaciones Reales (5/3/2)</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setHubTab('quintetos')}
-          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-            hubTab === 'quintetos'
-              ? 'bg-orange-500 text-slate-950'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          <Crown className="w-3.5 h-3.5 shrink-0" />
-          <span>Quintetos Ideales por Tramo</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setHubTab('lab')}
-          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-            hubTab === 'lab'
-              ? 'bg-orange-500 text-slate-950'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          <FlaskConical className="w-3.5 h-3.5 shrink-0" />
-          <span>Laboratorio On/Off</span>
-        </button>
+        {resolvedSubmenus.visibleItems.map((tab) => {
+          const Icon = tab.icon;
+          const active = hubTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setHubTab(tab.id)}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                active
+                  ? 'bg-orange-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
       <span className="text-xs text-slate-400">
         {hubTab === 'quintetos'

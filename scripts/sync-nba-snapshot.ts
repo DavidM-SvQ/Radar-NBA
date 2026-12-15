@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { syncNbaSnapshotToDisk } from '../src/server/nbaDataService.ts';
+import { getContractsPayload, syncNbaSnapshotToDisk } from '../src/server/nbaDataService.ts';
 import { syncTransactionsArchiveToDisk } from '../src/server/transactionsService.ts';
 
 async function main() {
@@ -63,6 +63,16 @@ async function main() {
     );
   } catch (txErr) {
     console.warn('[RadarNBA Sync] Aviso al sincronizar archivo de fichajes (no fatal):', txErr);
+  }
+
+  try {
+    const contractsSync = await getContractsPayload(true);
+    const tpeSum = contractsSync?.tradeExceptionsSummary;
+    console.log(
+      `[RadarNBA Sync] Snapshot de Contratos y Trade Exceptions actualizado: ${contractsSync?.summary?.totalPlayers ?? 0} jugadores · ${tpeSum?.totalActiveCount ?? 0} TPEs activas en ${tpeSum?.teamsWithExceptionsCount ?? 0} equipos.`
+    );
+  } catch (contractsErr) {
+    console.warn('[RadarNBA Sync] Aviso al sincronizar contratos y TPEs (no fatal):', contractsErr);
   }
 }
 

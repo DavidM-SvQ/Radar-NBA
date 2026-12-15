@@ -14,13 +14,20 @@ import {
   Newspaper,
   RefreshCw,
   Scale,
+  Target,
   X,
 } from 'lucide-react';
 import type {
   ExperienceMode,
   GameNarrativePayload,
   GameOfficialReportData,
+  GameShotMapPayload,
+  ShotZoneId,
 } from '../types/nba';
+import {
+  fetchGameShotMapClient,
+  peekCachedGameShotMapClient,
+} from '../utils/shotMapClient';
 import { hexToRgba, resolveTeamMatchupColors } from '../utils/teamLogos';
 import {
   STICKY_THEAD_CLASS,
@@ -49,6 +56,9 @@ import { appLogger } from '../utils/logger';
 export { renderEditorialParagraphs, renderHighlightedInline };
 
 // Pestañas secundarias con carga diferida (Fase 26D — code-splitting bajo demanda)
+const GameShotMapTab = lazy(() =>
+  import('./shotmap/GameShotMapTab').then((m) => ({ default: m.GameShotMapTab }))
+);
 const ScoutingHeadToHeadTab = lazy(
   () => import('./scouting/ScoutingHeadToHeadTab')
 );
@@ -79,10 +89,14 @@ export function GameScoutingReportModal({
   const [activeTab, setActiveTab] = useState<ModalTabId>('scouting');
   const [report, setReport] = useState<GameOfficialReportData | null>(null);
   const [narrative, setNarrative] = useState<GameNarrativePayload | null>(null);
+  const [shotMap, setShotMap] = useState<GameShotMapPayload | null>(null);
   const [loadingBox, setLoadingBox] = useState<boolean>(false);
   const [loadingNarrative, setLoadingNarrative] = useState<boolean>(false);
+  const [loadingShotMap, setLoadingShotMap] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [narrativeError, setNarrativeError] = useState<string | null>(null);
+  const [shotMapError, setShotMapError] = useState<string | null>(null);
+  const [shotMapInitialZoneId, setShotMapInitialZoneId] = useState<ShotZoneId | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const activeRequestIdRef = useRef<number>(0);
   const narrativeAbortRef = useRef<AbortController | null>(null);
@@ -151,15 +165,53 @@ export function GameScoutingReportModal({
     []
   );
 
+  const fetchGameShotMapOnly = useCallback(
+    (targetEventId: string, forceRefresh: boolean, reqId: number) => {
+      const cached = !forceRefresh ? peekCachedGameShotMapClient(targetEventId) : null;
+      if (cached) {
+        setShotMap(cached);
+        setLoadingShotMap(false);
+        setShotMapError(null);
+      } else {
+        setLoadingShotMap(true);
+        setShotMapError(null);
+      }
+
+      fetchGameShotMapClient(targetEventId, forceRefresh)
+        .then((sm) => {
+          if (activeRequestIdRef.current === reqId) {
+            setShotMap(sm);
+            setShotMapError(null);
+          }
+        })
+        .catch((err) => {
+          if (activeRequestIdRef.current !== reqId) return;
+          setShotMapError(
+            err instanceof Error
+              ? err.message
+              : 'No se pudo cargar el mapa de disparos del partido.'
+          );
+        })
+        .finally(() => {
+          if (activeRequestIdRef.current === reqId) {
+            setLoadingShotMap(false);
+          }
+        });
+    },
+    []
+  );
+
   const loadFullGameReport = useCallback(
     async (targetEventId: string, forceRefresh = false) => {
       const reqId = ++activeRequestIdRef.current;
       setLoadingBox(true);
       setErrorMsg(null);
       setNarrativeError(null);
+      setShotMapError(null);
       if (!forceRefresh) {
         setReport(null);
         setNarrative(null);
+        setShotMap(peekCachedGameShotMapClient(targetEventId));
       }
 
       const qs = forceRefresh ? '?refresh=1' : '';
@@ -191,8 +243,11 @@ export function GameScoutingReportModal({
 
       // Stage 2: Parallel Gemini Scouting & Journalistic Chronicle
       fetchGameNarrativeOnly(targetEventId, forceRefresh, reqId);
+
+      // Stage 3: Parallel Official Play-by-Play Shot Map
+      fetchGameShotMapOnly(targetEventId, forceRefresh, reqId);
     },
-    [fetchGameNarrativeOnly]
+    [fetchGameNarrativeOnly, fetchGameShotMapOnly]
   );
 
   const handleRetryNarrative = useCallback(() => {
@@ -200,6 +255,17 @@ export function GameScoutingReportModal({
     const reqId = ++activeRequestIdRef.current;
     fetchGameNarrativeOnly(eventId, true, reqId);
   }, [eventId, fetchGameNarrativeOnly]);
+
+  const handleRetryShotMap = useCallback(() => {
+    if (!eventId) return;
+    const reqId = activeRequestIdRef.current;
+    fetchGameShotMapOnly(eventId, true, reqId);
+  }, [eventId, fetchGameShotMapOnly]);
+
+  const handleOpenShotMapTab = useCallback((zoneId?: ShotZoneId | null) => {
+    setShotMapInitialZoneId(zoneId ?? null);
+    setActiveTab('shotmap');
+  }, []);
 
   useEffect(() => {
     if (!eventId) {
@@ -211,6 +277,7 @@ export function GameScoutingReportModal({
       return;
     }
     setActiveTab('scouting');
+    setShotMapInitialZoneId(null);
     setQuarterSortKey(null);
     setCopied(false);
     void loadFullGameReport(eventId, false);
@@ -251,8 +318,11 @@ export function GameScoutingReportModal({
         setActiveTab('scouting');
       } else if (e.key === '2') {
         e.preventDefault();
-        setActiveTab('headToHead');
+        setActiveTab('shotmap');
       } else if (e.key === '3') {
+        e.preventDefault();
+        setActiveTab('headToHead');
+      } else if (e.key === '4') {
         e.preventDefault();
         setActiveTab('boxscore');
       }
@@ -669,7 +739,7 @@ export function GameScoutingReportModal({
                 </div>
               </section>
 
-              {/* 3-TAB INTERACTIVE SWITCHER */}
+              {/* 4-TAB INTERACTIVE SWITCHER */}
               <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-xl overflow-x-auto no-scrollbar">
                 {(
                   [
@@ -679,13 +749,18 @@ export function GameScoutingReportModal({
                       icon: Newspaper,
                     },
                     {
+                      id: 'shotmap',
+                      label: '2. Mapa de Tiro',
+                      icon: Target,
+                    },
+                    {
                       id: 'headToHead',
-                      label: '2. Estadísticas',
+                      label: '3. Estadísticas',
                       icon: Scale,
                     },
                     {
                       id: 'boxscore',
-                      label: '3. Acta Oficial (Box Score)',
+                      label: '4. Acta Oficial (Box Score)',
                       icon: FileSpreadsheet,
                     },
                   ] as const
@@ -719,12 +794,38 @@ export function GameScoutingReportModal({
                   loadingNarrative={loadingNarrative}
                   narrativeError={narrativeError}
                   onRetryNarrative={handleRetryNarrative}
+                  shotMap={shotMap}
+                  loadingShotMap={loadingShotMap}
+                  shotMapError={shotMapError}
+                  onRetryShotMap={handleRetryShotMap}
+                  onOpenShotMapTab={handleOpenShotMapTab}
                   onClose={onClose}
                   onInspectEntity={onInspectEntity}
                 />
               )}
 
-              {/* TAB 2: ESTADÍSTICAS (Lazy code-split) */}
+              {/* TAB 2: MAPA DE TIRO POR ZONAS (Lazy code-split) */}
+              {activeTab === 'shotmap' && (
+                <Suspense
+                  fallback={
+                    <ScoutingTabSuspenseFallback label="Cargando mapa de disparos por zonas y dominadores..." />
+                  }
+                >
+                  <GameShotMapTab
+                    shotMap={shotMap}
+                    loading={loadingShotMap}
+                    error={shotMapError}
+                    initialZoneId={shotMapInitialZoneId}
+                    onRetry={handleRetryShotMap}
+                    onInspectPlayer={(pid) => {
+                      onClose();
+                      onInspectEntity('player', pid);
+                    }}
+                  />
+                </Suspense>
+              )}
+
+              {/* TAB 3: ESTADÍSTICAS (Lazy code-split) */}
               {activeTab === 'headToHead' && (
                 <Suspense
                   fallback={
@@ -741,7 +842,7 @@ export function GameScoutingReportModal({
                 </Suspense>
               )}
 
-              {/* TAB 3: HOJA OFICIAL NBA.COM (Lazy code-split) */}
+              {/* TAB 4: HOJA OFICIAL NBA.COM (Lazy code-split) */}
               {activeTab === 'boxscore' && (
                 <Suspense
                   fallback={

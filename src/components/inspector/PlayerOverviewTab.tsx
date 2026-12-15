@@ -13,6 +13,8 @@ import type {
   TeamInjuryRotationImpact,
   TeamSummary,
   WindowSize,
+  ZeroCostMetricId,
+  ZeroCostScope,
 } from '../../types/nba';
 import { computePlayerTakeaways } from '../../utils/analytics';
 import {
@@ -38,6 +40,7 @@ import { InspectorAllNbaKpisPanel } from '../InspectorAllNbaKpisPanel';
 import { MetricInfoTooltip } from '../MetricUiHelpers';
 import { PlayerContractDraftSummaryStrip } from '../PlayerContractDraftPanel';
 import { ReferenceSelectorBar } from './inspectorHelpers';
+import { ZeroCostInspectorBlock } from './ZeroCostInspectorBlock';
 
 export interface PlayerOverviewTabProps {
   player: PlayerSummary;
@@ -101,6 +104,7 @@ export interface PlayerOverviewTabProps {
   setActiveInspectorTab: (
     tab: 'overview' | 'charts' | 'gamelog' | 'career' | 'contract_draft' | 'roster' | 'nba_lab'
   ) => void;
+  onOpenZeroCostHub?: (scope: ZeroCostScope, metricId: ZeroCostMetricId) => void;
 }
 
 export function PlayerOverviewTab({
@@ -153,6 +157,7 @@ export function PlayerOverviewTab({
   setOwnCustomK,
   ownBaselineSelection,
   setActiveInspectorTab,
+  onOpenZeroCostHub,
 }: PlayerOverviewTabProps) {
   const setHoveredChartIdx = (_idx: number | null) => {};
 
@@ -727,6 +732,14 @@ export function PlayerOverviewTab({
                   </div>
                 </section>
               )}
+
+              {/* Perfil Avanzado · 10 Métricas Pro (Coste Cero — Fase 37A) */}
+              <ZeroCostInspectorBlock
+                entityType="player"
+                entityId={player.id}
+                teamAbbr={player.teamAbbr}
+                onOpenZeroCostHub={onOpenZeroCostHub}
+              />
                 </>
   );
 }

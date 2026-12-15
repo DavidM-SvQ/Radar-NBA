@@ -2,7 +2,7 @@ import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
 import zlib from "zlib";
-import { DEFAULT_AUTO_STREAKS_CONFIG_VALUES, DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES, DEFAULT_DAILY_SUMMARY_CONFIG_VALUES, DEFAULT_EXPERIENCE_METRICS_CONFIG_VALUES, DEFAULT_FORM_INDEX_CONFIG_VALUES, DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES, DEFAULT_GAMEDAY_THRESHOLDS, DEFAULT_GAMES_CONFIG_VALUES, DEFAULT_INSPECTOR_KPI_CONFIG, DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG, DEFAULT_NEWS_HUB_CONFIG_VALUES, DEFAULT_SIDEBAR_MENU_CONFIG_VALUES, DEFAULT_WEB_FEATURE_FLAGS, getAutoStreaksConfig, getAvailableGameDayDates, getBootstrapPayload, getBootstrapWireBuffers, getCareerHighPaceConfig, getCareerHighPacePayload, getCareerLeadersPayload, getContractsPayload, getDailySummaryConfig, getDraftHistoryPayload, getExperienceMetricsConfig, getFantasyEspnSyncPayload, getFormIndexConfig, getFutureDraftPicksPayload, getGameDayAlertsPayload, getGameDayPayload, getGamedayLayoutConfig, getGamedayThresholdsConfig, getGamedayThresholdsSeasonCounts, getGamesConfig, getInjuriesReportPayload, getInspectorKpiDefaultsConfig, getMilestoneNotificationsConfig, getMilestoneNotificationsNbaAvgThresholds, getMilestoneNotificationsPayload, getMilestoneNotificationsSeasonCounts, getMilestonesPayload, getNewsHubConfig, getPlayerCareerHistoryPayload, getPlayerInspectorDossier, getSeasonAwardsPayload, getScoreboardDeltaPayload, getSidebarMenuConfig, getSinglePlayerSummary, getTeamCareerHistoryPayload, getTeamRoster, getWebFeatureFlags, loadAdminMenuOrderConfig, loadCareerHighPaceConfig, loadGamedayLayoutConfig, loadGamesConfig, loadMilestoneNotificationsConfig, loadNewsHubConfig, loadReadAlertsState, resetAdminMenuOrderConfigDefaultsAsync, resetAutoStreaksConfigDefaults, resetCareerHighPaceConfigDefaults, resetCareerHighPaceConfigDefaultsAsync, resetDailySummaryConfigDefaults, resetExperienceMetricsConfigDefaults, resetFormIndexConfigDefaults, resetGamedayLayoutConfigDefaultsAsync, resetGamedayThresholdsConfigDefaults, resetGamesConfigDefaultsAsync, resetInspectorKpiDefaultsConfig, resetMilestoneNotificationsConfigDefaultsAsync, resetNewsHubConfigDefaultsAsync, resetSidebarMenuConfigDefaults, resolveMilestoneNotificationsConfigWithNbaAvg, scoutingEngine, searchLeaguePlayers, updateAdminMenuOrderConfigAsync, updateAutoStreaksConfig, updateCareerHighPaceConfig, updateCareerHighPaceConfigAsync, updateDailySummaryConfig, updateExperienceMetricsConfig, updateFormIndexConfig, updateGamedayLayoutConfigAsync, updateGamedayThresholdsConfig, updateGamesConfigAsync, updateInspectorKpiDefaultsConfig, updateMilestoneNotificationsConfigAsync, updateNewsHubConfigAsync, updateReadAlertsState, updateSidebarMenuConfig, updateWebFeatureFlags } from "./nbaDataService.ts";
+import { DEFAULT_AUTO_STREAKS_CONFIG_VALUES, DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES, DEFAULT_DAILY_SUMMARY_CONFIG_VALUES, DEFAULT_EXPERIENCE_METRICS_CONFIG_VALUES, DEFAULT_FORM_INDEX_CONFIG_VALUES, DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES, DEFAULT_GAMEDAY_THRESHOLDS, DEFAULT_GAMES_CONFIG_VALUES, DEFAULT_INSPECTOR_KPI_CONFIG, DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG, DEFAULT_NEWS_HUB_CONFIG_VALUES, DEFAULT_SIDEBAR_MENU_CONFIG_VALUES, DEFAULT_WEB_FEATURE_FLAGS, getAutoStreaksConfig, getAvailableGameDayDates, getBootstrapPayload, getBootstrapWireBuffers, getCareerHighPaceConfig, getCareerHighPacePayload, getCareerLeadersPayload, getContractsPayload, getDailySummaryConfig, getDraftHistoryPayload, getExperienceMetricsConfig, getFantasyEspnSyncPayload, getFormIndexConfig, getFutureDraftPicksPayload, getGameDayAlertsPayload, getGameDayPayload, getGamedayLayoutConfig, getGamedayThresholdsConfig, getGamedayThresholdsSeasonCounts, getGamesConfig, getInjuriesReportPayload, getInspectorKpiDefaultsConfig, getMilestoneNotificationsConfig, getMilestoneNotificationsNbaAvgThresholds, getMilestoneNotificationsPayload, getMilestoneNotificationsSeasonCounts, getMilestonesPayload, getNewsHubConfig, getPlayerCareerHistoryPayload, getPlayerInspectorDossier, getSeasonAwardsPayload, getScoreboardDeltaPayload, getSidebarMenuConfig, getSinglePlayerSummary, getTeamCareerHistoryPayload, getTeamRoster, getWebFeatureFlags, getZeroCostAnalyticsPayload, loadAdminMenuOrderConfig, loadCareerHighPaceConfig, loadGamedayLayoutConfig, loadGamesConfig, loadMilestoneNotificationsConfig, loadNewsHubConfig, loadReadAlertsState, resetAdminMenuOrderConfigDefaultsAsync, resetAutoStreaksConfigDefaults, resetCareerHighPaceConfigDefaults, resetCareerHighPaceConfigDefaultsAsync, resetDailySummaryConfigDefaults, resetExperienceMetricsConfigDefaults, resetFormIndexConfigDefaults, resetGamedayLayoutConfigDefaultsAsync, resetGamedayThresholdsConfigDefaults, resetGamesConfigDefaultsAsync, resetInspectorKpiDefaultsConfig, resetMilestoneNotificationsConfigDefaultsAsync, resetNewsHubConfigDefaultsAsync, resetSidebarMenuConfigDefaults, resolveMilestoneNotificationsConfigWithNbaAvg, scoutingEngine, searchLeaguePlayers, updateAdminMenuOrderConfigAsync, updateAutoStreaksConfig, updateCareerHighPaceConfig, updateCareerHighPaceConfigAsync, updateDailySummaryConfig, updateExperienceMetricsConfig, updateFormIndexConfig, updateGamedayLayoutConfigAsync, updateGamedayThresholdsConfig, updateGamesConfigAsync, updateInspectorKpiDefaultsConfig, updateMilestoneNotificationsConfigAsync, updateNewsHubConfigAsync, updateReadAlertsState, updateSidebarMenuConfig, updateWebFeatureFlags } from "./nbaDataService.ts";
 import { getLeagueShotZonesAdvanced, getLeagueClutchAdvanced, getLeagueDefenseHustleAdvanced, getLeagueTrackingAdvanced, getLeaguePlaytypesAdvanced, getLeagueScoringSplitsAdvanced, getLeagueFourFactorsAdvanced, getLeagueViolationsAdvanced, getLeagueLineups, getLeagueHeroicShots, getTeamAdvancedDossier, getPlayerAdvancedDossier } from "./nbaAdvancedStatsService.ts";
 import { getDataIntegrityStatus, getSnapshotMemoryStats, readNbaSnapshotMetadataFromDisk } from "./nbaSnapshotStore.ts";
 import { clearHttpCompressionCache, getHttpCompressionCacheStats, nbaHttpCompressionAndCacheMiddleware, sendPreserializedJsonBuffers } from "./httpCompressionCache.ts";
@@ -10,7 +10,7 @@ import { getFantasyStorageBackendInfo, readManualFantasyState, writeManualFantas
 import { DEFAULT_ADMIN_SECURITY_VALUES, adminBruteForceLimiter, adminEndpointFloodLimiter, adminHeavyActionLimiter, buildAdminSessionCookieHeader, buildClearAdminSessionCookieHeader, changeAdminPasscode, claimInitialAdminPasscode, extractAdminTokenFromRequest, getAdminAuthReadiness, getAdminAuthReadinessAsync, getAdminPasscodeSourceInfo, getAdminSecurityConfig, getRateLimitBackendInfo, getTrustedExpectedHosts, issueAdminSessionToken, nbaApiRateLimiter, nbaHeavyRefreshLimiter, recordAdminLoginFailure, requireAdminAuth, requireAdminCsrfProtection, resetAdminBruteForceForRequest, resetAdminSecurityConfigToDefaults, resetAllRateLimitCounters, resolveClientRateLimitKey, saveAdminSecurityConfig, verifyAdminPasscodeConstantTime, verifyAdminSessionToken } from "./securityMiddleware.ts";
 import { getAdminAuditLog, recordAdminAuditEvent } from "./adminAuditLogService.ts";
 import { DEFAULT_EDITORIAL_CONFIG_VALUES, buildEditorialDirectivesPromptBlock, getEditorialStorageInfo, loadEditorialConfig, resetEditorialConfigToDefaults, saveEditorialConfig } from "./editorialConfigService.ts";
-import { buildArchiveOverviewPayload, consolidateOrSealGameDayDate, DEFAULT_ARCHIVE_CONFIG_VALUES, getArchiveStorageInfo, loadArchiveConfig, readArchivedDailyChronicle, readArchivedGameBoxscore, readArchivedGameDay, readArchivedGameDayAlerts, readArchivedGameNarrative, recordArchiveRunLog, resetArchiveConfigToDefaults, saveArchiveConfig, saveOpportunisticDailyChronicle, saveOpportunisticGameNarrative, verifyArchiveHealth } from "./gamedayArchiveService.ts";
+import { buildArchiveOverviewPayload, consolidateOrSealGameDayDate, DEFAULT_ARCHIVE_CONFIG_VALUES, getArchiveStorageInfo, loadArchiveConfig, readArchivedDailyChronicle, readArchivedDailyShotMap, readArchivedGameBoxscore, readArchivedGameDay, readArchivedGameDayAlerts, readArchivedGameNarrative, readArchivedGameShotMap, recordArchiveRunLog, resetArchiveConfigToDefaults, saveArchiveConfig, saveOpportunisticDailyChronicle, saveOpportunisticDailyShotMap, saveOpportunisticGameNarrative, saveOpportunisticGameShotMap, verifyArchiveHealth } from "./gamedayArchiveService.ts";
 import { ADMIN_SECURITY_BOUNDS, adminAuditLogQuerySchema, adminChangePasscodeBodySchema, adminLoginBodySchema, adminMenuOrderBodySchema, adminSecurityConfigBodySchema, adminSetupBodySchema, archiveConfigBodySchema, archiveConsolidateBodySchema, autoStreaksConfigBodySchema, awardsQuerySchema, bootstrapQuerySchema, careerHighPaceConfigBodySchema, dailySummaryConfigBodySchema, editorialConfigBodySchema, emptyQuerySchema, experienceMetricsConfigBodySchema, formIndexConfigBodySchema, gameEventParamsSchema, gamesConfigBodySchema, gamedayAlertsReadStateBodySchema, gamedayLayoutConfigBodySchema, gamedayQuerySchema, gamedayThresholdsBodySchema, getValidated, historyLeadersQuerySchema, inspectorKpiDefaultsBodySchema, manualFantasyStateBodySchema, milestoneNotificationsBodySchema, milestoneNotificationsNbaAvgBodySchema, newsHubConfigBodySchema, newsSummarizeBodySchema, playerParamsSchema, playerSummaryQuerySchema, purgeChronicleCacheBodySchema, refreshOnlyQuerySchema, searchQuerySchema, sidebarMenuConfigBodySchema, teamParamsSchema, validateRequest, advancedLeagueQuerySchema, advancedLineupsQuerySchema, advancedEntityQuerySchema, advancedHeroicShotsQuerySchema, webFeatureFlagsBodySchema } from "./validationSchemas.ts";
 import { getAllCircuitMetrics, resetCircuit } from "./circuitBreaker.ts";
 import { expressTelemetryMiddleware, getTelemetrySummary } from "./telemetryLogger.ts";
@@ -20,6 +20,7 @@ import { NBA_TEAMS_MAP } from "../utils/teamLogos.ts";
 import { getSpecialEventDynamicAnchors, getSpecialEventDynamicAnchorsSync } from "./nba/specialEventScheduleDetector.ts";
 import { getLeagueTransactionsPayload } from "./transactionsService.ts";
 import { getLeagueNewsPayload, summarizeNewsItemOnDemand } from "./newsService.ts";
+import { buildLeagueTradeExceptionsPayload } from "./contractsService.ts";
 const isProduction = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
 const isVercelDeployment = Boolean(process.env.VERCEL);
 const app = express();
@@ -1381,6 +1382,100 @@ app.get("/api/nba/gameday/chronicle", validateRequest({ query: gamedayQuerySchem
     res.status(500).json({ error: "Error al generar crónica de la jornada." });
   }
 });
+app.get("/api/nba/gameday/shotmap", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
+  try {
+    const { query } = getValidated(req);
+    const forceRefresh = Boolean(query.refresh);
+    let targetDate = (query.date || "").slice(0, 10);
+    if (!targetDate) {
+      const { latestCompletedDate } = await getAvailableGameDayDates(false);
+      targetDate = (latestCompletedDate || "").slice(0, 10);
+    }
+    if (!forceRefresh && targetDate) {
+      const archived = await readArchivedDailyShotMap(targetDate);
+      if (archived?.dailyShotMap && archived.dailyShotMap.totalShots > 0) {
+        res.setHeader(
+          "Cache-Control",
+          archived.archiveMeta.status === "sealed"
+            ? "public, max-age=3600, s-maxage=604800, immutable"
+            : "public, max-age=1800, s-maxage=86400, stale-while-revalidate=604800"
+        );
+        res.json({
+          ...archived.dailyShotMap,
+          archiveMeta: archived.archiveMeta,
+        });
+        return;
+      }
+    }
+    const payload = await scoutingEngine.buildGameDayShotMapPayload(targetDate || undefined, forceRefresh);
+    const todayIso = getEasternTodayIso();
+    const resolvedDate = String(payload?.date || targetDate || "").slice(0, 10);
+    const isPastDate = Boolean(resolvedDate && resolvedDate < todayIso);
+    if (resolvedDate && payload.totalShots > 0 && payload.gamesWithShotMap > 0) {
+      // Persist opportunistically in archive (never touches sealed dailyChronicle/gameday/alerts)
+      await saveOpportunisticDailyShotMap(resolvedDate, payload).catch(() => {});
+    }
+    res.setHeader(
+      "Cache-Control",
+      forceRefresh
+        ? "no-store"
+        : isPastDate && payload.totalShots > 0
+        ? "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
+        : "public, max-age=60, s-maxage=300, stale-while-revalidate=1800"
+    );
+    res.json(payload);
+  } catch (err) {
+    console.error("Error in GET /api/nba/gameday/shotmap:", err);
+    res.status(500).json({ error: "Error al calcular el mapa de disparos de la jornada." });
+  }
+});
+app.get("/api/nba/gameday/shotmap", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
+  try {
+    const { query } = getValidated(req);
+    const forceRefresh = Boolean(query.refresh);
+    let targetDate = (query.date || "").slice(0, 10);
+    if (!targetDate) {
+      const { latestCompletedDate } = await getAvailableGameDayDates(false);
+      targetDate = (latestCompletedDate || "").slice(0, 10);
+    }
+    if (!forceRefresh && targetDate) {
+      const archived = await readArchivedDailyShotMap(targetDate);
+      if (archived?.dailyShotMap && archived.dailyShotMap.totalShots > 0) {
+        res.setHeader(
+          "Cache-Control",
+          archived.archiveMeta.status === "sealed"
+            ? "public, max-age=3600, s-maxage=604800, immutable"
+            : "public, max-age=1800, s-maxage=86400, stale-while-revalidate=604800"
+        );
+        res.json({
+          ...archived.dailyShotMap,
+          archiveMeta: archived.archiveMeta,
+        });
+        return;
+      }
+    }
+    const payload = await scoutingEngine.buildGameDayShotMapPayload(targetDate || undefined, forceRefresh);
+    const todayIso = getEasternTodayIso();
+    const resolvedDate = String(payload?.date || targetDate || "").slice(0, 10);
+    const isPastDate = Boolean(resolvedDate && resolvedDate < todayIso);
+    if (resolvedDate && payload.totalShots > 0 && payload.gamesWithShotMap > 0) {
+      // Persist opportunistically in archive (never touches sealed dailyChronicle/gameday/alerts)
+      await saveOpportunisticDailyShotMap(resolvedDate, payload).catch(() => {});
+    }
+    res.setHeader(
+      "Cache-Control",
+      forceRefresh
+        ? "no-store"
+        : isPastDate && payload.totalShots > 0
+        ? "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
+        : "public, max-age=60, s-maxage=300, stale-while-revalidate=1800"
+    );
+    res.json(payload);
+  } catch (err) {
+    console.error("Error in GET /api/nba/gameday/shotmap:", err);
+    res.status(500).json({ error: "Error al calcular el mapa de disparos de la jornada." });
+  }
+});
 app.get("/api/nba/scoreboard", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
   try {
     const { query } = getValidated(req);
@@ -1438,6 +1533,86 @@ app.get("/api/nba/game/:eventId/boxscore", validateRequest({ params: gameEventPa
   } catch (err) {
     console.error("Error in /api/nba/game/:eventId/boxscore:", err);
     res.status(500).json({ error: "Error al cargar acta oficial del partido." });
+  }
+});
+app.get("/api/nba/game/:eventId/shotmap", validateRequest({ params: gameEventParamsSchema, query: refreshOnlyQuerySchema }), async (req, res) => {
+  try {
+    const { params, query } = getValidated(req);
+    const forceRefresh = Boolean(query.refresh);
+    if (!forceRefresh) {
+      const archived = await readArchivedGameShotMap(params.eventId);
+      if (archived?.shotMap && archived.shotMap.totalShots > 0) {
+        res.setHeader(
+          "Cache-Control",
+          archived.archiveMeta.status === "sealed"
+            ? "public, max-age=3600, s-maxage=604800, immutable"
+            : "public, max-age=1800, s-maxage=86400, stale-while-revalidate=604800"
+        );
+        res.json({
+          ...archived.shotMap,
+          archiveMeta: archived.archiveMeta,
+        });
+        return;
+      }
+    }
+    const payload = await scoutingEngine.buildGameShotMapPayload(params.eventId, forceRefresh);
+    const todayIso = getEasternTodayIso();
+    const isPastGame = Boolean(payload?.gameDate && payload.gameDate < todayIso);
+    if (payload.totalShots > 0 && payload.gameDate && isPastGame) {
+      void saveOpportunisticGameShotMap(params.eventId, payload, payload.gameDate).catch(() => {});
+    }
+    res.setHeader(
+      "Cache-Control",
+      forceRefresh
+        ? "no-store"
+        : isPastGame && payload.totalShots > 0
+        ? "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
+        : "public, max-age=30, s-maxage=120, stale-while-revalidate=600"
+    );
+    res.json(payload);
+  } catch (err) {
+    console.error("Error in GET /api/nba/game/:eventId/shotmap:", err);
+    res.status(500).json({ error: "Error al cargar el mapa de disparos del partido." });
+  }
+});
+app.get("/api/nba/game/:eventId/shotmap", validateRequest({ params: gameEventParamsSchema, query: refreshOnlyQuerySchema }), async (req, res) => {
+  try {
+    const { params, query } = getValidated(req);
+    const forceRefresh = Boolean(query.refresh);
+    if (!forceRefresh) {
+      const archived = await readArchivedGameShotMap(params.eventId);
+      if (archived?.shotMap && archived.shotMap.totalShots > 0) {
+        res.setHeader(
+          "Cache-Control",
+          archived.archiveMeta.status === "sealed"
+            ? "public, max-age=3600, s-maxage=604800, immutable"
+            : "public, max-age=1800, s-maxage=86400, stale-while-revalidate=604800"
+        );
+        res.json({
+          ...archived.shotMap,
+          archiveMeta: archived.archiveMeta,
+        });
+        return;
+      }
+    }
+    const payload = await scoutingEngine.buildGameShotMapPayload(params.eventId, forceRefresh);
+    const todayIso = getEasternTodayIso();
+    const isPastGame = Boolean(payload?.gameDate && payload.gameDate < todayIso);
+    if (payload.totalShots > 0 && payload.gameDate && isPastGame) {
+      void saveOpportunisticGameShotMap(params.eventId, payload, payload.gameDate).catch(() => {});
+    }
+    res.setHeader(
+      "Cache-Control",
+      forceRefresh
+        ? "no-store"
+        : isPastGame && payload.totalShots > 0
+        ? "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
+        : "public, max-age=30, s-maxage=120, stale-while-revalidate=600"
+    );
+    res.json(payload);
+  } catch (err) {
+    console.error("Error in GET /api/nba/game/:eventId/shotmap:", err);
+    res.status(500).json({ error: "Error al cargar el mapa de disparos del partido." });
   }
 });
 app.get("/api/nba/game/:eventId/narrative", validateRequest({ params: gameEventParamsSchema, query: refreshOnlyQuerySchema }), async (req, res) => {
@@ -1750,6 +1925,21 @@ app.get("/api/nba/history/career-pace", validateRequest({ query: emptyQuerySchem
   }
 });
 
+app.get("/api/nba/analytics/zero-cost", nbaApiRateLimiter, validateRequest({ query: refreshOnlyQuerySchema }), async (req, res) => {
+  try {
+    const { query } = getValidated(req);
+    res.setHeader(
+      "Cache-Control",
+      query.refresh ? "no-store" : "public, max-age=300, s-maxage=900, stale-while-revalidate=3600"
+    );
+    const payload = await getZeroCostAnalyticsPayload(Boolean(query.refresh));
+    res.json(payload);
+  } catch (err) {
+    console.error("Error in /api/nba/analytics/zero-cost:", err);
+    res.status(500).json({ error: "Error al calcular la central de métricas avanzadas de coste cero." });
+  }
+});
+
 app.get("/api/nba/injuries", validateRequest({ query: refreshOnlyQuerySchema }), async (req, res) => {
   try {
     const { query } = getValidated(req);
@@ -1777,6 +1967,21 @@ app.get("/api/nba/contracts", validateRequest({ query: refreshOnlyQuerySchema })
   } catch (err) {
     console.error("Error in /api/nba/contracts:", err);
     res.status(500).json({ error: "Error al cargar las nóminas y contratos NBA." });
+  }
+});
+
+app.get("/api/nba/trade-exceptions", nbaApiRateLimiter, validateRequest({ query: refreshOnlyQuerySchema }), async (req, res) => {
+  try {
+    const { query } = getValidated(req);
+    res.setHeader(
+      "Cache-Control",
+      query.refresh ? "no-store" : "public, max-age=300, s-maxage=1800, stale-while-revalidate=7200"
+    );
+    const contractsPayload = await getContractsPayload(Boolean(query.refresh));
+    res.json(buildLeagueTradeExceptionsPayload(contractsPayload));
+  } catch (err) {
+    console.error("Error in /api/nba/trade-exceptions:", err);
+    res.status(500).json({ error: "Error al cargar el inventario de Trade Exceptions NBA." });
   }
 });
 

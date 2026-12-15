@@ -1,5 +1,6 @@
 import type {
   InjuriesRotationPayload,
+  LeagueContractsPayload,
   LeagueNewsPayload,
   LeagueNewsSummary,
   LeagueTransactionsPayload,
@@ -17,6 +18,15 @@ import type {
 } from "../types/nba.ts";
 import { resolveTeamAbbr } from "./transactionsEngine.ts";
 import type { NewsRecordTypeId } from "./newsHubConfig.ts";
+import {
+  TPE_ALERT_MAX_DAYS,
+  TPE_ALERT_MIN_AMOUNT,
+  TPE_CBA_ALLOWANCE,
+  TPE_CRITICAL_MAX_DAYS,
+  flattenLeagueTradeExceptions,
+  formatTpeDateEs,
+  getExpiringTradeExceptionAlerts,
+} from "./tradeExceptionsEngine.ts";
 
 export interface InjuryTrackerEntry {
   playerKey: string;
@@ -1161,6 +1171,108 @@ export function buildNewsFromTransactions(
   return out;
 }
 
+/**
+ * Generates deterministic Spanish trade-market alerts for active NBA Trade Exceptions (TPE)
+ * nearing expiration (default: <= 30 days remaining and >= $5M value).
+ */
+export function buildNewsFromExpiringTradeExceptions(
+  contractsPayload: LeagueContractsPayload | null | undefined,
+  catalog: NewsCatalogContext,
+  nowIso: string,
+  minAmount: number = TPE_ALERT_MIN_AMOUNT,
+  maxDays: number = TPE_ALERT_MAX_DAYS
+): NbaNewsItem[] {
+  const allTpes = flattenLeagueTradeExceptions(contractsPayload);
+  const alerts = getExpiringTradeExceptionAlerts(allTpes, minAmount, maxDays).slice(0, 12);
+  if (alerts.length === 0) return [];
+
+  const dateIso = toDateIsoFromTimestamp(nowIso);
+  const baseMs = Date.parse(toIsoTimestampSafe(nowIso, nowIso)) || Date.now();
+  const out: NbaNewsItem[] = [];
+
+  for (let idx = 0; idx < alerts.length; idx += 1) {
+    const tpe = alerts[idx];
+    const team = catalog.teamByAbbr.get(tpe.teamAbbr);
+    const amountLabel = formatUsdToMillionsShort(tpe.amount);
+    const maxAbsorbLabel = formatUsdToMillionsShort(tpe.amount + TPE_CBA_ALLOWANCE);
+    const expiryEs = formatTpeDateEs(tpe.expirationDate);
+    const createdEs = formatTpeDateEs(tpe.createdDate);
+    const isCritical = tpe.daysRemaining <= TPE_CRITICAL_MAX_DAYS;
+    const isUsable = tpe.cbaEligibility === "usable";
+
+    const headlineEs =
+      tpe.daysRemaining === 0
+        ? `Último día: la TPE de ${amountLabel} de ${tpe.teamName} caduca hoy`
+        : isCritical
+        ? `Cuenta atrás: la TPE de ${amountLabel} de ${tpe.teamName} caduca en ${tpe.daysRemaining} día${tpe.daysRemaining === 1 ? "" : "s"}`
+        : `${tpe.teamName} entra en los últimos ${tpe.daysRemaining} días de su TPE de ${amountLabel}`;
+
+    const cbaStatusText = isUsable
+      ? "Utilizable en traspasos absorbiendo salarios sin enviar contrato a cambio (activa Hard Cap al 1er Apron)."
+      : tpe.cbaEligibility === "blocked_second_apron"
+      ? "Actualmente bloqueada por el CBA 2023 al superar el 2º Apron."
+      : "Actualmente bloqueada por el CBA 2023 al superar el 1er Apron.";
+
+    const summaryEs = `${tpe.teamName} (${tpe.teamAbbr}) tiene hasta el ${expiryEs} para aprovechar su Trade Exception de ${amountLabel} (máximo absorbible ${maxAbsorbLabel}), originada en el ${tpe.originSummaryEs.toLowerCase()}. ${cbaStatusText}`;
+
+    const entities: NbaNewsEntityRef[] = [
+      {
+        type: "team",
+        id: team?.id || tpe.teamAbbr,
+        name: team?.name || tpe.teamName,
+        teamAbbr: tpe.teamAbbr,
+      },
+    ];
+    if (tpe.originPlayerName) {
+      const playerObj =
+        (tpe.originPlayerId ? catalog.playerById.get(tpe.originPlayerId) : undefined) ||
+        catalog.playerByNormName.get(normalizeTextKey(tpe.originPlayerName));
+      entities.push({
+        type: "player",
+        id: playerObj?.id || tpe.originPlayerId || tpe.originPlayerName,
+        name: playerObj?.name || tpe.originPlayerName,
+        teamAbbr: tpe.originFromTeamAbbr || tpe.teamAbbr,
+      });
+    }
+
+    const teamAbbrs = [tpe.teamAbbr];
+    if (tpe.originFromTeamAbbr && tpe.originFromTeamAbbr !== tpe.teamAbbr) {
+      teamAbbrs.push(tpe.originFromTeamAbbr);
+    }
+
+    const publishedAt = new Date(baseMs - idx * 60 * 1000).toISOString();
+    const impactTier: NbaNewsImpactTier =
+      isCritical || tpe.amount >= 15_000_000 ? "breaking" : "featured";
+    const impactScore = isCritical
+      ? Math.min(94, 82 + Math.round(tpe.amount / 3_000_000))
+      : Math.min(84, 72 + Math.round(tpe.amount / 4_000_000));
+
+    out.push({
+      id: `tpe_exp_${stableHash(`${tpe.teamAbbr}:${tpe.id}:${tpe.expirationDate}`)}`,
+      dedupeKey: `trade_market|tpe_exp|${tpe.teamAbbr}|${tpe.expirationDate}|${Math.round(tpe.amount / 100_000)}`,
+      publishedAt,
+      dateIso,
+      category: "trade_market",
+      impactTier,
+      impactScore,
+      headlineEs,
+      summaryEs,
+      bulletsEs: [
+        `Importe oficial: ${amountLabel} (permite absorber contratos de hasta ${maxAbsorbLabel} sin agregar salarios).`,
+        `Origen: ${tpe.originSummaryEs} (creada el ${createdEs} · caduca el ${expiryEs}).`,
+        `Situación CBA: ${isUsable ? "Utilizable hoy (activa Hard Cap al 1er Apron)" : tpe.cbaEligibilityNoteEs}`,
+      ],
+      translationSource: "native_es",
+      sourceKind: "radarnba_transactions",
+      sourceName: "RadarNBA Cap & TPE",
+      teamAbbrs,
+      entities,
+    });
+  }
+
+  return out;
+}
+
 const DTD_VOLATILE_STATUS_CODES = new Set([
   "day_to_day",
   "questionable",
@@ -1678,6 +1790,8 @@ export function buildNewsFromMilestones(
 
   const relevant = notifications.slice(0, 40);
   for (const item of relevant) {
+    // Expiring TPE alerts have their own dedicated trade_market stream via buildNewsFromExpiringTradeExceptions
+    if (String(item.id || "").startsWith("tpeexp:")) continue;
     const publishedAt = toIsoTimestampSafe(item.date, nowIso);
     const dateIso = toDateIsoFromTimestamp(publishedAt);
     const abbr = String(item.teamAbbr || "").toUpperCase();

@@ -31,6 +31,7 @@ import { CareerHighPaceSubView } from './CareerHighPaceSubView';
 import { Top10LeadersHubView } from './Top10LeadersHubView';
 import type { PlayerQuickTradePayload } from './PlayerQuickActions';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
+import { useResolvedSubmenus } from '../context/SidebarMenuConfigContext';
 import type { CareerHighPaceConfig } from '../utils/careerHighPaceConfig';
 
 export type MilestonesSectionTab = 'top10' | 'season_2027' | 'career_pace' | 'career_history';
@@ -93,8 +94,18 @@ export function SeasonMilestonesView({
   onOpenTradeMachine,
 }: SeasonMilestonesViewProps) {
   const { isMetricAllowed } = useExperienceMetrics();
+  const baseMilestoneTabs = useMemo(
+    () => [
+      { id: 'top10' as const, label: 'Top 10 Temporada', icon: ListOrdered },
+      { id: 'season_2027' as const, label: 'Temporada 2026-27 vs 2025-26', icon: Flame },
+      { id: 'career_pace' as const, label: 'En Ritmo de Récord', icon: TrendingUp },
+      { id: 'career_history' as const, label: 'Histórico & Récords de Carrera', icon: Trophy },
+    ],
+    []
+  );
+  const resolvedSubmenus = useResolvedSubmenus('milestones', baseMilestoneTabs);
   const [sectionMode, setSectionMode] = useState<MilestonesSectionTab>(
-    requestedTab ?? 'top10'
+    () => requestedTab ?? resolvedSubmenus.defaultTabId
   );
 
   useEffect(() => {
@@ -102,6 +113,12 @@ export function SeasonMilestonesView({
     setSectionMode(requestedTab);
     onConsumeRequestedTab?.();
   }, [requestedTab, onConsumeRequestedTab]);
+
+  useEffect(() => {
+    if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === sectionMode)) {
+      setSectionMode(resolvedSubmenus.defaultTabId);
+    }
+  }, [resolvedSubmenus, sectionMode]);
   const [compMode, setCompMode] = useState<MilestoneComparisonMode>('full_season');
   const [showCurSeasonCol, setShowCurSeasonCol] = useState(true);
   const [showPrevSeasonCol, setShowPrevSeasonCol] = useState(true);
@@ -319,54 +336,25 @@ export function SeasonMilestonesView({
   const topSectionSwitcher = (
     <div className="flex flex-wrap items-center justify-between gap-3 bg-[#131C2E] border border-[#1E293B] rounded-xl px-4 py-3">
       <div className="inline-flex items-center gap-1 rounded-lg bg-[#0B1120] border border-[#1E293B] p-1 overflow-x-auto max-w-full no-scrollbar">
-        <button
-          type="button"
-          onClick={() => setSectionMode('top10')}
-          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-            sectionMode === 'top10'
-              ? 'bg-orange-500 text-slate-950'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          <ListOrdered className="w-3.5 h-3.5 shrink-0" />
-          <span>Top 10 Temporada</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setSectionMode('season_2027')}
-          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-            sectionMode === 'season_2027'
-              ? 'bg-orange-500 text-slate-950'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          <Flame className="w-3.5 h-3.5 shrink-0" />
-          <span>Temporada 2026-27 vs 2025-26</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setSectionMode('career_pace')}
-          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-            sectionMode === 'career_pace'
-              ? 'bg-orange-500 text-slate-950'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-          <span>En Ritmo de Récord</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setSectionMode('career_history')}
-          className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-            sectionMode === 'career_history'
-              ? 'bg-orange-500 text-slate-950'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          <Trophy className="w-3.5 h-3.5 shrink-0" />
-          <span>Histórico & Récords de Carrera</span>
-        </button>
+        {resolvedSubmenus.visibleItems.map((tab) => {
+          const Icon = tab.icon;
+          const active = sectionMode === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSectionMode(tab.id)}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                active
+                  ? 'bg-orange-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
       <span className="text-xs text-slate-400">
         {sectionMode === 'top10'

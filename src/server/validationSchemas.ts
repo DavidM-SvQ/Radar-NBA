@@ -159,6 +159,11 @@ const adminMenuOrderBodySchema = z.strictObject({
     .min(1, "El orden del menú admin no puede estar vacío.")
     .max(32, "Demasiadas secciones en el orden del menú admin."),
 });
+const sidebarSubmenuEntrySchema = z.strictObject({
+  order: z.array(z.string().trim().min(1).max(32)).max(16),
+  labels: z.record(z.string().trim().min(1).max(32), z.string().trim().max(48)).optional(),
+  hiddenIds: z.array(z.string().trim().min(1).max(32)).max(16).optional(),
+});
 const sidebarMenuConfigBodySchema = z.strictObject({
   groups: z
     .array(
@@ -171,6 +176,8 @@ const sidebarMenuConfigBodySchema = z.strictObject({
     .min(1, "Debe existir al menos un bloque en el menú lateral.")
     .max(8, "Máximo 8 bloques permitidos en el menú lateral."),
   hiddenIds: z.array(z.string().trim().min(1).max(32)).max(32).optional(),
+  sectionLabels: z.record(z.string().trim().min(1).max(32), z.string().trim().max(48)).optional(),
+  submenus: z.record(z.string().trim().min(1).max(32), sidebarSubmenuEntrySchema).optional(),
 });
 const dailySummaryConfigBodySchema = z.strictObject({
   defaultDeviationsMode: z.enum(["form", "vs_self", "vs_nba"]),

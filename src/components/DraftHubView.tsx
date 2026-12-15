@@ -44,6 +44,7 @@ import {
 import { DraftFuturePicksTab } from './DraftFuturePicksTab';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { useHoverPreview } from '../context/HoverPreviewContext';
+import { useResolvedSubmenus } from '../context/SidebarMenuConfigContext';
 
 export interface PreselectDraftTarget {
   year: number;
@@ -98,7 +99,27 @@ export function DraftHubView({
   onOpenTradeMachine,
 }: DraftHubViewProps) {
   const { showPreview, hidePreview } = useHoverPreview();
-  const [activeTab, setActiveTab] = useState<DraftTab>('class');
+  const baseDraftTabs = useMemo(
+    () => [
+      { id: 'class' as const, label: 'Archivo por Camada', icon: Calendar },
+      { id: 'redraft' as const, label: 'Re-Draft y Acierto', icon: Crown },
+      { id: 'steals' as const, label: 'Robos y Decepciones', icon: Flame },
+      { id: 'compare' as const, label: 'Camadas y Franquicias', icon: BarChart3 },
+      { id: 'future' as const, label: 'Rondas Futuras 27–33', icon: Briefcase },
+      { id: 'explorer' as const, label: 'Buscador Global', icon: Search },
+    ],
+    []
+  );
+  const resolvedSubmenus = useResolvedSubmenus('draft', baseDraftTabs);
+  const [activeTab, setActiveTab] = useState<DraftTab>(
+    () => resolvedSubmenus.defaultTabId
+  );
+
+  useEffect(() => {
+    if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === activeTab)) {
+      setActiveTab(resolvedSubmenus.defaultTabId);
+    }
+  }, [resolvedSubmenus, activeTab]);
 
   // Tab 1: Class Archive (single Draft year)
   const [selectedYear, setSelectedYear] = useState<number>(2025);
@@ -841,21 +862,14 @@ export function DraftHubView({
       {/* Hub Tabs Navigation */}
       <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-3">
         <div className="inline-flex items-center gap-1.5 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg overflow-x-auto max-w-full">
-          {[
-            { id: 'class', label: 'Archivo por Camada', icon: Calendar },
-            { id: 'redraft', label: 'Re-Draft y Acierto', icon: Crown },
-            { id: 'steals', label: 'Robos y Decepciones', icon: Flame },
-            { id: 'compare', label: 'Camadas y Franquicias', icon: BarChart3 },
-            { id: 'future', label: 'Rondas Futuras 27–33', icon: Briefcase },
-            { id: 'explorer', label: 'Buscador Global', icon: Search },
-          ].map((tab) => {
+          {resolvedSubmenus.visibleItems.map((tab) => {
             const active = activeTab === tab.id;
             const Icon = tab.icon;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id as DraftTab)}
+                onClick={() => setActiveTab(tab.id)}
                 className={`h-9 px-3.5 rounded-md text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-orange-500 text-slate-950 shadow-sm'

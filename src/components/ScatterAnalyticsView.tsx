@@ -3,6 +3,7 @@ import {
   LayoutGrid,
   Loader2,
   Shield,
+  Sparkles,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -11,6 +12,8 @@ import type {
   PlayerSummary,
   TeamSummary,
   WindowSize,
+  ZeroCostMetricId,
+  ZeroCostScope,
 } from '../types/nba';
 import { round1 } from '../utils/analytics';
 import { NBA_TEAMS_MAP } from '../utils/teamLogos';
@@ -27,6 +30,7 @@ import {
   type CorrelationPackId,
 } from '../utils/scatterPresets';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
+import { useResolvedSubmenus } from '../context/SidebarMenuConfigContext';
 import {
   ADV_SNAPSHOT_FETCH_VERSION,
   attachTeamSnapshotData,
@@ -39,6 +43,11 @@ import {
   type HeroicSnapshotCacheMap,
   type ScatterTabId,
 } from './scatter/scatterHelpers';
+import {
+  fetchZeroCostAnalyticsClient,
+  peekCachedZeroCostAnalytics,
+  type IndexedZeroCostAnalytics,
+} from '../utils/zeroCostClient';
 import { ScatterTeamsTab } from './scatter/ScatterTeamsTab';
 
 // Re-export para compatibilidad 100% con importadores existentes
@@ -49,6 +58,7 @@ const ScatterPlayersTab = lazy(() => import('./scatter/ScatterPlayersTab'));
 const ScatterCorrelationTab = lazy(
   () => import('./scatter/ScatterCorrelationTab')
 );
+const ZeroCostMetricsTab = lazy(() => import('./scatter/ZeroCostMetricsTab'));
 
 interface ScatterAnalyticsViewProps {
   players: PlayerSummary[];
@@ -62,6 +72,11 @@ interface ScatterAnalyticsViewProps {
   onToggleWatchlist: (key: string) => void;
   onInspectEntity: (type: 'player' | 'team', id: string) => void;
   windowSize: WindowSize;
+  initialZeroCostNav?: {
+    scope: ZeroCostScope;
+    metricId: ZeroCostMetricId;
+    nonce: number;
+  } | null;
 }
 
 export function ScatterAnalyticsView({
@@ -70,10 +85,86 @@ export function ScatterAnalyticsView({
   currentSeasonPlayers,
   currentSeasonTeams,
   seasonToken = '2027',
+  watchlistIds,
+  onToggleWatchlist,
   onInspectEntity,
+  initialZeroCostNav,
 }: ScatterAnalyticsViewProps) {
   const { isMetricAllowed } = useExperienceMetrics();
-  const [activeTab, setActiveTab] = useState<ScatterTabId>('teams');
+  const baseScatterTabs = useMemo(
+    () => [
+      { id: 'teams' as const, label: 'Equipos NBA (30)', icon: Shield },
+      { id: 'players' as const, label: 'Jugadores NBA', icon: Users },
+      { id: 'correlation' as const, label: 'Matriz de Correlación', icon: TrendingUp },
+      { id: 'zero_cost' as const, label: 'Métricas Pro', icon: Sparkles },
+    ],
+    []
+  );
+  const resolvedSubmenus = useResolvedSubmenus('scatter', baseScatterTabs);
+  const [activeTab, setActiveTab] = useState<ScatterTabId>(() =>
+    initialZeroCostNav ? 'zero_cost' : resolvedSubmenus.defaultTabId
+  );
+
+  // Jump directly to Métricas Pro when invoked from Player/Team Inspector Drawer
+  useEffect(() => {
+    if (initialZeroCostNav && resolvedSubmenus.visibleItems.some((t) => t.id === 'zero_cost')) {
+      setActiveTab('zero_cost');
+    }
+  }, [initialZeroCostNav, resolvedSubmenus.visibleItems]);
+
+  useEffect(() => {
+    if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === activeTab)) {
+      setActiveTab(resolvedSubmenus.defaultTabId);
+    }
+  }, [resolvedSubmenus, activeTab]);
+
+  // Zero-Cost Pro Metrics (10 derived indicators) SWR state
+  const [zeroCostData, setZeroCostData] = useState<IndexedZeroCostAnalytics | null>(() =>
+    peekCachedZeroCostAnalytics()
+  );
+  const [zeroCostLoading, setZeroCostLoading] = useState<boolean>(() => !peekCachedZeroCostAnalytics());
+  const [zeroCostError, setZeroCostError] = useState<string | null>(null);
+
+  const loadZeroCostData = useCallback((forceRefresh = false) => {
+    setZeroCostLoading(true);
+    setZeroCostError(null);
+    return fetchZeroCostAnalyticsClient(forceRefresh)
+      .then((indexed) => {
+        setZeroCostData(indexed);
+      })
+      .catch((err) => {
+        setZeroCostError(
+          err instanceof Error ? err.message : 'Error cargando Métricas Pro'
+        );
+      })
+      .finally(() => {
+        setZeroCostLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setZeroCostLoading((prev) => (zeroCostData ? false : prev));
+    fetchZeroCostAnalyticsClient(false)
+      .then((indexed) => {
+        if (!active) return;
+        setZeroCostData(indexed);
+        setZeroCostError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setZeroCostError(
+          err instanceof Error ? err.message : 'Error cargando Métricas Pro'
+        );
+      })
+      .finally(() => {
+        if (active) setZeroCostLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Snapshot advanced data caches (key = `${seasonToken}:${category}`)
   const [teamAdvCache, setTeamAdvCache] = useState<AdvSnapshotCacheMap>({});
@@ -366,14 +457,15 @@ export function ScatterAnalyticsView({
     return players;
   }, [currentSeasonPlayers, players]);
 
-  // Enriched Teams Data with real official CDN logos, franchise colors & 10-layer snapshot metrics
+  // Enriched Teams Data with real official CDN logos, franchise colors & 11-layer snapshot metrics
   const enrichedTeams = useMemo<EnrichedTeamMetricData[]>(() => {
     return teams.map((t) => {
       const tSnap = attachTeamSnapshotData(
         t,
         seasonToken,
         teamAdvCache,
-        heroicCache
+        heroicCache,
+        zeroCostData
       );
       const division = TEAM_TO_DIV[t.abbreviation] || 'General';
       const conf =
@@ -409,19 +501,26 @@ export function ScatterAnalyticsView({
         stats,
       };
     });
-  }, [teams, teamCatalogMetrics, teamAdvCache, heroicCache, seasonToken]);
+  }, [teams, teamCatalogMetrics, teamAdvCache, heroicCache, zeroCostData, seasonToken]);
 
   const handleOpenPairInScatter = useCallback(
-    (scope: 'teams' | 'players', metricXId: string, metricYId: string) => {
+    (
+      scope: 'teams' | 'players',
+      metricXId: string,
+      metricYId: string,
+      sizeMetricId?: string
+    ) => {
       if (scope === 'players') {
         setPlayerMetricXId(metricXId);
         setPlayerMetricYId(metricYId);
+        if (sizeMetricId) setPlayerMetricSizeId(sizeMetricId);
         setPlayerPresetId('custom');
         setPlayerChartMode('scatter');
         setActiveTab('players');
       } else {
         setTeamMetricXId(metricXId);
         setTeamMetricYId(metricYId);
+        if (sizeMetricId) setTeamMetricSizeId(sizeMetricId);
         setTeamPresetId('custom');
         setTeamChartMode('scatter');
         setActiveTab('teams');
@@ -463,44 +562,25 @@ export function ScatterAnalyticsView({
 
           {/* Primary View Segment Tabs */}
           <div className="flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg self-start lg:self-auto overflow-x-auto no-scrollbar max-w-full">
-            <button
-              type="button"
-              onClick={() => setActiveTab('teams')}
-              className={`min-h-[28px] flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'teams'
-                  ? 'bg-orange-500 text-slate-950 font-semibold shadow-sm'
-                  : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-              }`}
-            >
-              <Shield className="w-3.5 h-3.5" />
-              <span>Equipos NBA (30)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('players')}
-              className={`min-h-[28px] flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'players'
-                  ? 'bg-orange-500 text-slate-950 font-semibold shadow-sm'
-                  : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>Jugadores NBA</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('correlation')}
-              className={`min-h-[28px] flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'correlation'
-                  ? 'bg-orange-500 text-slate-950 font-semibold shadow-sm'
-                  : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-              }`}
-            >
-              <TrendingUp className="w-3.5 h-3.5" />
-              <span>Matriz de Correlación</span>
-            </button>
+            {resolvedSubmenus.visibleItems.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-[28px] flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-orange-500 text-slate-950 font-semibold shadow-sm'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -512,6 +592,7 @@ export function ScatterAnalyticsView({
           leagueTeams2027={leagueTeams2027}
           teamAdvCache={teamAdvCache}
           heroicCache={heroicCache}
+          zeroCostData={zeroCostData}
           seasonToken={seasonToken}
           groupedTeamMetrics={groupedTeamMetrics}
           isMetricAllowed={isMetricAllowed}
@@ -543,6 +624,7 @@ export function ScatterAnalyticsView({
             leaguePlayers2027={leaguePlayers2027}
             playerAdvCache={playerAdvCache}
             heroicCache={heroicCache}
+            zeroCostData={zeroCostData}
             seasonToken={seasonToken}
             groupedPlayerMetrics={groupedPlayerMetrics}
             isMetricAllowed={isMetricAllowed}
@@ -584,6 +666,7 @@ export function ScatterAnalyticsView({
             playerCatalogMetrics={playerCatalogMetrics}
             playerAdvCache={playerAdvCache}
             heroicCache={heroicCache}
+            zeroCostData={zeroCostData}
             seasonToken={seasonToken}
             minGames={minGames}
             minMpg={minMpg}
@@ -595,6 +678,28 @@ export function ScatterAnalyticsView({
             corrTargetMetricId={corrTargetMetricId}
             setCorrTargetMetricId={setCorrTargetMetricId}
             onOpenPairInScatter={handleOpenPairInScatter}
+          />
+        </Suspense>
+      )}
+
+      {/* 5. Tab 4: Central de 10 Métricas Pro (Coste Cero — Fase 37A) */}
+      {activeTab === 'zero_cost' && (
+        <Suspense
+          fallback={
+            <ScatterTabSuspenseFallback label="Cargando Central de 10 Métricas Pro..." />
+          }
+        >
+          <ZeroCostMetricsTab
+            data={zeroCostData}
+            loading={zeroCostLoading}
+            error={zeroCostError}
+            onRetry={() => void loadZeroCostData(true)}
+            watchlistIds={watchlistIds}
+            onToggleWatchlist={onToggleWatchlist}
+            onInspectEntity={onInspectEntity}
+            onOpenInScatter={handleOpenPairInScatter}
+            initialScope={initialZeroCostNav?.scope}
+            initialMetricId={initialZeroCostNav?.metricId}
           />
         </Suspense>
       )}

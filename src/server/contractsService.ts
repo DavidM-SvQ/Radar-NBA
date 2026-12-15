@@ -9,6 +9,12 @@ import {
   NBA_TEAM_DIVISION_MAP,
 } from "../utils/teamLogos.ts";
 import { normalizePlayerLookupKey } from "../utils/fantasyScoring.ts";
+import { getEasternTodayIso } from "../utils/staticSchedule.ts";
+import {
+  flattenLeagueTradeExceptions,
+  normalizeTeamTradeExceptions,
+  summarizeLeagueTradeExceptions,
+} from "../utils/tradeExceptionsEngine.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +27,8 @@ const DATA_DIR =
 
 const CONTRACTS_SNAPSHOT_FILE = path.join(DATA_DIR, "nba-contracts-snapshot.json.gz");
 const SERVERLESS_TMP_CONTRACTS_FILE = "/tmp/radarnba-contracts-snapshot.json.gz";
+const TRANSACTIONS_ARCHIVE_FILE = path.join(DATA_DIR, "nba-transactions-archive.json.gz");
+const SERVERLESS_TMP_TRANSACTIONS_FILE = "/tmp/radarnba-transactions-archive.json.gz";
 
 // Official 2026-27 NBA CBA Financial Thresholds (effective July 1, 2026)
 export const CBA_2026_27_THRESHOLDS = {
@@ -43,7 +51,7 @@ const FUTURE_SEASONS = ["2026-27", "2027-28", "2028-29", "2029-30"];
 const ANNUAL_RAISE_RATE = 0.05;
 const ESPN_ALLOWED_HOST = "site.api.espn.com";
 const FANSPO_ALLOWED_HOST = "fanspo.com";
-const CONTRACTS_SNAPSHOT_SCHEMA_VERSION = 2;
+const CONTRACTS_SNAPSHOT_SCHEMA_VERSION = 3;
 
 const FANSPO_TEAM_PAYROLL_MAP = {
   ATL: { id: 1, slug: "hawks" },
@@ -77,6 +85,11 @@ const FANSPO_TEAM_PAYROLL_MAP = {
   UTA: { id: 29, slug: "jazz" },
   WAS: { id: 30, slug: "wizards" },
 };
+
+const FANSPO_ID_TO_ABBR = Object.entries(FANSPO_TEAM_PAYROLL_MAP).reduce((acc, [abbr, meta]) => {
+  acc[String(meta.id)] = abbr;
+  return acc;
+}, {});
 
 function buildFanspoPayrollUrl(abbr) {
   const entry = FANSPO_TEAM_PAYROLL_MAP[String(abbr || "").toUpperCase()];
@@ -314,7 +327,7 @@ function readRawContractsDiskCache() {
       const parsed = JSON.parse(zlib.gunzipSync(gz).toString("utf8"));
       if (
         parsed &&
-        parsed.schemaVersion === CONTRACTS_SNAPSHOT_SCHEMA_VERSION &&
+        (parsed.schemaVersion === CONTRACTS_SNAPSHOT_SCHEMA_VERSION || parsed.schemaVersion === 2) &&
         parsed.teamsByAbbr &&
         Object.keys(parsed.teamsByAbbr).length >= 20
       ) {
@@ -327,11 +340,12 @@ function readRawContractsDiskCache() {
   return null;
 }
 
-function writeRawContractsDiskCache(teamsByAbbr) {
+function writeRawContractsDiskCache(teamsByAbbr, tradeExceptionsByAbbr = {}) {
   const payload = {
     schemaVersion: CONTRACTS_SNAPSHOT_SCHEMA_VERSION,
     savedAt: new Date().toISOString(),
     teamsByAbbr,
+    tradeExceptionsByAbbr,
   };
   try {
     const gz = zlib.gzipSync(Buffer.from(JSON.stringify(payload), "utf8"), { level: 6 });
@@ -348,6 +362,25 @@ function writeRawContractsDiskCache(teamsByAbbr) {
   } catch {
     // non-fatal on read-only fs
   }
+}
+
+function readArchivedTransactionsBestEffort() {
+  const candidates = process.env.VERCEL
+    ? [SERVERLESS_TMP_TRANSACTIONS_FILE, TRANSACTIONS_ARCHIVE_FILE]
+    : [TRANSACTIONS_ARCHIVE_FILE];
+  for (const target of candidates) {
+    try {
+      if (!fs.existsSync(target)) continue;
+      const gz = fs.readFileSync(target);
+      const parsed = JSON.parse(zlib.gunzipSync(gz).toString("utf8"));
+      if (Array.isArray(parsed?.transactions)) {
+        return parsed.transactions;
+      }
+    } catch {
+      // ignore missing/unreadable archive
+    }
+  }
+  return [];
 }
 
 async function fetchSingleTeamFanspoContracts(abbr) {
@@ -414,12 +447,61 @@ async function fetchSingleTeamFanspoContracts(abbr) {
       }
     }
 
-    // 2. Collect headshots by nba_Player:<id>
+    // 2. Collect players (name + headshot) by nba_Player:<id>
     const headshotByPlayerId = new Map();
+    const playerMetaById = new Map();
     for (const [k, v] of Object.entries(apollo)) {
-      if (k.startsWith("nba_Player:") && v && v.id && v.headshotURL) {
-        headshotByPlayerId.set(String(v.id), String(v.headshotURL));
+      if (k.startsWith("nba_Player:") && v && v.id) {
+        const pidStr = String(v.id);
+        if (v.headshotURL) headshotByPlayerId.set(pidStr, String(v.headshotURL));
+        playerMetaById.set(pidStr, {
+          fullName: v.fullName ? String(v.fullName).trim() : null,
+          headshotURL: v.headshotURL ? String(v.headshotURL).trim() : null,
+        });
       }
+    }
+
+    // 2B. Extract official Traded Player Exceptions (exceptionType === "trade")
+    const rawTradeExceptions = [];
+    for (const [k, v] of Object.entries(apollo)) {
+      if (!k.startsWith("nba_TradeException:") || !v || typeof v !== "object") continue;
+      const exType = String(v.exceptionType || "").trim().toLowerCase();
+      if (exType !== "trade") continue;
+      if (v.isActive === false) continue;
+      const amount = Math.round(Number(v.amount) || 0);
+      if (!Number.isFinite(amount) || amount <= 0) continue;
+      const expiration = String(v.expiration || "").trim();
+      if (!expiration) continue;
+
+      const rawPid = v.playerId ? String(v.playerId).trim() : "";
+      const refObj =
+        v.player && typeof v.player.__ref === "string" ? apollo[v.player.__ref] : null;
+      const pidMeta = rawPid && rawPid !== "0" ? playerMetaById.get(rawPid) : null;
+      const playerName =
+        (refObj?.fullName ? String(refObj.fullName).trim() : null) ||
+        pidMeta?.fullName ||
+        null;
+      const playerHeadshot =
+        (refObj?.headshotURL ? String(refObj.headshotURL).trim() : null) ||
+        pidMeta?.headshotURL ||
+        null;
+      const fromTeamIdStr =
+        v.fromTeamId !== null && v.fromTeamId !== undefined
+          ? String(v.fromTeamId).trim()
+          : "";
+      const fromTeamAbbr = FANSPO_ID_TO_ABBR[fromTeamIdStr] || null;
+
+      rawTradeExceptions.push({
+        id: String(v.id || k.replace(/^nba_TradeException:/, "")).trim(),
+        amount,
+        expiration,
+        isActive: true,
+        exceptionType: "trade",
+        playerId: rawPid && rawPid !== "0" ? rawPid : null,
+        playerName,
+        playerHeadshot,
+        fromTeamAbbr,
+      });
     }
 
     // 3. Parse all activeRoster & twoWay players (exclude waived deadCap entries)
@@ -510,7 +592,7 @@ async function fetchSingleTeamFanspoContracts(abbr) {
       })
       .filter(Boolean);
 
-    return { abbr, athletes: parsed };
+    return { abbr, athletes: parsed, rawTradeExceptions };
   } catch {
     return null;
   }
@@ -571,9 +653,10 @@ async function fetchSingleTeamEspnRosterContracts(abbr, espnSlug, cachedFetchJso
 async function fetchAllTeamsLiveContracts(cachedFetchJson, forceRefresh = false) {
   const allMeta = Object.values(NBA_TEAMS_MAP);
   const teamsByAbbr = {};
+  const tradeExceptionsByAbbr = {};
   const BATCH_SIZE = 6;
 
-  // 1. Primary: Official 2026-27 cap hits & multi-year schedules from Fanspo
+  // 1. Primary: Official 2026-27 cap hits, multi-year schedules & Trade Exceptions from Fanspo
   for (let i = 0; i < allMeta.length; i += BATCH_SIZE) {
     const batch = allMeta.slice(i, i + BATCH_SIZE);
     const results = await Promise.all(
@@ -582,6 +665,9 @@ async function fetchAllTeamsLiveContracts(cachedFetchJson, forceRefresh = false)
     for (const res of results) {
       if (res && res.athletes.length > 0) {
         teamsByAbbr[res.abbr] = res.athletes;
+        tradeExceptionsByAbbr[res.abbr] = Array.isArray(res.rawTradeExceptions)
+          ? res.rawTradeExceptions
+          : [];
       }
     }
   }
@@ -606,23 +692,30 @@ async function fetchAllTeamsLiveContracts(cachedFetchJson, forceRefresh = false)
 
   const fetchedTeamsCount = Object.keys(teamsByAbbr).length;
   if (fetchedTeamsCount >= 20) {
-    if (fetchedTeamsCount < 30) {
-      const prev = readRawContractsDiskCache();
-      if (prev?.teamsByAbbr) {
-        for (const [abbr, list] of Object.entries(prev.teamsByAbbr)) {
-          if (!teamsByAbbr[abbr]) teamsByAbbr[abbr] = list;
-        }
+    const prev = readRawContractsDiskCache();
+    if (fetchedTeamsCount < 30 && prev?.teamsByAbbr) {
+      for (const [abbr, list] of Object.entries(prev.teamsByAbbr)) {
+        if (!teamsByAbbr[abbr]) teamsByAbbr[abbr] = list;
       }
     }
-    writeRawContractsDiskCache(teamsByAbbr);
-    return { teamsByAbbr, source: "espn_live" };
+    if (prev?.tradeExceptionsByAbbr) {
+      for (const [abbr, list] of Object.entries(prev.tradeExceptionsByAbbr)) {
+        if (!tradeExceptionsByAbbr[abbr]) tradeExceptionsByAbbr[abbr] = list;
+      }
+    }
+    writeRawContractsDiskCache(teamsByAbbr, tradeExceptionsByAbbr);
+    return { teamsByAbbr, tradeExceptionsByAbbr, source: "espn_live" };
   }
 
   const disk = readRawContractsDiskCache();
   if (disk?.teamsByAbbr) {
-    return { teamsByAbbr: disk.teamsByAbbr, source: "disk_cache" };
+    return {
+      teamsByAbbr: disk.teamsByAbbr,
+      tradeExceptionsByAbbr: disk.tradeExceptionsByAbbr || {},
+      source: "disk_cache",
+    };
   }
-  return { teamsByAbbr, source: "fallback_estimated" };
+  return { teamsByAbbr, tradeExceptionsByAbbr, source: "fallback_estimated" };
 }
 
 let cachedContractsResponse = null;
@@ -637,15 +730,26 @@ export async function buildLeagueContractsPayload(params) {
     return cachedContractsResponse.payload;
   }
 
-  // Prefer fast disk snapshot if fresh (< 6h) and not forceRefresh, otherwise fetch live
+  // Prefer fast disk snapshot if fresh (< 6h), already v3 with TPEs, and not forceRefresh
   let teamsRawByAbbr = null;
+  let rawTradeExceptionsByAbbr = {};
   let source = "espn_live";
   if (!forceRefresh) {
     const disk = readRawContractsDiskCache();
-    if (disk?.savedAt && disk?.teamsByAbbr) {
+    if (
+      disk?.savedAt &&
+      disk?.teamsByAbbr &&
+      disk.schemaVersion === CONTRACTS_SNAPSHOT_SCHEMA_VERSION &&
+      disk.tradeExceptionsByAbbr
+    ) {
       const ageMs = Date.now() - Date.parse(disk.savedAt);
-      if (Number.isFinite(ageMs) && ageMs < 6 * 60 * 60 * 1000 && Object.keys(disk.teamsByAbbr).length >= 28) {
+      if (
+        Number.isFinite(ageMs) &&
+        ageMs < 6 * 60 * 60 * 1000 &&
+        Object.keys(disk.teamsByAbbr).length >= 28
+      ) {
         teamsRawByAbbr = disk.teamsByAbbr;
+        rawTradeExceptionsByAbbr = disk.tradeExceptionsByAbbr || {};
         source = "disk_cache";
       }
     }
@@ -654,8 +758,12 @@ export async function buildLeagueContractsPayload(params) {
   if (!teamsRawByAbbr) {
     const fetched = await fetchAllTeamsLiveContracts(cachedFetchJson, forceRefresh);
     teamsRawByAbbr = fetched.teamsByAbbr;
+    rawTradeExceptionsByAbbr = fetched.tradeExceptionsByAbbr || {};
     source = fetched.source;
   }
+
+  const referenceDateIso = getEasternTodayIso();
+  const archivedTransactions = readArchivedTransactionsBestEffort();
 
   const playersList =
     s27?.playersById instanceof Map
@@ -965,6 +1073,20 @@ export async function buildLeagueContractsPayload(params) {
     totalEstimatedContracts += estimatedCount;
     totalTwoWay += twoWayCount;
 
+    const teamTradeExceptions = normalizeTeamTradeExceptions({
+      rawExceptions: rawTradeExceptionsByAbbr[abbr] || [],
+      teamAbbr: abbr,
+      teamName: teamObj?.name || meta.name,
+      conference: conf,
+      cbaTier,
+      referenceDateIso,
+      transactionsArchive: archivedTransactions,
+    });
+    const totalTradeExceptionAmount = teamTradeExceptions.reduce(
+      (sum, ex) => sum + ex.amount,
+      0
+    );
+
     teamCapSheets.push({
       teamId: teamObj?.id || meta.id,
       teamAbbr: abbr,
@@ -995,6 +1117,8 @@ export async function buildLeagueContractsPayload(params) {
       topContractSalary: topPlayer?.salary || 0,
       futurePayroll,
       availableExceptions: getAvailableExceptionsForTier(cbaTier),
+      tradeExceptions: teamTradeExceptions,
+      totalTradeExceptionAmount,
       players: teamPlayers,
     });
   }
@@ -1007,6 +1131,9 @@ export async function buildLeagueContractsPayload(params) {
           teamCapSheets.reduce((s, t) => s + t.activePayroll, 0) / teamCapSheets.length
         )
       : 0;
+
+  const allLeagueTpes = teamCapSheets.flatMap((t) => t.tradeExceptions || []);
+  const tradeExceptionsSummary = summarizeLeagueTradeExceptions(allLeagueTpes);
 
   const payload = {
     generatedAt: new Date().toISOString(),
@@ -1024,6 +1151,7 @@ export async function buildLeagueContractsPayload(params) {
         teamCapSheets[teamCapSheets.length - 1]?.teamAbbr || null,
       tierCounts,
     },
+    tradeExceptionsSummary,
     teams: teamCapSheets,
   };
 
@@ -1032,4 +1160,15 @@ export async function buildLeagueContractsPayload(params) {
     payload,
   };
   return payload;
+}
+
+export function buildLeagueTradeExceptionsPayload(contractsPayload) {
+  const exceptions = flattenLeagueTradeExceptions(contractsPayload);
+  return {
+    generatedAt: contractsPayload?.generatedAt || new Date().toISOString(),
+    referenceDateIso: getEasternTodayIso(),
+    source: contractsPayload?.source || "disk_cache",
+    summary: summarizeLeagueTradeExceptions(exceptions),
+    exceptions,
+  };
 }

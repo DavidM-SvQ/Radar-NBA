@@ -36,6 +36,7 @@ import { STICKY_THEAD_CLASS, sortRows, useTableSort } from '../utils/tableSort';
 import { PlayerAvatar, TeamLogo } from './NbaVisuals';
 import { ExportImageButton } from './ExportImageButton';
 import { buildTableSnapshotBlob } from '../utils/exportImageCard';
+import { useResolvedSubmenus } from '../context/SidebarMenuConfigContext';
 
 interface HeroicShotsViewProps {
   players: PlayerSummary[];
@@ -494,7 +495,25 @@ export function HeroicShotsView({
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<HeroicTab>('archive');
+  const baseHeroicTabs = useMemo(
+    () => [
+      { id: 'archive' as const, label: 'Archivo de Tiros', icon: Target },
+      { id: 'players' as const, label: 'Ranking Jugadores', icon: Users },
+      { id: 'teams' as const, label: 'Ranking Franquicias', icon: Shield },
+      { id: 'history' as const, label: 'Guía y Contexto Histórico', icon: BookOpen },
+    ],
+    []
+  );
+  const resolvedSubmenus = useResolvedSubmenus('heroic', baseHeroicTabs);
+  const [activeTab, setActiveTab] = useState<HeroicTab>(
+    () => resolvedSubmenus.defaultTabId
+  );
+
+  useEffect(() => {
+    if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === activeTab)) {
+      setActiveTab(resolvedSubmenus.defaultTabId);
+    }
+  }, [resolvedSubmenus, activeTab]);
   const [seasonFilter, setSeasonFilter] = useState<SeasonFilter>('2026-27');
   const [shotTypeFilter, setShotTypeFilter] = useState<ShotTypeFilter>('all');
   const [pointsFilter, setPointsFilter] = useState<ShotPointsFilter>('all');
@@ -1083,21 +1102,17 @@ export function HeroicShotsView({
         {/* Navigation Sub-tabs */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[#1E293B]">
           <div className="flex flex-wrap items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg max-w-full">
-            {(
-              [
-                { id: 'archive', label: 'Archivo de Tiros', icon: Target, count: filteredShots.length },
-                { id: 'players', label: 'Ranking Jugadores', icon: Users, count: playerLeaderboard.length },
-                { id: 'teams', label: 'Ranking Franquicias', icon: Shield, count: teamLeaderboard.length },
-                { id: 'history', label: 'Guía y Contexto Histórico', icon: BookOpen },
-              ] as Array<{
-                id: HeroicTab;
-                label: string;
-                icon: typeof Target;
-                count?: number;
-              }>
-            ).map((tab) => {
+            {resolvedSubmenus.visibleItems.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
+              const tabCount =
+                tab.id === 'archive'
+                  ? filteredShots.length
+                  : tab.id === 'players'
+                  ? playerLeaderboard.length
+                  : tab.id === 'teams'
+                  ? teamLeaderboard.length
+                  : undefined;
               return (
                 <button
                   key={tab.id}
@@ -1111,13 +1126,13 @@ export function HeroicShotsView({
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{tab.label}</span>
-                  {typeof tab.count === 'number' && (
+                  {typeof tabCount === 'number' && (
                     <span
                       className={`font-mono tabular-nums text-[11px] ${
                         isActive ? 'text-slate-950/80' : 'text-slate-400'
                       }`}
                     >
-                      {tab.count}
+                      {tabCount}
                     </span>
                   )}
                 </button>

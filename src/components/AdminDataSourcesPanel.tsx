@@ -123,13 +123,35 @@ const DATA_SOURCES_CATALOG: DataSourceEntry[] = [
     primaryProvider: 'Fanspo NBA Payroll (Principal)',
     primaryDomain: 'fanspo.com',
     endpointsSummary:
-      'Páginas de nómina de los 30 equipos (/nba/teams/<equipo>/<id>/payroll): cap hit oficial 2026-27, salarios exactos temporada a temporada (2026-27 a 2029-30), extensiones futuras firmadas, opciones (PO/TO), trade kickers, cláusulas anti-traspaso y estado Two-Way real.',
+      'Páginas de nómina de los 30 equipos (/nba/teams/<equipo>/<id>/payroll): cap hit oficial 2026-27, salarios exactos temporada a temporada (2026-27 a 2029-30), extensiones futuras firmadas, opciones (PO/TO), trade kickers, cláusulas anti-traspaso, estado Two-Way real y Trade Exceptions activas.',
     fallbackStrategy:
       'ESPN Team Roster API (site.api.espn.com) equipo a equipo si Fanspo fallara temporalmente + umbrales oficiales del CBA 2026-27 (Cap $164.96M, Luxury Tax $200.43M, 1er Apron $209.02M, 2º Apron $221.69M, Two-Way $636K).',
     cachePolicy:
-      'Caché en memoria (20 min) + snapshot comprimido en disco (6 horas, esquema v2). Se cruza por NBA Player ID oficial.',
+      'Caché en memoria (20 min) + snapshot comprimido en disco (6 horas, esquema v3). Se cruza por NBA Player ID oficial.',
     notes:
       'Sustituyó a ESPN como fuente principal porque ESPN omitía contratos nuevos o renovados del verano de 2026. Los jugadores cortados (dead cap) no ensucian la plantilla activa y los Two-Way no suman contra el Salary Cap.',
+  },
+  {
+    id: 'trade_exceptions_cba',
+    category: 'contracts',
+    categoryLabel: 'Contratos y Cap',
+    moduleTitle: 'Inventario Oficial de Trade Exceptions (TPE) 30 Equipos y Alertas de Caducidad',
+    sectionsFed: [
+      'Contratos — Pestaña Trade Exceptions (TPE)',
+      'Cap Sheet e Inspector de Equipo',
+      'Trade Machine (Absorción TPE y Hard Cap 1er Apron)',
+      'Central de Noticias y Centro de Alertas (<30d y ≥$5M)',
+    ],
+    primaryProvider: 'Fanspo NBA Payroll (Apollo nba_TradeException) + Archivo de Traspasos',
+    primaryDomain: 'fanspo.com · /api/nba/trade-exceptions',
+    endpointsSummary:
+      'Extracción de registros nba_TradeException (exceptionType = trade, activas) desde la nómina de las 30 franquicias en Fanspo, enriquecida con cruce determinista contra nba-transactions-archive.json.gz para vincular el traspaso original y validar elegibilidad CBA 2023 (1er y 2º Apron).',
+    fallbackStrategy:
+      'Persistido en data/nba-contracts-snapshot.json.gz (esquema v3) y sincronizado en el pipeline diario de GitHub Actions para disponibilidad offline-safe.',
+    cachePolicy:
+      'Caché HTTP + snapshot en disco (6h). Emite alertas deterministas sin coste IA cuando una TPE ≥$5M caduca en ≤30 días.',
+    notes:
+      'La Trade Machine aplica la regla oficial del CBA 2023: margen de +$250K, prohibición de combinar TPE con salarios salientes u otra TPE, bloqueo en 1er/2º Apron y activación automática de Hard Cap en 1er Apron.',
   },
   {
     id: 'transactions_market',

@@ -34,6 +34,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useColorMode } from '../context/ColorModeContext';
+import { useSidebarMenuConfig } from '../context/SidebarMenuConfigContext';
 import type {
   ActiveSection,
   AwardCategoryId,
@@ -44,8 +45,27 @@ import type {
 } from '../types/nba';
 import { mean, normalizeSearchText, round1 } from '../utils/analytics';
 import type { RecentHistoryEntry } from '../utils/recentHistory';
+import {
+  ALL_PUBLIC_SIDEBAR_SECTION_IDS,
+  getSectionDisplayLabel,
+  isSectionHiddenInMenu,
+  type PublicSidebarSectionId,
+} from '../utils/sidebarMenuConfig';
 import type { PlayerQuickTradePayload } from './PlayerQuickActions';
 import { PlayerAvatar, TeamLogo } from './NbaVisuals';
+
+const PUBLIC_SECTION_SET = new Set<string>(ALL_PUBLIC_SIDEBAR_SECTION_IDS);
+
+const SUBVIEW_PARENT_SECTION: Record<
+  'top10' | 'career_pace' | 'ideal_lineups' | 'lineup_lab' | 'trade_exceptions',
+  PublicSidebarSectionId
+> = {
+  trade_exceptions: 'contracts',
+  top10: 'milestones',
+  career_pace: 'milestones',
+  ideal_lineups: 'lineups',
+  lineup_lab: 'lineups',
+};
 
 interface GlobalCommandPaletteProps {
   open: boolean;
@@ -66,6 +86,7 @@ interface GlobalCommandPaletteProps {
   onNavigateCareerPace?: () => void;
   onNavigateIdealLineups?: () => void;
   onNavigateLineupLab?: (teamId?: string) => void;
+  onNavigateTradeExceptions?: () => void;
   onToggleExperienceMode: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
   onOpenInComparator: (entityType: 'player' | 'team', entityId: string) => void;
@@ -114,7 +135,7 @@ type PaletteEntry =
   | {
       key: string;
       kind: 'subview';
-      subviewId: 'top10' | 'career_pace' | 'ideal_lineups' | 'lineup_lab';
+      subviewId: 'top10' | 'career_pace' | 'ideal_lineups' | 'lineup_lab' | 'trade_exceptions';
       label: string;
       subtitle: string;
       badgeLabel: string;
@@ -342,13 +363,21 @@ const AWARD_SHORTCUTS: Array<{
 ];
 
 const SUBVIEW_SHORTCUTS: Array<{
-  subviewId: 'top10' | 'career_pace' | 'ideal_lineups' | 'lineup_lab';
+  subviewId: 'top10' | 'career_pace' | 'ideal_lineups' | 'lineup_lab' | 'trade_exceptions';
   label: string;
   subtitle: string;
   badgeLabel: string;
   keywords: string;
   icon: typeof Compass;
 }> = [
+  {
+    subviewId: 'trade_exceptions',
+    label: 'Trade Exceptions (TPE) — Inventario CBA 30 Equipos',
+    subtitle: 'Contratos y Cap · Importes, caducidades, origen de traspasos y uso en Trade Machine',
+    badgeLabel: 'Contratos →',
+    keywords: 'trade exceptions tpe excepciones traspaso caducidad caducan cba hard cap apron contratos',
+    icon: ArrowLeftRight,
+  },
   {
     subviewId: 'top10',
     label: 'Top 10 Temporada — Líderes NBA (34 métricas)',
@@ -416,6 +445,7 @@ export function GlobalCommandPalette({
   onNavigateCareerPace,
   onNavigateIdealLineups,
   onNavigateLineupLab,
+  onNavigateTradeExceptions,
   onToggleExperienceMode,
   onInspectEntity,
   onOpenInComparator,
@@ -423,7 +453,43 @@ export function GlobalCommandPalette({
   onImportExternalPlayer,
 }: GlobalCommandPaletteProps) {
   const { isLight, toggleColorMode } = useColorMode();
+  const sidebarMenuConfig = useSidebarMenuConfig();
   const [query, setQuery] = useState('');
+
+  const visibleSectionCommands = useMemo(() => {
+    return SECTION_COMMANDS.filter((sec) => {
+      if (!PUBLIC_SECTION_SET.has(sec.sectionId)) return true;
+      return !isSectionHiddenInMenu(
+        sidebarMenuConfig,
+        sec.sectionId as PublicSidebarSectionId
+      );
+    }).map((sec) => {
+      if (!PUBLIC_SECTION_SET.has(sec.sectionId)) return sec;
+      const customLabel = getSectionDisplayLabel(
+        sidebarMenuConfig,
+        sec.sectionId as PublicSidebarSectionId,
+        sec.label
+      );
+      if (customLabel === sec.label) return sec;
+      return {
+        ...sec,
+        label: customLabel,
+        keywords: `${sec.keywords} ${sec.label}`,
+      };
+    });
+  }, [sidebarMenuConfig]);
+
+  const visibleSubviewShortcuts = useMemo(() => {
+    return SUBVIEW_SHORTCUTS.filter((sub) => {
+      const parentSection = SUBVIEW_PARENT_SECTION[sub.subviewId];
+      return !isSectionHiddenInMenu(sidebarMenuConfig, parentSection);
+    });
+  }, [sidebarMenuConfig]);
+
+  const visibleAwardShortcuts = useMemo(() => {
+    if (isSectionHiddenInMenu(sidebarMenuConfig, 'awards')) return [];
+    return AWARD_SHORTCUTS;
+  }, [sidebarMenuConfig]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [duelFighterA, setDuelFighterA] = useState<CandidatePlayerRef | null>(
     null
@@ -692,7 +758,7 @@ export function GlobalCommandPalette({
         });
       }
 
-      for (const sec of SECTION_COMMANDS) {
+      for (const sec of visibleSectionCommands) {
         if (sec.sectionId === activeSection) continue;
         result.push({
           key: `section:${sec.sectionId}`,
@@ -783,7 +849,7 @@ export function GlobalCommandPalette({
       });
     }
 
-    for (const sec of SECTION_COMMANDS) {
+    for (const sec of visibleSectionCommands) {
       if (
         normalizeSearchText(
           `${sec.label} ${sec.subtitle} ${sec.keywords}`
@@ -797,7 +863,7 @@ export function GlobalCommandPalette({
       }
     }
 
-    for (const sub of SUBVIEW_SHORTCUTS) {
+    for (const sub of visibleSubviewShortcuts) {
       if (
         normalizeSearchText(
           `${sub.label} ${sub.subtitle} ${sub.keywords}`
@@ -811,7 +877,7 @@ export function GlobalCommandPalette({
       }
     }
 
-    for (const aw of AWARD_SHORTCUTS) {
+    for (const aw of visibleAwardShortcuts) {
       if (
         normalizeSearchText(
           `${aw.label} ${aw.subtitle} ${aw.keywords}`
@@ -889,6 +955,9 @@ export function GlobalCommandPalette({
     experienceMode,
     isLight,
     onOpenShortcutsHelp,
+    visibleSectionCommands,
+    visibleSubviewShortcuts,
+    visibleAwardShortcuts,
   ]);
 
   useEffect(() => {
@@ -986,7 +1055,10 @@ export function GlobalCommandPalette({
       }
 
       if (entry.kind === 'subview') {
-        if (entry.subviewId === 'top10') {
+        if (entry.subviewId === 'trade_exceptions') {
+          if (onNavigateTradeExceptions) onNavigateTradeExceptions();
+          else onNavigateSection('contracts');
+        } else if (entry.subviewId === 'top10') {
           if (onNavigateTop10) onNavigateTop10();
           else onNavigateSection('milestones');
         } else if (entry.subviewId === 'career_pace') {

@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { executeUpstashCommand, getRedisRestConfig } from "../upstashRedis.ts";
 import { bumpEditorialCacheEpoch, loadEditorialConfig } from "../editorialConfigService.ts";
+import { sanitizeNarrativePayloadCourtDistances } from "./scoutingTextAndSanitizers.ts";
 
 export const reportMemoryCache = new Map();
 export const reportInflight = new Map();
@@ -62,13 +63,14 @@ function scheduleDiskNarrativeFlush() {
 export async function readSharedPersistedNarrative(cacheKey: string) {
   const mem = reportMemoryCache.get(cacheKey);
   if (mem && mem.expiresAt > Date.now()) {
-    return mem.data;
+    return sanitizeNarrativePayloadCourtDistances(mem.data);
   }
   const diskStore = loadDiskNarrativeStore();
   const diskHit = diskStore[cacheKey];
   if (diskHit && diskHit.expiresAt > Date.now() && diskHit.data) {
-    reportMemoryCache.set(cacheKey, diskHit);
-    return diskHit.data;
+    const cleanData = sanitizeNarrativePayloadCourtDistances(diskHit.data);
+    reportMemoryCache.set(cacheKey, { ...diskHit, data: cleanData });
+    return cleanData;
   }
   const redisCfg = getRedisRestConfig();
   if (redisCfg) {
@@ -77,10 +79,12 @@ export async function readSharedPersistedNarrative(cacheKey: string) {
       if (raw) {
         const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
         if (parsed && parsed.expiresAt > Date.now() && parsed.data) {
-          reportMemoryCache.set(cacheKey, parsed);
-          diskStore[cacheKey] = parsed;
+          const cleanData = sanitizeNarrativePayloadCourtDistances(parsed.data);
+          const cleanEntry = { ...parsed, data: cleanData };
+          reportMemoryCache.set(cacheKey, cleanEntry);
+          diskStore[cacheKey] = cleanEntry;
           scheduleDiskNarrativeFlush();
-          return parsed.data;
+          return cleanData;
         }
       }
     } catch {

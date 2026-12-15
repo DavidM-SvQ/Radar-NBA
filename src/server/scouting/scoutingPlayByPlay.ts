@@ -1,6 +1,12 @@
 import { analyzeGamePlayByPlayHeroicShots } from "../nbaAdvancedStatsService.ts";
 import { translateHeroicShotActionCompactEs } from "../../utils/heroicPlayEs.ts";
 import {
+  buildGameShotMapFromShots,
+  normalizeEspnPlayShot,
+  normalizeNbaPbpShotAction,
+} from "../../utils/shotZonesMapEngine.ts";
+import type { GameShotMapPayload, GameShotPoint } from "../../types/nba.ts";
+import {
   NBA_LIVE_HEADERS,
   buildShortPlayerName,
   computeGameTimeRemaining,
@@ -942,8 +948,100 @@ export function createScoutingPlayByPlay(
     };
   }
 
+  async function fetchGameShotMapData(
+    eventId: string,
+    awayAbbr: string,
+    homeAbbr: string,
+    gameDate = "",
+    seasonLabel = "2026-27",
+    forceRefresh = false,
+    scores?: { awayScore?: number | null; homeScore?: number | null }
+  ): Promise<GameShotMapPayload> {
+    const cleanAway = String(awayAbbr || "").toUpperCase();
+    const cleanHome = String(homeAbbr || "").toUpperCase();
+    const ttl = seasonLabel === "2026-27" ? 15 * 60 * 1000 : 180 * 60 * 1000;
+    const shots: GameShotPoint[] = [];
+    let source: "nba_pbp" | "espn_pbp" | "none" = "none";
+
+    // Primary source: Official NBA CDN Live Play-by-Play JSON
+    if (/^00\d{8}$/.test(String(eventId || ""))) {
+      try {
+        const pbp = await deps.cachedFetchJson(
+          `https://cdn.nba.com/static/json/liveData/playbyplay/playbyplay_${eventId}.json`,
+          ttl,
+          NBA_LIVE_HEADERS,
+          8500,
+          forceRefresh
+        );
+        const actions = Array.isArray(pbp?.game?.actions) ? pbp.game.actions : [];
+        if (actions.length > 0) {
+          for (let i = 0; i < actions.length; i++) {
+            const pt = normalizeNbaPbpShotAction(actions[i], cleanAway, cleanHome, i);
+            if (pt) shots.push(pt);
+          }
+          if (shots.length > 0) {
+            source = "nba_pbp";
+          }
+        }
+      } catch {
+        // Fall back to ESPN Summary plays
+      }
+    }
+
+    // Fallback source: ESPN Summary plays (coordinates + shootingPlay)
+    if (shots.length === 0) {
+      try {
+        const espnEventId = !/^00\d{8}$/.test(String(eventId || ""))
+          ? eventId
+          : await resolveEspnEventIdForGame(gameDate, cleanAway, cleanHome, forceRefresh);
+        if (espnEventId) {
+          const espnSummary = await deps.cachedFetchJson(
+            `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${espnEventId}`,
+            ttl,
+            {},
+            8000,
+            forceRefresh
+          );
+          const teamIdToAbbr = new Map<string, string>();
+          const comps = espnSummary?.header?.competitions?.[0]?.competitors;
+          if (Array.isArray(comps)) {
+            for (const c of comps) {
+              const tid = String(c?.team?.id || "");
+              const abbr = normalizeEspnTeamAbbr(c?.team?.abbreviation || "");
+              if (tid && abbr) teamIdToAbbr.set(tid, abbr);
+            }
+          }
+          const espnPlays = Array.isArray(espnSummary?.plays) ? espnSummary.plays : [];
+          for (let i = 0; i < espnPlays.length; i++) {
+            const pt = normalizeEspnPlayShot(espnPlays[i], cleanAway, cleanHome, teamIdToAbbr, i);
+            if (pt) shots.push(pt);
+          }
+          if (shots.length > 0) {
+            source = "espn_pbp";
+          }
+        }
+      } catch {
+        // Leave empty gracefully
+      }
+    }
+
+    return buildGameShotMapFromShots(
+      {
+        eventId: String(eventId || ""),
+        gameDate: String(gameDate || "").slice(0, 10),
+        awayAbbr: cleanAway,
+        homeAbbr: cleanHome,
+        awayScore: scores?.awayScore ?? null,
+        homeScore: scores?.homeScore ?? null,
+        source,
+      },
+      shots
+    );
+  }
+
   return {
     fetchPlayByPlayFoulOuts,
     fetchPlayByPlayHighlights,
+    fetchGameShotMapData,
   };
 }

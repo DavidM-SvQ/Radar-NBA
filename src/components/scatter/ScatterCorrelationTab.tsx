@@ -21,6 +21,8 @@ import {
   type HeroicSnapshotCacheMap,
 } from './scatterHelpers';
 
+import type { IndexedZeroCostAnalytics } from '../../utils/zeroCostClient';
+
 export interface ScatterCorrelationTabProps {
   enrichedTeams: EnrichedTeamMetricData[];
   players: PlayerSummary[];
@@ -28,6 +30,7 @@ export interface ScatterCorrelationTabProps {
   playerCatalogMetrics: ScatterMetricDefinition[];
   playerAdvCache: AdvSnapshotCacheMap;
   heroicCache: HeroicSnapshotCacheMap;
+  zeroCostData?: IndexedZeroCostAnalytics | null;
   seasonToken: string;
   minGames: number;
   minMpg: number;
@@ -52,6 +55,7 @@ export default function ScatterCorrelationTab({
   playerCatalogMetrics,
   playerAdvCache,
   heroicCache,
+  zeroCostData,
   seasonToken,
   minGames,
   minMpg,
@@ -65,7 +69,7 @@ export default function ScatterCorrelationTab({
   onOpenPairInScatter,
 }: ScatterCorrelationTabProps) {
   const attachPlayerSnapshot = (p: PlayerSummary, tok: string) =>
-    attachPlayerSnapshotData(p, tok, playerAdvCache, heroicCache);
+    attachPlayerSnapshotData(p, tok, playerAdvCache, heroicCache, zeroCostData);
 
   // Qualified players snapshot matrix rows (computed on demand when Correlation tab uses Players)
   const correlationPlayersStats = useMemo(() => {
@@ -102,6 +106,7 @@ export default function ScatterCorrelationTab({
     minMpg,
     playerAdvCache,
     heroicCache,
+    zeroCostData,
     seasonToken,
   ]);
 

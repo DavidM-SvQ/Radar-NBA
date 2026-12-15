@@ -9,6 +9,8 @@ import type {
   NbaViolationsEntry,
   PlayerSummary,
   TeamSummary,
+  ZeroCostPlayerRow,
+  ZeroCostTeamRow,
 } from '../types/nba';
 import { mean } from './analytics';
 import {
@@ -30,6 +32,7 @@ export const SCATTER_LAYER_ORDER: StatLayerCategory[] = [
   'clutch',
   'playtypes',
   'violations',
+  'zero_cost',
 ];
 
 export interface ScatterMetricDefinition {
@@ -58,6 +61,8 @@ export interface ScatterAdvancedSnapshotBundle {
   buzzerBeaters?: number;
   gameWinners?: number;
   heroicLoaded?: boolean;
+  zeroCostTeam?: ZeroCostTeamRow;
+  zeroCostPlayer?: ZeroCostPlayerRow;
 }
 
 export type TeamWithSnapshot = TeamSummary & ScatterAdvancedSnapshotBundle;
@@ -2377,6 +2382,375 @@ const RAW_SCATTER_METRICS: ScatterMetricDefinition[] = [
     helpKey: 'tripleDoubles',
     description: 'Partidos alcanzando ≥10 en tres apartados estadísticos principales.',
   },
+  // =========================================================================
+  // 11. MÉTRICAS PRO (COSTE CERO — FASE 37A)
+  // =========================================================================
+  {
+    id: 'zc_expectedEfgPct',
+    label: 'xEFG% · Calidad de Tiro Esperada (6 zonas)',
+    shortLabel: 'xEFG%',
+    unit: '%',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'both',
+    description: 'Porcentaje de tiro efectivo esperado ponderando el volumen real en las 6 zonas oficiales NBA por el acierto medio de la liga en cada zona.',
+    interpretation: 'Mayor indica mejor selección de tiro (más aro y triples de esquina, menos media distancia).',
+  },
+  {
+    id: 'zc_smoeEfg',
+    label: 'SMOE eFG% · Acierto sobre lo Esperado',
+    shortLabel: 'SMOE eFG',
+    unit: '%',
+    decimals: 2,
+    category: 'zero_cost',
+    scope: 'both',
+    description: 'Shot Making Over Expected: diferencia entre eFG% real y xEFG% esperado según la dificultad espacial de los lanzamientos.',
+    interpretation: 'Positivo alto distingue a los grandes anotadores de tiros difíciles por encima de la media NBA.',
+  },
+  {
+    id: 'zc_smoeFg',
+    label: 'SMOE TC% · Acierto TC sobre xFG%',
+    shortLabel: 'SMOE TC%',
+    unit: '%',
+    decimals: 2,
+    category: 'zero_cost',
+    scope: 'both',
+    description: 'Diferencia entre el % de tiro de campo real (TC%) y el esperado (xFG%) según la distribución de zonas.',
+    interpretation: 'Mayor que 0% indica talento puro de finalización y tiro por encima del volumen zonal.',
+  },
+  {
+    id: 'zc_shotQualityDelta',
+    label: 'Calidad Tiro (Δ xEFG) · Frente a Media NBA',
+    shortLabel: 'Δ Calidad',
+    unit: '%',
+    decimals: 2,
+    category: 'zero_cost',
+    scope: 'both',
+    description: 'Diferencia entre el xEFG% propio y el eFG% promedio de toda la liga.',
+    interpretation: 'Positivo indica una dieta de tiros estructuralmente más eficiente que la media NBA.',
+  },
+  {
+    id: 'zc_heliocentrismIndex',
+    label: 'Índice Heliocentrismo (0–100)',
+    shortLabel: 'Heliocentr.',
+    unit: '',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Índice compuesto (0–100) que mide cuánto monopoliza el balón un creador (tiempo de posesión, botes/toque, % sin asistir y USG%).',
+    interpretation: 'Por encima de 75 define ejes heliocéntricos absolutos del ataque.',
+  },
+  {
+    id: 'zc_offBallIndex',
+    label: 'Índice Valor Sin Balón (Off-Ball 0–100)',
+    shortLabel: 'Off-Ball',
+    unit: '',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Índice compuesto (0–100) de valor sin amasar balón: % canastas asistidas, Catch & Shoot eFG%, puntos por toque y bloqueos.',
+    interpretation: 'Valores altos identifican conectores y finalizadores élite ideales junto a una superestrella.',
+  },
+  {
+    id: 'zc_ghostAstPg',
+    label: 'Asistencias Fantasma · Pases a Tiro Fallados/PJ',
+    shortLabel: 'Ast. Fant.',
+    unit: '',
+    decimals: 2,
+    category: 'zero_cost',
+    scope: 'both',
+    description: 'Diferencia entre Asistencias Potenciales y Asistencias reales: mide oportunidades limpias que los compañeros no convirtieron.',
+    interpretation: 'Alto volumen destapa generadores cuyo playmaking real está infravalorado por el boxscore.',
+  },
+  {
+    id: 'zc_teammateConvPct',
+    label: '% Conversión Compañeros · AST / Pot. AST',
+    shortLabel: '% Conv. AST',
+    unit: '%',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'both',
+    description: 'Porcentaje de pases de tiro (Potential Assists) que los compañeros transforman en canasta.',
+    interpretation: 'Por encima del 52% refleja excelente calidad de pase y buenos finalizadores alrededor.',
+  },
+  {
+    id: 'zc_totalCreationPtsPg',
+    label: 'Creación Total (PTS/PJ) · Pase + Bloqueo + Sec.',
+    shortLabel: 'Creac. PTS',
+    unit: ' pts',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'both',
+    description: 'Suma de puntos creados por asistencias, puntos por screen assists y asistencias secundarias (×2.2 pts).',
+    interpretation: 'Mide el volumen real de puntos generados para el colectivo más allá de la asistencia clásica.',
+  },
+  {
+    id: 'zc_milesPer36',
+    label: 'Motor Físico · Millas Recorridas / 36 min',
+    shortLabel: 'Millas/36',
+    unit: ' mi',
+    decimals: 2,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Distancia recorrida en pista normalizada por cada 36 minutos de juego según tracking óptico.',
+    interpretation: 'Valores superiores a 2.75 mi/36 distinguen motores incansables sin balón.',
+  },
+  {
+    id: 'zc_distMilesPg',
+    label: 'Motor Colectivo · Millas Recorridas / PJ',
+    shortLabel: 'Millas/PJ',
+    unit: ' mi',
+    decimals: 2,
+    category: 'zero_cost',
+    scope: 'team',
+    description: 'Distancia total recorrida por los 5 jugadores del equipo por encuentro.',
+    interpretation: 'Refleja desgaste físico, movimiento continuo en ataque y cobertura defensiva.',
+  },
+  {
+    id: 'zc_b2bPtsDelta',
+    label: 'Impuesto B2B (Δ PTS) · Back-to-Back vs Descanso',
+    shortLabel: 'Δ PTS B2B',
+    unit: ' pts',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Diferencia exacta de puntos por partido jugando sin descanso (0 días) frente a partidos descansado (≥1 día) en 2026–27.',
+    interpretation: 'Positivo indica resistencia física élite en back-to-backs; negativo acusa fatiga.',
+  },
+  {
+    id: 'zc_b2bWinPctDelta',
+    label: 'Impuesto B2B Equipo (Δ %V) · Sin Descanso vs Desc.',
+    shortLabel: 'Δ %V B2B',
+    unit: '%',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'team',
+    description: 'Diferencia en porcentaje de victorias de la franquicia en noches Back-to-Back frente a partidos con descanso.',
+    interpretation: 'Positivo indica profundidad de plantilla y aguante físico en el calendario.',
+  },
+  {
+    id: 'zc_dfgImpactScore',
+    label: 'Impacto Defensivo DFG · −(DFG% Diff) × √dFGA',
+    shortLabel: 'Imp. DFG',
+    unit: '',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'both',
+    description: 'Reducción del % de tiro rival ponderada por la raíz cuadrada del volumen de tiros defendidos.',
+    interpretation: 'Mayor es mejor: premia rebajar el acierto rival sosteniendo alta carga defensiva.',
+  },
+  {
+    id: 'zc_hustleDisruption36',
+    label: 'Disrupción Hustle / 36 · Desvíos + Cargas + Sueltos',
+    shortLabel: 'Disrup./36',
+    unit: '',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Índice de actividad defensiva por 36 min combinando desvíos, cargas forzadas (×2.5) y balones sueltos recuperados.',
+    interpretation: 'Mayor es mejor: identifica defensores que rompen líneas de pase constantemente.',
+  },
+  {
+    id: 'zc_boxOutTeamRebsPg',
+    label: 'Rebotes Equipo tras Box-Out / PJ',
+    shortLabel: 'Reb.Eq.BO',
+    unit: '',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'both',
+    description: 'Rebotes asegurados por el equipo directamente gracias a bloqueos de rebote (box-outs).',
+    interpretation: 'Premia el trabajo sucio interior que protege el tablero aunque el rebote lo capture un compañero.',
+  },
+  {
+    id: 'zc_foulMagnet36',
+    label: 'Imán de Faltas / 36 · (PFD − PF) por 36 min',
+    shortLabel: 'Imán/36',
+    unit: '',
+    decimals: 2,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Diferencial neto entre faltas recibidas (PFD) y faltas cometidas (PF) normalizado a 36 minutos.',
+    interpretation: 'Mayor es mejor: suma viajes a la línea y mete en problemas de faltas al rival.',
+  },
+  {
+    id: 'zc_foulMagnetPg',
+    label: 'Imán de Faltas Equipo / PJ · (PFD − PF)',
+    shortLabel: 'Imán/PJ',
+    unit: '',
+    decimals: 2,
+    category: 'zero_cost',
+    scope: 'team',
+    description: 'Diferencial neto colectivo de faltas forzadas menos faltas cometidas por partido.',
+    interpretation: 'Mayor es mejor: refleja disciplina defensiva y agresividad atacando el aro.',
+  },
+  {
+    id: 'zc_violationsPer36',
+    label: 'Infracciones Evitables / 36 min',
+    shortLabel: 'Infrac./36',
+    unit: '',
+    decimals: 2,
+    lowerIsBetter: true,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Total de violaciones reglamentarias por 36 minutos (pasos, faltas en ataque, 3 segundos, dobles, tapón ilegal).',
+    interpretation: 'Menor es mejor: mide pulcritud técnica y disciplina táctica.',
+  },
+  {
+    id: 'zc_violationsPg',
+    label: 'Infracciones Evitables Equipo / PJ',
+    shortLabel: 'Infrac./PJ',
+    unit: '',
+    decimals: 2,
+    lowerIsBetter: true,
+    category: 'zero_cost',
+    scope: 'team',
+    description: 'Total de violaciones reglamentarias cometidas por partido por la franquicia.',
+    interpretation: 'Menor es mejor: evita posesiones regaladas al adversario.',
+  },
+  {
+    id: 'zc_poPtsDelta',
+    label: 'Playoff Δ PTS · Playoffs vs Regular (Carrera)',
+    shortLabel: 'Δ PTS PO',
+    unit: ' pts',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Diferencia histórica de puntos por partido en Playoffs frente a Temporada Regular.',
+    interpretation: 'Positivo señala anotadores que elevan su volumen cuando sube la exigencia defensiva.',
+  },
+  {
+    id: 'zc_poTsDelta',
+    label: 'Playoff Δ TS% · Playoffs vs Regular (Carrera)',
+    shortLabel: 'Δ TS% PO',
+    unit: '%',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Diferencia histórica de True Shooting % en Playoffs frente a Temporada Regular.',
+    interpretation: 'Mantener o subir el TS% en Playoffs es señal de talento a prueba de ajustes tácticos.',
+  },
+  {
+    id: 'zc_playoffRiserScore',
+    label: 'Índice Playoff Riser · Compuesto PO vs RS',
+    shortLabel: 'PO Delta',
+    unit: '',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Índice ponderado de Δ PTS, Δ TS%, Δ AST/TOV y Δ REB en Playoffs respecto a Temporada Regular.',
+    interpretation: 'Valores altos distinguen a los Playoff Risers históricos frente a los Droppers.',
+  },
+  {
+    id: 'zc_salaryM',
+    label: 'Salario 2026–27 ($M)',
+    shortLabel: 'Salario $M',
+    unit: ' M',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Salario oficial de la temporada 2026–27 en millones de dólares.',
+    interpretation: 'Cruzarlo frente a Excedente Contractual o GmSc detecta gangas y sobrepagos.',
+  },
+  {
+    id: 'zc_contractSurplusM',
+    label: 'Excedente Contractual ($M) · Valor Est. − Salario',
+    shortLabel: 'Exced. $M',
+    unit: ' M',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Diferencia entre el valor de mercado estimado (calibrado por GmSc, minutos y disponibilidad al Cap 26–27) y el salario real.',
+    interpretation: 'Positivo alto marca las mayores gangas salariales de la NBA.',
+  },
+  {
+    id: 'zc_injuredPayrollM',
+    label: 'Nómina Lesionada ($M) · Dinero en Enfermería',
+    shortLabel: 'Bajas $M',
+    unit: ' M',
+    decimals: 1,
+    lowerIsBetter: true,
+    category: 'zero_cost',
+    scope: 'team',
+    description: 'Millones de dólares de nómina actualmente inmovilizados en bajas Out/IR/Doubtful (+50% Questionable).',
+    interpretation: 'Menor es mejor: cuantifica el lastre financiero real de las lesiones sobre cada franquicia.',
+  },
+  {
+    id: 'zc_pythagoreanWins',
+    label: 'Victorias Pitagóricas · Proyección por Margen (13.91)',
+    shortLabel: 'V. Pitag.',
+    unit: ' V',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'team',
+    description: 'Victorias esperadas según puntos a favor y en contra con el exponente NBA estándar de Daryl Morey (13.91).',
+    interpretation: 'Refleja la fuerza real de fondo de un equipo filtrando la suerte en finales apretados.',
+  },
+  {
+    id: 'zc_luckWinsDelta',
+    label: 'Δ Suerte (Victorias) · W Reales − Pitagóricas',
+    shortLabel: 'Δ Suerte V',
+    unit: ' V',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'team',
+    description: 'Diferencia entre victorias reales en clasificación y victorias pitagóricas esperadas.',
+    interpretation: 'Muy positivo (+3 V) sugiere riesgo de regresión; muy negativo (-3 V) sugiere equipo infravalorado.',
+  },
+  {
+    id: 'zc_opp3PtLuckDelta',
+    label: 'Δ Suerte Triple Rival · Media NBA − %3P Permitido',
+    shortLabel: 'Δ 3P Rival',
+    unit: '%',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'team',
+    description: 'Diferencia entre el 3P% medio de la liga y el 3P% real que están anotando los rivales ante este equipo.',
+    interpretation: 'Positivo extremo puede indicar buena fortuna en el desacierto rival susceptible de normalizarse.',
+  },
+  {
+    id: 'zc_pacePush',
+    label: 'Pace Push · Aceleración de Ritmo (On − Off)',
+    shortLabel: 'Pace Push',
+    unit: '',
+    decimals: 2,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Diferencia de posesiones por 48 minutos del equipo cuando el jugador está en pista frente a cuando descansa.',
+    interpretation: 'Positivo señala aceleradores de transición; negativo define controladores en media cancha.',
+  },
+  {
+    id: 'zc_onOffNetDiff',
+    label: 'Impacto On/Off NetRtg · Diferencial en Pista',
+    shortLabel: 'On/Off Net',
+    unit: '',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'player',
+    description: 'Diferencia de Net Rating del equipo con el jugador en pista frente a cuando está en el banquillo.',
+    interpretation: 'Mayor es mejor: mide cuánto eleva el jugador el rendimiento colectivo.',
+  },
+  {
+    id: 'zc_pillarOnOffNetDiff',
+    label: 'On/Off NetRtg del Pilar #1 del Equipo',
+    shortLabel: 'On/Off Pilar',
+    unit: '',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'team',
+    description: 'Diferencial On/Off de Net Rating del jugador estructural más influyente de la franquicia.',
+    interpretation: 'Valores altos muestran enorme impacto de la estrella principal.',
+  },
+  {
+    id: 'zc_starDependencyIndex',
+    label: 'Índice de Dependencia de Estrella',
+    shortLabel: 'Depend. ★',
+    unit: '',
+    decimals: 1,
+    category: 'zero_cost',
+    scope: 'team',
+    description: 'Combina el On/Off NetRtg del pilar #1 con la caída real de victorias cuando el equipo juega sin él.',
+    interpretation: 'Valores altos advierten vulnerabilidad estructural ante una baja de su referente.',
+  },
 ];
 
 // Enrich descriptions from global COLUMN_HELP glossary when helpful
@@ -2592,6 +2966,46 @@ export function resolveTeamScatterMetricValue(
         ? team.gameWinners ?? 0
         : null;
 
+    // 11. Métricas Pro (Coste Cero — Fase 37A)
+    case 'zc_expectedEfgPct':
+      return r(numOrNull(team.zeroCostTeam?.expectedEfgPct));
+    case 'zc_smoeEfg':
+      return r(numOrNull(team.zeroCostTeam?.smoeEfg));
+    case 'zc_smoeFg':
+      return r(numOrNull(team.zeroCostTeam?.smoeFg));
+    case 'zc_shotQualityDelta':
+      return r(numOrNull(team.zeroCostTeam?.shotQualityDelta));
+    case 'zc_ghostAstPg':
+      return r(numOrNull(team.zeroCostTeam?.ghostAstPg));
+    case 'zc_teammateConvPct':
+      return r(numOrNull(team.zeroCostTeam?.teammateConvPct));
+    case 'zc_totalCreationPtsPg':
+      return r(numOrNull(team.zeroCostTeam?.totalCreationPtsPg));
+    case 'zc_distMilesPg':
+      return r(numOrNull(team.zeroCostTeam?.distMilesPg));
+    case 'zc_b2bWinPctDelta':
+      return r(numOrNull(team.zeroCostTeam?.b2bWinPctDelta));
+    case 'zc_dfgImpactScore':
+      return r(numOrNull(team.zeroCostTeam?.dfgImpactScore));
+    case 'zc_boxOutTeamRebsPg':
+      return r(numOrNull(team.zeroCostTeam?.boxOutTeamRebsPg));
+    case 'zc_foulMagnetPg':
+      return r(numOrNull(team.zeroCostTeam?.foulMagnetPg));
+    case 'zc_violationsPg':
+      return r(numOrNull(team.zeroCostTeam?.violationsPg));
+    case 'zc_injuredPayrollM':
+      return r(numOrNull(team.zeroCostTeam?.injuredPayrollM));
+    case 'zc_pythagoreanWins':
+      return r(numOrNull(team.zeroCostTeam?.pythagoreanWins));
+    case 'zc_luckWinsDelta':
+      return r(numOrNull(team.zeroCostTeam?.luckWinsDelta));
+    case 'zc_opp3PtLuckDelta':
+      return r(numOrNull(team.zeroCostTeam?.opp3PtLuckDelta));
+    case 'zc_pillarOnOffNetDiff':
+      return r(numOrNull(team.zeroCostTeam?.pillarOnOffNetDiff));
+    case 'zc_starDependencyIndex':
+      return r(numOrNull(team.zeroCostTeam?.starDependencyIndex));
+
     default: {
       const resolved = getFilterMetricValue(team, metricId, true);
       return r(resolved);
@@ -2691,6 +3105,54 @@ export function resolvePlayerScatterMetricValue(
       }
       return count;
     }
+    // 11. Métricas Pro (Coste Cero — Fase 37A)
+    case 'zc_expectedEfgPct':
+      return r(numOrNull(player.zeroCostPlayer?.expectedEfgPct));
+    case 'zc_smoeEfg':
+      return r(numOrNull(player.zeroCostPlayer?.smoeEfg));
+    case 'zc_smoeFg':
+      return r(numOrNull(player.zeroCostPlayer?.smoeFg));
+    case 'zc_shotQualityDelta':
+      return r(numOrNull(player.zeroCostPlayer?.shotQualityDelta));
+    case 'zc_heliocentrismIndex':
+      return r(numOrNull(player.zeroCostPlayer?.heliocentrismIndex));
+    case 'zc_offBallIndex':
+      return r(numOrNull(player.zeroCostPlayer?.offBallIndex));
+    case 'zc_ghostAstPg':
+      return r(numOrNull(player.zeroCostPlayer?.ghostAstPg));
+    case 'zc_teammateConvPct':
+      return r(numOrNull(player.zeroCostPlayer?.teammateConvPct));
+    case 'zc_totalCreationPtsPg':
+      return r(numOrNull(player.zeroCostPlayer?.totalCreationPtsPg));
+    case 'zc_milesPer36':
+      return r(numOrNull(player.zeroCostPlayer?.milesPer36));
+    case 'zc_b2bPtsDelta':
+      return r(numOrNull(player.zeroCostPlayer?.b2bPtsDelta));
+    case 'zc_dfgImpactScore':
+      return r(numOrNull(player.zeroCostPlayer?.dfgImpactScore));
+    case 'zc_hustleDisruption36':
+      return r(numOrNull(player.zeroCostPlayer?.hustleDisruption36));
+    case 'zc_boxOutTeamRebsPg':
+      return r(numOrNull(player.zeroCostPlayer?.boxOutTeamRebsPg));
+    case 'zc_foulMagnet36':
+      return r(numOrNull(player.zeroCostPlayer?.foulMagnet36));
+    case 'zc_violationsPer36':
+      return r(numOrNull(player.zeroCostPlayer?.violationsPer36));
+    case 'zc_poPtsDelta':
+      return r(numOrNull(player.zeroCostPlayer?.poPtsDelta));
+    case 'zc_poTsDelta':
+      return r(numOrNull(player.zeroCostPlayer?.poTsDelta));
+    case 'zc_playoffRiserScore':
+      return r(numOrNull(player.zeroCostPlayer?.playoffRiserScore));
+    case 'zc_salaryM':
+      return r(numOrNull(player.zeroCostPlayer?.salaryM));
+    case 'zc_contractSurplusM':
+      return r(numOrNull(player.zeroCostPlayer?.contractSurplusM));
+    case 'zc_pacePush':
+      return r(numOrNull(player.zeroCostPlayer?.pacePush));
+    case 'zc_onOffNetDiff':
+      return r(numOrNull(player.zeroCostPlayer?.onOffNetDiff));
+
     default: {
       const resolved = getFilterMetricValue(player, metricId, false);
       return r(resolved);

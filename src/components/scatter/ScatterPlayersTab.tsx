@@ -63,6 +63,8 @@ import {
   type HeroicSnapshotCacheMap,
 } from './scatterHelpers';
 
+import type { IndexedZeroCostAnalytics } from '../../utils/zeroCostClient';
+
 export interface ScatterPlayersTabProps {
   players: PlayerSummary[];
   teams: TeamSummary[];
@@ -70,6 +72,7 @@ export interface ScatterPlayersTabProps {
   leaguePlayers2027: PlayerSummary[];
   playerAdvCache: AdvSnapshotCacheMap;
   heroicCache: HeroicSnapshotCacheMap;
+  zeroCostData?: IndexedZeroCostAnalytics | null;
   seasonToken: string;
   groupedPlayerMetrics: Array<{ id: string; label: string; metrics: ScatterMetricDefinition[] }>;
   isMetricAllowed: (metricId: string) => boolean;
@@ -102,6 +105,7 @@ export default function ScatterPlayersTab({
   leaguePlayers2027,
   playerAdvCache,
   heroicCache,
+  zeroCostData,
   seasonToken,
   groupedPlayerMetrics,
   isMetricAllowed,
@@ -142,7 +146,7 @@ export default function ScatterPlayersTab({
   const [tooltipDismissed, setTooltipDismissed] = useState(false);
 
   const attachPlayerSnapshot = (p: PlayerSummary, tok: string) =>
-    attachPlayerSnapshotData(p, tok, playerAdvCache, heroicCache);
+    attachPlayerSnapshotData(p, tok, playerAdvCache, heroicCache, zeroCostData);
 
   const playerFilterOptions = useMemo(
     () => extractUnifiedFilterOptions(players, teams),
@@ -298,6 +302,7 @@ export default function ScatterPlayersTab({
     playerMetricSize,
     playerAdvCache,
     heroicCache,
+    zeroCostData,
     seasonToken,
   ]);
 
@@ -368,7 +373,7 @@ export default function ScatterPlayersTab({
     const secondary = computeQualified(Math.max(1, Math.floor(league2027MinGames * 0.7)), 15);
     if (secondary.length > 0) return secondary;
     return computeQualified(1, 0);
-  }, [leaguePlayers2027, league2027MinGames, playerMetricX, playerMetricY, playerAdvCache, heroicCache, leaguePlayerMeanToken]);
+  }, [leaguePlayers2027, league2027MinGames, playerMetricX, playerMetricY, playerAdvCache, heroicCache, zeroCostData, leaguePlayerMeanToken]);
 
   const leaguePlayerMeanX = useMemo(() => {
     if (leagueQualifiedPlayers2027.length === 0) return 0;
@@ -470,6 +475,7 @@ export default function ScatterPlayersTab({
     playerMetricX,
     playerAdvCache,
     heroicCache,
+    zeroCostData,
     seasonToken,
   ]);
 
@@ -494,7 +500,7 @@ export default function ScatterPlayersTab({
     if (primary.length >= 15) return primary;
     const secondary = computeVals(Math.max(1, Math.floor(league2027MinGames * 0.7)), 15);
     return secondary.length >= 3 ? secondary : computeVals(1, 0);
-  }, [leaguePlayers2027, league2027MinGames, playerMetricX, playerAdvCache, heroicCache, leaguePlayerMeanToken]);
+  }, [leaguePlayers2027, league2027MinGames, playerMetricX, playerAdvCache, heroicCache, zeroCostData, leaguePlayerMeanToken]);
 
   const playerGaussianReferenceValues = useMemo(() => {
     if (effectivePlayerMeanScope === 'filtered' && gaussianPlayers.length >= 3) {

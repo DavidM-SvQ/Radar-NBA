@@ -4,7 +4,8 @@ export type PresetThemeId =
   | 'shooting'
   | 'tracking'
   | 'defense'
-  | 'clutch_synergy';
+  | 'clutch_synergy'
+  | 'zero_cost';
 
 export interface ScatterPresetOption {
   id: string;
@@ -20,12 +21,13 @@ export interface ScatterPresetOption {
 }
 
 export const PRESET_THEMES: Array<{ id: PresetThemeId; label: string }> = [
-  { id: 'all', label: 'Todos (18)' },
+  { id: 'all', label: 'Todos (21)' },
   { id: 'efficiency', label: 'Eficiencia e Impacto' },
   { id: 'shooting', label: 'Tiro y Zonas' },
   { id: 'tracking', label: 'Tracking Óptico' },
   { id: 'defense', label: 'Defensa y Hustle' },
   { id: 'clutch_synergy', label: 'Clutch, Synergy y Faltas' },
+  { id: 'zero_cost', label: 'Métricas Pro (10)' },
 ];
 
 /**
@@ -339,6 +341,57 @@ export const TEAM_PRESETS: ScatterPresetOption[] = [
       bl: 'Ataque Metódico en Estático',
     },
   },
+  {
+    id: 'zc_team_smoe',
+    label: '19. Calidad de Tiro vs SMOE',
+    axesHint: 'xEFG% vs SMOE eFG',
+    theme: 'zero_cost',
+    layerBadge: '11. Métricas Pro',
+    desc: 'Separa el valor táctico del esquema ofensivo (xEFG% por zonas) del talento ejecutor real por encima de lo esperado (SMOE eFG).',
+    xMetric: 'zc_expectedEfgPct',
+    yMetric: 'zc_smoeEfg',
+    sizeMetric: 'netRtg',
+    quadrants: {
+      tr: 'Esquema y Talento Élite (Buenos Tiros y Acierto Extra)',
+      tl: 'Anotadores de Tiros Difíciles (Alto SMOE pese a Dieta Dura)',
+      br: 'Generan Buenos Tiros sin Convertirlos (Potencial Rebote)',
+      bl: 'Mala Selección y Bajo Acierto',
+    },
+  },
+  {
+    id: 'zc_team_luck',
+    label: '20. Pitagóricas vs Suerte',
+    axesHint: 'V. Pitag. vs Δ Suerte',
+    theme: 'zero_cost',
+    layerBadge: '11. Métricas Pro',
+    desc: 'Cruza las victorias pitagóricas reales (exponente 13.91) frente al diferencial de suerte (W reales − Pitagóricas) para detectar candidatos a regresión.',
+    xMetric: 'zc_pythagoreanWins',
+    yMetric: 'zc_luckWinsDelta',
+    sizeMetric: 'netRtg',
+    quadrants: {
+      tr: 'Élite con Viento a Favor (Muy Buenos y Ganan Finales)',
+      tl: 'Sobrevalorados en Tabla (Riesgo de Regresión)',
+      br: 'Gigantes Infravalorados (Mejor Nivel que Balance)',
+      bl: 'Parte Baja con Mala Fortuna Adicional',
+    },
+  },
+  {
+    id: 'zc_team_injuries',
+    label: '21. Enfermería Salarial vs NetRtg',
+    axesHint: 'Bajas $M vs NetRtg',
+    theme: 'zero_cost',
+    layerBadge: '11. Métricas Pro',
+    desc: 'Mide cuántos millones de nómina inmovilizados en la enfermería está absorbiendo cada franquicia y cómo resiste su Net Rating colectivo.',
+    xMetric: 'zc_injuredPayrollM',
+    yMetric: 'netRtg',
+    sizeMetric: 'winPct',
+    quadrants: {
+      tr: 'Supervivientes Élite (Gran NetRtg pese a Sanas Bajas)',
+      tl: 'Plantillas Sanas y Dominantes',
+      br: 'Lastrados por la Enfermería Salarial',
+      bl: 'Dificultad Deportiva Pese a Salud en Plantilla',
+    },
+  },
 ];
 
 /**
@@ -650,6 +703,57 @@ export const PLAYER_PRESETS: ScatterPresetOption[] = [
       tl: 'Sufren Faltas en Lanzamiento con Alto TLI',
       br: 'Forzan Faltas en Pista sin Tiro Asociado',
       bl: 'Juego Exterior sin Contacto Físico',
+    },
+  },
+  {
+    id: 'zc_player_helio',
+    label: '19. Heliocentrismo vs Off-Ball',
+    axesHint: 'Helio. vs Off-Ball',
+    theme: 'zero_cost',
+    layerBadge: '11. Métricas Pro',
+    desc: 'Cartografía táctica de roles ofensivos: separa motores heliocéntricos que amasan el balón de conectores élite y especialistas sin balón.',
+    xMetric: 'zc_heliocentrismIndex',
+    yMetric: 'zc_offBallIndex',
+    sizeMetric: 'points',
+    quadrants: {
+      tr: 'Estrellas Híbridas Totales (Con y Sin Balón)',
+      tl: 'Conectores y Finalizadores Off-Ball Élite',
+      br: 'Ejes Heliocéntricos Puros (Dominio Absoluto del Balón)',
+      bl: 'Especialistas Defensivos / Rol Complementario',
+    },
+  },
+  {
+    id: 'zc_player_smoe',
+    label: '20. Calidad de Tiro vs SMOE',
+    axesHint: 'xEFG% vs SMOE eFG',
+    theme: 'zero_cost',
+    layerBadge: '11. Métricas Pro',
+    desc: 'Distingue finalizadores con dieta de tiro privilegiada (xEFG%) de francotiradores y creadores capaces de anotar lanzamientos imposibles (SMOE).',
+    xMetric: 'zc_expectedEfgPct',
+    yMetric: 'zc_smoeEfg',
+    sizeMetric: 'points',
+    quadrants: {
+      tr: 'Eficiencia Total (Dieta Privilegiada + Acierto Extra)',
+      tl: 'Anotadores de Tiros Imposibles (SMOE Élite)',
+      br: 'Buenos Tiros con Margen de Mejora en Acierto',
+      bl: 'Dieta Exigente y Bajo Acierto Relativo',
+    },
+  },
+  {
+    id: 'zc_player_contract',
+    label: '21. Salario vs Excedente Contractual',
+    axesHint: 'Salario $M vs Exced. $M',
+    theme: 'zero_cost',
+    layerBadge: '11. Métricas Pro',
+    desc: 'Compara el salario oficial 2026–27 frente al excedente de valor de mercado generado en pista (tamaño: Game Score).',
+    xMetric: 'zc_salaryM',
+    yMetric: 'zc_contractSurplusM',
+    sizeMetric: 'gameScore',
+    quadrants: {
+      tr: 'Superestrellas Rentables (Alto Salario, Aún Mayor Valor)',
+      tl: 'Gangas de Oro (Producción de Estrella a Bajo Coste)',
+      br: 'Contratos Pesados / Sobrepago Relativo',
+      bl: 'Salarios Modestos en Rotación Secundaria',
     },
   },
 ];

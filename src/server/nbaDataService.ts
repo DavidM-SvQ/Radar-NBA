@@ -14,6 +14,7 @@ import { buildInjuriesRotationPayload } from "./injuriesRotationService.ts";
 import { buildLeagueContractsPayload } from "./contractsService.ts";
 import { buildDraftHistoryPayload } from "./draftHistoryService.ts";
 import { buildFutureDraftPicksPayload } from "./futureDraftPicksService.ts";
+import { getOrBuildZeroCostAnalytics } from "./zeroCostAnalyticsService.ts";
 
 import {
   DEFAULT_AUTO_STREAKS_CONFIG_VALUES,
@@ -263,6 +264,16 @@ async function getFutureDraftPicksPayload(forceRefresh = false) {
   return buildFutureDraftPicksPayload({ forceRefresh });
 }
 
+async function getZeroCostAnalyticsPayload(forceRefresh = false) {
+  const s27 = await buildSingleSeasonDataset("2026-27", false);
+  return getOrBuildZeroCostAnalytics({
+    s27,
+    getContracts: () => getContractsPayload(false),
+    getInjuries: () => getInjuriesReportPayload(false),
+    forceRefresh,
+  });
+}
+
 export {
   DEFAULT_EXPLOSION_CATEGORY_ORDER,
   DEFAULT_GAMEDAY_THRESHOLDS,
@@ -365,4 +376,5 @@ export {
   searchLeaguePlayers,
   syncNbaAdvancedSnapshotToDisk,
   syncNbaSnapshotToDisk,
+  getZeroCostAnalyticsPayload,
 };

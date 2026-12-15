@@ -119,8 +119,9 @@ async function cachedFetchAdvancedJson(url: string, ttlMs = 15 * 60 * 1000, forc
   const p = executeWithCircuitBreaker(
     provider,
     async () => {
-      const timeoutMs = forceRefresh ? 14000 : 8500;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      const timeoutMs = forceRefresh ? 18000 : 8500;
+      const maxAttempts = forceRefresh ? 3 : 2;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
@@ -131,8 +132,9 @@ async function cachedFetchAdvancedJson(url: string, ttlMs = 15 * 60 * 1000, forc
               advancedCache.set(url, { expiresAt: Date.now() + 5 * 60 * 1000, value: null });
               return null;
             }
-            if ((res.status >= 500 || res.status === 429) && attempt === 0) {
-              await new Promise((r) => setTimeout(r, 350));
+            if ((res.status >= 500 || res.status === 429 || res.status === 403) && attempt < maxAttempts - 1) {
+              const backoffMs = forceRefresh ? 900 * (attempt + 1) : 350;
+              await new Promise((r) => setTimeout(r, backoffMs));
               continue;
             }
             throw new Error(`HTTP ${res.status} fetching ${url}`);
@@ -143,8 +145,9 @@ async function cachedFetchAdvancedJson(url: string, ttlMs = 15 * 60 * 1000, forc
         } catch (err: any) {
           clearTimeout(timer);
           const isAbort = err?.name === "AbortError" || /aborted/i.test(String(err?.message || ""));
-          if (attempt === 0 && !isAbort) {
-            await new Promise((r) => setTimeout(r, 300));
+          if (attempt < maxAttempts - 1 && (forceRefresh || !isAbort)) {
+            const backoffMs = forceRefresh ? (isAbort ? 1400 : 900) * (attempt + 1) : 300;
+            await new Promise((r) => setTimeout(r, backoffMs));
             continue;
           }
           throw err;
@@ -1054,11 +1057,37 @@ export async function getLeagueTrackingAdvanced(seasonToken?: string, scope: "te
   const measureTypes = ["Drives", "CatchShoot", "PullUpShot", "Passing", "SpeedDistance", "Possessions", "Rebounding", "PaintTouch", "PostTouch"] as const;
   const mapByEntity = new Map<string, any>();
 
-  const settled = await mapWithConcurrency([...measureTypes], 4, async (mType) => {
-    const ep = `https://stats.nba.com/stats/leaguedashptstats?College=&Conference=&Country=&DateFrom=&DateTo=&Division=&DraftPick=&DraftYear=&GameScope=&Height=&ISTRound=&LastNGames=0&LeagueID=00&Location=&Month=0&OpponentTeamID=0&Outcome=&PORound=0&PerMode=PerGame&Period=0&PlayerExperience=&PlayerOrTeam=${scope === "team" ? "Team" : "Player"}&PlayerPosition=&PtMeasureType=${mType}&Season=${season}&SeasonSegment=&SeasonType=Regular+Season&StarterBench=&TeamID=0&VsConference=&VsDivision=&Weight=`;
-    const raw = await cachedFetchAdvancedJson(ep, 60 * 60 * 1000, forceRefresh);
+  const buildPtUrl = (mType: (typeof measureTypes)[number]) =>
+    `https://stats.nba.com/stats/leaguedashptstats?College=&Conference=&Country=&DateFrom=&DateTo=&Division=&DraftPick=&DraftYear=&GameScope=&Height=&ISTRound=&LastNGames=0&LeagueID=00&Location=&Month=0&OpponentTeamID=0&Outcome=&PORound=0&PerMode=PerGame&Period=0&PlayerExperience=&PlayerOrTeam=${scope === "team" ? "Team" : "Player"}&PlayerPosition=&PtMeasureType=${mType}&Season=${season}&SeasonSegment=&SeasonType=Regular+Season&StarterBench=&TeamID=0&VsConference=&VsDivision=&Weight=`;
+
+  // Use gentle sequential pacing when forceRefresh=true to prevent Akamai burst drops on SpeedDistance/Possessions/CatchShoot
+  const concurrency = forceRefresh ? 1 : 3;
+  const settled = await mapWithConcurrency([...measureTypes], concurrency, async (mType) => {
+    const raw = await cachedFetchAdvancedJson(buildPtUrl(mType), 60 * 60 * 1000, forceRefresh);
+    if (forceRefresh) {
+      await new Promise((r) => setTimeout(r, 450));
+    }
     return { mType, objects: parseObjects(raw) };
   });
+
+  // Dedicated cooldown retry pass for any optical tracking measureType that returned empty under forceRefresh
+  if (forceRefresh) {
+    const missingIdx = settled
+      .map((r, i) => (r.objects.length === 0 ? i : -1))
+      .filter((i) => i >= 0);
+    if (missingIdx.length > 0 && missingIdx.length < measureTypes.length) {
+      await new Promise((r) => setTimeout(r, 1800));
+      for (const idx of missingIdx) {
+        const mType = settled[idx].mType;
+        const retryRaw = await cachedFetchAdvancedJson(buildPtUrl(mType), 60 * 60 * 1000, true);
+        const retryObjs = parseObjects(retryRaw);
+        if (retryObjs.length > 0) {
+          settled[idx] = { mType, objects: retryObjs };
+        }
+        await new Promise((r) => setTimeout(r, 650));
+      }
+    }
+  }
 
   for (const res of settled) {
     const { mType, objects } = res;
@@ -4255,3 +4284,115 @@ export async function syncNbaAdvancedSnapshotToDisk(options?: { forceLive?: bool
     itemsCount,
   };
 }
+
+export async function backfillOpticalTrackingSnapshot(seasonToken = "2026-27") {
+  const existing = readNbaAdvancedSnapshotFromDisk();
+  if (!existing) {
+    throw new Error("No se encontró data/nba-advanced-snapshot.json.gz en disco. Ejecuta primero `npm run sync:nba`.");
+  }
+
+  const season = resolveNbaSeasonParam(seasonToken);
+  const subGroups: string[][] = [
+    ["drives", "driveFgm", "driveFga", "drivePts", "driveFgPct", "driveAstPct", "driveTovPct", "drivePassesPct"],
+    ["catchShootFgm", "catchShootFga", "catchShootPts", "catchShootFgPct", "catchShootFg3Pct", "catchShootEfgPct"],
+    ["pullUpFgm", "pullUpFga", "pullUpPts", "pullUpFgPct", "pullUpFg3Pct", "pullUpEfgPct"],
+    ["passesMade", "passesReceived", "secondaryAst", "potentialAst", "astPtsCreated", "astToPassPctAdj"],
+    ["orebContestPct", "orebChances", "orebChancePctAdj", "avgOrebDist", "drebContestPct", "drebChances", "drebChancePctAdj", "avgDrebDist", "rebContestPct", "rebChances", "rebChancePctAdj", "avgRebDist"],
+    ["distMiles", "distMilesOff", "distMilesDef", "avgSpeed", "avgSpeedOff", "avgSpeedDef"],
+    ["touches", "frontCtTouches", "timeOfPoss", "avgSecPerTouch", "avgDribPerTouch", "ptsPerTouch", "paintTouches", "paintTouchFgPct", "paintTouchPts", "ptsPerPaintTouch", "postTouches", "postTouchFgPct", "postTouchPts", "ptsPerPostTouch", "elbowTouches", "ptsPerElbowTouch"],
+  ];
+
+  const isPlaceholderTracking = (items: any[]) => {
+    if (items.length < 10) return false;
+    const distinctDist = new Set(items.map((it) => Number(it?.distMiles || 0).toFixed(2)).filter((v) => v !== "0.00"));
+    const distinctPot = new Set(items.map((it) => Number(it?.potentialAst || 0).toFixed(2)).filter((v) => v !== "0.00"));
+    return distinctDist.size <= 1 && distinctPot.size <= 1;
+  };
+
+  const mergeScope = (freshDs: any, prevDs: any) => {
+    const freshItems = Array.isArray(freshDs?.items) ? freshDs.items : [];
+    const prevItems = Array.isArray(prevDs?.items) ? prevDs.items : [];
+    if (freshItems.length === 0 || isPlaceholderTracking(freshItems)) {
+      return prevDs;
+    }
+    if (prevItems.length === 0 || isPlaceholderTracking(prevItems)) {
+      return freshDs;
+    }
+    const prevById = new Map<string, any>(prevItems.map((it: any) => [String(it.entityId || ""), it]));
+    for (const fields of subGroups) {
+      const hasAnyFresh = freshItems.some((it: any) => fields.some((f) => (Number(it?.[f]) || 0) > 0));
+      if (!hasAnyFresh) {
+        const hasAnyPrev = prevItems.some((it: any) => fields.some((f) => (Number(it?.[f]) || 0) > 0));
+        if (hasAnyPrev) {
+          for (const it of freshItems) {
+            const p = prevById.get(String(it.entityId || ""));
+            if (!p) continue;
+            for (const f of fields) {
+              if (p[f] !== undefined) it[f] = p[f];
+            }
+          }
+        }
+      }
+    }
+    return freshDs;
+  };
+
+  // Sequential fetches (player then team) to stay well below NBA.com Akamai burst limits
+  const freshPlayerTracking = await getLeagueTrackingAdvanced(season, "player", true);
+  await new Promise((r) => setTimeout(r, 1200));
+  const freshTeamTracking = await getLeagueTrackingAdvanced(season, "team", true);
+
+  const mergedPlayerTracking = mergeScope(freshPlayerTracking, existing.tracking?.player);
+  const mergedTeamTracking = mergeScope(freshTeamTracking, existing.tracking?.team);
+
+  const countNonZero = (items: any[], field: string) =>
+    (Array.isArray(items) ? items : []).filter((it) => Number(it?.[field] || 0) > 0).length;
+
+  const pItems = mergedPlayerTracking?.items || [];
+  const tItems = mergedTeamTracking?.items || [];
+  const tIsPlaceholder = isPlaceholderTracking(tItems);
+
+  const coverage = {
+    playersTotal: pItems.length,
+    teamsTotal: tItems.length,
+    playerSpeedDistance: countNonZero(pItems, "distMiles"),
+    playerAvgSpeed: countNonZero(pItems, "avgSpeed"),
+    playerPossessions: countNonZero(pItems, "timeOfPoss"),
+    playerCatchShoot: countNonZero(pItems, "catchShootEfgPct"),
+    teamSpeedDistance: tIsPlaceholder ? 0 : countNonZero(tItems, "distMiles"),
+    teamAvgSpeed: tIsPlaceholder ? 0 : countNonZero(tItems, "avgSpeed"),
+  };
+
+  const hasNewData =
+    coverage.playerSpeedDistance > 0 ||
+    coverage.playerPossessions > 0 ||
+    coverage.playerCatchShoot > 0 ||
+    coverage.teamSpeedDistance > 0;
+
+  if (!hasNewData) {
+    return {
+      updated: false,
+      coverage,
+      filePath: null as string | null,
+    };
+  }
+
+  const nextPayload: NbaAdvancedSnapshotPayload = {
+    ...existing,
+    generatedAt: new Date().toISOString(),
+    tracking: {
+      player: mergedPlayerTracking,
+      team: mergedTeamTracking,
+    },
+  };
+
+  const writeRes = writeNbaAdvancedSnapshotToDisk(nextPayload);
+  memoryAdvancedCoreSnapshot = readNbaAdvancedCoreSnapshotFromDisk();
+
+  return {
+    updated: true,
+    coverage,
+    filePath: writeRes.filePath,
+  };
+}
+

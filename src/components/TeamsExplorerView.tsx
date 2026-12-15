@@ -57,6 +57,7 @@ import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { useHoverPreview } from '../context/HoverPreviewContext';
 import { buildInjuriesLookupIndex } from '../utils/injuriesClient';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
+import { useResolvedSubmenus } from '../context/SidebarMenuConfigContext';
 import { computeAllTeamsSeasonLeadersMap } from '../utils/teamSeasonLeaders';
 import {
   buildTeamsLeadersSnapshotBlob,
@@ -601,7 +602,23 @@ export function TeamsExplorerView({
     () => buildInjuriesLookupIndex(injuriesData),
     [injuriesData]
   );
-  const [explorerSection, setExplorerSection] = useState<'stats' | 'leaders'>('stats');
+  const baseTeamTabs = useMemo(
+    () => [
+      { id: 'stats' as const, label: 'Clasificación y Métricas' },
+      { id: 'leaders' as const, label: 'Líderes de Plantilla' },
+    ],
+    []
+  );
+  const resolvedSubmenus = useResolvedSubmenus('teams', baseTeamTabs);
+  const [explorerSection, setExplorerSection] = useState<'stats' | 'leaders'>(
+    () => resolvedSubmenus.defaultTabId
+  );
+
+  useEffect(() => {
+    if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === explorerSection)) {
+      setExplorerSection(resolvedSubmenus.defaultTabId);
+    }
+  }, [resolvedSubmenus, explorerSection]);
   const [onlyKeyInjuries, setOnlyKeyInjuries] = useState(false);
   const [viewMode, setViewMode] = useState<TeamTableView>('basic');
   const [statMode, setStatMode] = useState<StatScaleMode>(loadTeamStatMode);
@@ -1600,32 +1617,25 @@ export function TeamsExplorerView({
             role="tablist"
             aria-label="Vista de la sección de equipos"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={explorerSection === 'stats'}
-              onClick={() => setExplorerSection('stats')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                explorerSection === 'stats'
-                  ? 'bg-orange-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-              }`}
-            >
-              Clasificación y Métricas
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={explorerSection === 'leaders'}
-              onClick={() => setExplorerSection('leaders')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                explorerSection === 'leaders'
-                  ? 'bg-orange-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-              }`}
-            >
-              Líderes de Plantilla
-            </button>
+            {resolvedSubmenus.visibleItems.map((tab) => {
+              const active = explorerSection === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setExplorerSection(tab.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-orange-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
           {explorerSection === 'leaders' ? (

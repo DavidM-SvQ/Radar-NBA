@@ -6,6 +6,7 @@ import { ThinkingLevel, Type } from "@google/genai";
 import type {
   BootstrapPayload,
   InjuriesRotationPayload,
+  LeagueContractsPayload,
   LeagueNewsPayload,
   LeagueTransactionsPayload,
   MilestoneNotificationsPayload,
@@ -16,6 +17,7 @@ import type {
 import {
   buildInjuryTrackerSnapshot,
   buildNewsCatalogContext,
+  buildNewsFromExpiringTradeExceptions,
   buildNewsFromInjuries,
   buildNewsFromMilestones,
   buildNewsFromNextDayPreviews,
@@ -33,6 +35,7 @@ import { executeWithCircuitBreaker } from "./circuitBreaker.ts";
 import {
   fetchLiveScoreboardGames,
   getBootstrapPayload,
+  getContractsPayload,
   getInjuriesReportPayload,
   getMilestoneNotificationsPayload,
 } from "./nbaDataService.ts";
@@ -806,6 +809,7 @@ async function buildFreshNewsPayload(): Promise<LeagueNewsPayload> {
     transactionsResult,
     injuriesResult,
     milestonesResult,
+    contractsResult,
   ] = await Promise.all([
     readArchiveFromRedis(),
     fetchEspnNewsRaw(ESPN_ES_NEWS_URL, "ESPN Deportes NBA"),
@@ -816,6 +820,7 @@ async function buildFreshNewsPayload(): Promise<LeagueNewsPayload> {
     getLeagueTransactionsPayload(false).catch(() => null as LeagueTransactionsPayload | null),
     getInjuriesReportPayload(false).catch(() => null as InjuriesRotationPayload | null),
     getMilestoneNotificationsPayload(false).catch(() => null as MilestoneNotificationsPayload | null),
+    getContractsPayload(false).catch(() => null as LeagueContractsPayload | null),
   ]);
 
   const diskArchive = readArchiveFromDisk();
@@ -854,6 +859,11 @@ async function buildFreshNewsPayload(): Promise<LeagueNewsPayload> {
     20
   );
   const txItems = buildNewsFromTransactions(transactionsResult, catalog, 21);
+  const tpeAlertItems = buildNewsFromExpiringTradeExceptions(
+    contractsResult,
+    catalog,
+    nowIso
+  );
 
   // Injury Diff Engine: only brand-new injuries, DTD/status changes & medical clearances
   const prevInjuryTracker = baseArchive?.injuryTracker || null;
@@ -882,6 +892,7 @@ async function buildFreshNewsPayload(): Promise<LeagueNewsPayload> {
     ...hoopsItems,
     ...cbsItems,
     ...txItems,
+    ...tpeAlertItems,
     ...injuryItems,
     ...milestoneItems,
     ...previewItems,

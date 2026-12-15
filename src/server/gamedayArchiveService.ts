@@ -4,6 +4,7 @@ import zlib from "zlib";
 import { fileURLToPath } from "url";
 import { executeUpstashCommand, getRedisRestConfig } from "./upstashRedis.ts";
 import { getEasternTodayIso } from "../utils/staticSchedule.ts";
+import { sanitizeNarrativePayloadCourtDistances } from "./scouting/scoutingTextAndSanitizers.ts";
 
 export type GameDayArchiveStatus = "pending" | "consolidated" | "sealed";
 export type GameDayArchiveActionMode =
@@ -72,6 +73,7 @@ export interface ArchivedDayRecord {
   gameday: any | null;
   alerts: any | null;
   dailyChronicle: any | null;
+  dailyShotMap?: any | null;
 }
 
 export interface ArchivedGameRecord {
@@ -85,6 +87,7 @@ export interface ArchivedGameRecord {
   statsRevision: number;
   boxscore: any | null;
   narrative: any | null;
+  shotMap?: any | null;
 }
 
 interface MonthlyArchiveFilePayload {
@@ -967,7 +970,7 @@ export async function readArchivedDailyChronicle(
   if (!hit || !hit.record.dailyChronicle) return null;
   const cfg = await loadArchiveConfig(false);
   return {
-    chronicle: hit.record.dailyChronicle,
+    chronicle: sanitizeNarrativePayloadCourtDistances(hit.record.dailyChronicle),
     archiveMeta: buildArchiveMeta(hit.record, hit.source, cfg.sealAfterDays),
   };
 }
@@ -1002,7 +1005,7 @@ export async function readArchivedGameNarrative(
   if (!hit || !hit.record.narrative) return null;
   const cfg = await loadArchiveConfig(false);
   return {
-    narrative: hit.record.narrative,
+    narrative: sanitizeNarrativePayloadCourtDistances(hit.record.narrative),
     archiveMeta: buildArchiveMeta(
       {
         date: hit.record.date,
@@ -1017,6 +1020,43 @@ export async function readArchivedGameNarrative(
     ),
   };
 }
+
+export async function readArchivedGameShotMap(
+  eventId: string,
+  hintDate?: string
+): Promise<{ shotMap: any; archiveMeta: GameDayArchiveMeta } | null> {
+  const hit = await readArchivedGameRecord(eventId, hintDate);
+  if (!hit || !hit.record.shotMap || !Number(hit.record.shotMap.totalShots)) return null;
+  const cfg = await loadArchiveConfig(false);
+  return {
+    shotMap: hit.record.shotMap,
+    archiveMeta: buildArchiveMeta(
+      {
+        date: hit.record.date,
+        status: hit.record.status,
+        consolidatedAt: hit.record.updatedAt,
+        statsRefreshedAt: hit.record.statsRefreshedAt,
+        sealedAt: hit.record.sealedAt,
+        statsRevision: hit.record.statsRevision,
+      },
+      hit.source,
+      cfg.sealAfterDays
+    ),
+  };
+}
+
+export async function readArchivedDailyShotMap(
+  date: string
+): Promise<{ dailyShotMap: any; archiveMeta: GameDayArchiveMeta } | null> {
+  const hit = await readArchivedDayRecord(date);
+  if (!hit || !hit.record.dailyShotMap || !Number(hit.record.dailyShotMap.totalShots)) return null;
+  const cfg = await loadArchiveConfig(false);
+  return {
+    dailyShotMap: hit.record.dailyShotMap,
+    archiveMeta: buildArchiveMeta(hit.record, hit.source, cfg.sealAfterDays),
+  };
+}
+
 
 // ============================================================================
 // Opportunistic Chronicle Persistence (Never Lose a Generated AI Chronicle!)
@@ -1123,6 +1163,85 @@ export async function saveOpportunisticGameNarrative(
     await persistArchiveIndex(index);
   }
 }
+
+export async function saveOpportunisticGameShotMap(
+  rawEventId: string,
+  shotMap: any,
+  hintDate?: string,
+  options?: { flushDisk?: boolean }
+): Promise<void> {
+  if (!shotMap || !Number(shotMap.totalShots)) return;
+  let eventId: string;
+  try {
+    eventId = assertValidEventId(rawEventId);
+  } catch {
+    return;
+  }
+  const gameDate = String(shotMap.gameDate || hintDate || "").slice(0, 10);
+  if (!ISO_DATE_RE.test(gameDate)) return;
+
+  const existingHit = await readArchivedGameRecord(eventId, gameDate);
+  const now = Date.now();
+  const nextGame: ArchivedGameRecord = existingHit
+    ? {
+        ...existingHit.record,
+        shotMap,
+        updatedAt: now,
+      }
+    : {
+        version: 1,
+        eventId,
+        date: gameDate,
+        status: "consolidated",
+        updatedAt: now,
+        statsRefreshedAt: now,
+        sealedAt: null,
+        statsRevision: 1,
+        boxscore: null,
+        narrative: null,
+        shotMap,
+      };
+  await persistArchivedGameRecord(nextGame, options);
+}
+
+export async function saveOpportunisticDailyShotMap(
+  rawDate: string,
+  dailyShotMap: any,
+  seasonLabel = "2026-27"
+): Promise<void> {
+  if (!dailyShotMap || !Number(dailyShotMap.totalShots)) return;
+  let date: string;
+  try {
+    date = assertValidIsoDate(rawDate);
+  } catch {
+    return;
+  }
+  const existingHit = await readArchivedDayRecord(date);
+  const now = Date.now();
+  // Never overwrite or touch existing sealed dailyChronicle/gameday/alerts — only enrich dailyShotMap!
+  const nextRecord: ArchivedDayRecord = existingHit
+    ? {
+        ...existingHit.record,
+        dailyShotMap,
+      }
+    : {
+        version: 1,
+        date,
+        seasonLabel,
+        status: "consolidated",
+        consolidatedAt: now,
+        statsRefreshedAt: now,
+        sealedAt: null,
+        statsRevision: 1,
+        eventIds: [],
+        gameday: null,
+        alerts: null,
+        dailyChronicle: null,
+        dailyShotMap,
+      };
+  await persistArchivedDayRecord(nextRecord);
+}
+
 
 // ============================================================================
 // Two-Stage Consolidation & Sealing Engine
@@ -1235,6 +1354,7 @@ export async function consolidateOrSealGameDayDate(
     gameday: gamedayPayload,
     alerts: alertsPayload,
     dailyChronicle,
+    dailyShotMap: existingDay?.dailyShotMap || null,
   };
 
   let boxscoresSaved = 0;
@@ -1278,10 +1398,11 @@ export async function consolidateOrSealGameDayDate(
       if (boxscore) boxscoresSaved += 1;
 
       const narrative = existingGame?.narrative || null;
+      const shotMap = existingGame?.shotMap || null;
       const hasExistingAiNarrative = Boolean(
         narrative && narrative.engineMode === "gemini_search"
       );
-      gameStates.set(eventId, { boxscore, narrative, hasExistingAiNarrative });
+      gameStates.set(eventId, { boxscore, narrative, shotMap, hasExistingAiNarrative } as any);
 
       const nextGameRecord: ArchivedGameRecord = {
         version: 1,
@@ -1294,6 +1415,7 @@ export async function consolidateOrSealGameDayDate(
         statsRevision: nextRevision,
         boxscore,
         narrative,
+        shotMap,
       };
       await persistArchivedGameRecord(nextGameRecord, { flushDisk: false });
       boxscoresCompleted += 1;
@@ -1384,6 +1506,7 @@ export async function consolidateOrSealGameDayDate(
                 statsRevision: nextRevision,
                 boxscore,
                 narrative,
+                shotMap: (state as any).shotMap || null,
               };
               await persistArchivedGameRecord(nextGameRecord, { flushDisk: false });
               chroniclesProcessed += 1;

@@ -15,6 +15,7 @@
     "verify:integrity": "tsx scripts/verify-radarnba-integrity.ts",
     "backup:code": "tsx scripts/create-radarnba-backup.ts",
     "sync:nba": "tsx scripts/sync-nba-snapshot.ts",
+    "sync:tracking": "tsx scripts/sync-optical-tracking.ts",
     "sync:career": "tsx scripts/sync-career-history.ts",
     "archive:gameday": "tsx scripts/consolidate-gameday-archive.ts",
     "archive:verify": "tsx scripts/verify-gameday-archive-health.ts"

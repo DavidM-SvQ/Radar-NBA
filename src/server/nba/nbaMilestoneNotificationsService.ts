@@ -27,6 +27,15 @@ import {
 } from "./nbaCoreUtils.ts";
 import { buildSingleSeasonDataset, getFullLeagueMemory } from "./nbaDatasetAndBootstrap.ts";
 import { getCompletedSpecialExhibitionGames2027 } from "../nbaSnapshotStore.ts";
+import { buildLeagueContractsPayload } from "../contractsService.ts";
+import {
+  TPE_ALERT_MAX_DAYS,
+  TPE_ALERT_MIN_AMOUNT,
+  TPE_CRITICAL_MAX_DAYS,
+  flattenLeagueTradeExceptions,
+  formatTpeDateEs,
+  getExpiringTradeExceptionAlerts,
+} from "../../utils/tradeExceptionsEngine.ts";
 
 function mapNotifIdToTriggerKey(notifId) {
   const id = String(notifId || "");
@@ -1064,6 +1073,54 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
     } catch {
       // Non-fatal if heroic snapshot unavailable
     }
+  }
+
+  // Grupo 4: Alertas automáticas de caducidad de Trade Exceptions (TPE <30d y >=$5M)
+  try {
+    const contractsPayload = await buildLeagueContractsPayload({
+      players,
+      teams,
+      forceRefresh: false,
+    });
+    const expiringTpes = getExpiringTradeExceptionAlerts(
+      flattenLeagueTradeExceptions(contractsPayload),
+      TPE_ALERT_MIN_AMOUNT,
+      TPE_ALERT_MAX_DAYS
+    ).slice(0, 6);
+    const alertDate = latestDate || new Date().toISOString().slice(0, 10);
+    for (const tpe of expiringTpes) {
+      const matchedTeam = teams.find(
+        (tm) => String(tm.abbreviation || "").toUpperCase() === tpe.teamAbbr.toUpperCase()
+      );
+      const amountM = `$${(tpe.amount / 1_000_000).toFixed(1)}M`;
+      const isCritical = tpe.daysRemaining <= TPE_CRITICAL_MAX_DAYS;
+      pushNotif(
+        {
+          id: `tpeexp:${tpe.teamAbbr}:${tpe.id}`,
+          category: "imminent",
+          severity: isCritical ? "epic" : "high",
+          title:
+            tpe.daysRemaining === 0
+              ? `Caduca hoy: TPE de ${amountM} de ${tpe.teamName}`
+              : `TPE por caducar (${tpe.daysRemaining}d): ${tpe.teamName} (${amountM})`,
+          detail: `${tpe.originSummaryEs}. Caduca el ${formatTpeDateEs(tpe.expirationDate)} · ${
+            tpe.cbaEligibility === "usable"
+              ? "Utilizable en traspasos (activa Hard Cap al 1er Apron)"
+              : "Bloqueada actualmente por Apron"
+          }.`,
+          badgeText: tpe.daysRemaining === 0 ? "TPE HOY" : `TPE ${tpe.daysRemaining}d`,
+          date: alertDate,
+          entityType: "team",
+          entityId: matchedTeam?.id || tpe.teamAbbr,
+          entityName: tpe.teamName,
+          teamAbbr: tpe.teamAbbr,
+          isImminent: true,
+        },
+        isCritical ? 86 : 74
+      );
+    }
+  } catch {
+    // Non-fatal if contracts snapshot unavailable
   }
 
   const noGroupSet = new Set(Array.isArray(cfg.noGroupTriggerKeys) ? cfg.noGroupTriggerKeys : []);

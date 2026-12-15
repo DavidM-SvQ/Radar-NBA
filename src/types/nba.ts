@@ -3065,6 +3065,66 @@ export interface TeamCapExceptionItem {
   noteEs: string;
 }
 
+export type TradeExceptionUrgency = 'ok' | 'expiring_30d' | 'expiring_7d' | 'expired';
+
+export type TradeExceptionCbaEligibility =
+  | 'usable'
+  | 'blocked_first_apron'
+  | 'blocked_second_apron';
+
+export interface TradeExceptionRecord {
+  id: string;
+  teamAbbr: string;
+  teamName: string;
+  conference: 'East' | 'West';
+  amount: number;
+  expirationDate: string; // YYYY-MM-DD
+  createdDate: string; // YYYY-MM-DD (1 calendar year before expiration)
+  daysRemaining: number;
+  urgency: TradeExceptionUrgency;
+  originPlayerId: string | null;
+  originPlayerName: string | null;
+  originPlayerHeadshot?: string;
+  originFromTeamAbbr: string | null;
+  originFromTeamName: string | null;
+  originSummaryEs: string;
+  originTradeId?: string | null;
+  cbaTier: CbaTeamTier;
+  cbaEligibility: TradeExceptionCbaEligibility;
+  triggersFirstApronHardCap: boolean;
+  cbaEligibilityNoteEs: string;
+  source: 'fanspo_official';
+}
+
+export interface LeagueTradeExceptionsSummary {
+  totalActiveCount: number;
+  teamsWithExceptionsCount: number;
+  totalActiveAmount: number;
+  usableCount: number;
+  usableAmount: number;
+  blockedByApronCount: number;
+  expiringSoon30dCount: number;
+  expiringCritical7dCount: number;
+  alertCandidatesCount: number;
+  largestException: {
+    id: string;
+    teamAbbr: string;
+    teamName: string;
+    amount: number;
+    originPlayerName: string | null;
+    expirationDate: string;
+    daysRemaining: number;
+  } | null;
+}
+
+export interface LeagueTradeExceptionsPayload {
+  generatedAt: string;
+  referenceDateIso: string;
+  source: 'espn_live' | 'disk_cache' | 'fallback_estimated';
+  summary: LeagueTradeExceptionsSummary;
+  exceptions: TradeExceptionRecord[];
+}
+
 export interface TeamCapSheet {
   teamId: string;
   teamAbbr: string;
@@ -3100,6 +3160,8 @@ export interface TeamCapSheet {
     '2029-30': number;
   };
   availableExceptions: TeamCapExceptionItem[];
+  tradeExceptions?: TradeExceptionRecord[];
+  totalTradeExceptionAmount?: number;
   players: PlayerContractRecord[];
 }
 
@@ -3118,6 +3180,7 @@ export interface LeagueContractsPayload {
     lowestPayrollTeamAbbr: string | null;
     tierCounts: Record<CbaTeamTier, number>;
   };
+  tradeExceptionsSummary?: LeagueTradeExceptionsSummary;
   teams: TeamCapSheet[];
 }
 
@@ -3736,10 +3799,327 @@ export interface LeagueNewsPayload {
   items: NbaNewsItem[];
 }
 
+// ============================================================================
+// Fase 36: Mapa de Disparos por Zonas (Partido y Jornada)
+// ============================================================================
+export type ShotZoneId =
+  | 'restrictedArea'
+  | 'paintNonRa'
+  | 'midRange'
+  | 'leftCorner3'
+  | 'rightCorner3'
+  | 'aboveBreak3';
 
+export type ShotDominatorMode = 'absolute' | 'relative';
 
+export type ShotQuarterFilter = 'all' | '1' | '2' | '3' | '4' | 'ot' | 'clutch';
 
+export interface GameShotPoint {
+  xFt: number;
+  yFt: number;
+  zoneId: ShotZoneId;
+  made: boolean;
+  ptsValue: 2 | 3;
+  teamAbbr: string;
+  playerId: string;
+  playerName: string;
+  period: number;
+  clock: string;
+  distanceFt: number | null;
+  shotTypeEs: string;
+  isClutch?: boolean;
+}
 
+export interface ShotZoneAggregate {
+  zoneId: ShotZoneId;
+  fgm: number;
+  fga: number;
+  fgPct: number;
+  pts: number;
+  freqPct: number;
+  efgPct: number;
+}
 
+export interface GameShotMapTeamBucket {
+  teamAbbr: string;
+  totalFgm: number;
+  totalFga: number;
+  totalFgPct: number;
+  totalPts: number;
+  totalEfgPct: number;
+  zones: Record<ShotZoneId, ShotZoneAggregate>;
+}
 
+export interface GameShotMapPlayerBucket {
+  playerId: string;
+  playerName: string;
+  teamAbbr: string;
+  totalFgm: number;
+  totalFga: number;
+  totalFgPct: number;
+  totalPts: number;
+  zones: Record<ShotZoneId, ShotZoneAggregate>;
+}
 
+export interface GameShotMapPayload {
+  version: 1;
+  eventId: string;
+  gameDate: string;
+  awayAbbr: string;
+  homeAbbr: string;
+  awayScore?: number | null;
+  homeScore?: number | null;
+  source: 'nba_pbp' | 'espn_pbp' | 'none';
+  totalShots: number;
+  generatedAt: string;
+  overall: GameShotMapTeamBucket;
+  away: GameShotMapTeamBucket;
+  home: GameShotMapTeamBucket;
+  players: GameShotMapPlayerBucket[];
+  shots: GameShotPoint[];
+  archiveMeta?: GameDayArchiveMeta;
+}
+
+export interface GameDayShotMapTeamEntry extends GameShotMapTeamBucket {
+  eventId: string;
+  opponentAbbr: string;
+  matchupLabel: string;
+  scoreDisplay?: string;
+}
+
+export interface GameDayShotMapPlayerEntry extends GameShotMapPlayerBucket {
+  eventId: string;
+  opponentAbbr: string;
+  matchupLabel: string;
+}
+
+export interface GameDayShotMapPayload {
+  version: 1;
+  date: string;
+  gamesCount: number;
+  gamesWithShotMap: number;
+  totalShots: number;
+  generatedAt: string;
+  overall: GameShotMapTeamBucket;
+  teams: GameDayShotMapTeamEntry[];
+  players: GameDayShotMapPlayerEntry[];
+  archiveMeta?: GameDayArchiveMeta;
+}
+
+// ============================================================================
+// Fase 37A: Central de 10 Nuevas Métricas de Coste Cero (sobre data/)
+// ============================================================================
+export type ZeroCostMetricId =
+  | 'smoe'
+  | 'heliocentrism'
+  | 'ghost_assists'
+  | 'motor_fatigue'
+  | 'defense_boxout'
+  | 'foul_magnet'
+  | 'playoff_riser'
+  | 'contract_surplus'
+  | 'luck_regression'
+  | 'pace_dependency';
+
+export type ZeroCostScope = 'player' | 'team';
+
+export interface ZeroCostPlayerRow {
+  playerId: string;
+  playerName: string;
+  teamId: string;
+  teamAbbr: string;
+  teamName: string;
+  conference: 'East' | 'West';
+  position: string;
+  gp: number;
+  mpg: number;
+  totalMin: number;
+  ptsPg: number;
+  astPg: number;
+  tsPct: number;
+  usgPct: number;
+  gmScPg: number;
+  isRookieScale: boolean;
+  isTwoWay: boolean;
+  // 01. Calidad de Tiro (xFG% / xEFG%) y SMOE
+  shotFgaTotal: number;
+  realFgPct: number | null;
+  expectedFgPct: number | null;
+  smoeFg: number | null;
+  realEfgPct: number | null;
+  expectedEfgPct: number | null;
+  smoeEfg: number | null;
+  shotQualityDelta: number | null;
+  // 02. Heliocentrismo vs Valor Sin Balón (Off-Ball)
+  timeOfPossPg: number | null;
+  avgDribPerTouch: number | null;
+  avgSecPerTouch: number | null;
+  pctAstFgm: number | null;
+  pctUastFgm: number | null;
+  catchShootEfgPct: number | null;
+  ptsPerTouch: number | null;
+  heliocentrismIndex: number | null;
+  offBallIndex: number | null;
+  creatorArchetype: 'Heliocéntrico' | 'Creador Híbrido' | 'Conector Off-Ball' | 'Finalizador' | null;
+  // 03. Playmaking Real y Asistencias Fantasma
+  potentialAstPg: number | null;
+  ghostAstPg: number | null;
+  teammateConvPct: number | null;
+  teammateConvDelta: number | null;
+  secondaryAstPg: number | null;
+  astPtsCreatedPg: number | null;
+  screenAstPtsPg: number | null;
+  totalCreationPtsPg: number | null;
+  // 04. Motor Físico e Impuesto de Fatiga B2B
+  milesPer36: number | null;
+  avgSpeed: number | null;
+  avgSpeedOff: number | null;
+  avgSpeedDef: number | null;
+  b2bGames: number;
+  restedGames: number;
+  b2bPtsPg: number | null;
+  restedPtsPg: number | null;
+  b2bPtsDelta: number | null;
+  b2bTsDelta: number | null;
+  // 05. Impacto Defensivo Ajustado y Valor de Box-Out
+  dFgaPg: number | null;
+  pctPlusMinus: number | null;
+  dfgImpactScore: number | null;
+  deflectionsPg: number | null;
+  chargesDrawnPg: number | null;
+  hustleDisruption36: number | null;
+  boxOutsPg: number | null;
+  boxOutTeamRebsPg: number | null;
+  boxOutTeamRebPct: number | null;
+  // 06. Imán de Faltas y Disciplina Táctica
+  pfdPg: number | null;
+  pfPg: number | null;
+  foulMagnet36: number | null;
+  violationsPer36: number | null;
+  avoidableViolationsTotal: number | null;
+  // 07. Playoff Riser vs Playoff Dropper
+  playoffGames: number;
+  regularGamesCareer: number;
+  poPtsDelta: number | null;
+  poTsDelta: number | null;
+  poAstTovDelta: number | null;
+  poRebDelta: number | null;
+  playoffRiserScore: number | null;
+  playoffTier: 'Playoff Riser' | 'Estable' | 'Playoff Dropper' | null;
+  // 08. Excedente Contractual
+  salaryM: number | null;
+  estimatedValueM: number | null;
+  contractSurplusM: number | null;
+  costPer100GmScM: number | null;
+  // 10. Acelerador de Ritmo (Pace Push) & On-Off
+  paceOn: number | null;
+  paceOff: number | null;
+  pacePush: number | null;
+  onOffNetDiff: number | null;
+  onOffMinOn: number;
+}
+
+export interface ZeroCostTeamRow {
+  teamId: string;
+  teamAbbr: string;
+  teamName: string;
+  conference: 'East' | 'West';
+  wins: number;
+  losses: number;
+  gp: number;
+  winPct: number;
+  avgPointsFor: number;
+  avgPointsAgainst: number;
+  netRtg: number;
+  // 01. Calidad de Tiro (xFG% / xEFG%) y SMOE
+  shotFgaTotal: number;
+  realFgPct: number | null;
+  expectedFgPct: number | null;
+  smoeFg: number | null;
+  realEfgPct: number | null;
+  expectedEfgPct: number | null;
+  smoeEfg: number | null;
+  shotQualityDelta: number | null;
+  // 03. Playmaking Real y Asistencias Fantasma
+  astPg: number;
+  potentialAstPg: number | null;
+  ghostAstPg: number | null;
+  teammateConvPct: number | null;
+  secondaryAstPg: number | null;
+  screenAstPtsPg: number | null;
+  totalCreationPtsPg: number | null;
+  // 04. Motor Físico e Impuesto de Fatiga B2B
+  distMilesPg: number | null;
+  avgSpeed: number | null;
+  b2bGames: number;
+  restedGames: number;
+  b2bWinPct: number | null;
+  restedWinPct: number | null;
+  b2bWinPctDelta: number | null;
+  b2bNetDelta: number | null;
+  // 05. Impacto Defensivo Ajustado y Valor de Box-Out
+  defRating: number | null;
+  pctPlusMinus: number | null;
+  dfgImpactScore: number | null;
+  deflectionsPg: number | null;
+  chargesDrawnPg: number | null;
+  hustleDisruptionPg: number | null;
+  boxOutsPg: number | null;
+  boxOutTeamRebsPg: number | null;
+  boxOutTeamRebPct: number | null;
+  // 06. Imán de Faltas y Disciplina Táctica
+  pfdPg: number | null;
+  pfPg: number | null;
+  foulMagnetPg: number | null;
+  violationsPg: number | null;
+  // 08. Coste de Nómina Lesionada
+  activePayrollM: number | null;
+  injuredPayrollM: number;
+  injuredPayrollPct: number;
+  outOrDoubtfulCount: number;
+  questionableCount: number;
+  healthyPayrollM: number | null;
+  topInjuredPlayerName: string | null;
+  topInjuredSalaryM: number | null;
+  // 09. Radar de Suerte y Regresión a la Media
+  pythagoreanWins: number;
+  luckWinsDelta: number;
+  oppFg3Pct: number | null;
+  opp3PtLuckDelta: number | null;
+  clutchGp: number;
+  clutchWinPct: number | null;
+  clutchVsOverallDelta: number | null;
+  luckCompositeScore: number;
+  luckVerdict: 'Sobrevalorado · Riesgo de regresión' | 'Infravalorado · Potencial rebote' | 'Rendimiento sostenible';
+  // 10. Dependencia de Estrellas y Pace Push Colectivo
+  pillarPlayerId: string | null;
+  pillarPlayerName: string | null;
+  pillarOnOffNetDiff: number | null;
+  pillarPacePush: number | null;
+  gamesWithPillar: number;
+  gamesWithoutPillar: number;
+  winPctWithPillar: number | null;
+  winPctWithoutPillar: number | null;
+  starDependencyIndex: number | null;
+}
+
+export interface ZeroCostLeagueBenchmarks {
+  leagueAvgFgPct: number;
+  leagueAvgEfgPct: number;
+  leagueAvgOppFg3Pct: number;
+  leagueAvgTeammateConvPct: number;
+  leagueZoneFgPct: Record<ShotZoneId, number>;
+  avgTeamPayrollM: number;
+  qualifiedPlayersCount: number;
+  totalPlayersCount: number;
+  totalTeamsCount: number;
+}
+
+export interface ZeroCostAnalyticsPayload {
+  version: 1;
+  seasonLabel: string;
+  generatedAt: string;
+  benchmarks: ZeroCostLeagueBenchmarks;
+  players: ZeroCostPlayerRow[];
+  teams: ZeroCostTeamRow[];
+}

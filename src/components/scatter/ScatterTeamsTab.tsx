@@ -57,11 +57,14 @@ import {
   type HeroicSnapshotCacheMap,
 } from './scatterHelpers';
 
+import type { IndexedZeroCostAnalytics } from '../../utils/zeroCostClient';
+
 export interface ScatterTeamsTabProps {
   enrichedTeams: EnrichedTeamMetricData[];
   leagueTeams2027: TeamSummary[];
   teamAdvCache: AdvSnapshotCacheMap;
   heroicCache: HeroicSnapshotCacheMap;
+  zeroCostData?: IndexedZeroCostAnalytics | null;
   seasonToken: string;
   groupedTeamMetrics: Array<{ id: string; label: string; metrics: ScatterMetricDefinition[] }>;
   isMetricAllowed: (metricId: string) => boolean;
@@ -83,6 +86,7 @@ export function ScatterTeamsTab({
   leagueTeams2027,
   teamAdvCache,
   heroicCache,
+  zeroCostData,
   seasonToken,
   groupedTeamMetrics,
   isMetricAllowed,
@@ -109,7 +113,7 @@ export function ScatterTeamsTab({
   const [tooltipDismissed, setTooltipDismissed] = useState(false);
 
   const attachTeamSnapshot = (t: TeamSummary, tok: string) =>
-    attachTeamSnapshotData(t, tok, teamAdvCache, heroicCache);
+    attachTeamSnapshotData(t, tok, teamAdvCache, heroicCache, zeroCostData);
 
   // Active Team Metric Objects
   const teamMetricX = useMemo(
@@ -193,7 +197,7 @@ export function ScatterTeamsTab({
       )
       .filter((v): v is number => v !== null && !Number.isNaN(v));
     return vals.length > 0 ? roundToMetricDecimals(mean(vals), teamMetricX.decimals) : 0;
-  }, [leagueTeams2027, teamMetricX, teamAdvCache, heroicCache, leagueMeanToken]);
+  }, [leagueTeams2027, teamMetricX, teamAdvCache, heroicCache, zeroCostData, leagueMeanToken]);
 
   const leagueTeamMeanY = useMemo(() => {
     if (leagueTeams2027.length === 0) return 0;
@@ -207,7 +211,7 @@ export function ScatterTeamsTab({
       )
       .filter((v): v is number => v !== null && !Number.isNaN(v));
     return vals.length > 0 ? roundToMetricDecimals(mean(vals), teamMetricY.decimals) : 0;
-  }, [leagueTeams2027, teamMetricY, teamAdvCache, heroicCache, leagueMeanToken]);
+  }, [leagueTeams2027, teamMetricY, teamAdvCache, heroicCache, zeroCostData, leagueMeanToken]);
 
   const filteredTeamMeanX = useMemo(() => {
     const vals = filteredTeams
@@ -259,7 +263,7 @@ export function ScatterTeamsTab({
         )
       )
       .filter((v): v is number => v !== null && !Number.isNaN(v));
-  }, [leagueTeams2027, teamMetricX, teamAdvCache, heroicCache, leagueMeanToken]);
+  }, [leagueTeams2027, teamMetricX, teamAdvCache, heroicCache, zeroCostData, leagueMeanToken]);
 
   const teamGaussianReferenceValues = useMemo(() => {
     if (effectiveTeamMeanScope === 'filtered' && gaussianTeams.length >= 3) {

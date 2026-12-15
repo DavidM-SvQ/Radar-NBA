@@ -16,6 +16,8 @@ import type {
   GameInactiveOrDnpItem,
   GameNarrativePayload,
   GameOfficialReportData,
+  GameShotMapPayload,
+  ShotZoneId,
 } from '../../types/nba';
 import {
   renderEditorialParagraphs,
@@ -28,6 +30,7 @@ import {
   getAbsenceStatusMeta,
 } from './scoutingHelpers';
 import { ScoutingNextGamesSection } from './ScoutingNextGamesSection';
+import { ChronicleShotMapPreviewCard } from '../shotmap/ChronicleShotMapPreviewCard';
 import { useThemeStyle } from '../../context/ThemeStyleContext';
 
 export interface ScoutingChronicleTabProps {
@@ -37,6 +40,11 @@ export interface ScoutingChronicleTabProps {
   loadingNarrative: boolean;
   narrativeError: string | null;
   onRetryNarrative: () => void;
+  shotMap?: GameShotMapPayload | null;
+  loadingShotMap?: boolean;
+  shotMapError?: string | null;
+  onRetryShotMap?: () => void;
+  onOpenShotMapTab?: (zoneId?: ShotZoneId | null) => void;
   onClose: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
 }
@@ -168,6 +176,11 @@ export function ScoutingChronicleTab({
   loadingNarrative,
   narrativeError,
   onRetryNarrative,
+  shotMap = null,
+  loadingShotMap = false,
+  shotMapError = null,
+  onRetryShotMap,
+  onOpenShotMapTab,
   onClose,
   onInspectEntity,
 }: ScoutingChronicleTabProps) {
@@ -1050,6 +1063,19 @@ export function ScoutingChronicleTab({
                             )}
                           </section>
                         )}
+
+                      {/* FASE 36: RESUMEN COMPACTO DEL MAPA DE DISPAROS POR ZONAS */}
+                      {onOpenShotMapTab && (
+                        <div className="pt-6 border-t border-[#1E293B]">
+                          <ChronicleShotMapPreviewCard
+                            shotMap={shotMap}
+                            loading={loadingShotMap}
+                            error={shotMapError}
+                            onRetry={onRetryShotMap || (() => {})}
+                            onOpenFullShotMap={onOpenShotMapTab}
+                          />
+                        </div>
+                      )}
 
                       {/* SECTION 03: FACTOR X Y DUELO DE LÍDERES */}
                       {narrative && (

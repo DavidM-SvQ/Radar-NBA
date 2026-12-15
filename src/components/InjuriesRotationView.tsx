@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -34,6 +34,7 @@ import { STICKY_THEAD_CLASS, compareSortValues } from '../utils/tableSort';
 import { useThemeStyle } from '../context/ThemeStyleContext';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { useHoverPreview } from '../context/HoverPreviewContext';
+import { useResolvedSubmenus } from '../context/SidebarMenuConfigContext';
 
 interface InjuriesRotationViewProps {
   injuriesData: InjuriesRotationPayload | null;
@@ -87,7 +88,24 @@ export function InjuriesRotationView({
 }: InjuriesRotationViewProps) {
   const { isV2, isV3 } = useThemeStyle();
   const { showPreview, hidePreview } = useHoverPreview();
-  const [activeTab, setActiveTab] = useState<InjuriesTab>('teams');
+  const baseInjuryTabs = useMemo(
+    () => [
+      { id: 'teams' as const, label: 'Impacto por Equipo' },
+      { id: 'beneficiaries' as const, label: 'Oportunidades en Rotación' },
+      { id: 'report' as const, label: 'Parte Médico Completo' },
+    ],
+    []
+  );
+  const resolvedSubmenus = useResolvedSubmenus('injuries', baseInjuryTabs);
+  const [activeTab, setActiveTab] = useState<InjuriesTab>(
+    () => resolvedSubmenus.defaultTabId
+  );
+
+  useEffect(() => {
+    if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === activeTab)) {
+      setActiveTab(resolvedSubmenus.defaultTabId);
+    }
+  }, [resolvedSubmenus, activeTab]);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [confFilter, setConfFilter] = useState<'all' | 'East' | 'West'>('all');
   const [teamFilter, setTeamFilter] = useState<string>('all');
@@ -580,22 +598,14 @@ export function InjuriesRotationView({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {/* Segmented View Tabs */}
           <div className="inline-flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg self-start overflow-x-auto max-w-full">
-            {(
-              [
-                { id: 'teams', label: 'Impacto por Equipo', count: filteredTeams.length },
-                {
-                  id: 'beneficiaries',
-                  label: 'Oportunidades en Rotación',
-                  count: filteredBeneficiaries.length,
-                },
-                {
-                  id: 'report',
-                  label: 'Parte Médico Completo',
-                  count: filteredEntries.length,
-                },
-              ] as const
-            ).map((tab) => {
+            {resolvedSubmenus.visibleItems.map((tab) => {
               const active = activeTab === tab.id;
+              const tabCount =
+                tab.id === 'teams'
+                  ? filteredTeams.length
+                  : tab.id === 'beneficiaries'
+                  ? filteredBeneficiaries.length
+                  : filteredEntries.length;
               return (
                 <button
                   key={tab.id}
@@ -613,7 +623,7 @@ export function InjuriesRotationView({
                       active ? 'text-slate-950/75' : 'text-slate-400'
                     }`}
                   >
-                    {tab.count}
+                    {tabCount}
                   </span>
                 </button>
               );
