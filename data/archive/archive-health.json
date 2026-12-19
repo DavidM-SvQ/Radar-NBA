@@ -1,8 +1,45 @@
 {
   "version": 1,
-  "updatedAt": 1797608720756,
-  "lastVerifiedAt": "2026-12-17T23:36:33.060Z",
+  "updatedAt": 1797692341828,
+  "lastVerifiedAt": "2026-12-18T23:41:17.102Z",
   "recentRuns": [
+    {
+      "id": "github_actions-1797692341828",
+      "timestamp": "2026-12-19T14:59:01.828Z",
+      "source": "github_actions",
+      "status": "ok",
+      "summary": "2 jornada(s) procesada(s): 2026-12-18, 2026-12-16.",
+      "datesProcessed": [
+        "2026-12-18",
+        "2026-12-16"
+      ],
+      "errors": [],
+      "durationMs": 31764
+    },
+    {
+      "id": "verify_cron-1797637277102",
+      "timestamp": "2026-12-18T23:41:17.102Z",
+      "source": "verify_cron",
+      "status": "ok",
+      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
+      "datesProcessed": [
+        "2026-12-17"
+      ],
+      "errors": [],
+      "durationMs": 13120
+    },
+    {
+      "id": "verify_cron-1797611320460",
+      "timestamp": "2026-12-18T16:28:40.460Z",
+      "source": "verify_cron",
+      "status": "ok",
+      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
+      "datesProcessed": [
+        "2026-12-17"
+      ],
+      "errors": [],
+      "durationMs": 12747
+    },
     {
       "id": "github_actions-1797608720756",
       "timestamp": "2026-12-18T15:45:20.756Z",
@@ -113,40 +150,6 @@
       ],
       "errors": [],
       "durationMs": 12015
-    },
-    {
-      "id": "github_actions-1797394690348",
-      "timestamp": "2026-12-16T04:18:10.348Z",
-      "source": "github_actions",
-      "status": "ok",
-      "summary": "Revisión diaria sin jornadas pendientes (última: 2026-12-14).",
-      "datesProcessed": [],
-      "errors": [],
-      "durationMs": 12354
-    },
-    {
-      "id": "admin_manual-1797371573059",
-      "timestamp": "2026-12-15T21:52:53.059Z",
-      "source": "admin_manual",
-      "status": "ok",
-      "summary": "Admin (seal · solo stats) 2025-12-28: 6/6 actas, 0/6 crónicas.",
-      "datesProcessed": [
-        "2025-12-28"
-      ],
-      "errors": [],
-      "durationMs": 809
-    },
-    {
-      "id": "admin_manual-1797371572082",
-      "timestamp": "2026-12-15T21:52:52.082Z",
-      "source": "admin_manual",
-      "status": "ok",
-      "summary": "Admin (seal · solo stats) 2025-12-29: 11/11 actas, 0/11 crónicas.",
-      "datesProcessed": [
-        "2025-12-29"
-      ],
-      "errors": [],
-      "durationMs": 1383
     }
   ]
 }

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": 1797608719549,
+  "updatedAt": 1797692340760,
   "dates": {
     "2026-12-07": {
       "date": "2026-12-07",
@@ -4057,7 +4057,7 @@
     "2026-12-16": {
       "date": "2026-12-16",
       "seasonLabel": "2026-27",
-      "status": "consolidated",
+      "status": "sealed",
       "gamesCount": 13,
       "eventIds": [
         "0022600377",
@@ -4081,9 +4081,9 @@
       "archivedBoxscoresCount": 13,
       "archivedGameChroniclesCount": 0,
       "consolidatedAt": 1797493983739,
-      "statsRefreshedAt": 1797522428605,
-      "sealedAt": null,
-      "statsRevision": 1,
+      "statsRefreshedAt": 1797692335579,
+      "sealedAt": 1797692335579,
+      "statsRevision": 2,
       "archiveMonth": "2026-12"
     },
     "2026-12-17": {
@@ -4104,6 +4104,37 @@
       "archivedGameChroniclesCount": 1,
       "consolidatedAt": 1797576251505,
       "statsRefreshedAt": 1797608706453,
+      "sealedAt": null,
+      "statsRevision": 1,
+      "archiveMonth": "2026-12"
+    },
+    "2026-12-18": {
+      "date": "2026-12-18",
+      "seasonLabel": "2026-27",
+      "status": "consolidated",
+      "gamesCount": 12,
+      "eventIds": [
+        "0022600390",
+        "0022600386",
+        "0022600395",
+        "0022600388",
+        "0022600392",
+        "0022600389",
+        "0022600394",
+        "0022600385",
+        "0022600384",
+        "0022600387",
+        "0022600393",
+        "0022600391"
+      ],
+      "hasGameDay": true,
+      "hasAlerts": true,
+      "hasDailyChronicle": true,
+      "dailyChronicleEngineMode": "gemini_search",
+      "archivedBoxscoresCount": 12,
+      "archivedGameChroniclesCount": 0,
+      "consolidatedAt": 1797682113447,
+      "statsRefreshedAt": 1797692323313,
       "sealedAt": null,
       "statsRevision": 1,
       "archiveMonth": "2026-12"
