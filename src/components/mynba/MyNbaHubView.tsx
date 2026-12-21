@@ -1,7 +1,8 @@
-import { useMemo, useState, type FocusEvent, type MouseEvent } from 'react';
+import { useEffect, useMemo, useState, type FocusEvent, type MouseEvent } from 'react';
 import {
   Activity,
   ArrowUpRight,
+  BellRing,
   CalendarDays,
   Flame,
   HeartPulse,
@@ -25,12 +26,19 @@ import type {
 } from '../../utils/exportSocialCard';
 import { buildInjuriesLookupIndex } from '../../utils/injuriesClient';
 import { buildNextDaySlatePreview } from '../../utils/matchupPreviewEngine';
+import {
+  evaluateScoutingRules,
+  loadScoutingRules,
+  saveScoutingRules,
+  type ScoutingRule,
+} from '../../utils/scoutingRulesEngine';
 import { buildStandingsReport } from '../../utils/standingsPlayoffsEngine';
 import { STATIC_SCHEDULE_2027, getEasternTodayIso } from '../../utils/staticSchedule';
 import { PlayerAvatar, TeamLogo, getTeamBrandColors } from '../NbaVisuals';
 import { SocialExportToolbar } from '../standings/SocialExportToolbar';
 import { MyNbaFavoritePicker } from './MyNbaFavoritePicker';
 import { MyNbaL5Sparkline } from './MyNbaL5Sparkline';
+import { MyNbaScoutingRulesPanel } from './MyNbaScoutingRulesPanel';
 
 interface MyNbaHubViewProps {
   teams: TeamSummary[];
@@ -102,7 +110,26 @@ export function MyNbaHubView({
   onOpenGamedayDate,
 }: MyNbaHubViewProps) {
   const [pickerManualToggle, setPickerManualToggle] = useState<boolean | null>(null);
+  const [activeMyNbaTab, setActiveMyNbaTab] = useState<'overview' | 'rules'>('overview');
+  const [scoutingRules, setScoutingRules] = useState<ScoutingRule[]>(() =>
+    loadScoutingRules()
+  );
   const { showPreview, hidePreview } = useHoverPreview();
+
+  useEffect(() => {
+    saveScoutingRules(scoutingRules);
+  }, [scoutingRules]);
+
+  const scoutingMatches = useMemo(
+    () =>
+      evaluateScoutingRules({
+        rules: scoutingRules,
+        players,
+        teams,
+        watchlistIds,
+      }),
+    [scoutingRules, players, teams, watchlistIds]
+  );
 
   const getTeamHoverProps = (teamId: string) => ({
     onMouseEnter: (e: MouseEvent<HTMLElement>) =>
@@ -417,7 +444,7 @@ export function MyNbaHubView({
   }, [favoritePlayers]);
 
   const totalActiveAlerts = useMemo(() => {
-    let count = 0;
+    let count = scoutingMatches.length;
     for (const ft of favoriteTeams) {
       if (ft.teamInj && ft.teamInj.outOrIrCount > 0) count += ft.teamInj.outOrIrCount;
     }
@@ -427,7 +454,7 @@ export function MyNbaHubView({
       count += fp.activeAnomalies.length;
     }
     return count;
-  }, [favoriteTeams, favoritePlayers]);
+  }, [favoriteTeams, favoritePlayers, scoutingMatches]);
 
   const buildSocialConfig = (format: SocialExportFormat): SocialCardExportConfig => {
     const rows: SocialCardExportConfig['rows'] = [
@@ -583,19 +610,77 @@ export function MyNbaHubView({
           </div>
         </div>
 
-        <div className="p-3.5 sm:p-4">
+        <button
+          type="button"
+          onClick={() => setActiveMyNbaTab('rules')}
+          className="p-3.5 sm:p-4 text-left hover:bg-[#182338]/60 transition-colors rounded-br-xl lg:rounded-r-xl"
+          title="Abrir Reglas de Scouting Personalizadas"
+        >
           <div className="text-[11px] text-slate-400">Radar de alertas</div>
           <div className="font-mono tabular-nums text-lg font-bold text-sky-300 mt-0.5">
-            {hasAnyFavorites ? totalActiveAlerts : '—'}
+            {hasAnyFavorites || scoutingMatches.length > 0 ? totalActiveAlerts : '—'}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-            Bajas confirmadas, rachas y anomalías activas
+            {scoutingMatches.length > 0
+              ? `${scoutingMatches.length} por tus reglas · bajas y rachas`
+              : 'Bajas confirmadas, rachas y reglas'}
           </div>
-        </div>
+        </button>
       </div>
 
-      {/* Inline Visual Picker (Auto-open when empty, toggleable anytime) */}
-      {isPickerOpen && (
+      {/* Editorial Sub-Navigation: Resumen y Seguimiento | Reglas de Scouting */}
+      <div className="flex items-center gap-1 border-b border-[#1E293B]">
+        <button
+          type="button"
+          onClick={() => setActiveMyNbaTab('overview')}
+          className={`px-3.5 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
+            activeMyNbaTab === 'overview'
+              ? 'border-orange-500 text-slate-100'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Resumen y Seguimiento
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveMyNbaTab('rules')}
+          className={`px-3.5 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors inline-flex items-center gap-2 whitespace-nowrap ${
+            activeMyNbaTab === 'rules'
+              ? 'border-orange-500 text-slate-100'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <BellRing className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+          <span>Reglas de Scouting</span>
+          <span
+            className={`font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded ${
+              scoutingMatches.length > 0
+                ? 'bg-orange-500/15 text-orange-300'
+                : 'bg-[#182338] text-slate-400'
+            }`}
+          >
+            {scoutingMatches.length}
+          </span>
+        </button>
+      </div>
+
+      {/* TAB 2 — REGLAS DE SCOUTING PERSONALIZADAS (Works even with 0 favorites) */}
+      {activeMyNbaTab === 'rules' && (
+        <MyNbaScoutingRulesPanel
+          players={players}
+          teams={teams}
+          watchlistIds={watchlistIds}
+          seasonLabel={seasonLabel}
+          rules={scoutingRules}
+          matches={scoutingMatches}
+          onChangeRules={setScoutingRules}
+          onToggleWatchlist={onToggleWatchlist}
+          onInspectEntity={onInspectEntity}
+        />
+      )}
+
+      {/* TAB 1 — RESUMEN Y SEGUIMIENTO */}
+      {activeMyNbaTab === 'overview' && isPickerOpen && (
         <MyNbaFavoritePicker
           report={report}
           players={players}
@@ -606,8 +691,75 @@ export function MyNbaHubView({
         />
       )}
 
+      {/* Compact Active Scouting Rules Strip in Overview when rules fire */}
+      {activeMyNbaTab === 'overview' && scoutingMatches.length > 0 && (
+        <section className="bg-[#131C2E] border border-orange-500/30 rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BellRing className="w-4 h-4 text-orange-400 shrink-0" />
+              <h3 className="font-display text-sm sm:text-base font-bold text-slate-100">
+                Alertas de tus Reglas de Scouting
+              </h3>
+              <span className="font-mono tabular-nums text-xs font-semibold text-orange-300">
+                ({scoutingMatches.length})
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveMyNbaTab('rules')}
+              className="text-xs font-semibold text-orange-400 hover:text-orange-300 inline-flex items-center gap-1 transition-colors"
+            >
+              <span>Gestionar reglas y ver todas</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {scoutingMatches.slice(0, 4).map((m) => (
+              <div
+                key={`overview-match-${m.id}`}
+                className="p-2.5 rounded-lg bg-[#0B1120] border border-[#1E293B] flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {m.entityType === 'player' ? (
+                    <PlayerAvatar
+                      playerId={m.entityId}
+                      name={m.entityName}
+                      teamAbbr={m.teamAbbr}
+                      size="xs"
+                    />
+                  ) : (
+                    <TeamLogo abbr={m.teamAbbr} size="xs" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onInspectEntity(m.entityType, m.entityId)}
+                        className="text-xs font-semibold text-slate-100 hover:text-orange-400 transition-colors truncate"
+                      >
+                        {m.entityName}
+                      </button>
+                      <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                        {m.teamAbbr}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-orange-300 truncate">
+                      {m.headline}
+                    </div>
+                  </div>
+                </div>
+                <span className="text-[10px] text-slate-500 shrink-0 max-w-[110px] truncate hidden sm:inline">
+                  {m.ruleName}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Main Content Blocks (Rendered as soon as at least 1 team or player is followed) */}
-      {hasAnyFavorites && (
+      {activeMyNbaTab === 'overview' && hasAnyFavorites && (
         <div className="space-y-8">
           {/* BLOCK 1 — PULSO DIARIO: ÚLTIMO PARTIDO Y PRÓXIMO CRUCE */}
           <section className="space-y-3">

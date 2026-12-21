@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { ColorMode } from '../types/nba';
+import { syncPwaThemeColorMeta } from '../utils/pwaOfflineSupport';
 
 export type { ColorMode };
 
@@ -58,6 +59,7 @@ function applyColorModeToDocument(mode: ColorMode): void {
   root.classList.add(mode);
   root.setAttribute('data-color-mode', mode);
   root.style.colorScheme = mode;
+  syncPwaThemeColorMeta(mode);
 }
 
 export function ColorModeProvider({

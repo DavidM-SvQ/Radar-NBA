@@ -12,6 +12,7 @@ import {
   ChevronUp,
   Clock,
   DollarSign,
+  GitBranch,
   HelpCircle,
   Layers,
   Lock,
@@ -36,6 +37,8 @@ import type {
   LeagueContractsPayload,
   LeagueTransactionsPayload,
   NbaTransactionItem,
+  PlayerSummary,
+  TeamSummary,
   TradeExceptionRecord,
 } from '../types/nba';
 import {
@@ -55,21 +58,33 @@ import {
 } from '../utils/tradeExceptionsEngine';
 import {
   fetchLeagueTransactionsClient,
+  formatTransactionDateEs,
   peekCachedTransactionsClient,
 } from '../utils/transactionsClient';
 import {
   buildDidacticTradePresets,
+  buildHistoricalTradeReplayState,
   estimateLuxuryTaxBill,
   evaluateMultiTeamTrade,
   type DidacticTradePreset,
 } from '../utils/tradeMachineEngine';
+import {
+  buildTradePlayoffsScenario,
+  type TradePlayoffsScenario,
+} from '../utils/tradePlayoffsBridgeEngine';
 import { ExportImageButton } from './ExportImageButton';
+import { SocialExportToolbar } from './standings/SocialExportToolbar';
+import type {
+  SocialCardExportConfig,
+  SocialExportFormat,
+} from '../utils/exportSocialCard';
 import {
   buildTableSnapshotBlob,
   buildTradeMachineSnapshotBlob,
   type TableSnapshotCell,
   type TradeMachineSnapshotAsset,
 } from '../utils/exportImageCard';
+import { CapSheetMultiYearWarRoomPanel } from './contracts/CapSheetMultiYearWarRoomPanel';
 import { TeamLogo, PlayerAvatar } from './NbaVisuals';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { useHoverPreview } from '../context/HoverPreviewContext';
@@ -87,11 +102,15 @@ export interface PreselectContractTarget {
   playerId?: string | null;
   playerName?: string | null;
   tpeId?: string | null;
+  capSheetSubMode?: 'current' | 'multiyear';
+  preserveDraft?: boolean;
 }
 
 interface ContractsHubViewProps {
   contractsData: LeagueContractsPayload | null;
   futurePicksData?: FutureDraftPicksPayload | null;
+  players?: PlayerSummary[];
+  teams?: TeamSummary[];
   watchlistIds?: Set<string>;
   loading: boolean;
   errorMsg: string | null;
@@ -101,14 +120,58 @@ interface ContractsHubViewProps {
   onClearPreselectContractTarget?: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
   onNavigateSection: (section: ActiveSection) => void;
+  onSimulateTradeInPlayoffs?: (scenario: TradePlayoffsScenario) => void;
   onRefresh: () => void;
 }
 
 type ContractsTab = 'sheets' | 'tpe' | 'transactions' | 'guide' | 'trademachine';
 type TeamSortMode = 'payroll_desc' | 'payroll_asc' | 'apron_margin' | 'alpha';
 type RosterTableView = 'current' | 'multiyear';
+type CapSheetSubMode = 'current' | 'multiyear';
 
 const EMPTY_WATCHLIST_SET = new Set<string>();
+const EMPTY_PLAYERS_LIST: PlayerSummary[] = [];
+const EMPTY_TEAMS_LIST: TeamSummary[] = [];
+const TRADE_MACHINE_DRAFT_STORAGE_KEY = 'radarnba_tm_draft_v1';
+
+interface PersistedTradeMachineDraft {
+  teamCount: 2 | 3 | 4;
+  strictMode: boolean;
+  teams: [string, string, string, string];
+  outgoingPlayerIds: Record<number, string[]>;
+  playerDestinations: Record<string, number>;
+  outgoingPickIds: Record<number, string[]>;
+  pickDestinations: Record<string, number>;
+  tpeAssignmentsByTeam: Record<number, Record<string, string>>;
+}
+
+function loadTradeMachineDraft(): PersistedTradeMachineDraft | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(TRADE_MACHINE_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedTradeMachineDraft>;
+    if (!parsed || !Array.isArray(parsed.teams) || parsed.teams.length !== 4) return null;
+    const cnt = parsed.teamCount === 3 || parsed.teamCount === 4 ? parsed.teamCount : 2;
+    return {
+      teamCount: cnt,
+      strictMode: typeof parsed.strictMode === 'boolean' ? parsed.strictMode : true,
+      teams: [
+        String(parsed.teams[0] || 'LAL'),
+        String(parsed.teams[1] || 'BOS'),
+        String(parsed.teams[2] || 'GSW'),
+        String(parsed.teams[3] || 'MIA'),
+      ],
+      outgoingPlayerIds: parsed.outgoingPlayerIds || { 0: [], 1: [], 2: [], 3: [] },
+      playerDestinations: parsed.playerDestinations || {},
+      outgoingPickIds: parsed.outgoingPickIds || { 0: [], 1: [], 2: [], 3: [] },
+      pickDestinations: parsed.pickDestinations || {},
+      tpeAssignmentsByTeam: parsed.tpeAssignmentsByTeam || { 0: {}, 1: {}, 2: {}, 3: {} },
+    };
+  } catch {
+    return null;
+  }
+}
 
 const DEFAULT_THRESHOLDS: CbaSeasonThresholds = {
   seasonLabel: '2026-27',
@@ -148,6 +211,8 @@ function formatDeltaStat(value: number, suffix = ''): string {
 export function ContractsHubView({
   contractsData,
   futurePicksData = null,
+  players = EMPTY_PLAYERS_LIST,
+  teams = EMPTY_TEAMS_LIST,
   watchlistIds = EMPTY_WATCHLIST_SET,
   loading,
   errorMsg,
@@ -157,6 +222,7 @@ export function ContractsHubView({
   onClearPreselectContractTarget,
   onInspectEntity,
   onNavigateSection,
+  onSimulateTradeInPlayoffs,
   onRefresh,
 }: ContractsHubViewProps) {
   const { showPreview, hidePreview } = useHoverPreview();
@@ -217,31 +283,40 @@ export function ContractsHubView({
   const [teamSort, setTeamSort] = useState<TeamSortMode>('payroll_desc');
   const [teamSearch, setTeamSearch] = useState('');
   const [selectedTeamAbbr, setSelectedTeamAbbr] = useState<string>('LAL');
+  const [capSheetSubMode, setCapSheetSubMode] = useState<CapSheetSubMode>('current');
   const [rosterTableView, setRosterTableView] = useState<RosterTableView>('current');
 
-  // Tab 3 state: Trade Machine (2 to 4 teams)
-  const [tradeTeamCount, setTradeTeamCount] = useState<2 | 3 | 4>(2);
-  const [tradeModeStrict, setTradeModeStrict] = useState<boolean>(true);
-  const [tradeTeams, setTradeTeams] = useState<[string, string, string, string]>([
-    'LAL',
-    'BOS',
-    'GSW',
-    'MIA',
-  ]);
-  const [outgoingPlayerIds, setOutgoingPlayerIds] = useState<Record<number, Set<string>>>({
-    0: new Set(),
-    1: new Set(),
-    2: new Set(),
-    3: new Set(),
-  });
-  const [playerDestinations, setPlayerDestinations] = useState<Record<string, number>>({});
-  const [outgoingPickIds, setOutgoingPickIds] = useState<Record<number, Set<string>>>({
-    0: new Set(),
-    1: new Set(),
-    2: new Set(),
-    3: new Set(),
-  });
-  const [pickDestinations, setPickDestinations] = useState<Record<string, number>>({});
+  // Tab 3 state: Trade Machine (2 to 4 teams, restored from session draft if returning from Playoffs)
+  const [initialTradeDraft] = useState<PersistedTradeMachineDraft | null>(() =>
+    loadTradeMachineDraft()
+  );
+  const [tradeTeamCount, setTradeTeamCount] = useState<2 | 3 | 4>(
+    () => initialTradeDraft?.teamCount ?? 2
+  );
+  const [tradeModeStrict, setTradeModeStrict] = useState<boolean>(
+    () => initialTradeDraft?.strictMode ?? true
+  );
+  const [tradeTeams, setTradeTeams] = useState<[string, string, string, string]>(
+    () => initialTradeDraft?.teams ?? ['LAL', 'BOS', 'GSW', 'MIA']
+  );
+  const [outgoingPlayerIds, setOutgoingPlayerIds] = useState<Record<number, Set<string>>>(() => ({
+    0: new Set(initialTradeDraft?.outgoingPlayerIds?.[0] ?? []),
+    1: new Set(initialTradeDraft?.outgoingPlayerIds?.[1] ?? []),
+    2: new Set(initialTradeDraft?.outgoingPlayerIds?.[2] ?? []),
+    3: new Set(initialTradeDraft?.outgoingPlayerIds?.[3] ?? []),
+  }));
+  const [playerDestinations, setPlayerDestinations] = useState<Record<string, number>>(
+    () => initialTradeDraft?.playerDestinations ?? {}
+  );
+  const [outgoingPickIds, setOutgoingPickIds] = useState<Record<number, Set<string>>>(() => ({
+    0: new Set(initialTradeDraft?.outgoingPickIds?.[0] ?? []),
+    1: new Set(initialTradeDraft?.outgoingPickIds?.[1] ?? []),
+    2: new Set(initialTradeDraft?.outgoingPickIds?.[2] ?? []),
+    3: new Set(initialTradeDraft?.outgoingPickIds?.[3] ?? []),
+  }));
+  const [pickDestinations, setPickDestinations] = useState<Record<string, number>>(
+    () => initialTradeDraft?.pickDestinations ?? {}
+  );
   const [expandedPicksSlot, setExpandedPicksSlot] = useState<Record<number, boolean>>({
     0: false,
     1: false,
@@ -257,13 +332,54 @@ export function ContractsHubView({
   // Manual TPE assignment per receiving team slot: teamIdx -> { [incomingPlayerId]: tpeId }
   const [tpeAssignmentsByTeam, setTpeAssignmentsByTeam] = useState<
     Record<number, Record<string, string>>
-  >({
-    0: {},
-    1: {},
-    2: {},
-    3: {},
-  });
+  >(() => ({
+    0: initialTradeDraft?.tpeAssignmentsByTeam?.[0] ?? {},
+    1: initialTradeDraft?.tpeAssignmentsByTeam?.[1] ?? {},
+    2: initialTradeDraft?.tpeAssignmentsByTeam?.[2] ?? {},
+    3: initialTradeDraft?.tpeAssignmentsByTeam?.[3] ?? {},
+  }));
   const [highlightedTpeId, setHighlightedTpeId] = useState<string | null>(null);
+  // Active official trade being replayed with pre-trade rosters so executed moves appear in their true direction
+  const [historicalReplayTx, setHistoricalReplayTx] = useState<NbaTransactionItem | null>(null);
+
+  // Persist Trade Machine draft in sessionStorage so jumping to Playoffs and back preserves exact picks
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const payload: PersistedTradeMachineDraft = {
+        teamCount: tradeTeamCount,
+        strictMode: tradeModeStrict,
+        teams: tradeTeams,
+        outgoingPlayerIds: {
+          0: Array.from(outgoingPlayerIds[0] || []),
+          1: Array.from(outgoingPlayerIds[1] || []),
+          2: Array.from(outgoingPlayerIds[2] || []),
+          3: Array.from(outgoingPlayerIds[3] || []),
+        },
+        playerDestinations,
+        outgoingPickIds: {
+          0: Array.from(outgoingPickIds[0] || []),
+          1: Array.from(outgoingPickIds[1] || []),
+          2: Array.from(outgoingPickIds[2] || []),
+          3: Array.from(outgoingPickIds[3] || []),
+        },
+        pickDestinations,
+        tpeAssignmentsByTeam,
+      };
+      window.sessionStorage.setItem(TRADE_MACHINE_DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    tradeTeamCount,
+    tradeModeStrict,
+    tradeTeams,
+    outgoingPlayerIds,
+    playerDestinations,
+    outgoingPickIds,
+    pickDestinations,
+    tpeAssignmentsByTeam,
+  ]);
 
   const th = contractsData?.thresholds || DEFAULT_THRESHOLDS;
   const teamsList = contractsData?.teams || [];
@@ -332,6 +448,20 @@ export function ContractsHubView({
     return map;
   }, [teamsList]);
 
+  const historicalReplayState = useMemo(() => {
+    if (!historicalReplayTx || teamsList.length === 0) return null;
+    return buildHistoricalTradeReplayState({
+      transaction: historicalReplayTx,
+      teamsList,
+      thresholds: th,
+    });
+  }, [historicalReplayTx, teamsList, th]);
+
+  const effectiveTradeTeamsList = useMemo(
+    () => historicalReplayState?.replayTeamsList || teamsList,
+    [historicalReplayState, teamsList]
+  );
+
   const tradeEvaluation = useMemo(
     () =>
       evaluateMultiTeamTrade({
@@ -344,7 +474,7 @@ export function ContractsHubView({
         pickDestinations,
         tpeAssignmentsByTeam,
         futurePicksTeams,
-        teamsList,
+        teamsList: effectiveTradeTeamsList,
         thresholds: th,
       }),
     [
@@ -357,7 +487,7 @@ export function ContractsHubView({
       pickDestinations,
       tpeAssignmentsByTeam,
       futurePicksTeams,
-      teamsList,
+      effectiveTradeTeamsList,
       th,
     ]
   );
@@ -368,6 +498,7 @@ export function ContractsHubView({
   );
 
   const handleClearTrade = () => {
+    setHistoricalReplayTx(null);
     setOutgoingPlayerIds({
       0: new Set(),
       1: new Set(),
@@ -387,6 +518,7 @@ export function ContractsHubView({
   };
 
   const handleChangeTradeTeam = (slotIdx: number, nextAbbr: string) => {
+    setHistoricalReplayTx(null);
     setTradeTeams((prev) => {
       const copy = [...prev] as [string, string, string, string];
       const existingSlot = copy.findIndex((abbr, idx) => idx !== slotIdx && abbr === nextAbbr);
@@ -433,6 +565,7 @@ export function ContractsHubView({
   };
 
   const handlePreloadTeamIntoTradeMachine = (abbr: string, tpeId?: string | null) => {
+    setHistoricalReplayTx(null);
     setTradeTeams((prev) => {
       const copy = [...prev] as [string, string, string, string];
       const existingIdx = copy.indexOf(abbr);
@@ -474,7 +607,8 @@ export function ContractsHubView({
     const upperAbbr = preselectContractTarget.teamAbbr.toUpperCase();
 
     if (preselectContractTarget.mode === 'sheets') {
-      setSelectedTeamAbbr(upperAbbr);
+      if (upperAbbr) setSelectedTeamAbbr(upperAbbr);
+      setCapSheetSubMode(preselectContractTarget.capSheetSubMode ?? 'current');
       setActiveTab('sheets');
       onClearPreselectContractTarget?.();
       return;
@@ -488,6 +622,12 @@ export function ContractsHubView({
 
     if (preselectContractTarget.mode === 'transactions') {
       setActiveTab('transactions');
+      onClearPreselectContractTarget?.();
+      return;
+    }
+
+    if (preselectContractTarget.mode === 'trademachine' && preselectContractTarget.preserveDraft) {
+      setActiveTab('trademachine');
       onClearPreselectContractTarget?.();
       return;
     }
@@ -521,6 +661,7 @@ export function ContractsHubView({
           (p.nameNorm || normalizeSearchText(p.name)) === targetNameNorm)
     );
 
+    setHistoricalReplayTx(null);
     setTradeTeams(nextTeams);
     setOutgoingPlayerIds({
       0: matchedPlayer ? new Set([matchedPlayer.id]) : new Set(),
@@ -540,6 +681,7 @@ export function ContractsHubView({
   }, [preselectContractTarget, contractsData]);
 
   const handleApplyPreset = (preset: DidacticTradePreset) => {
+    setHistoricalReplayTx(null);
     setTradeTeamCount(preset.teamCount);
     setTradeModeStrict(preset.strictMode);
     setTradeTeams(preset.teams);
@@ -571,6 +713,32 @@ export function ContractsHubView({
 
   const handleOpenTransactionInTradeMachine = useCallback(
     (tx: NbaTransactionItem) => {
+      if (contractsData && tx.category === 'trade' && tx.tradeBreakdown && tx.tradeBreakdown.sides.length >= 2) {
+        const replay = buildHistoricalTradeReplayState({
+          transaction: tx,
+          teamsList: contractsData.teams,
+          thresholds: th,
+        });
+        if (replay) {
+          setHistoricalReplayTx(tx);
+          setTradeTeamCount(replay.teamCount);
+          setTradeTeams(replay.teams);
+          setOutgoingPlayerIds(replay.outgoingPlayerIds);
+          setPlayerDestinations(replay.playerDestinations);
+          setOutgoingPickIds({ 0: new Set(), 1: new Set(), 2: new Set(), 3: new Set() });
+          setPickDestinations({});
+          setTpeAssignmentsByTeam({ 0: {}, 1: {}, 2: {}, 3: {} });
+          setHighlightedTpeId(null);
+          setTradeRosterSearch({ 0: '', 1: '', 2: '', 3: '' });
+          setActiveTab('trademachine');
+          if (typeof window !== 'undefined') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+          return;
+        }
+      }
+
+      setHistoricalReplayTx(null);
       const fallbackPool = ['LAL', 'BOS', 'GSW', 'MIA'];
       const involved =
         tx.tradeBreakdown && tx.tradeBreakdown.sides.length >= 2
@@ -599,56 +767,23 @@ export function ContractsHubView({
       };
       const nextDestinations: Record<string, number> = {};
 
-      if (contractsData) {
-        if (tx.category === 'trade' && tx.tradeBreakdown) {
-          // Preload matching players currently present on each involved franchise's active cap sheet
-          tx.tradeBreakdown.sides.slice(0, 4).forEach((side, sideIdx) => {
-            const sheet = contractsData.teams.find(
-              (t) => t.teamAbbr.toUpperCase() === side.teamAbbr.toUpperCase()
-            );
-            if (!sheet) return;
-            for (const asset of side.received) {
-              if (asset.kind !== 'player' || !asset.player) continue;
-              const pNameNorm = normalizeSearchText(asset.player.name);
-              const matched = sheet.players.find(
-                (cp) =>
-                  (asset.player?.playerId &&
-                    (cp.playerId === asset.player.playerId ||
-                      cp.espnId === asset.player.playerId)) ||
-                  (pNameNorm &&
-                    (cp.nameNorm || normalizeSearchText(cp.name)) === pNameNorm)
-              );
-              if (matched) {
-                const originIdx = asset.fromTeamAbbr
-                  ? nextTeams.indexOf(asset.fromTeamAbbr.toUpperCase())
-                  : -1;
-                const destSlot =
-                  originIdx >= 0 && originIdx < nextCount && originIdx !== sideIdx
-                    ? originIdx
-                    : (sideIdx + 1) % nextCount;
-                nextOutgoing[sideIdx].add(matched.id);
-                nextDestinations[matched.id] = destSlot;
-              }
-            }
-          });
-        } else if (tx.players.length > 0) {
-          const lead = tx.players[0];
-          const sheet = contractsData.teams.find(
-            (t) => t.teamAbbr.toUpperCase() === nextTeams[0]
+      if (contractsData && tx.players.length > 0) {
+        const lead = tx.players[0];
+        const sheet = contractsData.teams.find(
+          (t) => t.teamAbbr.toUpperCase() === nextTeams[0]
+        );
+        if (sheet) {
+          const targetNorm = normalizeSearchText(lead.name);
+          const matched = sheet.players.find(
+            (cp) =>
+              (lead.playerId &&
+                (cp.playerId === lead.playerId || cp.espnId === lead.playerId)) ||
+              (targetNorm &&
+                (cp.nameNorm || normalizeSearchText(cp.name)) === targetNorm)
           );
-          if (sheet) {
-            const targetNorm = normalizeSearchText(lead.name);
-            const matched = sheet.players.find(
-              (cp) =>
-                (lead.playerId &&
-                  (cp.playerId === lead.playerId || cp.espnId === lead.playerId)) ||
-                (targetNorm &&
-                  (cp.nameNorm || normalizeSearchText(cp.name)) === targetNorm)
-            );
-            if (matched) {
-              nextOutgoing[0].add(matched.id);
-              nextDestinations[matched.id] = 1;
-            }
+          if (matched) {
+            nextOutgoing[0].add(matched.id);
+            nextDestinations[matched.id] = 1;
           }
         }
       }
@@ -659,13 +794,15 @@ export function ContractsHubView({
       setPlayerDestinations(nextDestinations);
       setOutgoingPickIds({ 0: new Set(), 1: new Set(), 2: new Set(), 3: new Set() });
       setPickDestinations({});
+      setTpeAssignmentsByTeam({ 0: {}, 1: {}, 2: {}, 3: {} });
+      setHighlightedTpeId(null);
       setTradeRosterSearch({ 0: '', 1: '', 2: '', 3: '' });
       setActiveTab('trademachine');
       if (typeof window !== 'undefined') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     },
-    [contractsData]
+    [contractsData, th]
   );
 
   const handleExportSnapshot = async () => {
@@ -1482,6 +1619,61 @@ export function ContractsHubView({
                   </div>
                 </div>
 
+                {/* Local Cap Sheet View Switcher: 2026-27 Current vs 2026-2030 Interactive War Room (Zero New Hub Tabs) */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div
+                    className="inline-flex items-center gap-1 p-0.5 bg-[#0B1120] border border-[#1E293B] rounded-lg self-start"
+                    role="group"
+                    aria-label="Modo de análisis del Cap Sheet"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setCapSheetSubMode('current')}
+                      aria-pressed={capSheetSubMode === 'current'}
+                      className={`h-8 px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                        capSheetSubMode === 'current'
+                          ? 'bg-orange-500 text-slate-950 shadow-sm'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Nómina 2026–27
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCapSheetSubMode('multiyear')}
+                      aria-pressed={capSheetSubMode === 'multiyear'}
+                      className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                        capSheetSubMode === 'multiyear'
+                          ? 'bg-orange-500 text-slate-950 shadow-sm'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Calendar className="w-3.5 h-3.5 shrink-0" />
+                      <span>Horizonte 2026–2030 y Rondas</span>
+                    </button>
+                  </div>
+
+                  <span className="text-[11px] text-slate-400">
+                    {capSheetSubMode === 'multiyear'
+                      ? 'Simula aceptar/rechazar PO y TO en vivo · Cruce con Draft 2027–2033'
+                      : 'Termómetro CBA, excepciones activas, TPEs y eficiencia 2026–27'}
+                  </span>
+                </div>
+
+                {capSheetSubMode === 'multiyear' ? (
+                  <CapSheetMultiYearWarRoomPanel
+                    teamSheet={selectedTeamSheet}
+                    baseThresholds={th}
+                    futurePicksInventory={
+                      futurePicksTeams.find(
+                        (f) => f.teamAbbr.toUpperCase() === selectedTeamSheet.teamAbbr.toUpperCase()
+                      ) ?? null
+                    }
+                    onInspectPlayer={(playerId) => onInspectEntity('player', playerId)}
+                    onOpenDraftInventory={() => onNavigateSection('draft')}
+                  />
+                ) : (
+                  <>
                 {/* Visual Salary Thermometer Bar with Real Proportional Markers */}
                 <div className="space-y-2.5 bg-[#0B1120] border border-[#1E293B] rounded-lg p-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
@@ -1573,8 +1765,18 @@ export function ContractsHubView({
                   </div>
 
                   <div className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-3.5 space-y-2">
-                    <div className="text-xs font-semibold text-slate-200">
-                      Horizontes de Nómina Plurianual
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-200">
+                        Horizontes de Nómina Plurianual
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCapSheetSubMode('multiyear')}
+                        className="text-[11px] font-semibold text-orange-300 hover:text-orange-200 inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <span>Simular PO/TO y Rondas</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
                     </div>
                     <div className="grid grid-cols-4 gap-2 text-center text-xs font-mono tabular-nums">
                       {(
@@ -1987,6 +2189,8 @@ export function ContractsHubView({
                     )}
                   </StickyTableScrollContainer>
                 </div>
+                  </>
+                )}
               </>
             ) : (
               <div className="p-10 text-center text-xs text-slate-400">
@@ -2148,6 +2352,30 @@ export function ContractsHubView({
             )}
           </div>
 
+          {/* Historical Trade Replay Notice Banner */}
+          {historicalReplayTx && historicalReplayState && (
+            <div className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <div className="flex items-center gap-2 text-sky-100 min-w-0">
+                <Clock className="w-4 h-4 text-sky-400 shrink-0" />
+                <span className="leading-snug">
+                  <strong className="text-sky-300">Simulación de traspaso oficial</strong> (
+                  {formatTransactionDateEs(historicalReplayTx.date)}):{' '}
+                  <span className="text-slate-200">{historicalReplayTx.headlineEs}</span>
+                  {historicalReplayState.isPreTradeSnapshot
+                    ? ' · Plantillas restauradas a su estado previo al traspaso.'
+                    : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleClearTrade}
+                className="h-7 px-2.5 rounded-md border border-sky-400/40 bg-[#0B1120]/70 hover:bg-sky-500/20 text-sky-200 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
+              >
+                Volver a plantillas actuales
+              </button>
+            </div>
+          )}
+
           {/* Global Trade Verdict Banner */}
           <div
             className={`rounded-lg border p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 ${
@@ -2206,7 +2434,32 @@ export function ContractsHubView({
             </div>
 
             {tradeEvaluation.hasAnyPlayers && (
-              <div className="shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onSimulateTradeInPlayoffs && teams.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={tradeModeStrict && !tradeEvaluation.isOverallValid}
+                    onClick={() => {
+                      const scenario = buildTradePlayoffsScenario({
+                        evaluation: tradeEvaluation,
+                        teams,
+                        players,
+                        seasonLabel: th.seasonLabel || '2026-27',
+                        iterations: 1500,
+                      });
+                      onSimulateTradeInPlayoffs(scenario);
+                    }}
+                    title={
+                      tradeModeStrict && !tradeEvaluation.isOverallValid
+                        ? 'Corrige las infracciones CBA o cambia a Modo Libre (Sandbox) para simular el impacto en Playoffs'
+                        : 'Abrir el Simulador de Playoffs Bo7 con el impacto Pre vs Post de este traspaso'
+                    }
+                    className="h-9 px-3.5 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <GitBranch className="w-3.5 h-3.5 shrink-0" />
+                    <span>Simular Playoffs con este traspaso</span>
+                  </button>
+                )}
                 <ExportImageButton
                   onBuildImage={handleExportSnapshot}
                   label="Exportar PNG"
@@ -2232,7 +2485,8 @@ export function ContractsHubView({
             {Array.from({ length: tradeTeamCount }).map((_, teamIdx) => {
               const currentAbbr = tradeTeams[teamIdx];
               const teamSheet =
-                teamsList.find((t) => t.teamAbbr === currentAbbr) || teamsList[teamIdx];
+                effectiveTradeTeamsList.find((t) => t.teamAbbr === currentAbbr) ||
+                effectiveTradeTeamsList[teamIdx];
               const selectedPlayerIdsForTeam = outgoingPlayerIds[teamIdx] || new Set<string>();
               const tierMeta = teamSheet ? getCbaTierVisualMeta(teamSheet.cbaTier) : null;
               const rosterQuery = (tradeRosterSearch[teamIdx] || '').trim().toLowerCase();
@@ -2633,14 +2887,106 @@ export function ContractsHubView({
                 </p>
               </div>
               {tradeEvaluation.hasAnyPlayers && (
-                <ExportImageButton
-                  onBuildImage={handleExportSnapshot}
-                  label="Exportar imagen"
-                  copyLabel="Copiar"
-                  showCopyLabel
-                  compactOnMobile={false}
-                  title="Exportar o copiar el resumen visual del traspaso con marca de agua RadarNBA"
-                />
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  <SocialExportToolbar
+                    onBuildConfig={(format: SocialExportFormat): SocialCardExportConfig => {
+                      const abbrChain = tradeEvaluation.teamResults
+                        .map((r) => r.teamAbbr)
+                        .join('-');
+                      const dateSlug = new Date().toISOString().slice(0, 10);
+                      const statusLabel = !tradeModeStrict
+                        ? 'MODO SANDBOX'
+                        : tradeEvaluation.isOverallValid
+                        ? 'VÁLIDO CBA 2026-27'
+                        : `INVÁLIDO (${tradeEvaluation.totalViolations} INFR.)`;
+
+                      const verdictCopy = !tradeModeStrict
+                        ? `Simulación libre entre ${tradeTeamCount} franquicias con ${tradeEvaluation.totalPlayersMoved} contrato(s) y ${formatSalaryCompact(tradeEvaluation.totalSalaryMoved)} movidos.`
+                        : tradeEvaluation.isOverallValid
+                        ? `Traspaso legal según el CBA 2023 (${tradeEvaluation.totalPlayersMoved} contrato(s), ${tradeEvaluation.totalPicksMoved} ronda(s), ${formatSalaryCompact(tradeEvaluation.totalSalaryMoved)} movidos).`
+                        : `Traspaso bloqueado por ${tradeEvaluation.totalViolations} infracción(es) del CBA en emparejamiento salarial, Aprons o regla Stepien.`;
+
+                      return {
+                        format,
+                        filename: `radarnba-traspaso-${abbrChain.toLowerCase()}-${format.replace(':', 'x')}-${dateSlug}.png`,
+                        kicker: `VEREDICTO DE TRASPASO · CBA 2026-27 (${tradeTeamCount} EQUIPOS)`,
+                        title: tradeEvaluation.teamResults.map((r) => r.teamAbbr).join(' ↔ '),
+                        subtitle: `${tradeModeStrict ? 'Auditoría Estricta CBA + Regla Stepien' : 'Modo Sandbox'} · ${tradeEvaluation.totalPlayersMoved} contrato(s)${tradeEvaluation.totalPicksMoved > 0 ? ` · ${tradeEvaluation.totalPicksMoved} ronda(s)` : ''}`,
+                        highlightLeft: {
+                          label: 'Veredicto CBA',
+                          value: statusLabel,
+                          sub: tradeModeStrict ? 'Aprons · Emparejamiento · Stepien' : 'Sin restricciones salariales',
+                          color: !tradeModeStrict
+                            ? '#38BDF8'
+                            : tradeEvaluation.isOverallValid
+                            ? '#34D399'
+                            : '#FB7185',
+                        },
+                        highlightRight: {
+                          label: 'Volumen salarial movido',
+                          value: formatSalaryCompact(tradeEvaluation.totalSalaryMoved),
+                          sub: `${tradeEvaluation.totalPlayersMoved} jug. · ${tradeEvaluation.totalPicksMoved} ronda(s) Draft`,
+                          color: '#FBBF24',
+                        },
+                        rows: [],
+                        tradeSides: tradeEvaluation.teamResults.map((res) => {
+                          const preMeta = getCbaTierVisualMeta(res.preTier);
+                          const postMeta = getCbaTierVisualMeta(res.postTier);
+                          const incomingLines = [
+                            ...res.incomingItems.map(
+                              (item) =>
+                                `${item.player.name} (${formatSalaryShort(item.effectiveIncomingSalary)}${item.assignedTpeId ? ' · TPE' : ''})`
+                            ),
+                            ...res.incomingPicks.map(
+                              (ip) =>
+                                `${ip.pick.year} ${ip.pick.round === 1 ? '1ªR' : '2ªR'} (${ip.fromAbbr})`
+                            ),
+                          ];
+                          const outParts: string[] = [];
+                          if (res.outgoingPlayers.length > 0) {
+                            outParts.push(`${res.outgoingPlayers.length} jug.`);
+                          }
+                          if (res.outgoingPicks.length > 0) {
+                            outParts.push(`${res.outgoingPicks.length} pick(s)`);
+                          }
+                          return {
+                            teamAbbr: res.teamAbbr,
+                            teamName: res.teamName,
+                            preTierLabel: preMeta.shortLabel,
+                            postTierLabel: postMeta.shortLabel,
+                            tierChanged: res.preTier !== res.postTier,
+                            salaryDeltaText: formatSignedSalaryShort(res.salaryDelta),
+                            salaryDeltaAccent:
+                              res.salaryDelta < -500_000
+                                ? 'emerald'
+                                : res.salaryDelta > 500_000
+                                ? 'amber'
+                                : 'neutral',
+                            statusLabel: res.isCbaValid
+                              ? tradeModeStrict
+                                ? 'VÁLIDO'
+                                : 'SANDBOX'
+                              : 'INFRACCIÓN',
+                            isValid: res.isCbaValid || !tradeModeStrict,
+                            incomingLines,
+                            outgoingSummary:
+                              outParts.length > 0 ? outParts.join(' + ') : 'Sin salidas',
+                          };
+                        }),
+                        editorialVerdict: verdictCopy,
+                        footerLeft: 'Trade Machine CBA 2023 · Temporada 2026-27',
+                      };
+                    }}
+                  />
+                  <ExportImageButton
+                    onBuildImage={handleExportSnapshot}
+                    label="Exportar imagen"
+                    copyLabel="Copiar"
+                    showCopyLabel
+                    compactOnMobile={false}
+                    title="Exportar o copiar el resumen visual del traspaso con marca de agua RadarNBA"
+                  />
+                </div>
               )}
             </div>
 

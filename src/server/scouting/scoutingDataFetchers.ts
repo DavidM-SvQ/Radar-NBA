@@ -366,8 +366,8 @@ export function createScoutingDataFetchers(deps: any) {
     const sources: Array<{ uri: string; title: string }> = [];
     if (matchups.length === 0) return { digestsByEventId, sources, fetchedCount: 0 };
 
-    const deadlineMs = 3500;
-    const concurrency = 6;
+    const deadlineMs = 4500;
+    const concurrency = 10;
     let cursor = 0;
     let timedOut = false;
 
@@ -380,7 +380,7 @@ export function createScoutingDataFetchers(deps: any) {
         const hintId = pressCtx?.byMatchup?.get(key)?.espnEventId || "";
         const recap = await fetchEspnFullGameRecap(hintId, gd.selectedDate, m.away.abbr, m.home.abbr, forceRefresh).catch(() => null);
         if (recap && !timedOut) {
-          const digest = extractTacticalRecapDigest(recap.storyText, 640);
+          const digest = extractTacticalRecapDigest(recap.storyText, 950);
           if (digest || recap.headline) {
             digestsByEventId.set(m.eventId, {
               headline: recap.headline,

@@ -18,23 +18,51 @@ export interface WinLossSplit {
   label: string;
 }
 
-export type StandingsWindowMode = 'season' | 'lastN' | 'dateRange';
+export type StandingsWindowMode =
+  | 'season'
+  | 'lastN'
+  | 'dateRange'
+  | 'month'
+  | 'preAllStar'
+  | 'postAllStar';
+
+export type StandingsSplitFilter =
+  | 'all'
+  | 'home'
+  | 'road'
+  | 'vsOver500'
+  | 'conference'
+  | 'clutch';
+
+export interface StandingsMonthOption {
+  key: string; // YYYY-MM
+  shortLabel: string; // Oct, Nov, Dic...
+  fullLabel: string; // Octubre 2026
+  gameCount: number;
+}
 
 export interface StandingsWindowFilter {
   mode: StandingsWindowMode;
   lastN?: number;
   dateFrom?: string; // YYYY-MM-DD
   dateTo?: string; // YYYY-MM-DD
+  month?: string; // YYYY-MM
+  split?: StandingsSplitFilter;
 }
 
 export interface StandingsWindowMeta {
   mode: StandingsWindowMode;
+  split: StandingsSplitFilter;
+  splitLabel: string | null;
   isPartial: boolean;
   label: string;
   shortLabel: string;
   lastN: number | null;
   dateFrom: string | null;
   dateTo: string | null;
+  month: string | null;
+  allStarCutoffDate: string;
+  availableMonths: StandingsMonthOption[];
   minDate: string | null;
   maxDate: string | null;
   maxTeamGames: number;
@@ -82,6 +110,8 @@ export interface TeamStandingRow {
   offRtg: number;
   defRtg: number;
   netRtg: number;
+  baseNetRtg: number;
+  netRtgDelta: number;
   l10NetRtg: number;
   interConfDiffAvg: number;
   team: TeamSummary;
@@ -197,6 +227,89 @@ function formatDateEsShort(iso: string): string {
   return `${d}/${m}/${y}`;
 }
 
+const MONTH_SHORT_ES: Record<number, string> = {
+  1: 'Ene',
+  2: 'Feb',
+  3: 'Mar',
+  4: 'Abr',
+  5: 'May',
+  6: 'Jun',
+  7: 'Jul',
+  8: 'Ago',
+  9: 'Sep',
+  10: 'Oct',
+  11: 'Nov',
+  12: 'Dic',
+};
+
+const MONTH_FULL_ES: Record<number, string> = {
+  1: 'Enero',
+  2: 'Febrero',
+  3: 'Marzo',
+  4: 'Abril',
+  5: 'Mayo',
+  6: 'Junio',
+  7: 'Julio',
+  8: 'Agosto',
+  9: 'Septiembre',
+  10: 'Octubre',
+  11: 'Noviembre',
+  12: 'Diciembre',
+};
+
+export const STANDINGS_SPLIT_OPTIONS: Array<{
+  id: StandingsSplitFilter;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  { id: 'all', label: 'Todos los partidos', shortLabel: 'Todos', description: 'Sin filtro situacional adicional' },
+  { id: 'home', label: 'Casa', shortLabel: 'Casa', description: 'Solo partidos como equipo local' },
+  { id: 'road', label: 'Fuera', shortLabel: 'Fuera', description: 'Solo partidos como visitante' },
+  { id: 'vsOver500', label: 'vs ≥.500', shortLabel: 'vs ≥.500', description: 'Ante rivales con 50% o más de victorias en temporada' },
+  { id: 'conference', label: 'Conferencia', shortLabel: 'Conf.', description: 'Solo duelos contra equipos de la misma conferencia' },
+  { id: 'clutch', label: 'Clutch (≤5 pts)', shortLabel: 'Clutch', description: 'Partidos cerrados decididos por 5 puntos o menos' },
+];
+
+export function getStandingsSplitLabel(split: StandingsSplitFilter): string | null {
+  if (split === 'all') return null;
+  const found = STANDINGS_SPLIT_OPTIONS.find((o) => o.id === split);
+  return found ? found.label : null;
+}
+
+const KNOWN_ALL_STAR_CUTOFFS: Record<string, string> = {
+  '2023-24': '2024-02-18',
+  '2024-25': '2025-02-16',
+  '2025-26': '2026-02-15',
+  '2026-27': '2027-02-14',
+};
+
+export function getAllStarCutoffDate(seasonLabel: string): string {
+  const trimmed = String(seasonLabel || '').trim();
+  if (KNOWN_ALL_STAR_CUTOFFS[trimmed]) {
+    return KNOWN_ALL_STAR_CUTOFFS[trimmed];
+  }
+  const match = trimmed.match(/^(\d{4})/);
+  const endYear = match ? Number.parseInt(match[1], 10) + 1 : 2027;
+  // 3rd Sunday of February
+  const feb1 = new Date(Date.UTC(endYear, 1, 1));
+  const dayOfWeek = feb1.getUTCDay(); // 0 = Sunday
+  const firstSunday = dayOfWeek === 0 ? 1 : 8 - dayOfWeek;
+  const thirdSunday = firstSunday + 14;
+  return `${endYear}-02-${String(thirdSunday).padStart(2, '0')}`;
+}
+
+function formatMonthMeta(monthKey: string): { shortLabel: string; fullLabel: string } {
+  const match = monthKey.match(/^(\d{4})-(\d{2})$/);
+  if (!match) return { shortLabel: monthKey, fullLabel: monthKey };
+  const year = match[1];
+  const mNum = Number.parseInt(match[2], 10);
+  return {
+    shortLabel: MONTH_SHORT_ES[mNum] ?? monthKey,
+    fullLabel: `${MONTH_FULL_ES[mNum] ?? monthKey} ${year}`,
+  };
+}
+
 function parseTeamSeasonGames(team: TeamSummary): TeamGameLog[] {
   const raw = team.games || [];
   if (raw.length === 0) return [];
@@ -258,17 +371,20 @@ export function buildStandingsReport(
   baseReport?: StandingsReport
 ): StandingsReport {
   const effectiveMode: StandingsWindowMode = filter?.mode ?? 'season';
-  const isPartial = effectiveMode !== 'season';
+  const effectiveSplit: StandingsSplitFilter = filter?.split ?? 'all';
+  const isPartial = effectiveMode !== 'season' || effectiveSplit !== 'all';
+  const allStarCutoffDate = getAllStarCutoffDate(seasonLabel);
 
-  // Ensure full-season baseline exists when building a partial window (for Δ Pos & vs >.500 accuracy)
+  // Ensure full-season baseline exists when building any partial window or split (for Δ Pos, Δ NetRtg & vs ≥.500)
   const resolvedBaseReport =
     isPartial && !baseReport
-      ? buildStandingsReport(teams, seasonLabel, { mode: 'season' })
+      ? buildStandingsReport(teams, seasonLabel, { mode: 'season', split: 'all' })
       : baseReport;
 
   const teamMap = new Map<string, TeamSummary>();
   const fullGamesByAbbr = new Map<string, TeamGameLog[]>();
   const preliminaryWinPct = new Map<string, number>();
+  const monthUniqueGames = new Map<string, Set<string>>();
 
   let minDate: string | null = null;
   let maxDate: string | null = null;
@@ -286,6 +402,17 @@ export function buildStandingsReport(
       if (!iso) continue;
       if (!minDate || iso < minDate) minDate = iso;
       if (!maxDate || iso > maxDate) maxDate = iso;
+      const monthKey = iso.slice(0, 7);
+      const oppAbbr = String(g.opponentAbbr || '').toUpperCase();
+      const homeAbbr = g.isHome ? abbr : oppAbbr;
+      const awayAbbr = g.isHome ? oppAbbr : abbr;
+      const gKey = g.eventId ? `id:${g.eventId}` : `${iso}|${awayAbbr}@${homeAbbr}`;
+      let set = monthUniqueGames.get(monthKey);
+      if (!set) {
+        set = new Set<string>();
+        monthUniqueGames.set(monthKey, set);
+      }
+      set.add(gKey);
     }
 
     const baseRow = resolvedBaseReport?.byAbbr[abbr];
@@ -297,6 +424,18 @@ export function buildStandingsReport(
       preliminaryWinPct.set(abbr, w + l > 0 ? w / (w + l) : 0.5);
     }
   }
+
+  const availableMonths: StandingsMonthOption[] = Array.from(monthUniqueGames.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, set]) => {
+      const meta = formatMonthMeta(key);
+      return {
+        key,
+        shortLabel: meta.shortLabel,
+        fullLabel: meta.fullLabel,
+        gameCount: set.size,
+      };
+    });
 
   const clampedLastN =
     effectiveMode === 'lastN'
@@ -312,24 +451,70 @@ export function buildStandingsReport(
   const effectiveDateTo =
     normalizedFrom && normalizedTo && normalizedFrom > normalizedTo ? normalizedFrom : normalizedTo;
 
+  const effectiveMonth =
+    effectiveMode === 'month'
+      ? (filter?.month && /^\d{4}-\d{2}$/.test(filter.month)
+          ? filter.month
+          : availableMonths[availableMonths.length - 1]?.key || '')
+      : null;
+
   const gamesByAbbr = new Map<string, TeamGameLog[]>();
   for (const [abbr, allGames] of fullGamesByAbbr.entries()) {
+    const teamConf =
+      getTeamConference(abbr) ||
+      (teamMap.get(abbr)?.conference === 'West' ? 'Oeste' : 'Este');
+
+    // Step 1: Time window filter
+    let windowed: TeamGameLog[];
     if (effectiveMode === 'lastN' && clampedLastN) {
-      gamesByAbbr.set(abbr, allGames.slice(0, clampedLastN));
+      windowed = allGames.slice(0, clampedLastN);
     } else if (effectiveMode === 'dateRange') {
-      gamesByAbbr.set(
-        abbr,
-        allGames.filter((g) => {
-          const iso = normalizeIsoDate(g.date);
-          if (!iso) return false;
-          if (effectiveDateFrom && iso < effectiveDateFrom) return false;
-          if (effectiveDateTo && iso > effectiveDateTo) return false;
-          return true;
-        })
-      );
+      windowed = allGames.filter((g) => {
+        const iso = normalizeIsoDate(g.date);
+        if (!iso) return false;
+        if (effectiveDateFrom && iso < effectiveDateFrom) return false;
+        if (effectiveDateTo && iso > effectiveDateTo) return false;
+        return true;
+      });
+    } else if (effectiveMode === 'month' && effectiveMonth) {
+      windowed = allGames.filter((g) => normalizeIsoDate(g.date).startsWith(effectiveMonth));
+    } else if (effectiveMode === 'preAllStar') {
+      windowed = allGames.filter((g) => {
+        const iso = normalizeIsoDate(g.date);
+        return Boolean(iso) && iso <= allStarCutoffDate;
+      });
+    } else if (effectiveMode === 'postAllStar') {
+      windowed = allGames.filter((g) => {
+        const iso = normalizeIsoDate(g.date);
+        return Boolean(iso) && iso > allStarCutoffDate;
+      });
     } else {
-      gamesByAbbr.set(abbr, allGames);
+      windowed = allGames;
     }
+
+    // Step 2: Composable situational split filter
+    if (effectiveSplit !== 'all') {
+      windowed = windowed.filter((g) => {
+        if (effectiveSplit === 'home') return Boolean(g.isHome);
+        if (effectiveSplit === 'road') return !g.isHome;
+        if (effectiveSplit === 'conference') {
+          const oppConf = getTeamConference(String(g.opponentAbbr || '').toUpperCase());
+          return Boolean(oppConf) && oppConf === teamConf;
+        }
+        if (effectiveSplit === 'vsOver500') {
+          const oppPct = preliminaryWinPct.get(String(g.opponentAbbr || '').toUpperCase());
+          return typeof oppPct === 'number' && oppPct >= 0.5;
+        }
+        if (effectiveSplit === 'clutch') {
+          const pf = Number(g.pointsFor || 0);
+          const pa = Number(g.pointsAgainst || 0);
+          return Math.abs(pf - pa) <= 5;
+        }
+        return true;
+      });
+    }
+
+    gamesByAbbr.set(abbr, windowed);
   }
 
   // Head-to-head map: h2h[A][B] = { wins, losses, marginSum } from A's perspective
@@ -522,6 +707,11 @@ export function buildStandingsReport(
       interConfGp > 0 ? Math.round((interConfMarginSum / interConfGp) * 10) / 10 : 0;
 
     const baseRow = resolvedBaseReport?.byAbbr[abbr];
+    const baseNetRtg = baseRow ? baseRow.netRtg : seasonRatings.netRtg;
+    const netRtgDelta =
+      isPartial && gp > 0 && baseRow
+        ? Math.round((seasonRatings.netRtg - baseNetRtg) * 10) / 10
+        : 0;
 
     rawRows.push({
       teamId: t.id,
@@ -564,6 +754,8 @@ export function buildStandingsReport(
       offRtg: seasonRatings.offRtg,
       defRtg: seasonRatings.defRtg,
       netRtg: seasonRatings.netRtg,
+      baseNetRtg,
+      netRtgDelta,
       l10NetRtg: l10Ratings.netRtg,
       interConfDiffAvg,
       team: t,
@@ -745,30 +937,62 @@ export function buildStandingsReport(
   const byAbbr: Record<string, TeamStandingRow> = {};
   for (const r of rawRows) byAbbr[r.abbr] = r;
 
-  const windowLabel =
+  const splitLabel = getStandingsSplitLabel(effectiveSplit);
+  const activeMonthMeta = effectiveMonth ? formatMonthMeta(effectiveMonth) : null;
+
+  const baseWindowLabel =
     effectiveMode === 'lastN' && clampedLastN
       ? `Últimos ${clampedLastN} partidos`
       : effectiveMode === 'dateRange'
       ? `${formatDateEsShort(effectiveDateFrom)} – ${formatDateEsShort(effectiveDateTo)}`
+      : effectiveMode === 'month' && activeMonthMeta
+      ? activeMonthMeta.fullLabel
+      : effectiveMode === 'preAllStar'
+      ? `Pre All-Star (hasta ${formatDateEsShort(allStarCutoffDate)})`
+      : effectiveMode === 'postAllStar'
+      ? `Post All-Star (desde ${formatDateEsShort(allStarCutoffDate)})`
       : 'Temporada completa';
 
-  const windowShortLabel =
+  const baseWindowShortLabel =
     effectiveMode === 'lastN' && clampedLastN
       ? `Últ. ${clampedLastN} PJ`
       : effectiveMode === 'dateRange'
       ? `${formatDateEsShort(effectiveDateFrom)} – ${formatDateEsShort(effectiveDateTo)}`
+      : effectiveMode === 'month' && activeMonthMeta
+      ? activeMonthMeta.shortLabel
+      : effectiveMode === 'preAllStar'
+      ? 'Pre All-Star'
+      : effectiveMode === 'postAllStar'
+      ? 'Post All-Star'
       : `Temporada ${seasonLabel}`;
+
+  const windowLabel = splitLabel
+    ? effectiveMode === 'season'
+      ? `Temporada · ${splitLabel}`
+      : `${baseWindowLabel} · ${splitLabel}`
+    : baseWindowLabel;
+
+  const windowShortLabel = splitLabel
+    ? effectiveMode === 'season'
+      ? splitLabel
+      : `${baseWindowShortLabel} · ${splitLabel}`
+    : baseWindowShortLabel;
 
   return {
     seasonLabel,
     windowMeta: {
       mode: effectiveMode,
+      split: effectiveSplit,
+      splitLabel,
       isPartial,
       label: windowLabel,
       shortLabel: windowShortLabel,
       lastN: clampedLastN,
       dateFrom: effectiveMode === 'dateRange' ? effectiveDateFrom || null : null,
       dateTo: effectiveMode === 'dateRange' ? effectiveDateTo || null : null,
+      month: effectiveMonth,
+      allStarCutoffDate,
+      availableMonths,
       minDate,
       maxDate,
       maxTeamGames,

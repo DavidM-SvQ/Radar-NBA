@@ -23,6 +23,7 @@ import {
   Search,
   Shield,
   Sliders,
+  Sparkles,
   Star,
   Sun,
   Swords,
@@ -57,7 +58,14 @@ import { PlayerAvatar, TeamLogo } from './NbaVisuals';
 const PUBLIC_SECTION_SET = new Set<string>(ALL_PUBLIC_SIDEBAR_SECTION_IDS);
 
 const SUBVIEW_PARENT_SECTION: Record<
-  'top10' | 'career_pace' | 'ideal_lineups' | 'lineup_lab' | 'trade_exceptions',
+  | 'top10'
+  | 'career_pace'
+  | 'ideal_lineups'
+  | 'lineup_lab'
+  | 'whatif_lineups'
+  | 'trade_exceptions'
+  | 'sos_fatigue'
+  | 'myths_reality',
   PublicSidebarSectionId
 > = {
   trade_exceptions: 'contracts',
@@ -65,6 +73,9 @@ const SUBVIEW_PARENT_SECTION: Record<
   career_pace: 'milestones',
   ideal_lineups: 'lineups',
   lineup_lab: 'lineups',
+  whatif_lineups: 'lineups',
+  sos_fatigue: 'standings',
+  myths_reality: 'scatter',
 };
 
 interface GlobalCommandPaletteProps {
@@ -86,7 +97,10 @@ interface GlobalCommandPaletteProps {
   onNavigateCareerPace?: () => void;
   onNavigateIdealLineups?: () => void;
   onNavigateLineupLab?: (teamId?: string) => void;
+  onNavigateWhatIfLineups?: () => void;
   onNavigateTradeExceptions?: () => void;
+  onNavigateSosFatigue?: () => void;
+  onNavigateMyths?: () => void;
   onToggleExperienceMode: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
   onOpenInComparator: (entityType: 'player' | 'team', entityId: string) => void;
@@ -135,7 +149,15 @@ type PaletteEntry =
   | {
       key: string;
       kind: 'subview';
-      subviewId: 'top10' | 'career_pace' | 'ideal_lineups' | 'lineup_lab' | 'trade_exceptions';
+      subviewId:
+        | 'top10'
+        | 'career_pace'
+        | 'ideal_lineups'
+        | 'lineup_lab'
+        | 'whatif_lineups'
+        | 'trade_exceptions'
+        | 'sos_fatigue'
+        | 'myths_reality';
       label: string;
       subtitle: string;
       badgeLabel: string;
@@ -363,13 +385,37 @@ const AWARD_SHORTCUTS: Array<{
 ];
 
 const SUBVIEW_SHORTCUTS: Array<{
-  subviewId: 'top10' | 'career_pace' | 'ideal_lineups' | 'lineup_lab' | 'trade_exceptions';
+  subviewId:
+    | 'top10'
+    | 'career_pace'
+    | 'ideal_lineups'
+    | 'lineup_lab'
+    | 'whatif_lineups'
+    | 'trade_exceptions'
+    | 'sos_fatigue'
+    | 'myths_reality';
   label: string;
   subtitle: string;
   badgeLabel: string;
   keywords: string;
   icon: typeof Compass;
 }> = [
+  {
+    subviewId: 'myths_reality',
+    label: 'Mitos vs Realidad — Verificador Automático de Narrativas NBA',
+    subtitle: 'Explorador Analítico · Radar Global y expediente completo por franquicia o jugador',
+    badgeLabel: 'Explorador →',
+    keywords: 'mitos realidad verificador narrativas triple suerte defensa clutch tiros libres playtypes',
+    icon: Scale,
+  },
+  {
+    subviewId: 'sos_fatigue',
+    label: 'SOS y Fatiga — Dificultad del Calendario y Matriz 7d/14d/30d',
+    subtitle: 'Clasificación · SOS Híbrido (%V + NetRtg + Casa/Fuera), Radar 4 Cuadrantes y alertas B2B / 3-en-4 / giras',
+    badgeLabel: 'Clasificación →',
+    keywords: 'sos calendario dificultad fatiga descanso b2b back to back 3-en-4 4-en-6 gira road trip radar matriz calor',
+    icon: CalendarDays,
+  },
   {
     subviewId: 'trade_exceptions',
     label: 'Trade Exceptions (TPE) — Inventario CBA 30 Equipos',
@@ -410,6 +456,14 @@ const SUBVIEW_SHORTCUTS: Array<{
     keywords: 'laboratorio quintetos sinergia sinergias on off on/off matriz parejas comparador a vs b sin lesionados presets',
     icon: FlaskConical,
   },
+  {
+    subviewId: 'whatif_lineups',
+    label: 'Quintetos What-If — Constructor Táctico Inter-Franquicias',
+    subtitle: 'Alineaciones · Combina 5 jugadores de toda la NBA, alerta Σ USG%, duelo A vs B y cruce CBA 2026–27',
+    badgeLabel: 'Alineaciones →',
+    keywords: 'what if whatif quinteto constructor tactico sinergia usg sobrecarga balon salario cap apron presets a vs b',
+    icon: Sparkles,
+  },
 ];
 
 function scorePlayerMatch(p: CandidatePlayerRef, normQuery: string): number {
@@ -445,7 +499,10 @@ export function GlobalCommandPalette({
   onNavigateCareerPace,
   onNavigateIdealLineups,
   onNavigateLineupLab,
+  onNavigateWhatIfLineups,
   onNavigateTradeExceptions,
+  onNavigateSosFatigue,
+  onNavigateMyths,
   onToggleExperienceMode,
   onInspectEntity,
   onOpenInComparator,
@@ -1055,7 +1112,13 @@ export function GlobalCommandPalette({
       }
 
       if (entry.kind === 'subview') {
-        if (entry.subviewId === 'trade_exceptions') {
+        if (entry.subviewId === 'myths_reality') {
+          if (onNavigateMyths) onNavigateMyths();
+          else onNavigateSection('scatter');
+        } else if (entry.subviewId === 'sos_fatigue') {
+          if (onNavigateSosFatigue) onNavigateSosFatigue();
+          else onNavigateSection('standings');
+        } else if (entry.subviewId === 'trade_exceptions') {
           if (onNavigateTradeExceptions) onNavigateTradeExceptions();
           else onNavigateSection('contracts');
         } else if (entry.subviewId === 'top10') {
@@ -1066,6 +1129,9 @@ export function GlobalCommandPalette({
           else onNavigateSection('milestones');
         } else if (entry.subviewId === 'lineup_lab') {
           if (onNavigateLineupLab) onNavigateLineupLab();
+          else onNavigateSection('lineups');
+        } else if (entry.subviewId === 'whatif_lineups') {
+          if (onNavigateWhatIfLineups) onNavigateWhatIfLineups();
           else onNavigateSection('lineups');
         } else {
           if (onNavigateIdealLineups) onNavigateIdealLineups();

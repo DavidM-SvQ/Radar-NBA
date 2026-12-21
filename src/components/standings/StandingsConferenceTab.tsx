@@ -31,6 +31,7 @@ type ConferenceScope = 'both' | 'Este' | 'Oeste' | 'league';
 
 type StandingsSortKey =
   | 'team'
+  | 'rankDelta'
   | 'wins'
   | 'losses'
   | 'winPct'
@@ -44,10 +45,12 @@ type StandingsSortKey =
   | 'l5'
   | 'streak'
   | 'diff'
-  | 'netRtg';
+  | 'netRtg'
+  | 'netRtgDelta';
 
 const DEFAULT_SORT_DIR: Record<StandingsSortKey, SortDirection> = {
   team: 'asc',
+  rankDelta: 'desc',
   wins: 'desc',
   losses: 'asc',
   winPct: 'desc',
@@ -62,6 +65,7 @@ const DEFAULT_SORT_DIR: Record<StandingsSortKey, SortDirection> = {
   streak: 'desc',
   diff: 'desc',
   netRtg: 'desc',
+  netRtgDelta: 'desc',
 };
 
 function formatWinPct(pct: number): string {
@@ -106,6 +110,11 @@ function sortStandingsRows(
     switch (sortKey) {
       case 'team':
         cmp = a.name.localeCompare(b.name, 'es');
+        break;
+      case 'rankDelta':
+        cmp =
+          (isConferenceTable ? a.confRankDelta : a.leagueRankDelta) -
+          (isConferenceTable ? b.confRankDelta : b.leagueRankDelta);
         break;
       case 'wins':
         cmp = a.wins - b.wins;
@@ -155,6 +164,9 @@ function sortStandingsRows(
       case 'netRtg':
         cmp = a.netRtg - b.netRtg;
         break;
+      case 'netRtgDelta':
+        cmp = a.netRtgDelta - b.netRtgDelta;
+        break;
     }
     if (Math.abs(cmp) > 0.0001) return cmp * factor;
     return (isConferenceTable ? a.confRank : a.leagueRank) - (isConferenceTable ? b.confRank : b.leagueRank);
@@ -200,7 +212,9 @@ export function StandingsConferenceTab({
     : report.seasonLabel;
 
   const buildStandardExport = async (title: string, rows: TeamStandingRow[], isLeagueExport: boolean) => {
+    const partial = report.windowMeta.isPartial;
     const columns: TableSnapshotColumn[] = [
+      ...(partial ? [{ key: 'posDelta', label: 'Δ Pos', align: 'right' as const }] : []),
       { key: 'record', label: 'V-D', align: 'right' },
       { key: 'pct', label: '%V', align: 'right' },
       { key: 'gb', label: 'GB', align: 'right' },
@@ -208,41 +222,60 @@ export function StandingsConferenceTab({
       { key: 'road', label: 'Fuera', align: 'right' },
       { key: 'over500', label: 'vs >.500', align: 'right' },
       { key: 'l10', label: 'L10', align: 'right' },
-      { key: 'streak', label: 'Racha', align: 'right' },
       { key: 'diff', label: 'Dif.', align: 'right' },
+      ...(partial
+        ? [
+            { key: 'netRtg', label: 'NetRtg', align: 'right' as const },
+            { key: 'netRtgDelta', label: 'Δ Net', align: 'right' as const },
+          ]
+        : [{ key: 'streak', label: 'Racha', align: 'right' as const }]),
     ];
     const leader = rows[0];
     return buildTableSnapshotBlob({
       filename: `radarnba-clasificacion-${scope.toLowerCase()}-${report.seasonLabel}.png`,
       categoryTag: `CLASIFICACIÓN NBA · ${windowTag.toUpperCase()}`,
       title,
-      subtitle: report.windowMeta.isPartial
-        ? `Clasificación parcial (${report.windowMeta.label}) · Balance V-D, distancia GB y diferenciales`
+      subtitle: partial
+        ? `Clasificación parcial (${report.windowMeta.label}) · Δ Posición y Δ NetRtg respecto a la tabla general`
         : 'Playoffs directos (1º–6º) · Torneo Play-In (7º–10º) · Desempates oficiales',
       columns,
       showRank: true,
-      rows: rows.map((r, i) => ({
-        rank: i + 1,
-        teamAbbr: r.abbr,
-        entityName: r.name,
-        entitySubtext: `${r.division} · ${r.zone === 'playoffs' ? 'Playoffs' : r.zone === 'playin' ? 'Play-In' : 'Lotería'}`,
-        cells: {
-          record: { text: `${r.wins}-${r.losses}`, tone: 'neutral' },
-          pct: { text: formatWinPct(r.winPct), tone: r.winPct >= 0.5 ? 'positive' : 'muted' },
-          gb: { text: isLeagueExport ? r.leagueGbLabel : r.gbLabel, tone: 'muted' },
-          home: { text: r.home.label, tone: 'neutral' },
-          road: { text: r.road.label, tone: 'neutral' },
-          over500: {
-            text: r.vsOver500.label,
-            tone: r.vsOver500.pct >= 0.5 ? 'positive' : 'negative',
+      rows: rows.map((r, i) => {
+        const rDelta = isLeagueExport ? r.leagueRankDelta : r.confRankDelta;
+        return {
+          rank: i + 1,
+          teamAbbr: r.abbr,
+          entityName: r.name,
+          entitySubtext: `${r.division} · ${r.zone === 'playoffs' ? 'Playoffs' : r.zone === 'playin' ? 'Play-In' : 'Lotería'}`,
+          cells: {
+            posDelta: {
+              text: rDelta > 0 ? `+${rDelta}` : rDelta < 0 ? `${rDelta}` : '=',
+              tone: rDelta > 0 ? 'positive' : rDelta < 0 ? 'negative' : 'muted',
+            },
+            record: { text: `${r.wins}-${r.losses}`, tone: 'neutral' },
+            pct: { text: formatWinPct(r.winPct), tone: r.winPct >= 0.5 ? 'positive' : 'muted' },
+            gb: { text: isLeagueExport ? r.leagueGbLabel : r.gbLabel, tone: 'muted' },
+            home: { text: r.home.label, tone: 'neutral' },
+            road: { text: r.road.label, tone: 'neutral' },
+            over500: {
+              text: r.vsOver500.label,
+              tone: r.vsOver500.pct >= 0.5 ? 'positive' : 'negative',
+            },
+            l10: { text: r.l10.label, tone: r.l10.wins >= 6 ? 'positive' : r.l10.wins <= 4 ? 'negative' : 'neutral' },
+            streak: { text: r.streakCode, tone: r.streakSigned >= 2 ? 'positive' : r.streakSigned <= -2 ? 'negative' : 'muted' },
+            diff: { text: formatDiff(r.diffAvg), tone: r.diffAvg > 0 ? 'positive' : 'negative' },
+            netRtg: { text: formatDiff(r.netRtg), tone: r.netRtg > 0 ? 'sky' : 'negative' },
+            netRtgDelta: {
+              text: r.gp > 0 ? formatDiff(r.netRtgDelta) : '—',
+              tone: r.netRtgDelta > 0.2 ? 'positive' : r.netRtgDelta < -0.2 ? 'negative' : 'muted',
+            },
           },
-          l10: { text: r.l10.label, tone: r.l10.wins >= 6 ? 'positive' : r.l10.wins <= 4 ? 'negative' : 'neutral' },
-          streak: { text: r.streakCode, tone: r.streakSigned >= 2 ? 'positive' : r.streakSigned <= -2 ? 'negative' : 'muted' },
-          diff: { text: formatDiff(r.diffAvg), tone: r.diffAvg > 0 ? 'positive' : 'negative' },
-        },
-      })),
+        };
+      }),
       editorialVerdict: leader
-        ? `${leader.name} (${leader.wins}-${leader.losses}, ${formatDiff(leader.diffAvg)} dif.) lidera la tabla en ${report.windowMeta.label.toLowerCase()} con ${leader.vsOver500.label} ante rivales >.500.`
+        ? partial
+          ? `${leader.name} (${leader.wins}-${leader.losses}, NetRtg ${formatDiff(leader.netRtg)}, Δ ${formatDiff(leader.netRtgDelta)}) lidera en ${report.windowMeta.label.toLowerCase()}.`
+          : `${leader.name} (${leader.wins}-${leader.losses}, ${formatDiff(leader.diffAvg)} dif.) lidera la tabla en ${report.windowMeta.label.toLowerCase()} con ${leader.vsOver500.label} ante rivales >.500.`
         : undefined,
     });
   };
@@ -258,6 +291,7 @@ export function StandingsConferenceTab({
         : [...report.east.slice(0, 6), ...report.west.slice(0, 6)];
     const east1 = report.east[0];
     const west1 = report.west[0];
+    const partial = report.windowMeta.isPartial;
 
     return {
       format,
@@ -271,14 +305,16 @@ export function StandingsConferenceTab({
           : scope === 'league'
           ? 'Top Liga NBA (Global)'
           : 'Líderes Este y Oeste · Zona Playoffs',
-      subtitle: report.windowMeta.isPartial
-        ? `Tramo: ${report.windowMeta.label} · Balance V-D, distancia GB y diferencial neto`
+      subtitle: partial
+        ? `Tramo: ${report.windowMeta.label} · Balance V-D, Δ Pos y Δ NetRtg vs general`
         : 'Balance V-D · Distancia GB · Últimos 10 partidos y diferencial neto',
       highlightLeft: east1
         ? {
             label: 'Líder Conferencia Este',
             value: `${east1.abbr} ${east1.wins}-${east1.losses}`,
-            sub: `L10 ${east1.l10.label} · Dif. ${formatDiff(east1.diffAvg)}`,
+            sub: partial
+              ? `NetRtg ${formatDiff(east1.netRtg)} (Δ ${formatDiff(east1.netRtgDelta)})`
+              : `L10 ${east1.l10.label} · Dif. ${formatDiff(east1.diffAvg)}`,
             color: '#38BDF8',
           }
         : undefined,
@@ -286,19 +322,30 @@ export function StandingsConferenceTab({
         ? {
             label: 'Líder Conferencia Oeste',
             value: `${west1.abbr} ${west1.wins}-${west1.losses}`,
-            sub: `L10 ${west1.l10.label} · Dif. ${formatDiff(west1.diffAvg)}`,
+            sub: partial
+              ? `NetRtg ${formatDiff(west1.netRtg)} (Δ ${formatDiff(west1.netRtgDelta)})`
+              : `L10 ${west1.l10.label} · Dif. ${formatDiff(west1.diffAvg)}`,
             color: '#FB923C',
           }
         : undefined,
-      rows: activeRows.map((r) => ({
-        rank: `#${scope === 'league' ? r.leagueRank : r.confRank}`,
-        teamAbbr: r.abbr,
-        label: r.name,
-        sublabel: `${r.conference} · Casa ${r.home.label} · Fuera ${r.road.label} · vs >.500: ${r.vsOver500.label}`,
-        primaryValue: `${r.wins}-${r.losses}`,
-        secondaryValue: `GB ${scope === 'league' ? r.leagueGbLabel : r.gbLabel} · L10 ${r.l10.label}`,
-        accent: r.zone === 'playoffs' ? 'emerald' : r.zone === 'playin' ? 'amber' : 'neutral',
-      })),
+      rows: activeRows.map((r) => {
+        const rDelta = scope === 'league' ? r.leagueRankDelta : r.confRankDelta;
+        const deltaStr =
+          rDelta > 0 ? `▲${rDelta}` : rDelta < 0 ? `▼${Math.abs(rDelta)}` : '=';
+        return {
+          rank: `#${scope === 'league' ? r.leagueRank : r.confRank}`,
+          teamAbbr: r.abbr,
+          label: r.name,
+          sublabel: partial
+            ? `${r.conference} · Δ Pos ${deltaStr} · NetRtg ${formatDiff(r.netRtg)} (Δ ${formatDiff(r.netRtgDelta)})`
+            : `${r.conference} · Casa ${r.home.label} · Fuera ${r.road.label} · vs >.500: ${r.vsOver500.label}`,
+          primaryValue: `${r.wins}-${r.losses}`,
+          secondaryValue: partial
+            ? `Dif. ${formatDiff(r.diffAvg)} · GB ${scope === 'league' ? r.leagueGbLabel : r.gbLabel}`
+            : `GB ${scope === 'league' ? r.leagueGbLabel : r.gbLabel} · L10 ${r.l10.label}`,
+          accent: r.zone === 'playoffs' ? 'emerald' : r.zone === 'playin' ? 'amber' : 'neutral',
+        };
+      }),
       editorialVerdict:
         east1 && west1
           ? `${east1.abbr} (${east1.wins}-${east1.losses}) y ${west1.abbr} (${west1.wins}-${west1.losses}) marcan el paso en ${report.windowMeta.label.toLowerCase()}.`
@@ -422,15 +469,25 @@ export function StandingsConferenceTab({
                 <thead>
                   <tr className="bg-[#0B1120] border-b border-[#1E293B] text-[11px] text-slate-400">
                     <SortableTh
-                      label={isPartial ? 'Pos · Δ · Equipo' : 'Pos · Equipo'}
+                      label="Pos · Equipo"
                       sortKey="team"
                       activeSortKey={sortKey}
                       sortDir={sortDir}
                       onSort={handleSort}
                       align="left"
-                      className="sticky-col-first pl-3 pr-3 w-[240px]"
+                      className="sticky-col-first pl-3 pr-3 w-[224px]"
                       title="Ordenar alfabéticamente por equipo"
                     />
+                    {isPartial && (
+                      <SortableTh
+                        label="Δ Pos"
+                        sortKey="rankDelta"
+                        activeSortKey={sortKey}
+                        sortDir={sortDir}
+                        onSort={handleSort}
+                        title="Variación de puesto en este tramo/split frente a la tabla general de temporada"
+                      />
+                    )}
                     <SortableTh
                       label="V"
                       sortKey="wins"
@@ -538,18 +595,29 @@ export function StandingsConferenceTab({
                       activeSortKey={sortKey}
                       sortDir={sortDir}
                       onSort={handleSort}
-                      className={experienceMode === 'advanced' ? '' : 'pr-3'}
+                      className={experienceMode === 'advanced' || isPartial ? '' : 'pr-3'}
                       title="Diferencial medio de puntos por partido"
                     />
-                    {experienceMode === 'advanced' && (
+                    {(experienceMode === 'advanced' || isPartial) && (
                       <SortableTh
                         label="NetRtg"
                         sortKey="netRtg"
                         activeSortKey={sortKey}
                         sortDir={sortDir}
                         onSort={handleSort}
-                        className="pr-3"
+                        className={isPartial ? '' : 'pr-3'}
                         title="Diferencial neto por 100 posesiones"
+                      />
+                    )}
+                    {isPartial && (
+                      <SortableTh
+                        label="Δ NetRtg"
+                        sortKey="netRtgDelta"
+                        activeSortKey={sortKey}
+                        sortDir={sortDir}
+                        onSort={handleSort}
+                        className="pr-3"
+                        title="Variación del NetRtg en este tramo/split respecto al NetRtg general de la temporada"
                       />
                     )}
                   </tr>
@@ -590,27 +658,6 @@ export function StandingsConferenceTab({
                             <span className={`font-mono tabular-nums text-[11px] font-bold w-5 text-right shrink-0 ${rankTone}`}>
                               {displayRank}
                             </span>
-                            {isPartial && (
-                              <span
-                                className={`font-mono tabular-nums text-[10px] font-semibold w-7 text-left shrink-0 ${
-                                  rankDelta > 0
-                                    ? 'text-emerald-400'
-                                    : rankDelta < 0
-                                    ? 'text-rose-400'
-                                    : 'text-slate-500'
-                                }`}
-                                title={`General: #${baseRank} · En este tramo: #${officialRank}`}
-                                aria-label={
-                                  rankDelta > 0
-                                    ? `Sube ${rankDelta} puestos respecto a la general`
-                                    : rankDelta < 0
-                                    ? `Baja ${Math.abs(rankDelta)} puestos respecto a la general`
-                                    : 'Misma posición que en la general'
-                                }
-                              >
-                                {rankDelta > 0 ? `▲${rankDelta}` : rankDelta < 0 ? `▼${Math.abs(rankDelta)}` : '='}
-                              </span>
-                            )}
                             <button
                               type="button"
                               onClick={() => onToggleWatchlist(`team:${r.teamId}`)}
@@ -640,6 +687,26 @@ export function StandingsConferenceTab({
                             </button>
                           </div>
                         </td>
+                        {isPartial && (
+                          <td
+                            className={`py-2 px-2 text-right font-mono tabular-nums font-semibold ${
+                              rankDelta > 0
+                                ? 'text-emerald-400'
+                                : rankDelta < 0
+                                ? 'text-rose-400'
+                                : 'text-slate-500'
+                            }`}
+                            title={`General: #${baseRank} · En este tramo: #${officialRank}`}
+                          >
+                            {r.gp === 0
+                              ? '—'
+                              : rankDelta > 0
+                              ? `▲${rankDelta}`
+                              : rankDelta < 0
+                              ? `▼${Math.abs(rankDelta)}`
+                              : '='}
+                          </td>
+                        )}
                         <td className="py-2 px-2 text-right font-mono tabular-nums font-bold text-slate-100">
                           {r.wins}
                         </td>
@@ -719,7 +786,7 @@ export function StandingsConferenceTab({
                         </td>
                         <td
                           className={`py-2 px-2 text-right font-mono tabular-nums font-semibold ${
-                            experienceMode === 'advanced' ? '' : 'pr-3'
+                            experienceMode === 'advanced' || isPartial ? '' : 'pr-3'
                           } ${
                             r.diffAvg > 0
                               ? 'text-emerald-300'
@@ -730,9 +797,11 @@ export function StandingsConferenceTab({
                         >
                           {formatDiff(r.diffAvg)}
                         </td>
-                        {experienceMode === 'advanced' && (
+                        {(experienceMode === 'advanced' || isPartial) && (
                           <td
-                            className={`py-2 pl-2 pr-3 text-right font-mono tabular-nums font-semibold ${
+                            className={`py-2 px-2 ${
+                              isPartial ? '' : 'pr-3'
+                            } text-right font-mono tabular-nums font-semibold ${
                               r.netRtg > 0
                                 ? 'text-sky-300'
                                 : r.netRtg < 0
@@ -740,7 +809,23 @@ export function StandingsConferenceTab({
                                 : 'text-slate-400'
                             }`}
                           >
-                            {formatDiff(r.netRtg)}
+                            {r.gp > 0 ? formatDiff(r.netRtg) : '—'}
+                          </td>
+                        )}
+                        {isPartial && (
+                          <td
+                            className={`py-2 pl-2 pr-3 text-right font-mono tabular-nums font-semibold ${
+                              r.gp === 0
+                                ? 'text-slate-500'
+                                : r.netRtgDelta > 0.2
+                                ? 'text-emerald-400'
+                                : r.netRtgDelta < -0.2
+                                ? 'text-rose-400'
+                                : 'text-slate-400'
+                            }`}
+                            title={`NetRtg general: ${formatDiff(r.baseNetRtg)} · Tramo actual: ${formatDiff(r.netRtg)}`}
+                          >
+                            {r.gp > 0 ? formatDiff(r.netRtgDelta) : '—'}
                           </td>
                         )}
                       </tr>

@@ -25,8 +25,16 @@ export function StandingsGlossaryLegend({
           ...(isPartial
             ? [
                 {
-                  abbr: '▲ / ▼',
-                  desc: 'Variación de puesto en este tramo respecto a la temporada completa',
+                  abbr: 'Δ Pos',
+                  desc: 'Variación de puesto en este tramo o split frente a la tabla general de temporada (▲ sube, ▼ baja)',
+                },
+                {
+                  abbr: 'Δ NetRtg',
+                  desc: 'Diferencia del NetRtg en el tramo o split respecto al NetRtg global de la temporada',
+                },
+                {
+                  abbr: 'Clutch ≤5',
+                  desc: 'Partidos cerrados resueltos por una diferencia final de 5 puntos o menos',
                 },
               ]
             : []),
@@ -49,7 +57,7 @@ export function StandingsGlossaryLegend({
           { abbr: 'Últ. 5', desc: 'Secuencia cronológica de los últimos 5 partidos (V victoria, D derrota)' },
           { abbr: 'Racha', desc: 'Racha vigente de victorias (V) o derrotas (D) consecutivas' },
           { abbr: 'Dif.', desc: 'Diferencial medio de puntos por partido (anotados menos recibidos)' },
-          ...(experienceMode === 'advanced'
+          ...(experienceMode === 'advanced' || isPartial
             ? [
                 {
                   abbr: 'NetRtg',

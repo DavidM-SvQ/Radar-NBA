@@ -63,7 +63,7 @@ export function isQuotaExhaustedError(err: unknown): boolean {
   );
 }
 
-function isTransientOverloadError(err: unknown): boolean {
+export function isTransientOverloadError(err: unknown): boolean {
   const msg = String(err instanceof Error ? err.message : err || "");
   return (
     msg.includes("503") ||

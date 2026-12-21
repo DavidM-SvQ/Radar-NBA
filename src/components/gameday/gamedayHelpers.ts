@@ -128,6 +128,15 @@ export function mapAlertCategoryToGroup(cat: MilestoneNotificationCategory): Exc
   return 'game';
 }
 
+export function isBrokenStreakAlert(
+  item: Pick<MilestoneNotificationItem, 'id' | 'category' | 'badgeText'>
+): boolean {
+  if (item.category !== 'streak') return false;
+  const id = String(item.id || '');
+  const badge = String(item.badgeText || '');
+  return id.startsWith('stkbrk:') || id.startsWith('tstreakbrk:') || badge.startsWith('Fin ');
+}
+
 export function formatAlertCategoryLabelEs(item: MilestoneNotificationItem): string {
   if (item.isImminent || item.category === 'imminent') return 'Hito inminente';
   switch (item.category) {
@@ -144,7 +153,9 @@ export function formatAlertCategoryLabelEs(item: MilestoneNotificationItem): str
     case 'cumulative':
       return 'Barrera acumulada';
     case 'streak':
-      return 'Racha';
+      if (isBrokenStreakAlert(item)) return 'Racha cortada';
+      if (String(item.id || '').startsWith('tlossstreak:')) return 'Racha negativa';
+      return 'Racha vigente';
     case 'scoring':
     default:
       return 'Actuación individual';

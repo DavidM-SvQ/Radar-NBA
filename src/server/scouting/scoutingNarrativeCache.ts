@@ -150,6 +150,8 @@ export async function purgeSharedPersistedNarrativeCache(opts: {
   const targetKeys: string[] = [];
   if (scope === "date" && opts.date) {
     targetKeys.push(
+      `gameday_chronicle_v29:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
+      `gameday_chronicle_v28:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v27:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v26:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v25:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,

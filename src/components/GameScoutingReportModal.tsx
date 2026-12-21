@@ -22,7 +22,9 @@ import type {
   GameNarrativePayload,
   GameOfficialReportData,
   GameShotMapPayload,
+  PlayerSummary,
   ShotZoneId,
+  TeamSummary,
 } from '../types/nba';
 import {
   fetchGameShotMapClient,
@@ -75,6 +77,8 @@ interface GameScoutingReportModalProps {
     entry: Omit<Extract<RecentHistoryEntry, { kind: 'game' }>, 'key' | 'visitedAt'>
   ) => void;
   shortcutsBlocked?: boolean;
+  teams?: TeamSummary[];
+  players?: PlayerSummary[];
 }
 
 export function GameScoutingReportModal({
@@ -84,6 +88,8 @@ export function GameScoutingReportModal({
   onInspectEntity,
   onRecordRecentGame,
   shortcutsBlocked = false,
+  teams = [],
+  players = [],
 }: GameScoutingReportModalProps) {
   const { isV3 } = useThemeStyle();
   const [activeTab, setActiveTab] = useState<ModalTabId>('scouting');
@@ -838,6 +844,8 @@ export function GameScoutingReportModal({
                     matchupColors={matchupColors}
                     onClose={onClose}
                     onInspectEntity={onInspectEntity}
+                    teams={teams}
+                    players={players}
                   />
                 </Suspense>
               )}

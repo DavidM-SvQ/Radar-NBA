@@ -164,11 +164,15 @@ export function NextDayPreviewsSection({
                     Fav. <strong className="text-slate-200">{g.thermometer.favoriteAbbr}</strong> ·{' '}
                     {g.thermometer.closenessLabel}
                   </span>
-                  {totalOut > 0 && (
+                  {totalOut > 0 ? (
                     <span className="font-mono text-rose-300 shrink-0">
                       {totalOut} Out
                     </span>
-                  )}
+                  ) : g.scheduleRestContext.restAdvantageDays >= 1 ? (
+                    <span className="font-mono text-emerald-300 shrink-0">
+                      {g.scheduleRestContext.restAdvantageAbbr} +{g.scheduleRestContext.restAdvantageDays}d
+                    </span>
+                  ) : null}
                 </div>
               </button>
             );
@@ -422,6 +426,45 @@ export function NextDayPreviewsSection({
                             ? 'racha en juego'
                             : 'rachas en juego'}
                         </span>
+                      )}
+                    </div>
+
+                    {/* Schedule Rest Advantage + 14d SOS + Fatigue Alerts Line */}
+                    <div className="pt-2 border-t border-[#1E293B]/70 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-400">
+                      <span
+                        className={`font-semibold ${
+                          g.scheduleRestContext.restAdvantageDays >= 1
+                            ? 'text-emerald-300'
+                            : 'text-slate-300'
+                        }`}
+                      >
+                        {g.scheduleRestContext.restAdvantageLabel}
+                      </span>
+                      {g.scheduleRestContext.away.sos14dRank &&
+                        g.scheduleRestContext.home.sos14dRank && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">
+                              SOS 14d: {g.away.abbr} #{g.scheduleRestContext.away.sos14dRank} vs{' '}
+                              {g.home.abbr} #{g.scheduleRestContext.home.sos14dRank}
+                            </span>
+                          </>
+                        )}
+                      {g.scheduleRestContext.away.alerts.length > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-amber-300">
+                            {g.away.abbr}: {g.scheduleRestContext.away.alerts.join(' · ')}
+                          </span>
+                        </>
+                      )}
+                      {g.scheduleRestContext.home.alerts.length > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-amber-300">
+                            {g.home.abbr}: {g.scheduleRestContext.home.alerts.join(' · ')}
+                          </span>
+                        </>
                       )}
                     </div>
                   </div>

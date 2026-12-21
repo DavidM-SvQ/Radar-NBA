@@ -23,29 +23,43 @@ export type { AdminZoneSection } from "../../utils/adminMenuConfig";
 
 export type PreloadableLazyComponent<T extends ComponentType<any>> =
   LazyExoticComponent<T> & {
-    preload: () => Promise<{ default: T }>;
+    preload: () => Promise<{ default: T } | null>;
   };
 
 export function lazyWithPreload<T extends ComponentType<any>>(
   factory: () => Promise<{ default: T }>
 ): PreloadableLazyComponent<T> {
   let cachedPromise: Promise<{ default: T }> | null = null;
+  const retryDelaysMs = [400, 1100];
+
+  const loadWithRetries = async (): Promise<{ default: T }> => {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+      try {
+        return await factory();
+      } catch (err) {
+        lastErr = err;
+        if (attempt < retryDelaysMs.length) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+        }
+      }
+    }
+    throw lastErr;
+  };
+
   const load = () => {
     if (!cachedPromise) {
-      cachedPromise = factory().catch((err) => {
-        // Attempt a retry after a short delay to survive transient network / dev server chunk reloads
-        return new Promise<{ default: T }>((resolve) => setTimeout(resolve, 250))
-          .then(() => factory())
-          .catch((retryErr) => {
-            cachedPromise = null;
-            throw retryErr;
-          });
+      cachedPromise = loadWithRetries().catch((err) => {
+        cachedPromise = null;
+        throw err;
       });
     }
     return cachedPromise;
   };
+
   const LazyComp = lazy(load) as PreloadableLazyComponent<T>;
-  LazyComp.preload = load;
+  // Speculative preloading (e.g. sidebar hover) must never emit unhandled promise rejections
+  LazyComp.preload = () => load().catch(() => null);
   return LazyComp;
 }
 

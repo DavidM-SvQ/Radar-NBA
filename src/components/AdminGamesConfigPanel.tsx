@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Gamepad2,
+  Grid3X3,
   RefreshCw,
   RotateCcw,
   Save,
@@ -17,13 +19,21 @@ import {
 } from '../utils/adminAuthClient';
 import {
   DEFAULT_GAMES_CONFIG_VALUES,
+  DEFAULT_GRID_CATEGORIES,
   filterPlayersByGamesConfig,
   GAMES_CONFIG_BOUNDS,
   GAMES_DIFFICULTY_PRESETS,
+  getGridDifficultyLabel,
+  GRID_CATEGORY_OPTIONS,
+  GRID_DIFFICULTY_PRESETS,
+  GRID_SEASON_OPTIONS,
   normalizeGamesConfig,
   type GamesConfig,
   type GamesConfigValues,
   type GamesDifficultyPreset,
+  type GridCategoriesConfig,
+  type GridDifficultyPreset,
+  type GridSeasonSource,
   type MysteryOpeningClueMode,
 } from '../utils/gamesConfig';
 import { TeamLogo } from './NbaVisuals';
@@ -107,6 +117,77 @@ export function AdminGamesConfigPanel({
       minGamesPlayed: meta.minGamesPlayed,
     }));
   };
+
+  const handleToggleGridSeason = (season: GridSeasonSource) => {
+    setDraft((prev) => {
+      const exists = prev.gridSeasons.includes(season);
+      if (exists && prev.gridSeasons.length <= 1) {
+        return prev; // Always keep at least 1 active season
+      }
+      const nextRaw = exists
+        ? prev.gridSeasons.filter((s) => s !== season)
+        : [...prev.gridSeasons, season];
+      const ordered = GRID_SEASON_OPTIONS.map((o) => o.id).filter((s) => nextRaw.includes(s));
+      return { ...prev, gridSeasons: ordered };
+    });
+  };
+
+  const handleSelectGridDifficulty = (preset: Exclude<GridDifficultyPreset, 'custom'>) => {
+    const meta = GRID_DIFFICULTY_PRESETS[preset];
+    setDraft((prev) => ({
+      ...prev,
+      gridDifficultyPreset: preset,
+      gridMinCandidatesPerCell: meta.minCandidatesPerCell,
+    }));
+  };
+
+  const handleChangeGridMinCandidates = (rawVal: number) => {
+    const clamped = Math.max(
+      GAMES_CONFIG_BOUNDS.gridMinCandidatesPerCell.min,
+      Math.min(GAMES_CONFIG_BOUNDS.gridMinCandidatesPerCell.max, Math.round(rawVal || 1))
+    );
+    let nextPreset: GridDifficultyPreset = 'custom';
+    if (clamped === GRID_DIFFICULTY_PRESETS.easy.minCandidatesPerCell) nextPreset = 'easy';
+    else if (clamped === GRID_DIFFICULTY_PRESETS.medium.minCandidatesPerCell) nextPreset = 'medium';
+    else if (clamped === GRID_DIFFICULTY_PRESETS.hard.minCandidatesPerCell) nextPreset = 'hard';
+    setDraft((prev) => ({
+      ...prev,
+      gridDifficultyPreset: nextPreset,
+      gridMinCandidatesPerCell: clamped,
+    }));
+  };
+
+  const handleToggleGridCategory = (key: keyof GridCategoriesConfig) => {
+    setDraft((prev) => {
+      const currentVal = prev.gridCategories[key];
+      const enabledCount = Object.values(prev.gridCategories).filter(Boolean).length;
+      if (currentVal && enabledCount <= 1) {
+        return prev; // Always keep at least 1 category active
+      }
+      return {
+        ...prev,
+        gridCategories: {
+          ...prev.gridCategories,
+          [key]: !currentVal,
+        },
+      };
+    });
+  };
+
+  const enabledGridCategoriesCount = useMemo(
+    () => Object.values(draft.gridCategories).filter(Boolean).length,
+    [draft.gridCategories]
+  );
+
+  const gridSummaryWarning = useMemo(() => {
+    if (enabledGridCategoriesCount < 2) {
+      return 'Con solo 1 familia de preguntas activa, el tablero puede quedarse sin cruces variados y recurrir al respaldo automático.';
+    }
+    if (draft.gridMinCandidatesPerCell >= 7) {
+      return `Un mínimo de ≥${draft.gridMinCandidatesPerCell} opciones por casilla es muy exigente; si un cruce no lo alcanza, el motor relajará el umbral automáticamente para evitar tableros vacíos.`;
+    }
+    return null;
+  }, [enabledGridCategoriesCount, draft.gridMinCandidatesPerCell]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -408,6 +489,273 @@ export function AdminGamesConfigPanel({
             </div>
           </div>
         )}
+      </div>
+
+      {/* 3x3 NBA Grid Dedicated Configuration */}
+      <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-5 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#1E293B]">
+          <div>
+            <h4 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+              <Grid3X3 className="w-4 h-4 text-orange-400" />
+              <span>Configuración de Rejilla NBA 3×3</span>
+            </h4>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Define qué temporadas, qué mínimo de respuestas válidas por casilla y qué familias de criterios utiliza el generador diario y de práctica.
+            </p>
+          </div>
+          <div className="font-mono tabular-nums text-[11px] text-slate-300 bg-[#0B1120] border border-[#1E293B] rounded-lg px-3 py-1.5 whitespace-nowrap shrink-0">
+            {draft.gridSeasons.length} temp. · ≥{draft.gridMinCandidatesPerCell} opc. · {enabledGridCategoriesCount}/8 categorías
+          </div>
+        </div>
+
+        {/* 1. Seasons */}
+        <div className="space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+            <span className="text-xs font-bold text-slate-200">
+              1. Temporadas para las preguntas estadísticas
+            </span>
+            <span className="text-[11px] text-slate-400">
+              Cada casilla estadística indicará su temporada exacta ({draft.gridSeasons.map((s) => GRID_SEASON_OPTIONS.find((o) => o.id === s)?.shortTag).join(' / ')}).
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {GRID_SEASON_OPTIONS.map((opt) => {
+              const active = draft.gridSeasons.includes(opt.id);
+              const isOnlyOne = active && draft.gridSeasons.length === 1;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleToggleGridSeason(opt.id)}
+                  aria-pressed={active}
+                  disabled={isOnlyOne}
+                  className={`p-3 rounded-xl border text-left transition-colors ${
+                    active
+                      ? 'bg-orange-500/12 border-orange-500/55 text-slate-100'
+                      : 'bg-[#0B1120] border-[#1E293B] hover:border-[#2E3F5E] text-slate-300'
+                  } ${isOnlyOne ? 'cursor-not-allowed' : ''}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold">{opt.label}</span>
+                    <span
+                      className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                        active
+                          ? 'bg-orange-500/20 border-orange-400/50 text-orange-200'
+                          : 'bg-[#080E1B] border-[#1E293B] text-slate-500'
+                      }`}
+                    >
+                      {opt.shortTag}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-1 leading-snug">{opt.description}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 2. Difficulty by minimum valid options per cell */}
+        <div className="pt-4 border-t border-[#1E293B] space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+            <span className="text-xs font-bold text-slate-200">
+              2. Dificultad (opciones válidas mínimas por casilla)
+            </span>
+            <span className="font-mono tabular-nums text-[11px] text-amber-300">
+              {getGridDifficultyLabel(draft)}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(['easy', 'medium', 'hard'] as const).map((presetId) => {
+                const meta = GRID_DIFFICULTY_PRESETS[presetId];
+                const active = draft.gridDifficultyPreset === presetId;
+                return (
+                  <button
+                    key={presetId}
+                    type="button"
+                    onClick={() => handleSelectGridDifficulty(presetId)}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      active
+                        ? 'bg-sky-500/15 border-sky-400/60 text-slate-100'
+                        : 'bg-[#0B1120] border-[#1E293B] hover:border-[#2E3F5E] text-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-bold">{meta.shortLabel}</span>
+                      {active && <Check className="w-3.5 h-3.5 text-sky-300 shrink-0" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                      {meta.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="lg:col-span-5 p-3.5 rounded-xl bg-[#0B1120] border border-[#1E293B] flex flex-col justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label htmlFor="grid-min-candidates" className="font-semibold text-slate-200">
+                  Mínimo editable por casilla
+                </label>
+                <input
+                  id="grid-min-candidates"
+                  type="number"
+                  min={GAMES_CONFIG_BOUNDS.gridMinCandidatesPerCell.min}
+                  max={GAMES_CONFIG_BOUNDS.gridMinCandidatesPerCell.max}
+                  value={draft.gridMinCandidatesPerCell}
+                  onChange={(e) => handleChangeGridMinCandidates(Number(e.target.value))}
+                  className="w-16 px-2 py-1 rounded-md bg-[#080E1B] border border-[#283548] text-center font-mono tabular-nums text-xs font-bold text-amber-300 focus:outline-none focus:border-orange-500"
+                />
+              </div>
+              <input
+                type="range"
+                aria-label="Mínimo de jugadores válidos por casilla"
+                min={GAMES_CONFIG_BOUNDS.gridMinCandidatesPerCell.min}
+                max={GAMES_CONFIG_BOUNDS.gridMinCandidatesPerCell.max}
+                step={1}
+                value={draft.gridMinCandidatesPerCell}
+                onChange={(e) => handleChangeGridMinCandidates(Number(e.target.value))}
+                className="w-full accent-orange-500"
+              />
+              <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
+                <span>1 (extremo)</span>
+                <span>3 (estándar)</span>
+                <span>5 (fácil)</span>
+                <span>12 (muy amplio)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 3. Ratios & Categories */}
+        <div className="pt-4 border-t border-[#1E293B] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-bold text-slate-200 block">
+                3. Ratios estadísticos y categorías permitidas
+              </span>
+              <span className="text-[11px] text-slate-400">
+                Por defecto solo se activan ratios básicos junto a Equipos y Conferencia/División.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    gridCategories: { ...DEFAULT_GRID_CATEGORIES },
+                  }))
+                }
+                className="px-2.5 py-1 rounded-lg bg-[#0B1120] hover:bg-[#182338] border border-[#283548] text-[11px] font-semibold text-slate-300 whitespace-nowrap"
+              >
+                Solo básicos (defecto)
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    gridCategories: {
+                      basicStats: true,
+                      advancedStats: true,
+                      team: true,
+                      conferenceDiv: true,
+                      nationality: true,
+                      salary: true,
+                      draft: true,
+                      profile: true,
+                    },
+                  }))
+                }
+                className="px-2.5 py-1 rounded-lg bg-[#0B1120] hover:bg-[#182338] border border-[#283548] text-[11px] font-semibold text-sky-300 whitespace-nowrap"
+              >
+                Activar todas
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Ratios Estadísticos */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-400/90">
+                Ratios estadísticos (por temporada marcada)
+              </div>
+              <div className="space-y-2">
+                {GRID_CATEGORY_OPTIONS.filter((c) => c.group === 'stats').map((cat) => {
+                  const active = draft.gridCategories[cat.key];
+                  return (
+                    <label
+                      key={cat.key}
+                      className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-emerald-500/10 border-emerald-500/40 text-slate-100'
+                          : 'bg-[#0B1120] border-[#1E293B] text-slate-400'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={active}
+                        onChange={() => handleToggleGridCategory(cat.key)}
+                        className="mt-0.5 accent-emerald-400"
+                      />
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="text-xs font-semibold text-slate-100">{cat.label}</div>
+                        <div className="text-[11px] text-slate-400 leading-snug">
+                          {cat.description}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Atributos y Contexto */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-300/90">
+                Equipo, nacionalidad, salario, draft y perfil
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {GRID_CATEGORY_OPTIONS.filter((c) => c.group === 'context').map((cat) => {
+                  const active = draft.gridCategories[cat.key];
+                  return (
+                    <label
+                      key={cat.key}
+                      className={`flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-emerald-500/10 border-emerald-500/40 text-slate-100'
+                          : 'bg-[#0B1120] border-[#1E293B] text-slate-400'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={active}
+                        onChange={() => handleToggleGridCategory(cat.key)}
+                        className="mt-0.5 accent-emerald-400 shrink-0"
+                      />
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="text-xs font-semibold text-slate-100 leading-tight">
+                          {cat.label}
+                        </div>
+                        <div className="text-[10px] text-slate-400 leading-snug">
+                          {cat.description}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {gridSummaryWarning && (
+            <div className="px-3.5 py-2.5 rounded-lg bg-amber-500/10 border border-amber-500/35 text-xs text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>{gridSummaryWarning}</span>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Opening Clue Mode + Quiniela Key Game Bonus */}

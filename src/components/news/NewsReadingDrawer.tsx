@@ -392,11 +392,6 @@ export const NewsReadingDrawer: React.FC<NewsReadingDrawerProps> = ({
               </div>
             )}
 
-            {item.rawHeadlineEn && item.translationSource !== 'native_es' && (
-              <p className="text-xs text-slate-500 dark:text-slate-400 pt-1 italic">
-                Titular original ({item.sourceName}): «{item.rawHeadlineEn}»
-              </p>
-            )}
           </div>
 
           {/* LIVE RADARNBA CONTEXTUAL MODULE */}

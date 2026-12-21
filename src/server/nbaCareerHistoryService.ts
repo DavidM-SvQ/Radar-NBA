@@ -763,6 +763,98 @@ const BARRIER_LABELS = {
   gp: "Partidos",
 };
 
+let cachedGridHistoryIndexKey = "";
+let cachedGridHistoryIndexPayload = null;
+
+function mapSeasonLineToGridSnapshot(s) {
+  if (!s || !s.gp || s.gp <= 0) return null;
+  const gp = Number(s.gp) || 0;
+  return {
+    gp,
+    mpg: Number(s.minPg) || round1((Number(s.min) || 0) / gp),
+    ppg: Number(s.ptsPg) || round1((Number(s.pts) || 0) / gp),
+    rpg: Number(s.rebPg) || round1((Number(s.reb) || 0) / gp),
+    apg: Number(s.astPg) || round1((Number(s.ast) || 0) / gp),
+    spg: Number(s.stlPg) || round1((Number(s.stl) || 0) / gp),
+    bpg: Number(s.blkPg) || round1((Number(s.blk) || 0) / gp),
+    fg3mPg: round1((Number(s.fg3m) || 0) / gp),
+    fgPct: Number(s.fgPct) || 0,
+    fg3Pct: Number(s.fg3Pct) || 0,
+    ftPct: Number(s.ftPct) || 0,
+    tsPct: Number(s.tsPct) || 0,
+  };
+}
+
+/**
+ * Compact per-player index of 2025-26 averages and Regular Season career averages
+ * used lazily by the 3x3 NBA Grid only when Admin enables 2025-26 or Career seasons.
+ */
+export function getGridHistoryIndexResponse(activeDataset2027 = null, biosById = null) {
+  const snap = readCareerHistorySnapshotFromDisk();
+  const activeCount = activeDataset2027?.playersById?.size || 0;
+  const cacheKey = `${snap?.generatedAt || "none"}:${activeCount}`;
+  if (cachedGridHistoryIndexPayload && cachedGridHistoryIndexKey === cacheKey) {
+    return cachedGridHistoryIndexPayload;
+  }
+
+  const players = {};
+  const targetIds = new Set();
+  if (activeDataset2027?.playersById) {
+    for (const pid of activeDataset2027.playersById.keys()) targetIds.add(String(pid));
+  } else if (snap?.players) {
+    for (const pid of Object.keys(snap.players)) targetIds.add(String(pid));
+  }
+
+  for (const pid of targetIds) {
+    const profile = getPlayerCareerProfile(pid, activeDataset2027, biosById);
+    if (!profile?.regular) continue;
+
+    const prevSeasonLine = (profile.regular.seasons || []).find((s) => s.season === "2025-26");
+    const prev2526 = mapSeasonLineToGridSnapshot(prevSeasonLine);
+
+    const totals = profile.regular.totals;
+    const avg = profile.regular.averages;
+    const career =
+      totals && totals.gp > 0
+        ? {
+            gp: totals.gp,
+            mpg: avg.minPg,
+            ppg: avg.ptsPg,
+            rpg: avg.rebPg,
+            apg: avg.astPg,
+            spg: avg.stlPg,
+            bpg: avg.blkPg,
+            fg3mPg: round1((totals.fg3m || 0) / totals.gp),
+            fgPct: avg.fgPct,
+            fg3Pct: avg.fg3Pct,
+            ftPct: avg.ftPct,
+            tsPct: avg.tsPct,
+            seasonsCount: totals.seasonsCount || profile.regular.seasons.length,
+            totalPts: totals.pts || 0,
+            totalReb: totals.reb || 0,
+            totalAst: totals.ast || 0,
+            total3pm: totals.fg3m || 0,
+          }
+        : null;
+
+    if (prev2526 || career) {
+      players[pid] = {
+        ...(prev2526 ? { prev2526 } : {}),
+        ...(career ? { career } : {}),
+      };
+    }
+  }
+
+  const payload = {
+    generatedAt: snap?.generatedAt || new Date().toISOString(),
+    playerCount: Object.keys(players).length,
+    players,
+  };
+  cachedGridHistoryIndexKey = cacheKey;
+  cachedGridHistoryIndexPayload = payload;
+  return payload;
+}
+
 export function getCareerLeadersResponse(scope = "regular", activeDataset2027 = null, biosById = null) {
   const cleanScope = scope === "playoffs" ? "playoffs" : "regular";
   const snap = readCareerHistorySnapshotFromDisk();

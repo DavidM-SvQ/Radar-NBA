@@ -4,6 +4,15 @@ import type {
   PlayerSummary,
 } from '../types/nba';
 import {
+  DEFAULT_GAMES_CONFIG_VALUES,
+  normalizeGamesConfig,
+  type GamesConfigValues,
+  type GridHistoryIndexPayload,
+  type GridHistoryStatSnapshot,
+  type GridSeasonSource,
+} from './gamesConfig';
+import { resolveCountryMeta } from './countryFlags';
+import {
   buildMysteryPlayerProfile,
   fnv1a32,
   mulberry32,
@@ -11,7 +20,26 @@ import {
 } from './mysteryPlayerEngine';
 import { NBA_DIVISIONS_LIST, NBA_TEAMS_MAP } from './teamLogos';
 
-export type GridCriterionGroup = 'team' | 'geo' | 'stat' | 'salary' | 'draft' | 'profile';
+export type GridCriterionGroup =
+  | 'team'
+  | 'geo'
+  | 'stat'
+  | 'nationality'
+  | 'salary'
+  | 'draft'
+  | 'profile';
+
+export type GridSeasonTag = '26-27' | '25-26' | 'Carrera';
+
+export interface GridPlayerProfile extends MysteryPlayerFactProfile {
+  current2627: GridHistoryStatSnapshot;
+  prev2526: GridHistoryStatSnapshot | null;
+  career: GridHistoryStatSnapshot | null;
+  countryCode: string;
+  countryFlag: string;
+  countryLabelEs: string;
+  isInternational: boolean;
+}
 
 export interface GridCriterion {
   id: string;
@@ -20,8 +48,12 @@ export interface GridCriterion {
   shortLabel: string;
   hint: string;
   teamAbbr?: string;
+  seasonTag?: GridSeasonTag;
+  seasonSource?: GridSeasonSource;
+  statTier?: 'basic' | 'advanced';
+  flag?: string;
   exclusivityTag?: string;
-  matches: (p: MysteryPlayerFactProfile) => boolean;
+  matches: (p: GridPlayerProfile) => boolean;
 }
 
 export interface GeneratedNbaGrid {
@@ -34,6 +66,14 @@ export interface GeneratedNbaGrid {
   candidatesByCell: Record<string, string[]>;
   /** Guaranteed valid distinct 9-player example solution */
   sampleSolution: Record<string, string>;
+  /** Configured target minimum options per cell */
+  targetMinCandidates: number;
+  /** Effective minimum options per cell achieved on this board */
+  effectiveMinCandidates: number;
+  /** True if generator had to gracefully relax the minimum to build a valid 9-player grid */
+  relaxedMinCandidates: boolean;
+  /** Seasons enabled when generating this grid */
+  enabledSeasons: GridSeasonSource[];
 }
 
 export interface GridGuessValidationResult {
@@ -41,207 +81,601 @@ export interface GridGuessValidationResult {
   reason?: string;
   rarityPct?: number;
   candidateCount?: number;
+  candidateRank?: number;
 }
 
-export function buildGridCriteriaCatalog(
-  profiles: MysteryPlayerFactProfile[],
-  hasContracts: boolean,
-  hasDraft: boolean
+const SEASON_META: Record<
+  GridSeasonSource,
+  { tag: GridSeasonTag; suffixText: string; minGp: number }
+> = {
+  '2026-27': { tag: '26-27', suffixText: 'en 2026-27', minGp: 5 },
+  '2025-26': { tag: '25-26', suffixText: 'en 2025-26', minGp: 15 },
+  career: { tag: 'Carrera', suffixText: 'en su carrera NBA', minGp: 40 },
+};
+
+function getSeasonSnapshot(
+  p: GridPlayerProfile,
+  source: GridSeasonSource
+): GridHistoryStatSnapshot | null {
+  if (source === '2026-27') return p.current2627;
+  if (source === '2025-26') return p.prev2526;
+  return p.career;
+}
+
+function buildGridPlayerProfile(
+  player: PlayerSummary,
+  contractsData: LeagueContractsPayload | null,
+  draftData: DraftHistoryPayload | null,
+  historyIndex?: GridHistoryIndexPayload | null
+): GridPlayerProfile {
+  const base = buildMysteryPlayerProfile(player, contractsData, draftData);
+  const hist = historyIndex?.players?.[base.id];
+  const countryMeta = resolveCountryMeta(base.country);
+
+  const current2627: GridHistoryStatSnapshot = {
+    gp: base.gp,
+    mpg: base.mpg,
+    ppg: base.ppg,
+    rpg: base.rpg,
+    apg: base.apg,
+    spg: base.spg,
+    bpg: base.bpg,
+    fg3mPg: base.fg3mPg,
+    fgPct: base.fgPct,
+    fg3Pct: base.fg3Pct,
+    ftPct: base.ftPct,
+    tsPct: base.tsPct,
+  };
+
+  return {
+    ...base,
+    current2627,
+    prev2526: hist?.prev2526 ?? null,
+    career: hist?.career ?? null,
+    countryCode: countryMeta.code,
+    countryFlag: countryMeta.flag,
+    countryLabelEs: countryMeta.labelEs,
+    isInternational: countryMeta.isInternational,
+  };
+}
+
+function buildStatCriteriaForSeason(
+  source: GridSeasonSource,
+  includeBasic: boolean,
+  includeAdvanced: boolean
 ): GridCriterion[] {
-  const criteria: GridCriterion[] = [];
+  const { tag, suffixText, minGp } = SEASON_META[source];
+  const out: GridCriterion[] = [];
 
-  // 1. Teams (only franchises with enough players in the pool)
-  for (const abbr of Object.keys(NBA_TEAMS_MAP)) {
-    const meta = NBA_TEAMS_MAP[abbr];
-    const count = profiles.filter((p) => p.teamAbbr === abbr).length;
-    if (count >= 4) {
-      criteria.push({
-        id: `team:${abbr}`,
-        group: 'team',
-        label: meta.name,
-        shortLabel: abbr,
-        hint: `Juega en ${meta.name} en 2026-27`,
-        teamAbbr: abbr,
-        exclusivityTag: 'team',
-        matches: (p) => p.teamAbbr === abbr,
-      });
+  if (includeBasic) {
+    out.push(
+      {
+        id: `stat:${source}:ppg20`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 20 PTS/P (${tag})`,
+        shortLabel: '≥20 PTS',
+        hint: `Promedia 20.0 o más puntos por partido ${suffixText}`,
+        exclusivityTag: 'ppg',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.ppg >= 20);
+        },
+      },
+      {
+        id: `stat:${source}:ppg15`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 15 PTS/P (${tag})`,
+        shortLabel: '≥15 PTS',
+        hint: `Promedia 15.0 o más puntos por partido ${suffixText}`,
+        exclusivityTag: 'ppg',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.ppg >= 15);
+        },
+      },
+      {
+        id: `stat:${source}:ppg10`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 10 PTS/P (${tag})`,
+        shortLabel: '≥10 PTS',
+        hint: `Promedia 10.0 o más puntos por partido ${suffixText}`,
+        exclusivityTag: 'ppg',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.ppg >= 10);
+        },
+      },
+      {
+        id: `stat:${source}:rpg8`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 8 REB/P (${tag})`,
+        shortLabel: '≥8 REB',
+        hint: `Promedia 8.0 o más rebotes por partido ${suffixText}`,
+        exclusivityTag: 'reb',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.rpg >= 8);
+        },
+      },
+      {
+        id: `stat:${source}:rpg6`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 6 REB/P (${tag})`,
+        shortLabel: '≥6 REB',
+        hint: `Promedia 6.0 o más rebotes por partido ${suffixText}`,
+        exclusivityTag: 'reb',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.rpg >= 6);
+        },
+      },
+      {
+        id: `stat:${source}:apg5`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 5 AST/P (${tag})`,
+        shortLabel: '≥5 AST',
+        hint: `Promedia 5.0 o más asistencias por partido ${suffixText}`,
+        exclusivityTag: 'ast',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.apg >= 5);
+        },
+      },
+      {
+        id: `stat:${source}:apg4`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 4 AST/P (${tag})`,
+        shortLabel: '≥4 AST',
+        hint: `Promedia 4.0 o más asistencias por partido ${suffixText}`,
+        exclusivityTag: 'ast',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.apg >= 4);
+        },
+      },
+      {
+        id: `stat:${source}:3pm2`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 2.0 3PM/P (${tag})`,
+        shortLabel: '≥2.0 3PM',
+        hint: `Anota 2.0 o más triples por partido ${suffixText}`,
+        exclusivityTag: '3pm',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.fg3mPg >= 2.0);
+        },
+      },
+      {
+        id: `stat:${source}:3pm1_5`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 1.5 3PM/P (${tag})`,
+        shortLabel: '≥1.5 3PM',
+        hint: `Anota 1.5 o más triples por partido ${suffixText}`,
+        exclusivityTag: '3pm',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.fg3mPg >= 1.5);
+        },
+      },
+      {
+        id: `stat:${source}:stl1_2`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 1.2 ROB/P (${tag})`,
+        shortLabel: '≥1.2 ROB',
+        hint: `Promedia 1.2 o más robos por partido ${suffixText}`,
+        exclusivityTag: 'stl',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.spg >= 1.2);
+        },
+      },
+      {
+        id: `stat:${source}:blk1`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 1.0 TAP/P (${tag})`,
+        shortLabel: '≥1.0 TAP',
+        hint: `Promedia 1.0 o más tapones por partido ${suffixText}`,
+        exclusivityTag: 'blk',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.bpg >= 1.0);
+        },
+      },
+      {
+        id: `stat:${source}:fg50`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 50% TC (${tag})`,
+        shortLabel: '≥50% TC',
+        hint: `50.0% o más en tiros de campo (mín. 8 PTS/P) ${suffixText}`,
+        exclusivityTag: 'fgpct',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.ppg >= 8 && s.fgPct >= 50);
+        },
+      },
+      {
+        id: `stat:${source}:3p38`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 38% 3P (${tag})`,
+        shortLabel: '≥38% 3P',
+        hint: `38.0% o más en triples con al menos 1.0 triple/partido ${suffixText}`,
+        exclusivityTag: 'fg3pct',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.fg3mPg >= 1.0 && s.fg3Pct >= 38);
+        },
+      },
+      {
+        id: `stat:${source}:ft82`,
+        group: 'stat',
+        statTier: 'basic',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 82% TL (${tag})`,
+        shortLabel: '≥82% TL',
+        hint: `82.0% o más en tiros libres (mín. 8 PTS/P) ${suffixText}`,
+        exclusivityTag: 'ftpct',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.ppg >= 8 && s.ftPct >= 82);
+        },
+      }
+    );
+
+    if (source === 'career') {
+      out.push(
+        {
+          id: 'stat:career:gp500',
+          group: 'stat',
+          statTier: 'basic',
+          seasonTag: 'Carrera',
+          seasonSource: 'career',
+          label: '≥ 500 PJ (Carrera)',
+          shortLabel: '≥500 PJ',
+          hint: 'Ha disputado 500 o más partidos en temporada regular NBA',
+          exclusivityTag: 'career_gp',
+          matches: (p) => Boolean(p.career && p.career.gp >= 500),
+        },
+        {
+          id: 'stat:career:pts10k',
+          group: 'stat',
+          statTier: 'basic',
+          seasonTag: 'Carrera',
+          seasonSource: 'career',
+          label: '≥ 10.000 PTS (Carrera)',
+          shortLabel: '≥10k PTS',
+          hint: 'Suma 10.000 o más puntos acumulados en temporada regular NBA',
+          exclusivityTag: 'career_pts',
+          matches: (p) => Boolean(p.career && (p.career.totalPts ?? 0) >= 10000),
+        }
+      );
     }
   }
 
-  // 2. Conferences & Divisions
-  criteria.push(
-    {
-      id: 'geo:conf:Este',
-      group: 'geo',
-      label: 'Conferencia Este',
-      shortLabel: 'Conf. Este',
-      hint: 'Franquicia de la Conferencia Este',
-      exclusivityTag: 'conf',
-      matches: (p) => p.conference === 'Este',
-    },
-    {
-      id: 'geo:conf:Oeste',
-      group: 'geo',
-      label: 'Conferencia Oeste',
-      shortLabel: 'Conf. Oeste',
-      hint: 'Franquicia de la Conferencia Oeste',
-      exclusivityTag: 'conf',
-      matches: (p) => p.conference === 'Oeste',
-    }
-  );
-
-  for (const div of NBA_DIVISIONS_LIST) {
-    criteria.push({
-      id: `geo:div:${div}`,
-      group: 'geo',
-      label: `Div. ${div}`,
-      shortLabel: `Div. ${div}`,
-      hint: `Juega en la División ${div}`,
-      exclusivityTag: 'div',
-      matches: (p) => p.division === div,
-    });
-  }
-
-  // 3. 2026-27 Season Stats
-  const statCriteria: GridCriterion[] = [
-    {
-      id: 'stat:ppg20',
-      group: 'stat',
-      label: '≥ 20 PTS/P',
-      shortLabel: '≥20 PTS',
-      hint: 'Promedia 20.0 o más puntos por partido en 2026-27',
-      exclusivityTag: 'ppg',
-      matches: (p) => p.ppg >= 20,
-    },
-    {
-      id: 'stat:ppg15',
-      group: 'stat',
-      label: '≥ 15 PTS/P',
-      shortLabel: '≥15 PTS',
-      hint: 'Promedia 15.0 o más puntos por partido en 2026-27',
-      exclusivityTag: 'ppg',
-      matches: (p) => p.ppg >= 15,
-    },
-    {
-      id: 'stat:rpg7',
-      group: 'stat',
-      label: '≥ 7 REB/P',
-      shortLabel: '≥7 REB',
-      hint: 'Promedia 7.0 o más rebotes por partido en 2026-27',
-      exclusivityTag: 'rpg',
-      matches: (p) => p.rpg >= 7,
-    },
-    {
-      id: 'stat:apg5',
-      group: 'stat',
-      label: '≥ 5 AST/P',
-      shortLabel: '≥5 AST',
-      hint: 'Promedia 5.0 o más asistencias por partido en 2026-27',
-      exclusivityTag: 'apg',
-      matches: (p) => p.apg >= 5,
-    },
-    {
-      id: 'stat:fg3m2',
-      group: 'stat',
-      label: '≥ 2.0 3PM/P',
-      shortLabel: '≥2.0 3PM',
-      hint: 'Anota al menos 2.0 triples por partido en 2026-27',
-      exclusivityTag: '3p',
-      matches: (p) => p.fg3mPg >= 2.0,
-    },
-    {
-      id: 'stat:fg3pct38',
-      group: 'stat',
-      label: '≥ 38% en Triples',
-      shortLabel: '≥38% T3',
-      hint: 'Tira con 38.0% o más en triples en 2026-27 (mín. 1.0 3PM/P)',
-      exclusivityTag: '3p',
-      matches: (p) => p.fg3Pct >= 38 && p.fg3mPg >= 1.0,
-    },
-    {
-      id: 'stat:ts60',
-      group: 'stat',
-      label: '≥ 60% TS%',
-      shortLabel: '≥60% TS',
-      hint: 'Eficiencia real True Shooting de 60.0% o superior en 2026-27',
-      exclusivityTag: 'eff',
-      matches: (p) => p.tsPct >= 60,
-    },
-    {
-      id: 'stat:fg50',
-      group: 'stat',
-      label: '≥ 50% en TC',
-      shortLabel: '≥50% TC',
-      hint: 'Acierto en tiros de campo de 50.0% o superior en 2026-27',
-      exclusivityTag: 'eff',
-      matches: (p) => p.fgPct >= 50,
-    },
-    {
-      id: 'stat:stocks2',
-      group: 'stat',
-      label: '≥ 1.8 ROB+TAP',
-      shortLabel: '≥1.8 Stocks',
-      hint: 'Suma al menos 1.8 robos + tapones por partido en 2026-27',
-      exclusivityTag: 'def',
-      matches: (p) => p.spg + p.bpg >= 1.8,
-    },
-    {
-      id: 'stat:blk1',
-      group: 'stat',
-      label: '≥ 1.0 TAP/P',
-      shortLabel: '≥1.0 TAP',
-      hint: 'Promedia al menos 1.0 tapón por partido en 2026-27',
-      exclusivityTag: 'def',
-      matches: (p) => p.bpg >= 1.0,
-    },
-    {
-      id: 'stat:max30',
-      group: 'stat',
-      label: 'Partido ≥ 30 PTS',
-      shortLabel: 'Máx ≥30P',
-      hint: 'Ha anotado 30 o más puntos en un partido esta temporada 2026-27',
-      exclusivityTag: 'peak',
-      matches: (p) => p.season27MaxPts >= 30,
-    },
-  ];
-  criteria.push(...statCriteria);
-
-  // 4. Salary 2026-27 (when contracts loaded)
-  if (hasContracts) {
-    criteria.push(
+  if (includeAdvanced) {
+    out.push(
       {
-        id: 'salary:30m',
-        group: 'salary',
-        label: 'Salario ≥ 30M$',
-        shortLabel: '≥30M$',
-        hint: 'Contrato 2026-27 de 30 millones o más',
-        exclusivityTag: 'salary',
-        matches: (p) => p.salaryM !== null && p.salaryM >= 30,
+        id: `stat:${source}:ts60`,
+        group: 'stat',
+        statTier: 'advanced',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `TS% ≥ 60% (${tag})`,
+        shortLabel: 'TS% ≥60%',
+        hint: `Eficiencia real True Shooting ≥ 60.0% (mín. 10 PTS/P) ${suffixText}`,
+        exclusivityTag: 'ts',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.ppg >= 10 && s.tsPct >= 60);
+        },
       },
       {
-        id: 'salary:20m',
-        group: 'salary',
-        label: 'Salario ≥ 20M$',
-        shortLabel: '≥20M$',
-        hint: 'Contrato 2026-27 de 20 millones o más',
-        exclusivityTag: 'salary',
-        matches: (p) => p.salaryM !== null && p.salaryM >= 20,
+        id: `stat:${source}:stocks2`,
+        group: 'stat',
+        statTier: 'advanced',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 2.0 Stocks (${tag})`,
+        shortLabel: '≥2.0 Stocks',
+        hint: `Suma 2.0 o más entre robos y tapones por partido ${suffixText}`,
+        exclusivityTag: 'stocks',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.spg + s.bpg >= 2.0);
+        },
       },
       {
-        id: 'salary:under12m',
-        group: 'salary',
-        label: 'Salario ≤ 12M$',
-        shortLabel: '≤12M$',
-        hint: 'Contrato 2026-27 de 12 millones o menos',
-        exclusivityTag: 'salary',
-        matches: (p) => p.salaryM !== null && p.salaryM > 0 && p.salaryM <= 12,
+        id: `stat:${source}:ppg25`,
+        group: 'stat',
+        statTier: 'advanced',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 25 PTS/P (${tag})`,
+        shortLabel: '≥25 PTS',
+        hint: `Anotador élite con 25.0+ puntos por partido ${suffixText}`,
+        exclusivityTag: 'ppg',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.ppg >= 25);
+        },
+      },
+      {
+        id: `stat:${source}:combo_15_5`,
+        group: 'stat',
+        statTier: 'advanced',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥15 PTS y ≥5 AST (${tag})`,
+        shortLabel: '15P + 5A',
+        hint: `Combina ≥ 15.0 PTS y ≥ 5.0 AST por partido ${suffixText}`,
+        exclusivityTag: 'combo_playmaker',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.ppg >= 15 && s.apg >= 5);
+        },
+      },
+      {
+        id: `stat:${source}:combo_10_8`,
+        group: 'stat',
+        statTier: 'advanced',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥10 PTS y ≥8 REB (${tag})`,
+        shortLabel: '10P + 8R',
+        hint: `Combina ≥ 10.0 PTS y ≥ 8.0 REB por partido ${suffixText}`,
+        exclusivityTag: 'combo_interior',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.ppg >= 10 && s.rpg >= 8);
+        },
+      },
+      {
+        id: `stat:${source}:mpg30`,
+        group: 'stat',
+        statTier: 'advanced',
+        seasonTag: tag,
+        seasonSource: source,
+        label: `≥ 30 MIN/P (${tag})`,
+        shortLabel: '≥30 MIN',
+        hint: `Carga de titular con 30.0 o más minutos por partido ${suffixText}`,
+        exclusivityTag: 'mpg',
+        matches: (p) => {
+          const s = getSeasonSnapshot(p, source);
+          return Boolean(s && s.gp >= minGp && s.mpg >= 30);
+        },
       }
     );
   }
 
-  // 5. Draft Criteria (when draft history loaded)
-  if (hasDraft) {
+  return out;
+}
+
+export function buildGridCriteriaCatalog(
+  profiles: GridPlayerProfile[],
+  hasContracts: boolean,
+  hasDraft: boolean,
+  gamesConfig?: GamesConfigValues
+): GridCriterion[] {
+  const cfg = normalizeGamesConfig(gamesConfig ?? DEFAULT_GAMES_CONFIG_VALUES);
+  const cats = cfg.gridCategories;
+  const criteria: GridCriterion[] = [];
+
+  // 1. Teams
+  if (cats.team) {
+    for (const abbr of Object.keys(NBA_TEAMS_MAP)) {
+      const meta = NBA_TEAMS_MAP[abbr];
+      const count = profiles.filter((p) => p.teamAbbr === abbr).length;
+      if (count >= 4) {
+        criteria.push({
+          id: `team:${abbr}`,
+          group: 'team',
+          label: meta.name,
+          shortLabel: abbr,
+          hint: `Juega en ${meta.name} en 2026-27`,
+          teamAbbr: abbr,
+          exclusivityTag: 'team',
+          matches: (p) => p.teamAbbr === abbr,
+        });
+      }
+    }
+  }
+
+  // 2. Conferences & Divisions
+  if (cats.conferenceDiv) {
     criteria.push(
+      {
+        id: 'geo:conf:Este',
+        group: 'geo',
+        label: 'Conferencia Este',
+        shortLabel: 'Conf. Este',
+        hint: 'Franquicia de la Conferencia Este',
+        exclusivityTag: 'conf',
+        matches: (p) => p.conference === 'Este',
+      },
+      {
+        id: 'geo:conf:Oeste',
+        group: 'geo',
+        label: 'Conferencia Oeste',
+        shortLabel: 'Conf. Oeste',
+        hint: 'Franquicia de la Conferencia Oeste',
+        exclusivityTag: 'conf',
+        matches: (p) => p.conference === 'Oeste',
+      }
+    );
+
+    for (const div of NBA_DIVISIONS_LIST) {
+      criteria.push({
+        id: `geo:div:${div}`,
+        group: 'geo',
+        label: `Div. ${div}`,
+        shortLabel: `Div. ${div}`,
+        hint: `Juega en la División ${div}`,
+        exclusivityTag: 'div',
+        matches: (p) => p.division === div,
+      });
+    }
+  }
+
+  // 3. Stats across enabled seasons (basicStats ON by default, advancedStats OFF by default)
+  if (cats.basicStats || cats.advancedStats) {
+    for (const seasonSource of cfg.gridSeasons) {
+      criteria.push(
+        ...buildStatCriteriaForSeason(seasonSource, cats.basicStats, cats.advancedStats)
+      );
+    }
+  }
+
+  // 4. Nationality (international + countries with enough active players)
+  if (cats.nationality) {
+    criteria.push(
+      {
+        id: 'nat:international',
+        group: 'nationality',
+        label: 'Internacional (No EE.UU.)',
+        shortLabel: 'Internacional',
+        flag: '🌍',
+        hint: 'Jugador con nacionalidad distinta a Estados Unidos',
+        exclusivityTag: 'nat',
+        matches: (p) => p.isInternational,
+      },
+      {
+        id: 'nat:US',
+        group: 'nationality',
+        label: '🇺🇸 Estados Unidos',
+        shortLabel: 'EE.UU.',
+        flag: '🇺🇸',
+        hint: 'Jugador nacido o con nacionalidad de Estados Unidos',
+        exclusivityTag: 'nat',
+        matches: (p) => p.countryCode === 'US',
+      }
+    );
+
+    const countryCounts = new Map<
+      string,
+      { count: number; flag: string; labelEs: string }
+    >();
+    for (const p of profiles) {
+      if (p.countryCode === 'US' || p.countryCode === 'UNKNOWN') continue;
+      const prev = countryCounts.get(p.countryCode);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        countryCounts.set(p.countryCode, {
+          count: 1,
+          flag: p.countryFlag,
+          labelEs: p.countryLabelEs,
+        });
+      }
+    }
+    for (const [code, info] of countryCounts.entries()) {
+      if (info.count >= 6) {
+        criteria.push({
+          id: `nat:${code}`,
+          group: 'nationality',
+          label: `${info.flag} ${info.labelEs}`,
+          shortLabel: info.labelEs,
+          flag: info.flag,
+          hint: `Jugador de nacionalidad ${info.labelEs}`,
+          exclusivityTag: 'nat',
+          matches: (p) => p.countryCode === code,
+        });
+      }
+    }
+  }
+
+  // 5. Salary Criteria
+  if (cats.salary && hasContracts) {
+    criteria.push(
+      {
+        id: 'sal:35m',
+        group: 'salary',
+        label: 'Salario ≥ $35M',
+        shortLabel: '≥$35M',
+        hint: 'Contrato anual 2026-27 igual o superior a 35 millones USD',
+        exclusivityTag: 'salary',
+        matches: (p) => p.salaryM !== null && p.salaryM >= 35,
+      },
+      {
+        id: 'sal:25m',
+        group: 'salary',
+        label: 'Salario ≥ $25M',
+        shortLabel: '≥$25M',
+        hint: 'Contrato anual 2026-27 igual o superior a 25 millones USD',
+        exclusivityTag: 'salary',
+        matches: (p) => p.salaryM !== null && p.salaryM >= 25,
+      },
+      {
+        id: 'sal:15m',
+        group: 'salary',
+        label: 'Salario ≥ $15M',
+        shortLabel: '≥$15M',
+        hint: 'Contrato anual 2026-27 igual o superior a 15 millones USD',
+        exclusivityTag: 'salary',
+        matches: (p) => p.salaryM !== null && p.salaryM >= 15,
+      },
+      {
+        id: 'sal:under10m',
+        group: 'salary',
+        label: 'Salario < $10M',
+        shortLabel: '<$10M',
+        hint: 'Contrato anual 2026-27 por debajo de 10 millones USD',
+        exclusivityTag: 'salary',
+        matches: (p) => p.salaryM !== null && p.salaryM > 0 && p.salaryM < 10,
+      }
+    );
+  }
+
+  // 6. Draft Criteria (year & round)
+  if (cats.draft && hasDraft) {
+    criteria.push(
+      {
+        id: 'draft:top5',
+        group: 'draft',
+        label: 'Top 5 del Draft',
+        shortLabel: 'Top 5 Draft',
+        hint: 'Elegido entre los picks #1 y #5 del Draft NBA',
+        exclusivityTag: 'draft_pick',
+        matches: (p) => p.draftPick !== null && p.draftPick <= 5,
+      },
       {
         id: 'draft:top10',
         group: 'draft',
@@ -261,6 +695,15 @@ export function buildGridCriteriaCatalog(
         matches: (p) => p.draftPick !== null && p.draftPick <= 14,
       },
       {
+        id: 'draft:r1',
+        group: 'draft',
+        label: '1ª Ronda del Draft',
+        shortLabel: '1ª Ronda',
+        hint: 'Elegido en primera ronda del Draft (picks #1 a #30)',
+        exclusivityTag: 'draft_pick',
+        matches: (p) => p.draftRound === 1,
+      },
+      {
         id: 'draft:r2_undrafted',
         group: 'draft',
         label: '2ª Ronda / Undrafted',
@@ -277,52 +720,90 @@ export function buildGridCriteriaCatalog(
         hint: 'Seleccionado en el Draft de 2021 o posterior',
         exclusivityTag: 'draft_year',
         matches: (p) => p.draftYear !== null && p.draftYear >= 2021,
+      },
+      {
+        id: 'draft:pre2019',
+        group: 'draft',
+        label: 'Draft ≤ 2018',
+        shortLabel: 'Draft ≤18',
+        hint: 'Seleccionado en el Draft de 2018 o anterior',
+        exclusivityTag: 'draft_year',
+        matches: (p) => p.draftYear !== null && p.draftYear <= 2018,
       }
     );
   }
 
-  // 6. Profile Criteria (age / position)
-  criteria.push(
-    {
-      id: 'profile:age_u24',
-      group: 'profile',
-      label: 'Edad ≤ 24 años',
-      shortLabel: '≤24 años',
-      hint: 'Jugador joven de 24 años o menos en 2026',
-      exclusivityTag: 'age',
-      matches: (p) => p.age !== null && p.age <= 24,
-    },
-    {
-      id: 'profile:age_30p',
-      group: 'profile',
-      label: 'Veterano ≥ 30 años',
-      shortLabel: '≥30 años',
-      hint: 'Jugador veterano de 30 años o más en 2026',
-      exclusivityTag: 'age',
-      matches: (p) => p.age !== null && p.age >= 30,
-    },
-    {
-      id: 'profile:guard',
-      group: 'profile',
-      label: 'Exterior (Base/Escolta)',
-      shortLabel: 'Guard (G)',
-      hint: 'Posición exterior (G o G-F)',
-      exclusivityTag: 'pos',
-      matches: (p) => p.positionRoles.includes('G'),
-    },
-    {
-      id: 'profile:big',
-      group: 'profile',
-      label: 'Interior (Pívot/AP)',
-      shortLabel: 'Interior (C)',
-      hint: 'Posición interior (C o F-C)',
-      exclusivityTag: 'pos',
-      matches: (p) => p.positionRoles.includes('C'),
-    }
-  );
+  // 7. Profile Criteria (age / position / height)
+  if (cats.profile) {
+    criteria.push(
+      {
+        id: 'profile:age_u24',
+        group: 'profile',
+        label: 'Edad ≤ 24 años',
+        shortLabel: '≤24 años',
+        hint: 'Jugador joven de 24 años o menos en 2026',
+        exclusivityTag: 'age',
+        matches: (p) => p.age !== null && p.age <= 24,
+      },
+      {
+        id: 'profile:age_30p',
+        group: 'profile',
+        label: 'Veterano ≥ 30 años',
+        shortLabel: '≥30 años',
+        hint: 'Jugador veterano de 30 años o más en 2026',
+        exclusivityTag: 'age',
+        matches: (p) => p.age !== null && p.age >= 30,
+      },
+      {
+        id: 'profile:guard',
+        group: 'profile',
+        label: 'Exterior (Base/Escolta)',
+        shortLabel: 'Guard (G)',
+        hint: 'Posición exterior (G o G-F)',
+        exclusivityTag: 'pos',
+        matches: (p) => p.positionRoles.includes('G'),
+      },
+      {
+        id: 'profile:forward',
+        group: 'profile',
+        label: 'Alero / Ala-Pívot',
+        shortLabel: 'Forward (F)',
+        hint: 'Posición de alero o ala-pívot (F, G-F o F-C)',
+        exclusivityTag: 'pos',
+        matches: (p) => p.positionRoles.includes('F'),
+      },
+      {
+        id: 'profile:big',
+        group: 'profile',
+        label: 'Interior (Pívot/AP)',
+        shortLabel: 'Interior (C)',
+        hint: 'Posición interior (C o F-C)',
+        exclusivityTag: 'pos',
+        matches: (p) => p.positionRoles.includes('C'),
+      },
+      {
+        id: 'profile:tall',
+        group: 'profile',
+        label: 'Altura ≥ 2,08 m (6\'10"+)',
+        shortLabel: '≥2,08 m',
+        hint: 'Jugador con estatura oficial de 2,08 m (6\'10") o superior',
+        exclusivityTag: 'height',
+        matches: (p) => p.heightCm !== null && p.heightCm >= 208,
+      },
+      {
+        id: 'profile:short',
+        group: 'profile',
+        label: 'Altura ≤ 1,91 m (6\'3"-)',
+        shortLabel: '≤1,91 m',
+        hint: 'Jugador con estatura oficial de 1,91 m (6\'3") o inferior',
+        exclusivityTag: 'height',
+        matches: (p) => p.heightCm !== null && p.heightCm <= 191,
+      }
+    );
+  }
 
-  // Filter out any criteria that have fewer than 6 matching players in this dataset
-  return criteria.filter((c) => profiles.filter(c.matches).length >= 6);
+  // Filter out criteria with fewer than 5 matching players in this dataset
+  return criteria.filter((c) => profiles.filter(c.matches).length >= 5);
 }
 
 /**
@@ -339,7 +820,6 @@ function findDistinctNineSolution(
     }
   }
 
-  // Sort cells by fewest candidates first for faster convergence
   const orderedCells = [...cellKeys].sort(
     (a, b) => (candidatesByCell[a]?.length || 0) - (candidatesByCell[b]?.length || 0)
   );
@@ -382,7 +862,6 @@ function areAxesCompatible(rows: GridCriterion[], cols: GridCriterion[]): boolea
   const ids = new Set(all.map((x) => x.id));
   if (ids.size !== 6) return false;
 
-  // Never cross two franchises directly or two conferences directly
   for (const r of rows) {
     for (const c of cols) {
       if (r.group === 'team' && c.group === 'team') return false;
@@ -395,11 +874,10 @@ function areAxesCompatible(rows: GridCriterion[], cols: GridCriterion[]): boolea
     }
   }
 
-  // Avoid two identical exclusivity tags on the same axis too (more varied puzzles)
   const checkAxis = (axis: GridCriterion[]) => {
     const tags = axis
       .map((a) => a.exclusivityTag)
-      .filter((t): t is string => Boolean(t && t !== 'team'));
+      .filter((t): t is string => Boolean(t && t !== 'team' && t !== 'nat'));
     return new Set(tags).size === tags.length;
   };
   return checkAxis(rows) && checkAxis(cols);
@@ -421,39 +899,64 @@ export function generateNbaGrid(params: {
   allPlayers: PlayerSummary[];
   contractsData: LeagueContractsPayload | null;
   draftData: DraftHistoryPayload | null;
+  historyIndex?: GridHistoryIndexPayload | null;
+  gamesConfig?: GamesConfigValues;
   seedKey: string;
   dateIso: string | null;
   isPractice: boolean;
 }): {
   grid: GeneratedNbaGrid | null;
-  profilesById: Map<string, MysteryPlayerFactProfile>;
+  profilesById: Map<string, GridPlayerProfile>;
 } {
-  const { allPlayers, contractsData, draftData, seedKey, dateIso, isPractice } = params;
-  const validPlayers = allPlayers.filter((p) => p && p.id && p.name && p.teamAbbr);
+  const {
+    allPlayers,
+    contractsData,
+    draftData,
+    historyIndex,
+    gamesConfig,
+    seedKey,
+    dateIso,
+    isPractice,
+  } = params;
+  const cfg = normalizeGamesConfig(gamesConfig ?? DEFAULT_GAMES_CONFIG_VALUES);
+  const targetMinCandidates = cfg.gridMinCandidatesPerCell;
 
+  const validPlayers = allPlayers.filter((p) => p && p.id && p.name && p.teamAbbr);
   const profiles = validPlayers.map((p) =>
-    buildMysteryPlayerProfile(p, contractsData, draftData)
+    buildGridPlayerProfile(p, contractsData, draftData, historyIndex)
   );
   const profilesById = new Map(profiles.map((p) => [p.id, p]));
 
-  if (profiles.length < 30) {
+  if (profiles.length < 25) {
     return { grid: null, profilesById };
   }
 
   const hasContracts = Boolean(contractsData && contractsData.teams.length > 0);
   const hasDraft = Boolean(draftData && draftData.classes.length > 0);
-  const catalog = buildGridCriteriaCatalog(profiles, hasContracts, hasDraft);
+  let catalog = buildGridCriteriaCatalog(profiles, hasContracts, hasDraft, cfg);
 
-  const teamOrGeo = catalog.filter((c) => c.group === 'team' || c.group === 'geo');
+  // Safety fallback if the user enabled only categories missing external data (e.g. only salary before load)
+  if (catalog.length < 6) {
+    catalog = buildGridCriteriaCatalog(profiles, hasContracts, hasDraft, {
+      ...cfg,
+      gridCategories: { ...cfg.gridCategories, basicStats: true, team: true, conferenceDiv: true },
+    });
+  }
+
   const teamOnly = catalog.filter((c) => c.group === 'team');
   const geoOnly = catalog.filter((c) => c.group === 'geo');
+  const teamOrGeo = catalog.filter((c) => c.group === 'team' || c.group === 'geo');
   const statCriteria = catalog.filter((c) => c.group === 'stat');
-  const salaryDraftProfile = catalog.filter(
-    (c) => c.group === 'salary' || c.group === 'draft' || c.group === 'profile'
+  const contextNonGeo = catalog.filter(
+    (c) =>
+      c.group === 'nationality' ||
+      c.group === 'salary' ||
+      c.group === 'draft' ||
+      c.group === 'profile'
   );
   const nonGeoCriteria = catalog.filter((c) => c.group !== 'team' && c.group !== 'geo');
 
-  const rand = mulberry32(fnv1a32(`radarnba:grid:v1:${seedKey}`));
+  const rand = mulberry32(fnv1a32(`radarnba:grid:v2:${seedKey}`));
 
   const evaluateCandidateGrid = (
     rows: [GridCriterion, GridCriterion, GridCriterion],
@@ -483,50 +986,87 @@ export function generateNbaGrid(params: {
       cols,
       candidatesByCell,
       sampleSolution: solution,
+      targetMinCandidates,
+      effectiveMinCandidates: minPerCell,
+      relaxedMinCandidates: minPerCell < targetMinCandidates,
+      enabledSeasons: [...cfg.gridSeasons],
     };
   };
 
-  // Pass 1 (Ideal Mixed Grid):
-  // Rows: 2 franchises + 1 conference/division (or 3 franchises/geo)
-  // Cols: mixed stats + salary/draft/profile
-  for (let attempt = 0; attempt < 240; attempt++) {
-    let rowPick: GridCriterion[] | null = null;
-    if (attempt < 150 && teamOnly.length >= 2 && geoOnly.length >= 1) {
-      const t2 = pickRandomDistinct(teamOnly, 2, rand);
-      const g1 = pickRandomDistinct(geoOnly, 1, rand);
-      if (t2 && g1) rowPick = [t2[0], t2[1], g1[0]];
-    } else {
-      rowPick = pickRandomDistinct(teamOrGeo, 3, rand);
-    }
+  const tryGenerateAtMin = (minPerCell: number, attempts: number): GeneratedNbaGrid | null => {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      let rowPick: GridCriterion[] | null = null;
+      let colPick: GridCriterion[] | null = null;
 
-    let colPick: GridCriterion[] | null = null;
-    if (statCriteria.length >= 2 && salaryDraftProfile.length >= 1) {
-      const s2 = pickRandomDistinct(statCriteria, 2, rand);
-      const m1 = pickRandomDistinct(salaryDraftProfile, 1, rand);
-      if (s2 && m1) colPick = [s2[0], m1[0], s2[1]];
-    } else {
-      colPick = pickRandomDistinct(nonGeoCriteria, 3, rand);
-    }
+      // Prefer Team/Geo on rows when enabled, and Stats + Context on columns
+      if (teamOrGeo.length >= 3 && nonGeoCriteria.length >= 3) {
+        if (attempt < attempts * 0.55 && teamOnly.length >= 2 && geoOnly.length >= 1) {
+          const t2 = pickRandomDistinct(teamOnly, 2, rand);
+          const g1 = pickRandomDistinct(geoOnly, 1, rand);
+          if (t2 && g1) rowPick = [t2[0], t2[1], g1[0]];
+        } else if (attempt < attempts * 0.8 && geoOnly.length >= 2 && teamOnly.length >= 1) {
+          const g2 = pickRandomDistinct(geoOnly, 2, rand);
+          const t1 = pickRandomDistinct(teamOnly, 1, rand);
+          if (g2 && t1) rowPick = [t1[0], g2[0], g2[1]];
+        } else {
+          rowPick = pickRandomDistinct(teamOrGeo, 3, rand);
+        }
 
-    if (!rowPick || !colPick) continue;
-    const minPerCell = attempt < 120 ? 2 : 1;
-    const built = evaluateCandidateGrid(
-      rowPick as [GridCriterion, GridCriterion, GridCriterion],
-      colPick as [GridCriterion, GridCriterion, GridCriterion],
-      minPerCell
-    );
-    if (built) return { grid: built, profilesById };
+        if (statCriteria.length >= 2 && contextNonGeo.length >= 1) {
+          const s2 = pickRandomDistinct(statCriteria, 2, rand);
+          const m1 = pickRandomDistinct(contextNonGeo, 1, rand);
+          if (s2 && m1) colPick = [s2[0], m1[0], s2[1]];
+        } else if (statCriteria.length >= 1 && contextNonGeo.length >= 2) {
+          const s1 = pickRandomDistinct(statCriteria, 1, rand);
+          const m2 = pickRandomDistinct(contextNonGeo, 2, rand);
+          if (s1 && m2) colPick = [s1[0], m2[0], m2[1]];
+        } else {
+          colPick = pickRandomDistinct(nonGeoCriteria, 3, rand);
+        }
+      } else {
+        // Flexible cross-category board (e.g. Admin disabled team & conference/division)
+        const six = pickRandomDistinct(catalog, 6, rand);
+        if (six) {
+          rowPick = six.slice(0, 3);
+          colPick = six.slice(3, 6);
+        }
+      }
+
+      if (!rowPick || !colPick) continue;
+      const built = evaluateCandidateGrid(
+        rowPick as [GridCriterion, GridCriterion, GridCriterion],
+        colPick as [GridCriterion, GridCriterion, GridCriterion],
+        minPerCell
+      );
+      if (built) return built;
+    }
+    return null;
+  };
+
+  // Pass 1: strictly honor Admin's configured minimum candidates per cell
+  const strictGrid = tryGenerateAtMin(targetMinCandidates, 320);
+  if (strictGrid) {
+    return { grid: strictGrid, profilesById };
   }
 
-  // Pass 2 (Safe Fallback using Conferences/Divisions + broad stats)
-  const fallbackRows = pickRandomDistinct(geoOnly.length >= 3 ? geoOnly : teamOrGeo, 3, rand);
-  const fallbackCols = pickRandomDistinct(nonGeoCriteria, 3, rand);
-  if (fallbackRows && fallbackCols) {
-    const built = evaluateCandidateGrid(
-      fallbackRows as [GridCriterion, GridCriterion, GridCriterion],
-      fallbackCols as [GridCriterion, GridCriterion, GridCriterion],
-      1
-    );
+  // Pass 2: if high threshold with narrow team rows failed, try Geo-heavy rows at the SAME strict min
+  if (geoOnly.length >= 3 && nonGeoCriteria.length >= 3) {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const rPick = pickRandomDistinct(geoOnly, 3, rand);
+      const cPick = pickRandomDistinct(nonGeoCriteria, 3, rand);
+      if (!rPick || !cPick) continue;
+      const built = evaluateCandidateGrid(
+        rPick as [GridCriterion, GridCriterion, GridCriterion],
+        cPick as [GridCriterion, GridCriterion, GridCriterion],
+        targetMinCandidates
+      );
+      if (built) return { grid: built, profilesById };
+    }
+  }
+
+  // Pass 3: graceful degradation down from targetMinCandidates - 1 to 1 so a board is always playable
+  for (let relaxedMin = targetMinCandidates - 1; relaxedMin >= 1; relaxedMin--) {
+    const built = tryGenerateAtMin(relaxedMin, 140);
     if (built) return { grid: built, profilesById };
   }
 
@@ -537,7 +1077,7 @@ export function validateGridCellGuess(params: {
   grid: GeneratedNbaGrid;
   rowIdx: number;
   colIdx: number;
-  playerProfile: MysteryPlayerFactProfile;
+  playerProfile: GridPlayerProfile;
   alreadyUsedPlayerIds: Set<string>;
 }): GridGuessValidationResult {
   const { grid, rowIdx, colIdx, playerProfile, alreadyUsedPlayerIds } = params;
@@ -556,28 +1096,26 @@ export function validateGridCellGuess(params: {
   if (!matchesRow && !matchesCol) {
     return {
       valid: false,
-      reason: `${playerProfile.name} (${playerProfile.teamAbbr}) no cumple «${rowCrit.shortLabel}» ni «${colCrit.shortLabel}».`,
+      reason: `${playerProfile.name} (${playerProfile.teamAbbr}) no cumple «${rowCrit.label}» ni «${colCrit.label}».`,
     };
   }
   if (!matchesRow) {
     return {
       valid: false,
-      reason: `${playerProfile.name} cumple «${colCrit.shortLabel}», pero no «${rowCrit.shortLabel}».`,
+      reason: `${playerProfile.name} cumple «${colCrit.label}», pero no «${rowCrit.label}».`,
     };
   }
   if (!matchesCol) {
     return {
       valid: false,
-      reason: `${playerProfile.name} cumple «${rowCrit.shortLabel}», pero no «${colCrit.shortLabel}».`,
+      reason: `${playerProfile.name} cumple «${rowCrit.label}», pero no «${colCrit.label}».`,
     };
   }
 
-  // Compute rarity % based on candidate rank within this cell (top scorer = more common, deeper rotation = rarer)
   const cellKey = `${rowIdx}-${colIdx}`;
   const candidates = grid.candidatesByCell[cellKey] || [playerProfile.id];
   const rankIdx = Math.max(0, candidates.indexOf(playerProfile.id));
   const total = Math.max(1, candidates.length);
-  // 1st most famous player ~ 38%..62%, deep rotation pick ~ 2%..15%
   const normalizedRank = total === 1 ? 0 : rankIdx / (total - 1);
   const rarityPct = Math.max(
     1,
@@ -588,6 +1126,7 @@ export function validateGridCellGuess(params: {
     valid: true,
     rarityPct,
     candidateCount: total,
+    candidateRank: rankIdx + 1,
   };
 }
 

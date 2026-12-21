@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Crown, FlaskConical, Layers, Search } from 'lucide-react';
+import { Crown, FlaskConical, Layers, Search, Sparkles } from 'lucide-react';
 import type {
   ExperienceMode,
   InjuriesRotationPayload,
@@ -40,11 +40,12 @@ import {
 import { InjuryStatusBadge } from './InjuryStatusBadge';
 import { Top10LeadersHubView } from './Top10LeadersHubView';
 import { LineupSynergyLabView } from './LineupSynergyLabView';
+import { WhatIfLineupBuilderTab } from './WhatIfLineupBuilderTab';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { useHoverPreview } from '../context/HoverPreviewContext';
 import { useResolvedSubmenus } from '../context/SidebarMenuConfigContext';
 
-export type LineupsHubTab = 'real' | 'quintetos' | 'lab';
+export type LineupsHubTab = 'real' | 'quintetos' | 'lab' | 'whatif';
 
 const EMPTY_LINEUPS_WATCHLIST = new Set<string>();
 const NOOP_LINEUPS = () => {};
@@ -515,6 +516,7 @@ export function LineupsExplorerView({
       { id: 'real' as const, label: 'Alineaciones Reales (5/3/2)', icon: Layers },
       { id: 'quintetos' as const, label: 'Quintetos Ideales por Tramo', icon: Crown },
       { id: 'lab' as const, label: 'Laboratorio On/Off', icon: FlaskConical },
+      { id: 'whatif' as const, label: 'Quintetos What-If', icon: Sparkles },
     ],
     []
   );
@@ -1090,10 +1092,29 @@ export function LineupsExplorerView({
           ? '1er y 2º Quinteto Ideal (2G · 2F · 1C) · Semana, Quincena, Mes y Temporada completa'
           : hubTab === 'lab'
           ? 'Constructor interactivo (2–5 jugadores), Comparador A vs B y Matriz de Sinergia On/Off'
+          : hubTab === 'whatif'
+          ? 'Constructor táctico inter-franquicias (5 jugadores), alerta Σ USG%, duelo A vs B y cruce CBA 2026–27'
           : 'Rendimiento oficial en pista de quintetos, tríos y duplas NBA.com'}
       </span>
     </div>
   );
+
+  if (hubTab === 'whatif') {
+    return (
+      <div className="space-y-4 sm:space-y-5 min-w-0">
+        {topHubSwitcher}
+        <WhatIfLineupBuilderTab
+          teams={teams}
+          players={players}
+          allPlayersLoaded={allPlayersLoaded}
+          loadingAllPlayers={loadingAllPlayers}
+          totalLeaguePlayersAvailable={totalLeaguePlayersAvailable}
+          onLoadAllPlayers={onLoadAllPlayers}
+          onInspectEntity={onInspectEntity}
+        />
+      </div>
+    );
+  }
 
   if (hubTab === 'lab') {
     return (

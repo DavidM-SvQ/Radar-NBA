@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { ArrowLeftRight, CalendarClock, ShieldAlert, Ticket } from 'lucide-react';
 import type {
+  CbaSeasonThresholds,
   NbaTeamDossierAdvancedResponse,
   PlayerSummary,
   SearchPlayerResult,
@@ -22,6 +23,9 @@ import { InspectorAllNbaKpisPanel } from '../InspectorAllNbaKpisPanel';
 import { MetricInfoTooltip } from '../MetricUiHelpers';
 import { TeamSeasonLeadersPanel } from '../TeamSeasonLeadersPanel';
 import { KpiPercentileCard } from './inspectorHelpers';
+import { TeamMultiYearOutlookBlock } from './TeamMultiYearOutlookBlock';
+import { TeamScheduleSosBlock } from './TeamScheduleSosBlock';
+import { EntityMythsRealityBlock } from './EntityMythsRealityBlock';
 import { ZeroCostInspectorBlock } from './ZeroCostInspectorBlock';
 
 export interface TeamOverviewTabProps {
@@ -44,10 +48,18 @@ export interface TeamOverviewTabProps {
     tab: 'overview' | 'charts' | 'gamelog' | 'career' | 'contract_draft' | 'roster' | 'nba_lab'
   ) => void;
   teamCapSheet?: TeamCapSheet | null;
+  contractsThresholds?: CbaSeasonThresholds | null;
   onOpenTeamCapSheet?: (teamAbbr: string) => void;
+  onOpenTeamMultiYearCapSheet?: (teamAbbr: string) => void;
   onOpenTeamTradeExceptions?: (teamAbbr: string) => void;
   onUseTpeInTradeMachine?: (tpe: TradeExceptionRecord) => void;
   onOpenZeroCostHub?: (scope: ZeroCostScope, metricId: ZeroCostMetricId) => void;
+  onOpenSosFatigueHub?: (teamAbbr: string) => void;
+  onOpenMythsHub?: (
+    entityType: 'team' | 'player',
+    entityId: string,
+    teamAbbr?: string
+  ) => void;
 }
 
 export function TeamOverviewTab({
@@ -68,10 +80,14 @@ export function TeamOverviewTab({
   onSelectRosterPlayer,
   setActiveInspectorTab,
   teamCapSheet = null,
+  contractsThresholds = null,
   onOpenTeamCapSheet,
+  onOpenTeamMultiYearCapSheet,
   onOpenTeamTradeExceptions,
   onUseTpeInTradeMachine,
   onOpenZeroCostHub,
+  onOpenSosFatigueHub,
+  onOpenMythsHub,
 }: TeamOverviewTabProps) {
   const teamTradeExceptions = useMemo(
     () => teamCapSheet?.tradeExceptions ?? [],
@@ -404,6 +420,16 @@ export function TeamOverviewTab({
                     </section>
                   )}
 
+                  {/* 0.35. HORIZONTE SALARIAL 2026–2030 Y CAPITAL DE DRAFT (Fase 39) */}
+                  <TeamMultiYearOutlookBlock
+                    teamAbbr={team.abbreviation}
+                    teamSheet={teamCapSheet}
+                    thresholds={contractsThresholds}
+                    onOpenTeamMultiYearCapSheet={
+                      onOpenTeamMultiYearCapSheet || onOpenTeamCapSheet
+                    }
+                  />
+
                   {/* 0.5. TEAM SEASON LEADERS BLOCK */}
                   <TeamSeasonLeadersPanel
                     team={team}
@@ -534,6 +560,22 @@ export function TeamOverviewTab({
                     entityId={team.id}
                     teamAbbr={team.abbreviation}
                     onOpenZeroCostHub={onOpenZeroCostHub}
+                  />
+
+                  {/* 4. Calendario, SOS Híbrido y Fatiga 14d (Fase 37B) */}
+                  <TeamScheduleSosBlock
+                    team={team}
+                    teams={teams}
+                    onOpenSosFatigueHub={onOpenSosFatigueHub}
+                  />
+
+                  {/* 5. Verificador Automático Mitos vs Realidad (Fase 38) */}
+                  <EntityMythsRealityBlock
+                    entityType="team"
+                    team={team}
+                    allTeams={teams}
+                    allPlayers={players}
+                    onOpenMythsHub={onOpenMythsHub}
                   />
                 </>
   );

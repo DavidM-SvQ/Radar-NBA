@@ -846,6 +846,125 @@ export async function buildLeagueContractsPayload(params) {
     return { player: null, bio };
   };
 
+  // Global index of official Fanspo/ESPN contracts across all 30 teams so recently traded players
+  // keep their real contract when live NBA.com rosters move them before cap sheets update.
+  const globalOfficialRawByPlayerId = new Map();
+  const globalOfficialRawByPlainName = new Map();
+  const globalOfficialRawByLookupKey = new Map();
+
+  for (const rawList of Object.values(teamsRawByAbbr)) {
+    if (!Array.isArray(rawList)) continue;
+    for (const r of rawList) {
+      if (!r || !r.hasOfficialContract || !(Number(r.salary) > 0)) continue;
+      const resolved = resolvePlayer(r.name, "", r.nbaPlayerId);
+      const pid = resolved.player?.id || resolved.bio?.id || r.nbaPlayerId || null;
+      const displayName = resolved.player?.name || resolved.bio?.name || r.name;
+      const kPlain = normalizePlain(displayName);
+      const kLook = normalizePlayerLookupKey(displayName);
+      const isBetter = (existing) =>
+        !existing ||
+        (existing.isTwoWay && !r.isTwoWay) ||
+        (!existing.exactYearlySalaries && Boolean(r.exactYearlySalaries)) ||
+        Number(r.salary) > Number(existing.salary || 0);
+
+      if (pid && isBetter(globalOfficialRawByPlayerId.get(pid))) {
+        globalOfficialRawByPlayerId.set(pid, r);
+      }
+      if (kPlain && isBetter(globalOfficialRawByPlainName.get(kPlain))) {
+        globalOfficialRawByPlainName.set(kPlain, r);
+      }
+      if (kLook && isBetter(globalOfficialRawByLookupKey.get(kLook))) {
+        globalOfficialRawByLookupKey.set(kLook, r);
+      }
+    }
+  }
+
+  const buildPlayerRecordFromRaw = (r, pObj, bioObj, abbr, meta, teamObj, conf, stats) => {
+    const playerId = pObj?.id || bioObj?.id || r.nbaPlayerId || null;
+    const displayName = pObj?.name || bioObj?.name || r.name;
+    const nameNorm = normalizePlain(displayName);
+
+    let salary = r.salary;
+    let isTwoWay = Boolean(r.isTwoWay);
+    let dataQuality = "official_espn";
+    let yearsRemaining = Math.max(1, Math.min(5, Number(r.yearsRemaining) || 1));
+
+    if (!r.hasOfficialContract || salary <= 0) {
+      const isLikelyTwoWay =
+        isTwoWay ||
+        ((r.experienceYears ?? 0) <= 2 && stats.gp > 0 && stats.minutesPg < 10 && stats.gp < 25) ||
+        ((r.experienceYears ?? 0) <= 1 && stats.gp === 0);
+      if (isLikelyTwoWay) {
+        isTwoWay = true;
+        salary = CBA_2026_27_THRESHOLDS.twoWaySalary;
+        dataQuality = "estimated_two_way";
+        yearsRemaining = 1;
+      } else {
+        salary =
+          (r.experienceYears ?? 2) === 0
+            ? CBA_2026_27_THRESHOLDS.rookieMinimum
+            : CBA_2026_27_THRESHOLDS.veteranMinimum;
+        dataQuality = "estimated_minimum";
+        yearsRemaining = 1;
+      }
+    }
+
+    const countsAgainstCap = !isTwoWay;
+    const optionType = mapEspnOptionType(r.optionTypeCode, isTwoWay);
+    const yearlySalaries =
+      Array.isArray(r.exactYearlySalaries) && r.exactYearlySalaries.length === FUTURE_SEASONS.length
+        ? r.exactYearlySalaries
+        : buildYearlySalaries(
+            salary,
+            yearsRemaining,
+            optionType,
+            isTwoWay,
+            dataQuality !== "official_espn"
+          );
+    const eff = computeSportingEfficiency(stats, salary, isTwoWay);
+
+    return {
+      id: playerId ? `p:${playerId}` : `espn:${r.espnId || nameNorm}:${abbr}`,
+      playerId,
+      espnId: r.espnId,
+      name: displayName,
+      nameNorm,
+      teamId: teamObj?.id || meta.id,
+      teamAbbr: abbr,
+      teamName: teamObj?.name || meta.name,
+      conference: conf,
+      position: pObj?.position || bioObj?.position || r.position || "G-F",
+      age: r.age ?? bioObj?.age ?? null,
+      experienceYears: r.experienceYears,
+      headshotUrl: pObj?.headshotUrl || r.headshotUrl,
+      salary: Math.round(salary),
+      capPct: round2((salary / CBA_2026_27_THRESHOLDS.salaryCap) * 100),
+      incomingTradeValue: Math.round(r.incomingTradeValue || salary),
+      outgoingTradeValue: Math.round(r.outgoingTradeValue || salary),
+      yearsRemaining,
+      yearlySalaries,
+      optionType,
+      isTwoWay,
+      countsAgainstCap,
+      tradeKickerPct: round1(r.tradeKickerPct || 0),
+      tradeRestriction: Boolean(r.tradeRestriction),
+      poisonPill: Boolean(r.poisonPill),
+      baseYearCompensation: Boolean(r.baseYearCompensation),
+      minimumSalaryException: Boolean(r.minimumSalaryException),
+      dataQuality,
+      gamesPlayed: stats.gp,
+      minutesPg: stats.minutesPg,
+      pointsPg: stats.pointsPg,
+      reboundsPg: stats.reboundsPg,
+      assistsPg: stats.assistsPg,
+      usgPct: stats.usgPct,
+      tsPct: stats.tsPct,
+      sportingImpactScore: eff.sportingImpactScore,
+      valuePerMillion: eff.valuePerMillion,
+      efficiencyTier: eff.efficiencyTier,
+    };
+  };
+
   const teamCapSheets = [];
   const tierCounts = {
     under_floor: 0,
@@ -875,6 +994,14 @@ export async function buildLeagueContractsPayload(params) {
       const resolved = resolvePlayer(r.name, abbr, r.nbaPlayerId);
       const pObj = resolved.player;
       const bioObj = resolved.bio;
+
+      // If live NBA.com season rosters already moved this player to another team (e.g. post-trade),
+      // skip this stale ghost entry here; their official contract carries over on their new team below.
+      const liveTeamAbbr = pObj?.teamAbbr ? String(pObj.teamAbbr).toUpperCase() : "";
+      if (liveTeamAbbr && liveTeamAbbr !== abbr && NBA_TEAMS_MAP[liveTeamAbbr]) {
+        continue;
+      }
+
       const playerId = pObj?.id || bioObj?.id || r.nbaPlayerId || null;
       const displayName = pObj?.name || bioObj?.name || r.name;
       const nameNorm = normalizePlain(displayName);
@@ -894,96 +1021,37 @@ export async function buildLeagueContractsPayload(params) {
         tsPct: 0,
       };
 
-      let salary = r.salary;
-      let isTwoWay = Boolean(r.isTwoWay);
-      let dataQuality = "official_espn";
-      let yearsRemaining = Math.max(1, Math.min(5, Number(r.yearsRemaining) || 1));
-
-      if (!r.hasOfficialContract || salary <= 0) {
-        const isLikelyTwoWay =
-          isTwoWay ||
-          ((r.experienceYears ?? 0) <= 2 && stats.gp > 0 && stats.minutesPg < 10 && stats.gp < 25) ||
-          ((r.experienceYears ?? 0) <= 1 && stats.gp === 0);
-        if (isLikelyTwoWay) {
-          isTwoWay = true;
-          salary = CBA_2026_27_THRESHOLDS.twoWaySalary;
-          dataQuality = "estimated_two_way";
-          yearsRemaining = 1;
-        } else {
-          salary =
-            (r.experienceYears ?? 2) === 0
-              ? CBA_2026_27_THRESHOLDS.rookieMinimum
-              : CBA_2026_27_THRESHOLDS.veteranMinimum;
-          dataQuality = "estimated_minimum";
-          yearsRemaining = 1;
-        }
-      }
-
-      const countsAgainstCap = !isTwoWay;
-      const optionType = mapEspnOptionType(r.optionTypeCode, isTwoWay);
-      const yearlySalaries =
-        Array.isArray(r.exactYearlySalaries) && r.exactYearlySalaries.length === FUTURE_SEASONS.length
-          ? r.exactYearlySalaries
-          : buildYearlySalaries(
-              salary,
-              yearsRemaining,
-              optionType,
-              isTwoWay,
-              dataQuality !== "official_espn"
-            );
-      const eff = computeSportingEfficiency(stats, salary, isTwoWay);
-
-      teamPlayers.push({
-        id: playerId ? `p:${playerId}` : `espn:${r.espnId || nameNorm}:${abbr}`,
-        playerId,
-        espnId: r.espnId,
-        name: displayName,
-        nameNorm,
-        teamId: teamObj?.id || meta.id,
-        teamAbbr: abbr,
-        teamName: teamObj?.name || meta.name,
-        conference: conf,
-        position: pObj?.position || bioObj?.position || r.position || "G-F",
-        age: r.age ?? bioObj?.age ?? null,
-        experienceYears: r.experienceYears,
-        headshotUrl: pObj?.headshotUrl || r.headshotUrl,
-        salary: Math.round(salary),
-        capPct: round2((salary / CBA_2026_27_THRESHOLDS.salaryCap) * 100),
-        incomingTradeValue: Math.round(r.incomingTradeValue || salary),
-        outgoingTradeValue: Math.round(r.outgoingTradeValue || salary),
-        yearsRemaining,
-        yearlySalaries,
-        optionType,
-        isTwoWay,
-        countsAgainstCap,
-        tradeKickerPct: round1(r.tradeKickerPct || 0),
-        tradeRestriction: Boolean(r.tradeRestriction),
-        poisonPill: Boolean(r.poisonPill),
-        baseYearCompensation: Boolean(r.baseYearCompensation),
-        minimumSalaryException: Boolean(r.minimumSalaryException),
-        dataQuality,
-        gamesPlayed: stats.gp,
-        minutesPg: stats.minutesPg,
-        pointsPg: stats.pointsPg,
-        reboundsPg: stats.reboundsPg,
-        assistsPg: stats.assistsPg,
-        usgPct: stats.usgPct,
-        tsPct: stats.tsPct,
-        sportingImpactScore: eff.sportingImpactScore,
-        valuePerMillion: eff.valuePerMillion,
-        efficiencyTier: eff.efficiencyTier,
-      });
+      teamPlayers.push(
+        buildPlayerRecordFromRaw(r, pObj, bioObj, abbr, meta, teamObj, conf, stats)
+      );
     }
 
-    // Ensure key active 2026-27 RadarNBA players on this team not returned by ESPN roster still appear cleanly
+    // Ensure key active 2026-27 RadarNBA players on this team not returned by cap roster still appear cleanly,
+    // carrying over their real official contract if they arrived via a recent trade.
     const teamActiveS27 = activePlayersByTeam.get(abbr) || [];
     for (const { player: pObj, stats } of teamActiveS27) {
       if (seenPlayerIds.has(pObj.id)) continue;
       const nameNorm = normalizePlain(pObj.name);
       if (seenPlainNames.has(nameNorm)) continue;
-      if (stats.gp < 3 && teamPlayers.length >= 15) continue;
+
+      const carriedRaw =
+        globalOfficialRawByPlayerId.get(pObj.id) ||
+        globalOfficialRawByPlainName.get(nameNorm) ||
+        globalOfficialRawByLookupKey.get(normalizePlayerLookupKey(pObj.name)) ||
+        null;
+
+      if (!carriedRaw && stats.gp < 3 && teamPlayers.length >= 15) continue;
       seenPlayerIds.add(pObj.id);
       seenPlainNames.add(nameNorm);
+
+      if (carriedRaw) {
+        const bioObj =
+          biosById && typeof biosById.get === "function" ? biosById.get(pObj.id) || null : null;
+        teamPlayers.push(
+          buildPlayerRecordFromRaw(carriedRaw, pObj, bioObj, abbr, meta, teamObj, conf, stats)
+        );
+        continue;
+      }
 
       const isTwoWay = stats.minutesPg < 10 && stats.gp < 20;
       const salary = isTwoWay

@@ -6,6 +6,9 @@ import { VisualDensityProvider } from './context/VisualDensityContext.tsx';
 import { ColorModeProvider } from './context/ColorModeContext.tsx';
 import { SpecialEventProvider } from './context/SpecialEventContext.tsx';
 import { SectionErrorBoundary } from './components/SectionErrorBoundary.tsx';
+import { initPwaServiceWorker } from './utils/pwaOfflineSupport.ts';
+
+initPwaServiceWorker();
 
 createRoot(document.getElementById('root')!).render(
   <ThemeStyleProvider>

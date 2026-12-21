@@ -387,6 +387,8 @@ const milestoneNotificationsBodySchema = z.strictObject({
   imminentOtherWithin: z.coerce.number().int().min(1).max(15),
   streakMilestoneEnabled: z.boolean(),
   streakBrokenEnabled: z.boolean().optional(),
+  streakAllowBothActiveAndBroken: z.boolean().optional(),
+  streakCrossSeasonEnabled: z.boolean().optional(),
   streakMinGames: z.coerce.number().int().min(0).max(25),
   streakPtsThreshold: z.coerce.number().int().min(0).max(100).optional(),
   teamWinStreakEnabled: z.boolean(),
@@ -645,6 +647,17 @@ const archiveConsolidateBodySchema = z.strictObject({
   skipExternalRefresh: z.boolean().optional(),
 });
 
+const gridCategoriesSchema = z.strictObject({
+  basicStats: z.boolean(),
+  advancedStats: z.boolean(),
+  team: z.boolean(),
+  conferenceDiv: z.boolean(),
+  nationality: z.boolean(),
+  salary: z.boolean(),
+  draft: z.boolean(),
+  profile: z.boolean(),
+});
+
 const gamesConfigBodySchema = z.strictObject({
   enabled: z.boolean(),
   mysteryEnabled: z.boolean(),
@@ -673,6 +686,27 @@ const gamesConfigBodySchema = z.strictObject({
     .int("El bono del Partido Clave debe ser un número entero.")
     .min(1, "El bono mínimo es +1.")
     .max(5, "El bono máximo es +5."),
+  gridSeasons: z
+    .array(
+      z.enum(["2026-27", "2025-26", "career"], {
+        error: "Temporada de Rejilla no válida.",
+      })
+    )
+    .min(1, "Debe activar al menos una temporada para la Rejilla.")
+    .max(3, "Demasiadas temporadas para la Rejilla.")
+    .optional(),
+  gridDifficultyPreset: z
+    .enum(["easy", "medium", "hard", "custom"], {
+      error: "Dificultad de Rejilla no válida.",
+    })
+    .optional(),
+  gridMinCandidatesPerCell: z.coerce
+    .number({ error: "El mínimo de opciones por casilla debe ser un número entero." })
+    .int("El mínimo de opciones por casilla debe ser un número entero.")
+    .min(1, "El mínimo de opciones por casilla es 1.")
+    .max(12, "El máximo de opciones por casilla es 12.")
+    .optional(),
+  gridCategories: gridCategoriesSchema.optional(),
 });
 
 export {

@@ -2388,6 +2388,10 @@ export interface MilestoneNotificationsConfigValues {
   streakMilestoneEnabled: boolean;
   /** Si true, también notifica en la campana cuando se rompe una racha activa. */
   streakBrokenEnabled: boolean;
+  /** Si true, permite mostrar a la vez la mejor racha activa y la mejor racha rota de un mismo jugador en la misma jornada. */
+  streakAllowBothActiveAndBroken: boolean;
+  /** Si true, encadena partidos de la temporada anterior al contar rachas activas y rotas (ej. final 25-26 + 26-27). */
+  streakCrossSeasonEnabled: boolean;
   /** Filtro opcional de campana: 0 = hereda exacto de Rachas Automáticas; >0 = avisar solo si lleva >= max(regla, N) PJ. */
   streakMinGames: number;
   /** @deprecated Heredado por compatibilidad; los umbrales de puntos y métricas viven exclusivamente en Rachas Automáticas. */

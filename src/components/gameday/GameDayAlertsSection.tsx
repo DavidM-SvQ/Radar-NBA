@@ -18,6 +18,7 @@ import { useHoverPreview } from '../../context/HoverPreviewContext';
 import {
   formatAlertCategoryLabelEs,
   getAlertSeverityRank,
+  isBrokenStreakAlert,
   mapAlertCategoryToGroup,
   type AlertsCategoryFilter,
   type CalendarChipDate,
@@ -478,6 +479,11 @@ export function GameDayAlertsSection({
                     {/* Mobile Compact Rows */}
                     <div className="sm:hidden divide-y divide-[#1E293B] max-h-[620px] overflow-y-auto">
                       {sortedAlertsRows.map(({ item, resolvedEventId, matchupLabel, categoryLabel }) => {
+                        const isBrokenStreak = isBrokenStreakAlert(item);
+                        const isLossStreak =
+                          item.category === 'streak' && String(item.id || '').startsWith('tlossstreak:');
+                        const isActivePositiveStreak =
+                          item.category === 'streak' && !isBrokenStreak && !isLossStreak;
                         const sevText = item.isImminent
                           ? 'Inminente'
                           : item.severity === 'epic'
@@ -485,13 +491,27 @@ export function GameDayAlertsSection({
                           : item.severity === 'high'
                           ? 'Destacada'
                           : 'Aviso';
-                        const sevColor = item.isImminent
+                        const sevColor = isBrokenStreak || isLossStreak
+                          ? 'text-rose-400'
+                          : item.isImminent
                           ? 'text-cyan-300'
                           : item.severity === 'epic'
                           ? 'text-amber-300'
                           : item.severity === 'high'
                           ? 'text-orange-400'
                           : 'text-slate-400';
+                        const categoryColor =
+                          isBrokenStreak || isLossStreak
+                            ? 'text-rose-400 font-semibold'
+                            : isActivePositiveStreak
+                            ? 'text-emerald-400 font-medium'
+                            : 'text-slate-400';
+                        const badgeColor =
+                          isBrokenStreak || isLossStreak
+                            ? 'text-rose-300'
+                            : isActivePositiveStreak
+                            ? 'text-emerald-300'
+                            : 'text-slate-200';
                         const mergedList = Array.isArray(item.mergedItems) ? item.mergedItems : [];
                         const hasMerged = mergedList.length > 0;
                         const isExpanded = hasMerged && expandedAlertIds.has(item.id);
@@ -506,7 +526,11 @@ export function GameDayAlertsSection({
                                 onInspectEntity(item.entityType, item.entityId);
                               }
                             }}
-                            className="px-3.5 py-3 hover:bg-[#182338] active:bg-[#182338] cursor-pointer transition-colors space-y-2"
+                            className={`px-3.5 py-3 cursor-pointer transition-colors space-y-2 ${
+                              isBrokenStreak || isLossStreak
+                                ? 'bg-rose-950/20 hover:bg-rose-950/30 active:bg-rose-950/30'
+                                : 'hover:bg-[#182338] active:bg-[#182338]'
+                            }`}
                           >
                             <div className="flex items-start gap-2.5 min-w-0">
                               {item.entityType === 'player' ? (
@@ -529,9 +553,9 @@ export function GameDayAlertsSection({
                                 <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs">
                                   <span className={`font-semibold ${sevColor}`}>{sevText}</span>
                                   <span className="text-slate-600" aria-hidden="true">·</span>
-                                  <span className="text-slate-400">{categoryLabel}</span>
+                                  <span className={categoryColor}>{categoryLabel}</span>
                                   <span className="text-slate-600" aria-hidden="true">·</span>
-                                  <span className="font-mono tabular-nums font-semibold text-slate-200">
+                                  <span className={`font-mono tabular-nums font-semibold ${badgeColor}`}>
                                     {item.badgeText}
                                   </span>
                                 </div>
@@ -680,6 +704,11 @@ export function GameDayAlertsSection({
                         </thead>
                         <tbody className="divide-y divide-[#1E293B] text-sm">
                           {sortedAlertsRows.map(({ item, resolvedEventId, matchupLabel, categoryLabel }) => {
+                            const isBrokenStreak = isBrokenStreakAlert(item);
+                            const isLossStreak =
+                              item.category === 'streak' && String(item.id || '').startsWith('tlossstreak:');
+                            const isActivePositiveStreak =
+                              item.category === 'streak' && !isBrokenStreak && !isLossStreak;
                             const sevText = item.isImminent
                               ? 'Inminente'
                               : item.severity === 'epic'
@@ -687,13 +716,27 @@ export function GameDayAlertsSection({
                               : item.severity === 'high'
                               ? 'Destacada'
                               : 'Aviso';
-                            const sevColor = item.isImminent
+                            const sevColor = isBrokenStreak || isLossStreak
+                              ? 'text-rose-400'
+                              : item.isImminent
                               ? 'text-cyan-300'
                               : item.severity === 'epic'
                               ? 'text-amber-300'
                               : item.severity === 'high'
                               ? 'text-orange-400'
                               : 'text-slate-400';
+                            const categoryColor =
+                              isBrokenStreak || isLossStreak
+                                ? 'text-rose-400 font-semibold'
+                                : isActivePositiveStreak
+                                ? 'text-emerald-400 font-medium'
+                                : 'text-slate-400';
+                            const badgeColor =
+                              isBrokenStreak || isLossStreak
+                                ? 'text-rose-300'
+                                : isActivePositiveStreak
+                                ? 'text-emerald-300'
+                                : 'text-slate-100';
                             const mergedList = Array.isArray(item.mergedItems) ? item.mergedItems : [];
                             const hasMerged = mergedList.length > 0;
                             const isExpanded = hasMerged && expandedAlertIds.has(item.id);
@@ -708,7 +751,11 @@ export function GameDayAlertsSection({
                                       onInspectEntity(item.entityType, item.entityId);
                                     }
                                   }}
-                                  className="hover:bg-[#182338] cursor-pointer transition-colors"
+                                  className={`cursor-pointer transition-colors ${
+                                    isBrokenStreak || isLossStreak
+                                      ? 'bg-rose-950/20 hover:bg-rose-950/30'
+                                      : 'hover:bg-[#182338]'
+                                  }`}
                                 >
                                   <td
                                     className="py-2.5 pl-4 pr-2 min-w-0 align-middle sticky-col-first"
@@ -778,14 +825,14 @@ export function GameDayAlertsSection({
                                     <div className={`text-xs font-semibold truncate ${sevColor}`}>
                                       {sevText}
                                     </div>
-                                    <div className="text-[11px] text-slate-400 truncate">
+                                    <div className={`text-[11px] truncate ${categoryColor}`}>
                                       {categoryLabel}
                                     </div>
                                   </td>
 
                                   <td className="py-2.5 px-2 min-w-0 align-middle">
                                     <div className="flex items-baseline gap-1.5 min-w-0">
-                                      <span className="font-mono tabular-nums text-xs font-bold text-slate-100 shrink-0">
+                                      <span className={`font-mono tabular-nums text-xs font-bold shrink-0 ${badgeColor}`}>
                                         {item.badgeText}
                                       </span>
                                       <span className="text-slate-600 shrink-0" aria-hidden="true">·</span>

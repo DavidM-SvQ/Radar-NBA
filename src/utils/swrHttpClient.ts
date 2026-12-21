@@ -6,6 +6,8 @@
  * Fase 26A — Arquitectura Técnica de RadarNBA.
  */
 
+import { recordLastOfflineSync } from './pwaOfflineSupport';
+
 export interface SwrCacheEntry<T = unknown> {
   data: T;
   fetchedAt: number;
@@ -172,6 +174,9 @@ async function fetchJsonWithRetry<T>(
       }
 
       const raw = await res.json();
+      if (url.startsWith('/api/nba/')) {
+        recordLastOfflineSync();
+      }
       return transform ? transform(raw) : (raw as T);
     } catch (err) {
       lastError = err;

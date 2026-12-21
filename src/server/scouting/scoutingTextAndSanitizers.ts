@@ -466,6 +466,45 @@ export function sanitizeNarrativePayloadCourtDistances<T>(payload: T): T {
   return visit(payload) as T;
 }
 
+const SPANISH_SMALL_NUMBERS: Record<string, number> = {
+  uno: 1, un: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5,
+  seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11,
+  doce: 12, trece: 13, catorce: 14, quince: 15,
+  dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19,
+  veinte: 20, veintiuno: 21, veintidos: 22, veintitres: 23,
+  veinticuatro: 24, veinticinco: 25, treinta: 30,
+};
+
+function parseSpanishCountToken(raw: string): number | null {
+  const clean = normalizePlain(raw);
+  if (!clean) return null;
+  if (/^\d{1,3}$/.test(clean)) return Number(clean);
+  return SPANISH_SMALL_NUMBERS[clean] ?? null;
+}
+
+/**
+ * Strips mathematically contradictory parenthetical scores placed immediately after
+ * a peak deficit/lead statement (e.g. "llegó a perder por 11 puntos en el primer cuarto (18-27)"
+ * where |18-27|=9 != 11, or "desventaja inicial de diez puntos en el primer cuarto (33-30)"
+ * where |33-30|=3 != 10). Preserves matching scores like "perder por 9 puntos (18-27)".
+ */
+export function sanitizeInconsistentParentheticalMarginScores(text: string): string {
+  if (!text) return text;
+  const rx =
+    /((?:desventaja(?:\s+(?:inicial|temprana|m[aá]xima|acumulada))?\s+de|ventaja(?:\s+(?:inicial|temprana|m[aá]xima|acumulada))?\s+de|(?:perder|caer|ceder|mandar|liderar|dominar|ganar)\s+por|verse(?:\s+hasta)?|abajo\s+por|arriba\s+por)\s+(?:hasta\s+)?(\d{1,2}|[a-záéíóúñ]{2,14})\s+(?:puntos|tantos)(?:\s+(?:abajo|arriba))?(?:\s+en\s+el\s+(?:primer|segundo|tercer|cuarto|[úu]ltimo|[1-4]Q)\s*(?:cuarto|periodo|parcial)?)?)\s*\(\s*(\d{1,3})\s*[-–—]\s*(\d{1,3})\s*\)/giu;
+  return String(text).replace(rx, (full, leadPhrase, countToken, scoreAStr, scoreBStr) => {
+    const claimedMargin = parseSpanishCountToken(countToken);
+    if (claimedMargin === null || claimedMargin <= 0) return full;
+    const a = Number(scoreAStr);
+    const b = Number(scoreBStr);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return full;
+    if (Math.abs(a - b) !== claimedMargin) {
+      return leadPhrase;
+    }
+    return full;
+  });
+}
+
 export function sanitizeEditorialSpanishGrammar(text) {
   if (!text) return text;
   const preserveLeadCase = (match, phrase) => {
@@ -475,7 +514,9 @@ export function sanitizeEditorialSpanishGrammar(text) {
     }
     return phrase;
   };
-  const cleaned = sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text));
+  const cleaned = sanitizeInconsistentParentheticalMarginScores(
+    sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
+  );
   return cleaned
     .replace(/\b(de|a|ante|contra|para|por|con|sobre|entre)\s+los\s+(\*\*)?Los\s+Angeles\b/giu, (_m, prep, stars) => `${prep} ${stars || ""}Los Angeles`)
     .replace(/\b[Ll]os\s+(\*\*)?Los\s+Angeles\b/gu, (_m, stars) => `${stars || ""}Los Angeles`)
@@ -791,7 +832,7 @@ export function extractTacticalRecapDigest(storyText: string, maxChars = 650): s
     .map((s) => s.trim())
     .filter((s) => s.length >= 20);
   if (sentences.length === 0) return clean.slice(0, maxChars).trim();
-  const tacticalRe = /\b(defens\w*|zone|switch\w*|blitz\w*|double[- ]team\w*|guard\w*|paint|3-point\w*|three-point\w*|rebound\w*|turnover\w*|run|clutch|overtime|adjust\w*|fourth quarter|coach|said|told|matchup\w*)\b/i;
+  const tacticalRe = /\b(defens\w*|zone|switch\w*|blitz\w*|double[- ]team\w*|guard\w*|paint|3-point\w*|three-point\w*|rebound\w*|turnover\w*|run|clutch|overtime|adjust\w*|fourth quarter|third quarter|first quarter|second half|halftime|comeback|rall(?:y|ied)|surg(?:e|ed)|eras(?:e|ed)|seal(?:ed|ing)|pull(?:ed|ing)? away|down the stretch|final minutes|bench|spark(?:ed)?|foul|injur\w*|streak|career[- ]high|franchise|coach|said|told|matchup\w*)\b/i;
   const picked: string[] = [];
   const used = new Set<number>();
   const tryAdd = (idx: number) => {

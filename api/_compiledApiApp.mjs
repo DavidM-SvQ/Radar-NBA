@@ -1701,6 +1701,57 @@ function sanitizeNarrativePayloadCourtDistances(payload) {
   };
   return visit(payload);
 }
+var SPANISH_SMALL_NUMBERS = {
+  uno: 1,
+  un: 1,
+  una: 1,
+  dos: 2,
+  tres: 3,
+  cuatro: 4,
+  cinco: 5,
+  seis: 6,
+  siete: 7,
+  ocho: 8,
+  nueve: 9,
+  diez: 10,
+  once: 11,
+  doce: 12,
+  trece: 13,
+  catorce: 14,
+  quince: 15,
+  dieciseis: 16,
+  diecisiete: 17,
+  dieciocho: 18,
+  diecinueve: 19,
+  veinte: 20,
+  veintiuno: 21,
+  veintidos: 22,
+  veintitres: 23,
+  veinticuatro: 24,
+  veinticinco: 25,
+  treinta: 30
+};
+function parseSpanishCountToken(raw) {
+  const clean = normalizePlain(raw);
+  if (!clean) return null;
+  if (/^\d{1,3}$/.test(clean)) return Number(clean);
+  return SPANISH_SMALL_NUMBERS[clean] ?? null;
+}
+function sanitizeInconsistentParentheticalMarginScores(text) {
+  if (!text) return text;
+  const rx = /((?:desventaja(?:\s+(?:inicial|temprana|m[aá]xima|acumulada))?\s+de|ventaja(?:\s+(?:inicial|temprana|m[aá]xima|acumulada))?\s+de|(?:perder|caer|ceder|mandar|liderar|dominar|ganar)\s+por|verse(?:\s+hasta)?|abajo\s+por|arriba\s+por)\s+(?:hasta\s+)?(\d{1,2}|[a-záéíóúñ]{2,14})\s+(?:puntos|tantos)(?:\s+(?:abajo|arriba))?(?:\s+en\s+el\s+(?:primer|segundo|tercer|cuarto|[úu]ltimo|[1-4]Q)\s*(?:cuarto|periodo|parcial)?)?)\s*\(\s*(\d{1,3})\s*[-–—]\s*(\d{1,3})\s*\)/giu;
+  return String(text).replace(rx, (full, leadPhrase, countToken, scoreAStr, scoreBStr) => {
+    const claimedMargin = parseSpanishCountToken(countToken);
+    if (claimedMargin === null || claimedMargin <= 0) return full;
+    const a = Number(scoreAStr);
+    const b = Number(scoreBStr);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return full;
+    if (Math.abs(a - b) !== claimedMargin) {
+      return leadPhrase;
+    }
+    return full;
+  });
+}
 function sanitizeEditorialSpanishGrammar(text) {
   if (!text) return text;
   const preserveLeadCase = (match, phrase) => {
@@ -1710,7 +1761,9 @@ function sanitizeEditorialSpanishGrammar(text) {
     }
     return phrase;
   };
-  const cleaned = sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text));
+  const cleaned = sanitizeInconsistentParentheticalMarginScores(
+    sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
+  );
   return cleaned.replace(/\b(de|a|ante|contra|para|por|con|sobre|entre)\s+los\s+(\*\*)?Los\s+Angeles\b/giu, (_m, prep, stars) => `${prep} ${stars || ""}Los Angeles`).replace(/\b[Ll]os\s+(\*\*)?Los\s+Angeles\b/gu, (_m, stars) => `${stars || ""}Los Angeles`).replace(/\btasa\s+de\s+tiros\s+libres\b/giu, "frecuencia de visitas al tiro libre").replace(/\ben\s+(?:una\s+|un\s+)?(?:situaci[oó]n|condici[oó]n|contexto|escenario|jornada|noche)\s+de\s+(\*\*)?espalda\s+(?:con|contra|a)\s+espalda(\*\*)?/giu, (m, s1, s2) => `${preserveLeadCase(m, "en")} ${s1 || ""}back-to-back${s2 || ""}`).replace(/\buna\s+(?:situaci[oó]n|condici[oó]n)\s+de\s+(\*\*)?espalda\s+(?:con|contra|a)\s+espalda(\*\*)?/giu, (m, s1, s2) => `${preserveLeadCase(m, "un")} ${s1 || ""}back-to-back${s2 || ""}`).replace(/\b(?:situaci[oó]n|condici[oó]n|contexto|escenario)\s+de\s+(\*\*)?espalda\s+(?:con|contra|a)\s+espalda(\*\*)?/giu, (m, s1, s2) => `${s1 || ""}${preserveLeadCase(m, "back-to-back")}${s2 || ""}`).replace(/\b(?:(en|de|durante|tras)\s+)?(partidos?|noches?|jornadas?|duelos?|choques?|encuentros?)\s+(?:de\s+|en\s+)?(\*\*)?espalda\s+(?:con|contra|a)\s+espalda(\*\*)?/giu, (_m, prep, noun, s1, s2) => prep ? `${prep} ${noun} ${s1 || ""}back-to-back${s2 || ""}` : `${noun} en ${s1 || ""}back-to-back${s2 || ""}`).replace(/(\*\*)?\bespalda\s+(?:con|contra|a)\s+espalda\b(\*\*)?/giu, (m, s1, s2) => `${s1 || ""}${preserveLeadCase(m, "back-to-back")}${s2 || ""}`);
 }
 function cleanSectionText(raw, preserveHorizontalRules = false) {
@@ -1959,7 +2012,7 @@ function extractTacticalRecapDigest(storyText, maxChars = 650) {
   if (clean.length <= maxChars) return clean;
   const sentences = clean.split(/(?<=[.!?])\s+(?=[A-Z"“])/).map((s) => s.trim()).filter((s) => s.length >= 20);
   if (sentences.length === 0) return clean.slice(0, maxChars).trim();
-  const tacticalRe = /\b(defens\w*|zone|switch\w*|blitz\w*|double[- ]team\w*|guard\w*|paint|3-point\w*|three-point\w*|rebound\w*|turnover\w*|run|clutch|overtime|adjust\w*|fourth quarter|coach|said|told|matchup\w*)\b/i;
+  const tacticalRe = /\b(defens\w*|zone|switch\w*|blitz\w*|double[- ]team\w*|guard\w*|paint|3-point\w*|three-point\w*|rebound\w*|turnover\w*|run|clutch|overtime|adjust\w*|fourth quarter|third quarter|first quarter|second half|halftime|comeback|rall(?:y|ied)|surg(?:e|ed)|eras(?:e|ed)|seal(?:ed|ing)|pull(?:ed|ing)? away|down the stretch|final minutes|bench|spark(?:ed)?|foul|injur\w*|streak|career[- ]high|franchise|coach|said|told|matchup\w*)\b/i;
   const picked = [];
   const used = /* @__PURE__ */ new Set();
   const tryAdd = (idx) => {
@@ -2398,6 +2451,8 @@ async function purgeSharedPersistedNarrativeCache(opts) {
   const targetKeys = [];
   if (scope === "date" && opts.date) {
     targetKeys.push(
+      `gameday_chronicle_v29:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
+      `gameday_chronicle_v28:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v27:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v26:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v25:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
@@ -2787,8 +2842,8 @@ function createScoutingDataFetchers(deps) {
     const digestsByEventId = /* @__PURE__ */ new Map();
     const sources = [];
     if (matchups.length === 0) return { digestsByEventId, sources, fetchedCount: 0 };
-    const deadlineMs = 3500;
-    const concurrency = 6;
+    const deadlineMs = 4500;
+    const concurrency = 10;
     let cursor = 0;
     let timedOut = false;
     const worker = async () => {
@@ -2800,7 +2855,7 @@ function createScoutingDataFetchers(deps) {
         const hintId = pressCtx?.byMatchup?.get(key)?.espnEventId || "";
         const recap = await fetchEspnFullGameRecap(hintId, gd.selectedDate, m.away.abbr, m.home.abbr, forceRefresh).catch(() => null);
         if (recap && !timedOut) {
-          const digest = extractTacticalRecapDigest(recap.storyText, 640);
+          const digest = extractTacticalRecapDigest(recap.storyText, 950);
           if (digest || recap.headline) {
             digestsByEventId.set(m.eventId, {
               headline: recap.headline,
@@ -5050,8 +5105,9 @@ async function cachedFetchAdvancedJson(url, ttlMs = 15 * 60 * 1e3, forceRefresh 
   const p = executeWithCircuitBreaker(
     provider,
     async () => {
-      const timeoutMs = forceRefresh ? 14e3 : 8500;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      const timeoutMs = forceRefresh ? 18e3 : 8500;
+      const maxAttempts = forceRefresh ? 3 : 2;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
@@ -5062,8 +5118,9 @@ async function cachedFetchAdvancedJson(url, ttlMs = 15 * 60 * 1e3, forceRefresh 
               advancedCache.set(url, { expiresAt: Date.now() + 5 * 60 * 1e3, value: null });
               return null;
             }
-            if ((res.status >= 500 || res.status === 429) && attempt === 0) {
-              await new Promise((r) => setTimeout(r, 350));
+            if ((res.status >= 500 || res.status === 429 || res.status === 403) && attempt < maxAttempts - 1) {
+              const backoffMs = forceRefresh ? 900 * (attempt + 1) : 350;
+              await new Promise((r) => setTimeout(r, backoffMs));
               continue;
             }
             throw new Error(`HTTP ${res.status} fetching ${url}`);
@@ -5074,8 +5131,9 @@ async function cachedFetchAdvancedJson(url, ttlMs = 15 * 60 * 1e3, forceRefresh 
         } catch (err) {
           clearTimeout(timer);
           const isAbort = err?.name === "AbortError" || /aborted/i.test(String(err?.message || ""));
-          if (attempt === 0 && !isAbort) {
-            await new Promise((r) => setTimeout(r, 300));
+          if (attempt < maxAttempts - 1 && (forceRefresh || !isAbort)) {
+            const backoffMs = forceRefresh ? (isAbort ? 1400 : 900) * (attempt + 1) : 300;
+            await new Promise((r) => setTimeout(r, backoffMs));
             continue;
           }
           throw err;
@@ -5890,11 +5948,30 @@ async function getLeagueTrackingAdvanced(seasonToken, scope = "team", forceRefre
   const season = resolveNbaSeasonParam(seasonToken);
   const measureTypes = ["Drives", "CatchShoot", "PullUpShot", "Passing", "SpeedDistance", "Possessions", "Rebounding", "PaintTouch", "PostTouch"];
   const mapByEntity = /* @__PURE__ */ new Map();
-  const settled = await mapWithConcurrency([...measureTypes], 4, async (mType) => {
-    const ep = `https://stats.nba.com/stats/leaguedashptstats?College=&Conference=&Country=&DateFrom=&DateTo=&Division=&DraftPick=&DraftYear=&GameScope=&Height=&ISTRound=&LastNGames=0&LeagueID=00&Location=&Month=0&OpponentTeamID=0&Outcome=&PORound=0&PerMode=PerGame&Period=0&PlayerExperience=&PlayerOrTeam=${scope === "team" ? "Team" : "Player"}&PlayerPosition=&PtMeasureType=${mType}&Season=${season}&SeasonSegment=&SeasonType=Regular+Season&StarterBench=&TeamID=0&VsConference=&VsDivision=&Weight=`;
-    const raw = await cachedFetchAdvancedJson(ep, 60 * 60 * 1e3, forceRefresh);
+  const buildPtUrl = (mType) => `https://stats.nba.com/stats/leaguedashptstats?College=&Conference=&Country=&DateFrom=&DateTo=&Division=&DraftPick=&DraftYear=&GameScope=&Height=&ISTRound=&LastNGames=0&LeagueID=00&Location=&Month=0&OpponentTeamID=0&Outcome=&PORound=0&PerMode=PerGame&Period=0&PlayerExperience=&PlayerOrTeam=${scope === "team" ? "Team" : "Player"}&PlayerPosition=&PtMeasureType=${mType}&Season=${season}&SeasonSegment=&SeasonType=Regular+Season&StarterBench=&TeamID=0&VsConference=&VsDivision=&Weight=`;
+  const concurrency = forceRefresh ? 1 : 3;
+  const settled = await mapWithConcurrency([...measureTypes], concurrency, async (mType) => {
+    const raw = await cachedFetchAdvancedJson(buildPtUrl(mType), 60 * 60 * 1e3, forceRefresh);
+    if (forceRefresh) {
+      await new Promise((r) => setTimeout(r, 450));
+    }
     return { mType, objects: parseObjects(raw) };
   });
+  if (forceRefresh) {
+    const missingIdx = settled.map((r, i) => r.objects.length === 0 ? i : -1).filter((i) => i >= 0);
+    if (missingIdx.length > 0 && missingIdx.length < measureTypes.length) {
+      await new Promise((r) => setTimeout(r, 1800));
+      for (const idx of missingIdx) {
+        const mType = settled[idx].mType;
+        const retryRaw = await cachedFetchAdvancedJson(buildPtUrl(mType), 60 * 60 * 1e3, true);
+        const retryObjs = parseObjects(retryRaw);
+        if (retryObjs.length > 0) {
+          settled[idx] = { mType, objects: retryObjs };
+        }
+        await new Promise((r) => setTimeout(r, 650));
+      }
+    }
+  }
   for (const res of settled) {
     const { mType, objects } = res;
     for (const o of objects) {
@@ -6085,14 +6162,27 @@ async function getLeaguePlaytypesAdvanced(seasonToken, scope = "team", forceRefr
       jobs.push({ pt, grouping: "defensive" });
     }
   }
-  const results = await mapWithConcurrency(jobs, 5, async ({ pt, grouping }) => {
+  const results = await mapWithConcurrency(jobs, 1, async ({ pt, grouping }) => {
     const ep = `https://stats.nba.com/stats/synergyplaytypes?LeagueID=00&PerMode=PerGame&PlayType=${pt}&PlayerOrTeam=${scope === "team" ? "T" : "P"}&SeasonType=Regular+Season&SeasonYear=${season}&TypeGrouping=${grouping}`;
-    try {
-      const raw = await cachedFetchAdvancedJson(ep, 60 * 60 * 1e3, forceRefresh);
-      return { playType: pt, grouping, objects: parseObjects(raw) };
-    } catch {
-      return { playType: pt, grouping, objects: [] };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (attempt > 0) {
+          await new Promise((r) => setTimeout(r, 900));
+        } else {
+          await new Promise((r) => setTimeout(r, 320));
+        }
+        const raw = await cachedFetchAdvancedJson(ep, 60 * 60 * 1e3, forceRefresh || attempt > 0);
+        const objects = parseObjects(raw);
+        if (objects.length > 0 || attempt === 1) {
+          return { playType: pt, grouping, objects };
+        }
+      } catch {
+        if (attempt === 1) {
+          return { playType: pt, grouping, objects: [] };
+        }
+      }
     }
+    return { playType: pt, grouping, objects: [] };
   });
   const entityMap = /* @__PURE__ */ new Map();
   for (const { playType, grouping, objects } of results) {
@@ -11410,6 +11500,82 @@ var BARRIER_LABELS = {
   blk: "Tapones",
   gp: "Partidos"
 };
+var cachedGridHistoryIndexKey = "";
+var cachedGridHistoryIndexPayload = null;
+function mapSeasonLineToGridSnapshot(s) {
+  if (!s || !s.gp || s.gp <= 0) return null;
+  const gp = Number(s.gp) || 0;
+  return {
+    gp,
+    mpg: Number(s.minPg) || round18((Number(s.min) || 0) / gp),
+    ppg: Number(s.ptsPg) || round18((Number(s.pts) || 0) / gp),
+    rpg: Number(s.rebPg) || round18((Number(s.reb) || 0) / gp),
+    apg: Number(s.astPg) || round18((Number(s.ast) || 0) / gp),
+    spg: Number(s.stlPg) || round18((Number(s.stl) || 0) / gp),
+    bpg: Number(s.blkPg) || round18((Number(s.blk) || 0) / gp),
+    fg3mPg: round18((Number(s.fg3m) || 0) / gp),
+    fgPct: Number(s.fgPct) || 0,
+    fg3Pct: Number(s.fg3Pct) || 0,
+    ftPct: Number(s.ftPct) || 0,
+    tsPct: Number(s.tsPct) || 0
+  };
+}
+function getGridHistoryIndexResponse(activeDataset2027 = null, biosById = null) {
+  const snap = readCareerHistorySnapshotFromDisk();
+  const activeCount = activeDataset2027?.playersById?.size || 0;
+  const cacheKey = `${snap?.generatedAt || "none"}:${activeCount}`;
+  if (cachedGridHistoryIndexPayload && cachedGridHistoryIndexKey === cacheKey) {
+    return cachedGridHistoryIndexPayload;
+  }
+  const players = {};
+  const targetIds = /* @__PURE__ */ new Set();
+  if (activeDataset2027?.playersById) {
+    for (const pid of activeDataset2027.playersById.keys()) targetIds.add(String(pid));
+  } else if (snap?.players) {
+    for (const pid of Object.keys(snap.players)) targetIds.add(String(pid));
+  }
+  for (const pid of targetIds) {
+    const profile = getPlayerCareerProfile(pid, activeDataset2027, biosById);
+    if (!profile?.regular) continue;
+    const prevSeasonLine = (profile.regular.seasons || []).find((s) => s.season === "2025-26");
+    const prev2526 = mapSeasonLineToGridSnapshot(prevSeasonLine);
+    const totals = profile.regular.totals;
+    const avg = profile.regular.averages;
+    const career = totals && totals.gp > 0 ? {
+      gp: totals.gp,
+      mpg: avg.minPg,
+      ppg: avg.ptsPg,
+      rpg: avg.rebPg,
+      apg: avg.astPg,
+      spg: avg.stlPg,
+      bpg: avg.blkPg,
+      fg3mPg: round18((totals.fg3m || 0) / totals.gp),
+      fgPct: avg.fgPct,
+      fg3Pct: avg.fg3Pct,
+      ftPct: avg.ftPct,
+      tsPct: avg.tsPct,
+      seasonsCount: totals.seasonsCount || profile.regular.seasons.length,
+      totalPts: totals.pts || 0,
+      totalReb: totals.reb || 0,
+      totalAst: totals.ast || 0,
+      total3pm: totals.fg3m || 0
+    } : null;
+    if (prev2526 || career) {
+      players[pid] = {
+        ...prev2526 ? { prev2526 } : {},
+        ...career ? { career } : {}
+      };
+    }
+  }
+  const payload = {
+    generatedAt: snap?.generatedAt || (/* @__PURE__ */ new Date()).toISOString(),
+    playerCount: Object.keys(players).length,
+    players
+  };
+  cachedGridHistoryIndexKey = cacheKey;
+  cachedGridHistoryIndexPayload = payload;
+  return payload;
+}
 function getCareerLeadersResponse(scope = "regular", activeDataset2027 = null, biosById = null) {
   const cleanScope = scope === "playoffs" ? "playoffs" : "regular";
   const snap = readCareerHistorySnapshotFromDisk();
@@ -12011,7 +12177,7 @@ function isQuotaExhaustedError(err) {
   const msg = String(err instanceof Error ? err.message : err || "");
   return msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("Quota exceeded");
 }
-function isTransientOverloadError2(err) {
+function isTransientOverloadError(err) {
   const msg = String(err instanceof Error ? err.message : err || "");
   return msg.includes("503") || msg.includes("502") || msg.includes("504") || msg.includes("high demand") || msg.includes("UNAVAILABLE") || msg.includes("SERVICE_UNAVAILABLE") || msg.includes("BAD_GATEWAY") || msg.includes("overloaded");
 }
@@ -12212,7 +12378,7 @@ async function generateWithGeminiCascade(params) {
         } else {
           const rawMsg = err instanceof Error ? err.message : String(err || "");
           const isQuota = isQuotaExhaustedError(err);
-          const isOverload = isTransientOverloadError2(err);
+          const isOverload = isTransientOverloadError(err);
           const isTimeout = rawMsg.toLowerCase().includes("timeout") || rawMsg.toLowerCase().includes("abort");
           if (isQuota) {
             searchGroundingCooldownMap.set(primarySearchModel, Date.now() + 5 * 60 * 1e3);
@@ -12297,7 +12463,7 @@ async function generateWithGeminiCascade(params) {
         } else if (isQuotaExhaustedError(err)) {
           modelCooldownMap.set(model, Date.now() + 5 * 60 * 1e3);
           reasonTag = "cuota_agotada_429";
-        } else if (isTransientOverloadError2(err)) {
+        } else if (isTransientOverloadError(err)) {
           transientFailedModels.add(model);
           modelCooldownMap.set(model, Date.now() + 8 * 1e3);
           reasonTag = "alta_demanda_503";
@@ -12692,7 +12858,8 @@ ${dossierBody}
           "1. REGLAS INQUEBRANTABLES DE RIGOR Y MUNDO CERRADO",
           '- Fidelidad emp\xEDrica absoluta y jerarqu\xEDa de fuentes: Usa EXCLUSIVAMENTE las cifras exactas, el pabell\xF3n oficial indicado en T\xCDTULO, los dorsales (#) y los hechos expl\xEDcitos de <dossier_partido_nba>. Si cualquier dato de TELETIPO DE PRENSA discrepa con el acta num\xE9rica o con HITOS PLAY-BY-PLAY, manda SIEMPRE el acta oficial. Jam\xE1s inventes puntos, rebotes, parciales, jugadas concretas segundo a segundo (ej. "triple desde la esquina a falta de 2 segundos") ni dorsales que no figuren en PLANTILLA [ABBR] EN PISTA.',
           '- Cortafuegos contra memoria preentrenada y datos externos: Tu memoria interna est\xE1 desactualizada respecto a la temporada actual. (a) Entrenadores: puedes mencionar por su nombre propio a los entrenadores principales SIEMPRE que figuren expl\xEDcitamente verificados en ENTRENADORES PRINCIPALES VERIFICADOS o en TELETIPO DE PRENSA de este partido; jam\xE1s cites entrenadores, asistentes o directivos tirando de memoria interna sin verificar (si no consta verificado en el dossier, usa "el cuerpo t\xE9cnico de [Equipo]", "la direcci\xF3n t\xE9cnica de [Equipo]" o "la pizarra de [Equipo]"). Tienes prohibido inventar o suponer: (b) antig\xFCedad, edad, rondas de Draft, condici\xF3n de rookie, contratos, exequipos o traspasos de jugadores; (c) premios pasados, anillos, "vigente campe\xF3n" o series de temporadas anteriores; (d) puestos exactos en la tabla clasificatoria (ej. "3\xBA del Este") o pr\xF3ximos rivales del calendario; (e) diagn\xF3sticos m\xE9dicos o plazos de recuperaci\xF3n m\xE1s all\xE1 de lo escrito literalmente en BAJAS M\xC9DICAS / LESIONADOS E INCIDENCIAS EN PISTA o en el teletipo sobre lo ocurrido hoy en cancha.',
-          `- Pulcritud estricta en bajas, expulsiones por faltas y rotaci\xF3n: Distingue escrupulosamente entre bajas m\xE9dicas/incidencias (BAJAS M\xC9DICAS / LESIONADOS E INCIDENCIAS EN PISTA), expulsados por 6 faltas (EXPULSADOS POR 6 FALTAS) y rotaci\xF3n habitual sin minutos (ROTACI\xD3N HABITUAL SIN MINUTOS POR DECISI\xD3N T\xC9CNICA). Jam\xE1s llames "lesionado" a un expulsado por faltas ni a un descarte por decisi\xF3n t\xE9cnica. Si no existe bloque de rotaci\xF3n habitual sin minutos, ignora a los descartes de fondo de banquillo o G-League. En expulsiones por 6 faltas: si EXPULSADOS POR 6 FALTAS incluye cuarto y reloj exactos (ej. "en el OT2 faltando 0:16"), c\xF3pialos LITERALMENTE con formato "**#24 Nombre** (42') fue expulsado por seis faltas en el OT2 faltando 0:16"; si NO incluye cuarto/reloj, cita solo los minutos jugados sin restar 48 menos minutos ni inventar relojes.`,
+          `- Pulcritud estricta en bajas, expulsiones por faltas y rotaci\xF3n: Distingue escrupulosamente entre bajas m\xE9dicas/incidencias (BAJAS M\xC9DICAS / LESIONADOS E INCIDENCIAS EN PISTA), expulsados por 6 faltas (EXPULSADOS POR 6 FALTAS) y rotaci\xF3n habitual sin minutos (ROTACI\xD3N HABITUAL SIN MINUTOS POR DECISI\xD3N T\xC9CNICA). Jam\xE1s llames "lesionado" a un expulsado por faltas ni a un descarte por decisi\xF3n t\xE9cnica. PROHIBIDO mencionar bajas o percances en pista de forma an\xF3nima ("sin sus dos m\xE1ximos anotadores", "baja de \xFAltima hora", "sus dos aleros titulares lesionados") sin escribir el NOMBRE Y APELLIDO verificados de cada jugador; si no consta el nombre verificado, omite esa menci\xF3n. Si no existe bloque de rotaci\xF3n habitual sin minutos, ignora a los descartes de fondo de banquillo o G-League. En expulsiones por 6 faltas: si EXPULSADOS POR 6 FALTAS incluye cuarto y reloj exactos (ej. "en el OT2 faltando 0:16"), c\xF3pialos LITERALMENTE con formato "**#24 Nombre** (42') fue expulsado por seis faltas en el OT2 faltando 0:16"; si NO incluye cuarto/reloj, cita solo los minutos jugados sin restar 48 menos minutos ni inventar relojes.`,
+          '- Coherencia aritm\xE9tica estricta entre desventajas/ventajas m\xE1ximas y parciales de cuarto: JAM\xC1S pegues entre par\xE9ntesis el marcador al cierre de un cuarto inmediatamente despu\xE9s de citar una desventaja o ventaja m\xE1xima cuya resta NO coincida exactamente con ese marcador (ej. PROHIBIDO escribir "lleg\xF3 a perder por 11 puntos en el primer cuarto (18-27)" porque 27\u221218=9, o "una desventaja inicial de diez puntos en el primer cuarto (33-30)" porque 33\u221230=3 y adem\xE1s confunde qui\xE9n iba delante). Si mencionas ambos datos, sep\xE1ralos con claridad ("lleg\xF3 a verse 11 puntos abajo en el primer cuarto antes de cerrarlo 18-27"; "tras levantar una desventaja de 10 puntos en el arranque, cerr\xF3 el primer cuarto a solo tres, 30-33") y aseg\xFArate siempre de que el orden del marcador coincida con el sujeto de la frase o lleve siglas.',
           "2. EXPLOTACI\xD3N PROFUNDA DEL PLAY-BY-PLAY (PBP), BUZZER BEATERS Y CAREER HIGHS",
           "- Anatom\xEDa completa del partido (GUION_Y_QUIEBRE): No te limites al marcador por cuartos. Utiliza FLUJO DE MARCADOR y HITOS PLAY-BY-PLAY para reconstruir c\xF3mo mut\xF3 el choque: alternancias en el liderato, m\xE1ximas ventajas, parciales demoledores que forzaron tiempos muertos t\xE9cnicos, rachas anotadoras y problemas tempranos de faltas que alteraron las rotaciones.",
           "- Gesti\xF3n del clutch: Si HITOS PLAY-BY-PLAY incluye el bloque clutch (\xFAltimos 2 minutos con margen \u22645 pts), sintetiza con precisi\xF3n t\xE1ctica qui\xE9n asumi\xF3 los tiros decisivos, qu\xE9 tipo de acciones ejecut\xF3 y qu\xE9 p\xE9rdidas o rebotes condenaron al derrotado en GUION_Y_QUIEBRE o FOCO_ESPECIAL, sin enumerar listas mec\xE1nicas ni inventar emparejamientos defensivos no recogidos en el acta.",
@@ -12837,7 +13004,8 @@ ${officialTracking.definingMoments.map((dm) => `  * #${dm.rank} ${dm.title}: ${d
         "1. JERARQU\xCDA DE RIGOR Y CERO INVENCI\xD3N",
         "- Autoridad absoluta del acta oficial: Todas las cifras, marcadores, dorsales (#), bajas m\xE9dicas y expulsiones deben coincidir al 100% con <dossier_partido_nba> y <perfil_tactico_four_factors>. Si una cr\xF3nica externa o b\xFAsqueda web discrepa en un dato num\xE9rico, MANDA SIEMPRE el acta oficial.",
         "- Cero invenci\xF3n t\xE1ctica ni deducciones desde Play-by-Play: TERMINANTEMENTE PROHIBIDO inferir emparejamientos defensivos comparando robos/tapones del Play-by-Play o extrapol\xE1ndolos del box score. Solo puedes describir emparejamientos defensivos individuales reales si constan en <tracking_oficial_nba_blueprint_y_matchups>, <cronica_oficial_ap_espn> o resultados verificados de la b\xFAsqueda web de este partido; y solo puedes describir ajustes t\xE1cticos concretos de los entrenadores (zona 2-3, blitz/2x1, switch, drop, ayudas, ajustes de rotaci\xF3n tras el descanso) si est\xE1n documentados en <cronica_oficial_ap_espn> o en la b\xFAsqueda web. Puedes nombrar a los entrenadores principales SIEMPRE que consten verificados en ENTRENADORES PRINCIPALES VERIFICADOS, en <cronica_oficial_ap_espn> o en resultados verificados de la b\xFAsqueda web de este partido (jam\xE1s cites entrenadores de memoria interna sin verificar; si no consta verificado, usa 'el cuerpo t\xE9cnico de [Equipo]'). Jam\xE1s inventes citas ni declaraciones post-partido: si no encuentras citas reales verificadas de jugadores/protagonistas en <cronica_oficial_ap_espn> o en la b\xFAsqueda web de este partido, escribe literalmente NINGUNA en ===VOCES_VESTUARIO===.",
-        "- Pulcritud en bajas, Career Highs y Buzzer Beaters: Distingue entre bajas m\xE9dicas, expulsados por 6 faltas (copiando cuarto/reloj literales si constan) y decisi\xF3n t\xE9cnica. Menciona Buzzer Beaters/Game Winners SOLO si existe CANASTA DECISIVA VERIFICADA, y Career Highs SOLO si existe R\xC9CORD PERSONAL DE CARRERA VERIFICADO. No menciones puestos exactos de tabla clasificatoria ni pr\xF3ximos rivales.",
+        '- Pulcritud en bajas, Career Highs y Buzzer Beaters: Distingue entre bajas m\xE9dicas, expulsados por 6 faltas (copiando cuarto/reloj literales si constan) y decisi\xF3n t\xE9cnica. PROHIBIDO citar bajas m\xE9dicas o lesiones en pista de forma an\xF3nima o gen\xE9rica ("sin sus dos m\xE1ximos anotadores", "baja de \xFAltima hora", "sus dos aleros titulares por contusiones") sin nombrar expl\xEDcitamente con nombre y apellido a los jugadores verificados; si no dispones del nombre verificado, omite esa menci\xF3n. Menciona Buzzer Beaters/Game Winners SOLO si existe CANASTA DECISIVA VERIFICADA, y Career Highs SOLO si existe R\xC9CORD PERSONAL DE CARRERA VERIFICADO. No menciones puestos exactos de tabla clasificatoria ni pr\xF3ximos rivales.',
+        '- Coherencia aritm\xE9tica estricta en marcadores parciales y desventajas m\xE1ximas: JAM\xC1S pongas entre par\xE9ntesis el marcador al final de un cuarto inmediatamente despu\xE9s de afirmar una desventaja o ventaja m\xE1xima cuya resta NO coincida exactamente con esa diferencia (ej. PROHIBIDO "lleg\xF3 a perder por 11 puntos en el primer cuarto (18-27)" porque 27\u221218=9, ni "desventaja inicial de diez puntos en el primer cuarto (33-30)" porque 33\u221230=3 y confunde qui\xE9n lideraba). Si citas ambos hechos, sep\xE1ralos con claridad ("lleg\xF3 a perder por 11 puntos en el primer cuarto antes de cerrar el periodo 18-27"; "tras remar desde diez puntos abajo, redujo la renta al cierre del primer cuarto, 30-33") y verifica que |A\u2212B| coincida siempre cuando escribas "por N puntos (A-B)".',
         '- Cero hitos hist\xF3ricos vagos ni comparaciones vac\xEDas: Siempre que cites un r\xE9cord de franquicia, hito hist\xF3rico o comparaci\xF3n con una leyenda procedente de <cronica_oficial_ap_espn> o de la b\xFAsqueda web, es OBLIGATORIO especificar con precisi\xF3n exacta QU\xC9 estad\xEDstica, umbral, cifra acumulada y \xE1mbito exacto (distinguiendo siempre "en su carrera" vs "en la temporada" seg\xFAn la fuente) iguala o supera (ej. "X.\xBA partido de su carrera con al menos [umbral exacto], igualando a [Leyenda] en el Y.\xBA puesto hist\xF3rico"). PROHIBIDO redactar expresiones gen\xE9ricas como "igualando a X en hitos hist\xF3ricos de la franquicia" o "igualando registros de X" sin explicar exactamente en qu\xE9 consiste el registro; si la fuente no concreta el dato exacto, omite esa referencia hist\xF3rica.',
         "2. PROFUNDIDAD T\xC1CTICA CAUSAL Y CONCISI\xD3N (CERO REPETICI\xD3N)",
         "- Explica el PORQU\xC9 de la victoria y de la derrota con claridad para todo p\xFAblico: qu\xE9 rompi\xF3 el partido (Four Factors, ritmo, volumen exterior vs pintura, p\xE9rdidas castigadas, rebote ofensivo, quintetos de cierre) y c\xF3mo respondi\xF3 o colaps\xF3 el rival.",
@@ -13758,7 +13926,8 @@ function createScoutingDailyChronicle(deps, helpers) {
     fetchPlayByPlayHighlights,
     fetchSlateEspnFullRecaps,
     fetchNbaOfficialBlueprintAndMatchups,
-    fetchLiveTeamHeadCoaches
+    fetchLiveTeamHeadCoaches,
+    fetchEspnInjuriesByName
   } = helpers;
   function buildDeterministicDailyChronicle(gd, spanishNightNotes, matchEnrichments = /* @__PURE__ */ new Map(), tripleDoublesNight = [], dailyHeroicClinchers = [], careerHighsNight = [], chronicleVersion = "v1_classic", tacticalCollectiveData = null) {
     const mvp = gd.mvpOfTheNight;
@@ -13868,26 +14037,17 @@ ${c2p2}`
     const coveredEventIds = new Set([focusMatch?.eventId, stmtMatch?.eventId].filter(Boolean));
     const remainingMatchups = (gd.matchups || []).filter((m) => !coveredEventIds.has(m.eventId));
     if (remainingMatchups.length > 0) {
-      const remParagraphs = remainingMatchups.map((m) => {
-        const winner = m.away.isWinner ? m.away : m.home;
-        const loser = m.away.isWinner ? m.home : m.away;
-        const enr = matchEnrichments.get(m.eventId);
-        const wLog = enr?.winnerLog;
-        const lLog = enr?.loserLog;
-        const wTop = winner.topPlayer;
-        const lTop = loser.topPlayer;
-        const pbp = enr?.pbp;
-        const mClinchers = clinchersByEventId.get(m.eventId) || [];
-        const s1 = `**${formatChronicleMatchupLabel(m)}.** **${winner.name}** se impuso ${winner.score}-${loser.score} a **${loser.name}** tras marcar la pauta en un encuentro jugado a ${m.pace.toFixed(1)} posesiones.`;
-        const sClincher = mClinchers.length > 0 ? formatClincherSentence(mClinchers[0]) : "";
-        const s2 = wLog && lLog ? `La diferencia en la pizarra respondi\xF3 a **${wLog.efgPct >= lLog.efgPct + 4 ? "su claridad en la eficacia de tiro" : wLog.tov < lLog.tov ? "una protecci\xF3n mucho m\xE1s limpia del bal\xF3n" : "su dominio en las posesiones decisivas"}**, combinando un ${wLog.efgPct.toFixed(1)}% de eFG frente al ${lLog.efgPct.toFixed(1)}% rival con ${wLog.tov} p\xE9rdidas por ${lLog.tov} del adversario y un pulso en el rebote de ${wLog.reb}-${lLog.reb}.` : `El conjunto vencedor abri\xF3 una brecha de ${m.margin} puntos apoyado en **mayor continuidad defensiva y disciplina en la circulaci\xF3n**, dejando sin respuesta los intentos de reacci\xF3n de **${loser.shortName}**.`;
-        const s3 = wTop ? `Sobre el parqu\xE9, **${wTop.playerName}** marc\xF3 el pulso para **${winner.shortName}** con ${wTop.points} puntos, ${wTop.rebounds} rebotes y ${wTop.assists} asistencias (${wTop.fgm}/${wTop.fga} TC)${lTop ? `, neutralizando el empuje de **${lTop.playerName}** (${lTop.points} puntos y ${lTop.assists} asistencias) en el bando contrario` : ""}.` : "";
-        const s4 = !sClincher && pbp?.keyRun?.summary ? `El quiebre definitivo lleg\xF3 con el ${pbp.keyRun.summary}, tramo que decant\xF3 el marcador sin margen para la remontada.` : "";
-        return [s1, sClincher, s2, s3, s4].filter(Boolean).join(" ");
-      });
+      const remParagraphs = remainingMatchups.map(
+        (m, idx) => buildRichFallbackPanoramaParagraph(
+          m,
+          matchEnrichments.get(m.eventId),
+          clinchersByEventId.get(m.eventId) || [],
+          idx
+        )
+      );
       dynamicSections.push({
         kicker: "Panorama de la Cartelera",
-        title: `Repaso completo al resto de la jornada (${remainingMatchups.length} ${remainingMatchups.length === 1 ? "duelo adicional" : "duelos restantes"})`,
+        title: "Resumen del resto de la cartelera",
         body: remParagraphs.join("\n\n")
       });
     }
@@ -14059,10 +14219,118 @@ ${c2p2}`
   const POSTPONED_GAME_SAFETY_WINDOW_MS = 6 * 60 * 60 * 1e3;
   const slateGameTimingCache = /* @__PURE__ */ new Map();
   const officialScoringBreakdownCache = /* @__PURE__ */ new Map();
+  function formatPeriodLabelEs(periodNum) {
+    if (periodNum <= 4) return `${periodNum}Q`;
+    return periodNum === 5 ? "PR" : `${periodNum - 4}PR`;
+  }
+  function formatQuarterFlowLine(awayAbbr, awayBd, homeAbbr, homeBd, leadChanges, timesTied) {
+    const awayPeriods = Array.isArray(awayBd?.periods) ? awayBd.periods : [];
+    const homePeriods = Array.isArray(homeBd?.periods) ? homeBd.periods : [];
+    const periodNums = Array.from(
+      /* @__PURE__ */ new Set([...awayPeriods.map((p) => p.period), ...homePeriods.map((p) => p.period)])
+    ).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+    const parts = [];
+    if (periodNums.length >= 4) {
+      const awayMap = new Map(awayPeriods.map((p) => [p.period, p.score]));
+      const homeMap = new Map(homePeriods.map((p) => [p.period, p.score]));
+      const qStr = periodNums.map((pNum) => `${formatPeriodLabelEs(pNum)} (${awayAbbr} ${awayMap.get(pNum) ?? 0}-${homeMap.get(pNum) ?? 0} ${homeAbbr})`).join(", ");
+      parts.push(`Parciales al cierre de cada cuarto (siempre ${awayAbbr}-${homeAbbr}, NO confundir con desventajas m\xE1ximas intracuarto): ${qStr}`);
+    }
+    if ((awayBd?.biggestRun || 0) > 0 || (homeBd?.biggestRun || 0) > 0) {
+      parts.push(`Mayor racha: ${awayAbbr} ${awayBd?.biggestRun || 0}-0 vs ${homeAbbr} ${homeBd?.biggestRun || 0}-0`);
+    }
+    if (leadChanges > 0 || timesTied > 0) {
+      parts.push(`Empates: ${timesTied} \xB7 Cambios de l\xEDder: ${leadChanges}`);
+    }
+    return parts.join(" | ");
+  }
+  function buildRichFallbackPanoramaParagraph(m, enr, mClinchers = [], variantIdx = 0) {
+    const winner = m.away.isWinner ? m.away : m.home;
+    const loser = m.away.isWinner ? m.home : m.away;
+    const wLog = enr?.winnerLog;
+    const lLog = enr?.loserLog;
+    const pbp = enr?.pbp;
+    const ob = enr?.officialBreakdown;
+    const wRot = [...winner.rotationPlayers || []].sort((a, b) => (b.gameScore ?? 0) - (a.gameScore ?? 0) || (b.points ?? 0) - (a.points ?? 0));
+    const lRot = [...loser.rotationPlayers || []].sort((a, b) => (b.gameScore ?? 0) - (a.gameScore ?? 0) || (b.points ?? 0) - (a.points ?? 0));
+    const wTop = winner.topPlayer || wRot[0];
+    const wSecond = wRot.find((p) => p?.playerName && p.playerName !== wTop?.playerName);
+    const lTop = loser.topPlayer || lRot[0];
+    const wBd = ob ? ob.away?.abbr === winner.abbr ? ob.away : ob.home?.abbr === winner.abbr ? ob.home : m.away.isWinner ? ob.away : ob.home : null;
+    const lBd = ob ? ob.away?.abbr === loser.abbr ? ob.away : ob.home?.abbr === loser.abbr ? ob.home : m.away.isWinner ? ob.home : ob.away : null;
+    let bestQuarterClause = "";
+    if (wBd?.periods?.length >= 4 && lBd?.periods?.length >= 4) {
+      let bestQ = null;
+      let bestDiff = -999;
+      for (const wp of wBd.periods) {
+        const lp = lBd.periods.find((x) => x.period === wp.period);
+        if (!lp) continue;
+        const diff = wp.score - lp.score;
+        if (diff > bestDiff) {
+          bestDiff = diff;
+          bestQ = { period: wp.period, wScore: wp.score, lScore: lp.score, diff };
+        }
+      }
+      if (bestQ && bestQ.diff >= 6) {
+        const qName = bestQ.period === 1 ? "primer cuarto" : bestQ.period === 2 ? "segundo cuarto" : bestQ.period === 3 ? "tercer cuarto" : bestQ.period === 4 ? "\xFAltimo cuarto" : "tiempo extra";
+        bestQuarterClause = `El partido cambi\xF3 de temperatura en el ${qName}, donde **${winner.shortName}** firm\xF3 un parcial de ${bestQ.wScore}-${bestQ.lScore} para inclinar el guion`;
+      }
+    }
+    const header = `**${formatChronicleMatchupLabel(m)}.**`;
+    let s1 = "";
+    if (m.margin <= 5) {
+      s1 = `${header} En un pulso tenso hasta las \xFAltimas posesiones (${ob?.leadChanges ? `${ob.leadChanges} cambios de l\xEDder` : `ritmo de ${m.pace.toFixed(1)} posesiones`}), **${winner.name}** encontr\xF3 la sangre fr\xEDa necesaria para llevarse el triunfo por ${winner.score}-${loser.score} frente a **${loser.name}**.`;
+    } else if (m.margin >= 18) {
+      s1 = `${header} **${winner.name}** no dio respiro a **${loser.name}** y gobern\xF3 el marcador con autoridad${wBd?.biggestLead >= 18 ? ` hasta abrir una m\xE1xima renta de +${wBd.biggestLead} puntos` : ""} para cerrar un contundente ${winner.score}-${loser.score}.`;
+    } else if (variantIdx % 2 === 1) {
+      s1 = `${header} A ritmo de ${m.pace.toFixed(1)} posesiones, **${winner.name}** termin\xF3 imponiendo su plan sobre **${loser.name}** (${winner.score}-${loser.score}) en un choque marcado por los tirones de inercia.`;
+    } else {
+      s1 = `${header} **${winner.name}** sac\xF3 adelante un triunfo trabajado por ${winner.score}-${loser.score} ante **${loser.name}**, sosteniendo el pulso en los tramos donde el encuentro amenazaba con romperse.`;
+    }
+    const sClincher = mClinchers.length > 0 ? `El golpe definitivo llev\xF3 la firma de **${mClinchers[0].playerName}** (${mClinchers[0].teamAbbr}), autor de un ${mClinchers[0].shotType === "buzzer_beater" ? `**Buzzer Beater sobre la bocina** (0.0s, reloj ${mClinchers[0].clock}) en el ${mClinchers[0].periodLabel}` : `**Game Winner decisivo** a falta de ${mClinchers[0].clock} del ${mClinchers[0].periodLabel}`} mediante ${mClinchers[0].actionEs}.` : "";
+    const sFlow = !sClincher ? pbp?.keyRun?.summary ? `${bestQuarterClause ? `${bestQuarterClause}, impulsado adem\xE1s por el ${pbp.keyRun.summary}` : `El punto de inflexi\xF3n lleg\xF3 con el ${pbp.keyRun.summary}, estir\xF3n que termin\xF3 de torcer el brazo rival`}.` : bestQuarterClause ? `${bestQuarterClause}${wBd?.biggestRun >= 9 ? ` con una racha m\xE1xima de ${wBd.biggestRun}-0` : ""}.` : "" : "";
+    let sTactic = "";
+    if (wBd && lBd && wLog && lLog) {
+      if (wBd.paintPts >= lBd.paintPts + 12) {
+        sTactic = `La ventaja se construy\xF3 desde **el castigo constante en la pintura (${wBd.paintPts}-${lBd.paintPts})**, acompa\xF1ado de un ${wLog.efgPct.toFixed(1)}% de eFG y ${wLog.ast} asistencias que mantuvieron fluida la circulaci\xF3n.`;
+      } else if (wBd.benchPts >= lBd.benchPts + 14) {
+        sTactic = `El factor diferencial brot\xF3 desde **el empuje demoledor de la segunda unidad (${wBd.benchPts} puntos de banquillo frente a ${lBd.benchPts})**, respaldado por un ${wLog.efgPct.toFixed(1)}% de acierto efectivo.`;
+      } else if (wLog.fg3m >= lLog.fg3m + 5) {
+        sTactic = `Desde el per\xEDmetro lleg\xF3 la fractura con **una lluvia exterior de ${wLog.fg3m}/${wLog.fg3a} en triples** (frente a los ${lLog.fg3m}/${lLog.fg3a} rivales) que abri\xF3 el campo y elev\xF3 el eFG vencedor hasta el ${wLog.efgPct.toFixed(1)}%.`;
+      } else {
+        sTactic = `La balanza se inclin\xF3 por **${wLog.tov + 3 <= lLog.tov ? `el rigor en el cuidado del bal\xF3n (${wLog.tov} p\xE9rdidas frente a ${lLog.tov} del rival y ${wBd.ptsOffTov} puntos tras p\xE9rdida)` : `la superioridad en eficacia de tiro (${wLog.efgPct.toFixed(1)}% eFG frente al ${lLog.efgPct.toFixed(1)}% rival)`}**, sumado a un pulso en el rebote de ${wLog.reb}-${lLog.reb}.`;
+      }
+    } else if (wLog && lLog) {
+      sTactic = `En pista pes\xF3 **${wLog.efgPct >= lLog.efgPct + 4 ? `la claridad en la selecci\xF3n de tiro (${wLog.efgPct.toFixed(1)}% eFG por ${lLog.efgPct.toFixed(1)}% rival)` : `el mejor control de cada posesi\xF3n (${wLog.tov} p\xE9rdidas por ${lLog.tov} del adversario)`}** y el control de los tableros (${wLog.reb}-${lLog.reb}).`;
+    }
+    const sPlayers = wTop ? `Sobre el parqu\xE9, **${wTop.playerName}** marc\xF3 el paso de **${winner.shortName}** con ${wTop.points} puntos, ${wTop.rebounds} rebotes y ${wTop.assists} asistencias (${wTop.fgm}/${wTop.fga} TC)${wSecond ? `, muy bien escoltado por **${wSecond.playerName}** (${wSecond.points} tantos y ${wSecond.rebounds} rechaces)` : ""}.` : "";
+    const sLoser = lTop ? `En el bando de **${loser.shortName}**, **${lTop.playerName}** sostuvo la pelea con ${lTop.points} puntos${lTop.rebounds >= 6 ? `, ${lTop.rebounds} rebotes` : ""}${lTop.assists >= 4 ? ` y ${lTop.assists} asistencias` : ""}${pbp?.clutchExecution?.summaryNarrative ? `, aunque ${pbp.clutchExecution.summaryNarrative.charAt(0).toLowerCase()}${pbp.clutchExecution.summaryNarrative.slice(1)}.` : lLog ? `, insuficiente ante una noche espesa en el tiro (${lLog.efgPct.toFixed(1)}% eFG) y ${lLog.tov} p\xE9rdidas que impidieron culminar la reacci\xF3n.` : ", sin encontrar suficiente respaldo colectivo para revertir el marcador."}` : "";
+    return sanitizeEditorialSpanishGrammar([s1, sClincher, sFlow, sTactic, sPlayers, sLoser].filter(Boolean).join(" "));
+  }
   function parseTeamBreakdownStats(teamObj) {
     const s = teamObj?.statistics;
     if (!s || typeof s !== "object") return null;
     const num = (v) => Number.isFinite(Number(v)) ? Number(v) : 0;
+    const periods = Array.isArray(teamObj?.periods) ? teamObj.periods.map((p) => ({
+      period: num(p?.period),
+      score: num(p?.score)
+    })).filter((p) => p.period > 0).sort((a, b) => a.period - b.period) : [];
+    const cdnPlayers = Array.isArray(teamObj?.players) ? teamObj.players.map((cp) => {
+      const minParsed = parseIsoMinutes(cp?.statistics?.minutes);
+      return {
+        personId: String(cp?.personId || ""),
+        name: String(cp?.name || "").trim(),
+        position: String(cp?.position || "").trim(),
+        starter: String(cp?.starter || "") === "1",
+        played: String(cp?.played || "") === "1",
+        status: String(cp?.status || "ACTIVE").toUpperCase(),
+        minutesDecimal: minParsed.decimal,
+        minutesFormatted: minParsed.formatted,
+        fouls: num(cp?.statistics?.foulsPersonal),
+        notPlayingReason: String(cp?.notPlayingReason || "").trim(),
+        notPlayingDescription: String(cp?.notPlayingDescription || "").trim()
+      };
+    }) : [];
     return {
       abbr: String(teamObj?.teamTricode || "").toUpperCase(),
       paintPts: num(s.pointsInThePaint),
@@ -14075,8 +14343,93 @@ ${c2p2}`
       biggestLead: num(s.biggestLead),
       biggestRun: num(s.biggestScoringRun),
       leadChanges: num(s.leadChanges),
-      timesTied: num(s.timesTied)
+      timesTied: num(s.timesTied),
+      periods,
+      cdnPlayers
     };
+  }
+  function buildTeamVerifiedAbsencesSummary(teamAbbr, teamBd, rotationPlayers, full, playerByIdDay, espnInjuriesMap, seasonLabel) {
+    const items = [];
+    const seenNames = /* @__PURE__ */ new Set();
+    const playedIds = /* @__PURE__ */ new Set();
+    const listedIds = /* @__PURE__ */ new Set();
+    const getSeasonAverages = (pid, name) => {
+      let plMem = pid ? playerByIdDay.get(pid) : null;
+      if (!plMem && name && Array.isArray(full?.allPlayers)) {
+        const norm = normalizePlain(name);
+        plMem = full.allPlayers.find((p) => p.teamAbbr === teamAbbr && normalizePlain(p.name) === norm) || null;
+      }
+      const logs = plMem ? (plMem.games || []).filter((g) => (!seasonLabel || g.seasonLabel === seasonLabel) && (g.minutes || 0) > 0) : [];
+      if (logs.length < 2) return { avgMin: void 0, avgPts: void 0 };
+      const avgMin = logs.reduce((s, g) => s + (g.minutes || 0), 0) / logs.length;
+      const avgPts = logs.reduce((s, g) => s + (g.points || 0), 0) / logs.length;
+      return { avgMin: round1(avgMin), avgPts: round1(avgPts) };
+    };
+    const cdnPlayers = Array.isArray(teamBd?.cdnPlayers) ? teamBd.cdnPlayers : [];
+    for (const cp of cdnPlayers) {
+      if (!cp?.name) continue;
+      if (cp.personId) listedIds.add(cp.personId);
+      const normName = normalizePlain(cp.name);
+      const espnInj = espnInjuriesMap.get(normName);
+      const { avgMin, avgPts } = getSeasonAverages(cp.personId, cp.name);
+      if (!cp.played || cp.status !== "ACTIVE" || cp.minutesDecimal <= 0) {
+        const isActiveOnBench = cp.status === "ACTIVE";
+        const classified = classifyAbsenceOrDnp(isActiveOnBench, cp.notPlayingReason, cp.notPlayingDescription, espnInj);
+        if (classified.statusType === "coach_decision" || classified.statusType === "gleague") continue;
+        if (seenNames.has(normName)) continue;
+        seenNames.add(normName);
+        const avgTail = avgPts !== void 0 && avgMin !== void 0 && avgMin >= 10 ? ` \xB7 media ${avgPts.toFixed(1)} PTS/${avgMin.toFixed(0)}m` : "";
+        items.push({
+          priorityRank: classified.priorityRank,
+          ptsAvg: avgPts ?? 0,
+          label: `${cp.name} (${classified.statusLabel}: ${classified.note}${avgTail})`
+        });
+      } else {
+        if (cp.personId) playedIds.add(cp.personId);
+        const isPrematureExit = cp.fouls < 6 && avgMin !== void 0 && avgMin >= 15.5 && cp.minutesDecimal > 0 && cp.minutesDecimal <= Math.min(11.5, avgMin * 0.42);
+        if (isPrematureExit && !seenNames.has(normName)) {
+          seenNames.add(normName);
+          const cleanInj = espnInj ? translateMedicalDetailEs(espnInj.detail) : "";
+          const roleTag = cp.starter ? "titular, " : "";
+          const detailTag = cleanInj ? ` \u2014 ${cleanInj}` : "";
+          const avgTail = avgPts !== void 0 ? ` \xB7 media ${avgPts.toFixed(1)} PTS` : "";
+          items.push({
+            priorityRank: 2,
+            ptsAvg: avgPts ?? 0,
+            label: `${cp.name} (${roleTag}percance en pista / salida prematura tras solo ${cp.minutesFormatted} min${detailTag}${avgTail})`
+          });
+        }
+      }
+    }
+    for (const rp of rotationPlayers || []) {
+      const pid = String(rp?.playerId || "");
+      if (pid) playedIds.add(pid);
+    }
+    if (Array.isArray(full?.allPlayers)) {
+      for (const p of full.allPlayers) {
+        if (p.teamAbbr !== teamAbbr) continue;
+        if (playedIds.has(p.id) || listedIds.has(p.id)) continue;
+        const normName = normalizePlain(p.name);
+        if (seenNames.has(normName)) continue;
+        const sLogs = (p.games || []).filter((g) => (!seasonLabel || g.seasonLabel === seasonLabel) && (g.minutes || 0) > 0);
+        if (sLogs.length < 2) continue;
+        const avgMin = sLogs.reduce((s, g) => s + (g.minutes || 0), 0) / sLogs.length;
+        const avgPts = sLogs.reduce((s, g) => s + (g.points || 0), 0) / sLogs.length;
+        if (avgMin < 14.5) continue;
+        const espnInj = espnInjuriesMap.get(normName);
+        if (!espnInj) continue;
+        seenNames.add(normName);
+        const cleanInj = translateMedicalDetailEs(espnInj.detail);
+        items.push({
+          priorityRank: 3,
+          ptsAvg: round1(avgPts),
+          label: `${p.name} (Lesionado: ${cleanInj || "baja m\xE9dica confirmada"} \xB7 media ${avgPts.toFixed(1)} PTS/${avgMin.toFixed(0)}m)`
+        });
+      }
+    }
+    items.sort((a, b) => a.priorityRank - b.priorityRank || b.ptsAvg - a.ptsAvg);
+    const top = items.filter((it, idx) => it.priorityRank <= 2 || it.ptsAvg >= 6.5 || idx < 2).slice(0, 4);
+    return top.length > 0 ? `${teamAbbr}: ${top.map((it) => it.label).join("; ")}` : "";
   }
   async function fetchGameOfficialScoringBreakdown(eventId) {
     const cleanId = String(eventId || "").trim();
@@ -14422,7 +14775,7 @@ ${c2p2}`
     }
     const editorialCfg = await loadEditorialConfig(forceRefresh);
     const dailyVersion = editorialCfg.dailyChronicleVersion === "v1_classic" ? "v1_classic" : "v2_tactical";
-    const cacheSchemaTag = dailyVersion === "v2_tactical" ? "gameday_chronicle_v27" : "gameday_chronicle_v24";
+    const cacheSchemaTag = dailyVersion === "v2_tactical" ? "gameday_chronicle_v29" : "gameday_chronicle_v24";
     const cacheKey = `${cacheSchemaTag}:${dailyVersion}:e${editorialCfg.cacheEpoch}:${gd.selectedDate}`;
     if (!forceRefresh) {
       const persisted = await readSharedPersistedNarrative(cacheKey);
@@ -14447,13 +14800,19 @@ ${c2p2}`
         fetchLiveTeamHeadCoaches(dayTeamAbbrs, gd.selectedDate, forceRefresh),
         new Promise((resolve) => setTimeout(() => resolve(/* @__PURE__ */ new Map()), 2800))
       ]) : Promise.resolve(/* @__PURE__ */ new Map());
-      const [full, biosMap, pressCtx, heroicSnapshotResp, liveCoachesRaw] = await Promise.all([
+      const injuriesWithTimeout = fetchEspnInjuriesByName ? Promise.race([
+        fetchEspnInjuriesByName(forceRefresh),
+        new Promise((resolve) => setTimeout(() => resolve(/* @__PURE__ */ new Map()), 2800))
+      ]) : Promise.resolve(/* @__PURE__ */ new Map());
+      const [full, biosMap, pressCtx, heroicSnapshotResp, liveCoachesRaw, espnInjuriesRaw] = await Promise.all([
         deps.getFullLeagueMemory(),
         deps.getPlayerBiosMap(false),
         pressWithTimeout,
         getLeagueHeroicShots("all", false).catch(() => null),
-        coachesWithTimeout.catch(() => /* @__PURE__ */ new Map())
+        coachesWithTimeout.catch(() => /* @__PURE__ */ new Map()),
+        injuriesWithTimeout.catch(() => /* @__PURE__ */ new Map())
       ]);
+      const espnInjuriesMap = espnInjuriesRaw instanceof Map ? espnInjuriesRaw : /* @__PURE__ */ new Map();
       const liveCoaches = liveCoachesRaw instanceof Map ? liveCoachesRaw : /* @__PURE__ */ new Map();
       const verifiedNightCoaches = Array.from(liveCoaches.values());
       const verifiedCoachesDayLine = liveCoaches.size > 0 ? `ENTRENADORES PRINCIPALES VERIFICADOS (ESPN EN VIVO): ${Array.from(liveCoaches.entries()).map(([abbr, name]) => `${abbr}: ${name}`).join(" | ")}` : "";
@@ -14528,65 +14887,73 @@ ${c2p2}`
           pbp: null
         });
       }
-      const marqueeEventIds = /* @__PURE__ */ new Set();
+      const prioritizedPbpIds = /* @__PURE__ */ new Set();
       const closeSorted = [...gd.matchups].filter((m) => m.margin <= 8).sort((a, b) => a.margin - b.margin);
-      for (const cm of closeSorted.filter((m) => m.margin <= 4)) marqueeEventIds.add(cm.eventId);
-      for (const cm of closeSorted.slice(0, 2)) marqueeEventIds.add(cm.eventId);
+      for (const cm of closeSorted.filter((m) => m.margin <= 4)) prioritizedPbpIds.add(cm.eventId);
+      for (const cm of closeSorted) prioritizedPbpIds.add(cm.eventId);
       if (gd.mvpOfTheNight) {
         const mvpMatch = gd.matchups.find((m) => m.away.abbr === gd.mvpOfTheNight.teamAbbr || m.home.abbr === gd.mvpOfTheNight.teamAbbr);
-        if (mvpMatch) marqueeEventIds.add(mvpMatch.eventId);
+        if (mvpMatch) prioritizedPbpIds.add(mvpMatch.eventId);
       }
       if (gd.statementTeamWin) {
         const stmtMatch = gd.matchups.find((m) => m.away.abbr === gd.statementTeamWin.teamAbbr || m.home.abbr === gd.statementTeamWin.teamAbbr);
-        if (stmtMatch) marqueeEventIds.add(stmtMatch.eventId);
+        if (stmtMatch) prioritizedPbpIds.add(stmtMatch.eventId);
       }
-      if (marqueeEventIds.size < 2) {
-        for (const m of gd.matchups.slice(0, 2)) marqueeEventIds.add(m.eventId);
-      }
-      const pbpTargets = [...marqueeEventIds].slice(0, 6).map((eid) => gd.matchups.find((m) => m.eventId === eid)).filter(Boolean);
+      for (const m of gd.matchups) prioritizedPbpIds.add(m.eventId);
+      const pbpTargets = [...prioritizedPbpIds].slice(0, 16).map((eid) => gd.matchups.find((m) => m.eventId === eid)).filter(Boolean);
       const pbpTask = (async () => {
         if (pbpTargets.length === 0) return;
         try {
-          const pbpBatch = await Promise.race([
-            Promise.all(
-              pbpTargets.map(async (m) => {
-                const winnerAbbr = m.away.isWinner ? m.away.abbr : m.home.abbr;
-                const h = await fetchPlayByPlayHighlights(m.eventId, m.away.abbr, m.home.abbr, winnerAbbr, gd.seasonLabel, forceRefresh, gd.selectedDate);
-                return { eventId: m.eventId, h };
-              })
-            ),
-            new Promise((resolve) => setTimeout(() => resolve([]), 3500))
-          ]);
-          if (Array.isArray(pbpBatch)) {
-            for (const item of pbpBatch) {
-              if (item?.eventId && item?.h) {
-                const enr = matchEnrichments.get(item.eventId);
-                if (enr) enr.pbp = item.h;
+          let pbpCursor = 0;
+          let pbpExpired = false;
+          const pbpConcurrency = Math.min(8, pbpTargets.length);
+          const pbpWorker = async () => {
+            while (!pbpExpired) {
+              const idx = pbpCursor++;
+              if (idx >= pbpTargets.length) break;
+              const m = pbpTargets[idx];
+              const winnerAbbr = m.away.isWinner ? m.away.abbr : m.home.abbr;
+              const h = await fetchPlayByPlayHighlights(
+                m.eventId,
+                m.away.abbr,
+                m.home.abbr,
+                winnerAbbr,
+                gd.seasonLabel,
+                forceRefresh,
+                gd.selectedDate
+              ).catch(() => null);
+              if (h) {
+                const enr = matchEnrichments.get(m.eventId);
+                if (enr) enr.pbp = h;
               }
             }
-          }
+          };
+          await Promise.race([
+            Promise.all(Array.from({ length: pbpConcurrency }, () => pbpWorker())),
+            new Promise(
+              (resolve) => setTimeout(() => {
+                pbpExpired = true;
+                resolve(null);
+              }, 4200)
+            )
+          ]);
         } catch {
         }
       })();
       const officialBreakdownTask = (async () => {
         try {
-          const batch = await Promise.race([
-            Promise.all(
-              gd.matchups.map(async (m) => ({
-                eventId: m.eventId,
-                breakdown: await fetchGameOfficialScoringBreakdown(m.eventId)
-              }))
+          await Promise.race([
+            Promise.allSettled(
+              gd.matchups.map(async (m) => {
+                const breakdown = await fetchGameOfficialScoringBreakdown(m.eventId).catch(() => null);
+                if (breakdown) {
+                  const enr = matchEnrichments.get(m.eventId);
+                  if (enr) enr.officialBreakdown = breakdown;
+                }
+              })
             ),
-            new Promise((resolve) => setTimeout(() => resolve([]), 3e3))
+            new Promise((resolve) => setTimeout(() => resolve(null), 3600))
           ]);
-          if (Array.isArray(batch)) {
-            for (const item of batch) {
-              if (item?.eventId && item?.breakdown) {
-                const enr = matchEnrichments.get(item.eventId);
-                if (enr) enr.officialBreakdown = item.breakdown;
-              }
-            }
-          }
         } catch {
         }
       })();
@@ -14662,7 +15029,7 @@ ${c2p2}`
         return fallback;
       }
       const formatTopRotLine = (playersList) => {
-        return [...playersList || []].sort((a, b) => (b.gameScore ?? 0) - (a.gameScore ?? 0) || (b.points ?? 0) - (a.points ?? 0)).slice(0, 3).map(
+        return [...playersList || []].sort((a, b) => (b.gameScore ?? 0) - (a.gameScore ?? 0) || (b.points ?? 0) - (a.points ?? 0)).slice(0, 4).map(
           (p) => `${p.playerName} (${p.points}P/${p.rebounds}R/${p.assists}A${p.steals ? `/${p.steals}ROB` : ""}${p.blocks ? `/${p.blocks}TAP` : ""}, ${p.fgm}/${p.fga} TC, ${p.fg3m}/${p.fg3a} T3, ${p.ftm}/${p.fta} TL, ${p.tsPct.toFixed(1)}% TS, ${p.turnovers} PER, ${Math.round(p.minutes)}m, ${p.plusMinus >= 0 ? `+${p.plusMinus}` : p.plusMinus} +/-; media ${p.ptsBaselineAvg.toFixed(1)} PTS)`
         ).join(" | ");
       };
@@ -14680,9 +15047,10 @@ ${c2p2}`
       const formatTeamBreakdownCompact = (abbr, bd) => {
         if (!bd) return "";
         const paintFrac = bd.paintAtt > 0 ? ` (${bd.paintMade}/${bd.paintAtt})` : "";
-        return `${abbr} [Pintura ${bd.paintPts}${paintFrac}, Contraataque ${bd.fastBreakPts}, Tras p\xE9rdida ${bd.ptsOffTov}, 2\xAA op. ${bd.secondChancePts}, Banquillo ${bd.benchPts}, M\xE1x. ventaja +${bd.biggestLead}]`;
+        return `${abbr} [Pintura ${bd.paintPts}${paintFrac}, Contraataque ${bd.fastBreakPts}, Tras p\xE9rdida ${bd.ptsOffTov}, 2\xAA op. ${bd.secondChancePts}, Banquillo ${bd.benchPts}, M\xE1x. ventaja en el partido +${bd.biggestLead}]`;
       };
       const slateBreakdownRecords = [];
+      const detailedMatchupBlockByEventId = /* @__PURE__ */ new Map();
       const detailedMatchupBlocks = gd.matchups.map((m) => {
         const enr = matchEnrichments.get(m.eventId);
         const pbpLines = [];
@@ -14699,28 +15067,60 @@ ${c2p2}`
           if (enr.pbp.foulOuts?.length) pbpLines.push(`Expulsados 6 faltas PBP: ${enr.pbp.foulOuts.map((f) => f.summary).join("; ")}`);
         }
         let breakdownLine = "";
+        let quartersLine = "";
+        let awayBd = null;
+        let homeBd = null;
         if (enr?.officialBreakdown?.away && enr?.officialBreakdown?.home) {
           const ob = enr.officialBreakdown;
-          const awayBd = ob.away.abbr === m.away.abbr ? ob.away : ob.home.abbr === m.away.abbr ? ob.home : ob.away;
-          const homeBd = ob.home.abbr === m.home.abbr ? ob.home : ob.away.abbr === m.home.abbr ? ob.away : ob.home;
+          awayBd = ob.away.abbr === m.away.abbr ? ob.away : ob.home.abbr === m.away.abbr ? ob.home : ob.away;
+          homeBd = ob.home.abbr === m.home.abbr ? ob.home : ob.away.abbr === m.home.abbr ? ob.away : ob.home;
           breakdownLine = `  - Desglose oficial de anotaci\xF3n NBA.com: ${formatTeamBreakdownCompact(m.away.abbr, awayBd)} vs ${formatTeamBreakdownCompact(m.home.abbr, homeBd)} (Cambios de l\xEDder: ${ob.leadChanges})`;
+          const qText = formatQuarterFlowLine(m.away.abbr, awayBd, m.home.abbr, homeBd, ob.leadChanges, ob.timesTied);
+          if (qText) {
+            quartersLine = `  - Flujo del marcador por cuartos: ${qText}`;
+          }
           const mLabel = `${m.away.abbr} ${m.away.score}-${m.home.score} ${m.home.abbr}`;
           slateBreakdownRecords.push({ abbr: m.away.abbr, opp: m.home.abbr, mLabel, ...awayBd });
           slateBreakdownRecords.push({ abbr: m.home.abbr, opp: m.away.abbr, mLabel, ...homeBd });
         }
+        const awayAbsSummary = buildTeamVerifiedAbsencesSummary(
+          m.away.abbr,
+          awayBd,
+          m.away.rotationPlayers,
+          full,
+          playerByIdDay,
+          espnInjuriesMap,
+          gd.seasonLabel
+        );
+        const homeAbsSummary = buildTeamVerifiedAbsencesSummary(
+          m.home.abbr,
+          homeBd,
+          m.home.rotationPlayers,
+          full,
+          playerByIdDay,
+          espnInjuriesMap,
+          gd.seasonLabel
+        );
+        const awayAbsLine = awayAbsSummary ? `  - Bajas m\xE9dicas y percances en pista VISITANTE (${m.away.name} \xB7 ${m.away.abbr}): ${awayAbsSummary.replace(new RegExp(`^${m.away.abbr}:\\s*`), "")}` : "";
+        const homeAbsLine = homeAbsSummary ? `  - Bajas m\xE9dicas y percances en pista LOCAL (${m.home.name} \xB7 ${m.home.abbr}): ${homeAbsSummary.replace(new RegExp(`^${m.home.abbr}:\\s*`), "")}` : "";
         const gameClinchers = dailyHeroicByEventId.get(m.eventId) || [];
         const gameClincherLine = gameClinchers.length > 0 ? `  - CANASTA GANADORA DECISIVA DEL PARTIDO (OBLIGATORIO DESTACAR AL HABLAR DE ESTE PARTIDO): ${gameClinchers.map((hc) => `#${hc.jersey} ${hc.playerName} (${hc.teamAbbr}) anot\xF3 un ${hc.shotType === "buzzer_beater" ? `Buzzer Beater sobre la bocina (BB \xB7 0.0s, reloj ${hc.clock})` : `Game Winner decisivo (GW \xB7 faltando ${hc.clock})`} en el ${hc.periodLabel} con ${hc.actionEs} para cerrar el ${hc.scoreDisplay}`).join(" | ")}` : "";
-        return [
+        const block = [
           `PARTIDO: ${m.away.name} (${m.away.abbr} ${m.away.recordAfter || ""}${m.away.isBackToBack ? ", en back-to-back" : ""}) ${m.away.score} - ${m.home.score} ${m.home.name} (${m.home.abbr} ${m.home.recordAfter || ""}${m.home.isBackToBack ? ", en back-to-back" : ""}) [${m.contextTag} \xB7 Margen ${m.margin} \xB7 Pace ${m.pace.toFixed(1)}]`,
           gameClincherLine,
           `  - ${formatDetailedTeamLine(m.away, enr?.awayLog, enr?.awayAvgPtsFor || 0)}`,
           `  - ${formatDetailedTeamLine(m.home, enr?.homeLog, enr?.homeAvgPtsFor || 0)}`,
+          quartersLine,
           breakdownLine,
+          awayAbsLine,
+          homeAbsLine,
           `  - L\xEDderes ${m.away.abbr}: ${formatTopRotLine(m.away.rotationPlayers)}`,
           `  - L\xEDderes ${m.home.abbr}: ${formatTopRotLine(m.home.rotationPlayers)}`,
           `  - Claves anal\xEDticas: ${m.keyTakeawaysAdvanced.map((k) => k.replace(/\*\*/g, "")).join(" / ")}`,
           pbpLines.length > 0 ? `  - Hitos Play-by-Play en pista: ${pbpLines.join(" | ")}` : ""
         ].filter(Boolean).join("\n");
+        detailedMatchupBlockByEventId.set(m.eventId, block);
+        return block;
       });
       const slateBreakdownLeadersBlock = (() => {
         if (slateBreakdownRecords.length === 0) return "";
@@ -14824,14 +15224,14 @@ ${pressCtx.dayNotes.slice(0, 12).map((n) => `  \u2022 ${n}`).join("\n")}` : "",
       const capitulosInstruction = totalGamesCount >= 3 ? `(Exactamente 3 cap\xEDtulos separados por una l\xEDnea con --- respetando estrictamente <mapa_editorial_sin_repeticion> para cubrir el 100% de los ${totalGamesCount} partidos sin duplicar ninguno. Formato obligatorio en cada cap\xEDtulo: "T\xEDtulo del cap\xEDtulo :: P\xE1rrafo 1\\n\\nP\xE1rrafo 2...".
 - CAP\xCDTULO 1 (Foco Principal \u2014 SOLO el partido asignado en el mapa, 2 o 3 p\xE1rrafos extensos y desarrollados de 5-7 l\xEDneas / ~95-125 palabras cada uno): P\xE1rrafo 1 narra el guion del partido, choque de estilos y quiebre demostrado con cifras exactas; P\xE1rrafo 2 desgrana las claves colectivas probadas con m\xE9tricas reales (desglose oficial NBA.com, Four Factors, tiro exterior/interior, p\xE9rdidas); P\xE1rrafo 3 desarrolla los duelos individuales decisivos de ambos bandos y el desenlace.
 - CAP\xCDTULO 2 (Segundo Foco \u2014 SOLO el segundo partido asignado en el mapa, 2 o 3 p\xE1rrafos desarrollados de 5-7 l\xEDneas / ~90-120 palabras cada uno): el T\xCDTULO del cap\xEDtulo DEBE abrir OBLIGATORIAMENTE con el nombre de ambos equipos y el marcador exacto seguido de un subt\xEDtulo breve (formato exacto sin **: "Equipo Visitante XXX-YYY Equipo Local \u2014 Subt\xEDtulo t\xE1ctico breve :: "); explica con cifras exactas qu\xE9 ajustes defensivos u ofensivos decidieron ese \xFAnico encuentro y c\xF3mo respondieron los referentes de ambos equipos, sin mezclar otros partidos.
-- CAP\xCDTULO 3 (Panorama Completo del Resto de la Cartelera \u2014 OBLIGATORIO abrir el cap\xEDtulo con un T\xCDTULO GENERAL como "Resumen del resto de la cartelera :: " y NUNCA usar el nombre/marcador del primer partido como t\xEDtulo del cap\xEDtulo; rese\xF1a TODOS Y CADA UNO de los ${totalGamesCount - 2} partidos asignados a Cap\xEDtulo 3 en el mapa, 1 p\xE1rrafo EXTENSO y homog\xE9neo por partido de 5-7 l\xEDneas completas / ~110-145 palabras cada uno \u2014PROHIBIDO resumir un partido en 2-3 l\xEDneas cortas\u2014, sin vi\xF1etas y SIN usar "::" dentro de los p\xE1rrafos; OBLIGATORIO abrir TODOS Y CADA UNO de los p\xE1rrafos identificando el partido y resultado exacto en negrita al principio con formato uniforme: "**Equipo Visitante XXX-YYY Equipo Local.** Texto desarrollado..."): cada p\xE1rrafo debe desarrollar 4 elementos reales con cifras: (1) contexto de ritmo/desarrollo; (2) causa t\xE1ctica principal probada con datos exactos del acta/desglose NBA.com; (3) referente ganador con sus cifras clave; (4) respuesta y punto d\xE9bil cuantificado del equipo derrotado. NO repitas partidos de Cap\xEDtulos 1-2 ni desarrolles rachas largas o r\xE9cords hist\xF3ricos reservados para HITOS).` : `(Exactamente ${totalGamesCount === 1 ? "2 cap\xEDtulos sobre el \xFAnico duelo disputado" : "2 cap\xEDtulos de fondo"} separados por una l\xEDnea con --- cubriendo el 100% de los ${totalGamesCount} partidos de la jornada. Formato obligatorio: "T\xEDtulo concreto del cap\xEDtulo :: P\xE1rrafo 1\\n\\nP\xE1rrafo 2\\n\\nP\xE1rrafo 3". Cada p\xE1rrafo extenso y desarrollado de 5-7 l\xEDneas.
+- CAP\xCDTULO 3 (Panorama Completo del Resto de la Cartelera \u2014 OBLIGATORIO abrir el cap\xEDtulo con un T\xCDTULO GENERAL como "Resumen del resto de la cartelera :: " y NUNCA usar el nombre/marcador del primer partido como t\xEDtulo del cap\xEDtulo; rese\xF1a TODOS Y CADA UNO de los ${totalGamesCount - 2} partidos asignados a Cap\xEDtulo 3 en el mapa con pulso period\xEDstico c\xE1lido, vivo y variado): escribe 1 mini-cr\xF3nica completa por partido de 4 a 5 frases bien construidas (~115-150 palabras cada una; TERMINANTEMENTE PROHIBIDO despachar un partido en 1 o 2 frases telegr\xE1ficas o repetir la plantilla fr\xEDa "[Jugador] anot\xF3 X puntos para liderar a..."), sin vi\xF1etas y SIN usar "::" dentro de los p\xE1rrafos; abre TODOS Y CADA UNO con "**Equipo Visitante XXX-YYY Equipo Local.** ". Cuenta c\xF3mo se jug\xF3 y se rompi\xF3 realmente el encuentro (parciales por cuarto, rachas, final apretado o dominio temprano), la clave t\xE1ctica probada con datos reales, el protagonista ganador m\xE1s su escudero/revulsivo, y c\xF3mo resisti\xF3 o cedi\xF3 el derrotado. Alterna siempre la apertura y el ritmo entre partidos consecutivos).` : `(Exactamente ${totalGamesCount === 1 ? "2 cap\xEDtulos sobre el \xFAnico duelo disputado" : "2 cap\xEDtulos de fondo"} separados por una l\xEDnea con --- cubriendo el 100% de los ${totalGamesCount} partidos de la jornada. Formato obligatorio: "T\xEDtulo concreto del cap\xEDtulo :: P\xE1rrafo 1\\n\\nP\xE1rrafo 2\\n\\nP\xE1rrafo 3". Cada p\xE1rrafo extenso y desarrollado de 5-7 l\xEDneas.
 - CAP\xCDTULO 1 (Foco Principal): narra el guion del choque principal, quiebre del marcador (con hitos PBP si constan), claves colectivas probadas con datos y duelo de estrellas.
 - CAP\xCDTULO 2 (${totalGamesCount === 1 ? "Lectura T\xE1ctica Complementaria y Banquillos" : 'Segundo Foco \u2014 el T\xCDTULO DEBE abrir OBLIGATORIAMENTE con "Equipo Visitante XXX-YYY Equipo Local \u2014 Subt\xEDtulo t\xE1ctico breve" y analizar a fondo el otro encuentro de la fecha'}): desarrolla con profundidad t\xE1ctica, cifras exactas en cada afirmaci\xF3n y protagonistas reales sin repetir lo ya dicho en el Cap\xEDtulo 1).`;
       const systemInstruction = [
         "Eres el analista jefe y cronista de scouting NBA de referencia en Espa\xF1a. Cada ma\xF1ana escribes la gran revista editorial de la jornada para que un lector exigente entienda con profundidad, buen ritmo period\xEDstico y precisi\xF3n t\xE1ctica qu\xE9 ocurri\xF3 exactamente en la pista y por qu\xE9 se ganaron o perdieron TODOS los partidos de la fecha.",
         "REGLAS INQUEBRANTABLES DE RIGOR, COBERTURA COMPLETA Y LECTURA T\xC1CTICA:",
         "1. RIGOR EMP\xCDRICO TOTAL, PRUEBA NUM\xC9RICA OBLIGATORIA Y JERARQU\xCDA DE FUENTES: Todos los marcadores, puntos, series de tiro, porcentajes, p\xE9rdidas, rebotes, r\xE9cords y rachas que cites deben coincidir al 100% con el dossier adjunto (ante cualquier matiz discrepante en TELETIPOS DE PRENSA, manda siempre el acta oficial). Jam\xE1s inventes resultados, cifras ni jugadas concretas no descritas. PRUEBA NUM\xC9RICA INMEDIATA EN CADA AFIRMACI\xD3N CAUSAL: CADA VEZ que afirmes una causa t\xE1ctica o de rendimiento ('precisi\xF3n en el tiro exterior', 'dominio en la pintura', 'superioridad en el rebote', 'mejor cuidado del bal\xF3n', 'empuje del banquillo', 'cerrojo defensivo', 'parcial anotador', 'solidez en el 4Q'), es OBLIGATORIO acompa\xF1ar esa misma frase con la m\xE9trica exacta del dossier que la demuestra \u2014PROHIBIDO escribir 'mediante una mayor precisi\xF3n en el tiro exterior' sin poner '(18/41 T3, 43.9% frente al 10/34 rival)', PROHIBIDO escribir 'gan\xF3 mediante el cerrojo defensivo' sin poner 'dejando al rival en 94 PTS y 39.1% TC con 18 p\xE9rdidas forzadas', PROHIBIDO escribir 'solidez en el 4Q' o 'un parcial anotador de X' sin la cifra exacta del cuarto o del parcial. Si no tienes la cifra exacta en el dossier, NO lances esa afirmaci\xF3n y ap\xF3yate solo en datos exactos presentes en el acta. En expulsiones por 6 faltas, copia literalmente cuarto y reloj si aparecen en `Expulsados 6 faltas PBP`; si no figuran, NO deduzcas ni restes `48 - minutos`. SI Y SOLO SI el dossier incluye `CANASTAS DECISIVAS DE LA JORNADA` o `CANASTA GANADORA DECISIVA DEL PARTIDO`, es OBLIGATORIO indicar y destacar ese Buzzer Beater (sobre la bocina) o Game Winner (canasta ganadora) con jugador, reloj exacto y acci\xF3n DENTRO DEL CAP\xCDTULO Y P\xC1RRAFO DONDE SE NARRA ESE PARTIDO CONCRETO (sin crear un apartado separado exclusivo, integr\xE1ndolo en el relato del partido), adem\xE1s de poder reflejarlo en ENTRADILLA/HITOS/CLAVES; si NO existe ese bloque, prohibido mencionar buzzer beaters o game winners. SI Y SOLO SI el dossier incluye `R\xC9CORDS PERSONALES DE CARRERA VERIFICADOS (CAREER HIGHS)`, dest\xE1calo en ENTRADILLA, HITOS o CLAVES; si NO figura ese bloque, PROHIBIDO afirmar que alg\xFAn jugador bati\xF3 su Career High. CERO HITOS HIST\xD3RICOS VAGOS: si citas cualquier r\xE9cord hist\xF3rico o comparaci\xF3n con una leyenda presente en los teletipos, es OBLIGATORIO detallar exactamente qu\xE9 estad\xEDstica, umbral, cantidad acumulada y \xE1mbito iguala o supera (PROHIBIDO escribir f\xF3rmulas vac\xEDas como \"igualando a X en hitos hist\xF3ricos\" o \"registros de la franquicia\" sin explicar exactamente en qu\xE9 consiste; si no consta el detalle exacto, omite la comparaci\xF3n).",
-        '2. PROHIBICI\xD3N DE DAR DATOS POR SUPUESTOS: (a) Entrenadores: puedes mencionar por su nombre propio a los entrenadores principales SIEMPRE que figuren expl\xEDcitamente verificados en ENTRENADORES PRINCIPALES VERIFICADOS o en TELETIPOS DE PRENSA del dossier; jam\xE1s cites entrenadores, asistentes o directivos tirando de memoria interna sin verificar (si no consta verificado, usa "el cuerpo t\xE9cnico de [Equipo]", "la direcci\xF3n t\xE9cnica de [Equipo]" o "la pizarra de [Equipo]"). PROHIBIDO suponer sin constancia en el dossier: (b) antig\xFCedad, edad, rondas de Draft, condici\xF3n de rookie, contratos, exequipos o traspasos de jugadores; (c) premios pasados, anillos o series de temporadas anteriores; (d) puestos exactos en la clasificaci\xF3n o pr\xF3ximos rivales; (e) causas m\xE9dicas no escritas literalmente en el dossier.',
+        '2. PROHIBICI\xD3N DE DAR DATOS POR SUPUESTOS, BAJAS SIEMPRE CON NOMBRE Y APELLIDO Y COHERENCIA ARITM\xC9TICA EN PARCIALES: (a) Entrenadores: puedes mencionar por su nombre propio a los entrenadores principales SIEMPRE que figuren expl\xEDcitamente verificados en ENTRENADORES PRINCIPALES VERIFICADOS o en TELETIPOS DE PRENSA del dossier; jam\xE1s cites entrenadores, asistentes o directivos tirando de memoria interna sin verificar (si no consta verificado, usa "el cuerpo t\xE9cnico de [Equipo]", "la direcci\xF3n t\xE9cnica de [Equipo]" o "la pizarra de [Equipo]"). PROHIBIDO suponer sin constancia en el dossier: (b) antig\xFCedad, edad, rondas de Draft, condici\xF3n de rookie, contratos, exequipos o traspasos de jugadores; (c) premios pasados, anillos o series de temporadas anteriores; (d) puestos exactos en la clasificaci\xF3n o pr\xF3ximos rivales; (e) causas m\xE9dicas no escritas literalmente en el dossier. (f) BAJAS Y LESIONES SIEMPRE CON NOMBRE Y APELLIDO: TERMINANTEMENTE PROHIBIDO escribir referencias an\xF3nimas o gen\xE9ricas a bajas/lesiones ("la baja de \xFAltima hora", "sin sus dos m\xE1ximos anotadores", "perdieron a sus dos aleros titulares por contusiones"). SIEMPRE que cites una ausencia o lesi\xF3n en pista, DEBES escribir el nombre y apellido verificados de cada jugador a partir de `Bajas m\xE9dicas y percances en pista verificados` o de prensa (ej. "mermados sin **Tyler Herro** y **Jaime Jaquez Jr.**", "perdieron en el primer cuarto a **Brandon Ingram** e **Isaiah Jackson** por contusiones en la cabeza"); si no dispones del nombre verificado, OMITE esa menci\xF3n. (g) COHERENCIA ARITM\xC9TICA DE PARCIALES Y DESVENTAJAS M\xC1XIMAS: JAM\xC1S pegues entre par\xE9ntesis el marcador al final de un cuarto inmediatamente despu\xE9s de una desventaja o ventaja m\xE1xima cuya resta NO coincida exactamente con esa diferencia (ej. PROHIBIDO "lleg\xF3 a perder por 11 puntos en el primer cuarto (18-27)" porque 27\u221218=9, ni "desventaja inicial de diez puntos en el primer cuarto (33-30)" porque 33\u221230=3 y confunde qui\xE9n lideraba). Si mencionas ambos datos, sep\xE1ralos con claridad ("lleg\xF3 a perder por 11 puntos en el primer cuarto antes de cerrarlo 18-27"; "tras levantar una desventaja inicial de diez puntos, cerr\xF3 el primer periodo a solo tres, 30-33") y verifica siempre que si escribes "por N puntos (A-B)" se cumpla |A\u2212B|=N y que el orden A-B coincida con el sujeto o lleve siglas.',
         "3. DATO PRECISO AL SERVICIO DEL RELATO (CERO VOLCADOS TELEGR\xC1FICOS DE BOXSCORE): Respalda siempre tus tesis con cifras reales del dossier y cita el marcador exacto (ej. 116-94) la primera vez que analices cada encuentro. Evita atiborrar una misma frase con 6 o 7 m\xE9tricas seguidas entre par\xE9ntesis: selecciona \xFAnicamente los 2 o 3 datos m\xE1s reveladores para explicar cada idea t\xE1ctica e int\xE9gralos con fluidez dentro de la oraci\xF3n. El lector ya dispone de las fichas num\xE9ricas completas en las tarjetas laterales; tu trabajo es contar el baloncesto con precisi\xF3n, no copiar actas.",
         `4. COBERTURA INTEGRAL SIN SOLAPAMIENTOS NI CLICH\xC9S: Sigue estrictamente <mapa_editorial_sin_repeticion>. Es OBLIGATORIO rese\xF1ar TODOS Y CADA UNO de los ${totalGamesCount} partidos listados en el CHECKLIST DEL DOSSIER (cero partidos omitidos y cero partidos repetidos en dos cap\xEDtulos o en Pizarras), redactando en p\xE1rrafos period\xEDsticos fluidos sin listas de vi\xF1etas. Desarrolla causa y efecto real (ayudas defensivas, protecci\xF3n de pintura, castigo tras p\xE9rdida, transici\xF3n, rebote ofensivo, parciales o ejecuci\xF3n clutch del PBP cuando consten). EVITA t\xF3picos gastados como "En conclusi\xF3n", "Cabe destacar", "Sin lugar a dudas", "arma de destrucci\xF3n masiva", "el reverso de la moneda", "la tiran\xEDa del...", "colapso de la jerarqu\xEDa" o "dar un golpe sobre la mesa".`,
         '5. GRAM\xC1TICA, UNIDADES DE CANCHA NBA Y TERMINOLOG\xCDA EN ESPA\xD1OL + JERARQU\xCDA EN NEGRITA (**...**): JAM\xC1S dupliques el art\xEDculo delante de franquicias que empiezan por "Los" (escribe "**Los Angeles Lakers**" o "los **Lakers**", nunca "los Los Angeles Lakers"). NUNCA traduzcas literalmente "back-to-back" (PROHIBIDO "espalda con espalda"; escribe "en back-to-back" o "en segunda noche consecutiva sin descanso"); mant\xE9n clutch, pick and roll y play-in. CONVERSI\xD3N DE UNIDADES NBA (PIES A METROS): una pista NBA mide 28.65 metros (94 pies) de largo y el triple est\xE1 a 7.24 m (23.75 pies); JAM\xC1S traduzcas "feet / ft / -foot" literalmente como "metros" sin convertir (1 pie = 0.305 m): un "75-foot pass" son ~23 metros ("pase de 23 metros" o "de cancha a cancha", nunca "75 metros") y un "28-foot three" son ~8.5 metros (nunca "28 metros"). En todos los p\xE1rrafos del cuerpo (ENTRADILLA, CAPITULOS_DINAMICOS, PIZARRAS, HITOS, ESPANOLES \u2014salvo frase \xFAnica de ausencia\u2014 y explicaci\xF3n tras :: en CLAVES), usa **texto** EXCLUSIVAMENTE para: (a) jugadores (ej. **Nikola Joki\u0107**), (b) equipos/franquicias (ej. **Boston Celtics**, **Lakers**), y (c) UNA sola idea t\xE1ctica clave por p\xE1rrafo (frase breve de 4 a 10 palabras, ej. **castigando las p\xE9rdidas rivales tras cada atrapada**). PROHIBIDO poner en negrita cifras aisladas y PROHIBIDO poner ** en TITULAR o antes de ::.',
@@ -14887,13 +15287,19 @@ ${pressCtx.dayNotes.slice(0, 12).map((n) => `  \u2022 ${n}`).join("\n")}` : "",
           }
         }
         const v2SeedSources = Array.from(dedupSourcesMap.values()).slice(0, 8);
+        const useDedicatedPanorama = editorialPartition.panorama.length >= 3;
+        const v2PartitionBlock = useDedicatedPanorama ? editorialPartition.promptBlock.replace(
+          /- CAPÍTULO 3 \(Panorama de la Cartelera[^\n]*\n?/,
+          `- CAP\xCDTULO 3 (Panorama de la Cartelera \u2014 SE REDACTA APARTE en un bloque independiente; NO lo escribas dentro de CAPITULOS_DINAMICOS; partidos asignados aparte: ${editorialPartition.panorama.map((m) => `${m.away.abbr} ${m.away.score}-${m.home.score} ${m.home.abbr}`).join(", ")}).
+`
+        ) : editorialPartition.promptBlock;
         const v2DayDossier = [
           `CONTEXTO DE JORNADA NBA (MOTOR T\xC1CTICO H\xCDBRIDO v2): Fecha oficial ${gd.selectedDate} (Temporada ${gd.seasonLabel}). Combina el acta oficial de RadarNBA y el desglose oficial de anotaci\xF3n de NBA.com (Pintura, Contraataque, Tras P\xE9rdida, Segunda Oportunidad y Banquillo \u2014 m\xE1xima autoridad en cifras), los Four Factors de la cartelera, las cr\xF3nicas oficiales post-partido AP/ESPN de toda la noche y la b\xFAsqueda web en vivo para detectar esquemas defensivos reales, ajustes t\xE1cticos y declaraciones post-partido verificadas.`,
           `FECHA DE LA JORNADA NBA: ${gd.selectedDate} (Temporada ${gd.seasonLabel})`,
           verifiedCoachesDayLine,
           `PULSO GLOBAL: ${gd.pulse.gamesCount} partidos disputados | Media puntos combinados: ${gd.pulse.avgTotalPoints.toFixed(1)} PTS (media liga: ${gd.pulse.leagueAvgTotalPoints.toFixed(1)}) | Finales apretados (<=5 pts): ${gd.pulse.closeGamesCount} | Palizas (>=15 pts): ${gd.pulse.blowoutsCount} | Victorias visitantes: ${gd.pulse.roadWinsCount}/${gd.pulse.gamesCount} | Ritmo medio (Pace): ${gd.pulse.avgPace.toFixed(1)}.`,
-          `CHECKLIST DE PARTIDOS OBLIGATORIOS A RESE\xD1AR (TOTAL: ${gd.matchups.length}, PROHIBIDO OMITIR NINGUNO): ${mandatoryMatchupsIndex}`,
-          editorialPartition.promptBlock,
+          useDedicatedPanorama ? `PARTIDOS DE LA JORNADA (TOTAL: ${gd.matchups.length}; en CAPITULOS_DINAMICOS redacta SOLO Cap\xEDtulos 1 y 2): ${mandatoryMatchupsIndex}` : `CHECKLIST DE PARTIDOS OBLIGATORIOS A RESE\xD1AR (TOTAL: ${gd.matchups.length}, PROHIBIDO OMITIR NINGUNO): ${mandatoryMatchupsIndex}`,
+          v2PartitionBlock,
           dayHeroicBlock,
           gd.statementTeamWin ? `GOLPE EN LA MESA COLECTIVO: ${gd.statementTeamWin.teamName} (${gd.statementTeamWin.summaryAdvanced}).` : "",
           `<radar_tactico_four_factors_jornada>
@@ -14920,16 +15326,18 @@ ${pressCtx.dayNotes.slice(0, 12).map((n) => `  \u2022 ${n}`).join("\n")}` : "",
           careerHighsNight.length > 0 ? `R\xC9CORDS PERSONALES DE CARRERA VERIFICADOS (CAREER HIGHS): ${careerHighsNight.map((s) => s.replace(/\*\*/g, "")).join(" | ")}` : "",
           `JUGADORES ESPA\xD1OLES EN LA JORNADA: ${spanishNightNotes.length > 0 ? spanishNightNotes.join(" | ") : "Ning\xFAn jugador espa\xF1ol sum\xF3 minutos en pista esta fecha."}`
         ].filter(Boolean).join("\n");
-        const v2CapitulosInstruction = totalGamesCount >= 3 ? `(Exactamente 3 cap\xEDtulos separados por una l\xEDnea con --- siguiendo AL PIE DE LA LETRA el reparto de partidos de <mapa_editorial_sin_repeticion>. Cero duplicados y cero repetici\xF3n entre secciones. Formato obligatorio en cada cap\xEDtulo: "T\xEDtulo del cap\xEDtulo :: P\xE1rrafo 1\\n\\nP\xE1rrafo 2...".
+        const v2CapitulosInstruction = useDedicatedPanorama ? `(Exactamente 2 cap\xEDtulos separados por una l\xEDnea con --- siguiendo AL PIE DE LA LETRA los Cap\xEDtulos 1 y 2 de <mapa_editorial_sin_repeticion>. NO escribas aqu\xED el Cap\xEDtulo 3 / Panorama de la Cartelera porque se redacta en un bloque editorial independiente con su propio espacio. Formato obligatorio en cada cap\xEDtulo: "T\xEDtulo del cap\xEDtulo :: P\xE1rrafo 1\\n\\nP\xE1rrafo 2...".
+- CAP\xCDTULO 1 (Foco Principal \u2014 EXCLUSIVAMENTE el 1 partido asignado a Cap\xEDtulo 1 en el mapa, 2 o 3 p\xE1rrafos extensos y profundos de 5-7 l\xEDneas / ~95-125 palabras cada uno): P\xE1rrafo 1 narra el guion del duelo, contexto de ritmos, flujo por cuartos y quiebre del marcador probado con cifras exactas; P\xE1rrafo 2 desgrana las claves t\xE1cticas colectivas (desglose oficial NBA.com, Four Factors, acierto exterior/interior, p\xE9rdidas o rebote con cifras exactas); P\xE1rrafo 3 profundiza en los duelos individuales decisivos de ambos bandos y el cierre.
+- CAP\xCDTULO 2 (Segundo Foco \u2014 EXCLUSIVAMENTE el 1 partido asignado a Cap\xEDtulo 2 en el mapa, 2 o 3 p\xE1rrafos desarrollados de 5-7 l\xEDneas / ~90-120 palabras cada uno): el T\xCDTULO del cap\xEDtulo DEBE empezar OBLIGATORIAMENTE con el nombre de ambos equipos y el marcador exacto seguido de un subt\xEDtulo breve (formato exacto sin **: "Equipo Visitante XXX-YYY Equipo Local \u2014 Subt\xEDtulo t\xE1ctico breve :: "); explica con cifras exactas en cada tesis por qu\xE9 se gan\xF3 o perdi\xF3 ese \xFAnico partido, el contraste colectivo y los referentes de ambos equipos; PROHIBIDO mezclar un segundo duelo aqu\xED).` : totalGamesCount >= 3 ? `(Exactamente 3 cap\xEDtulos separados por una l\xEDnea con --- siguiendo AL PIE DE LA LETRA el reparto de partidos de <mapa_editorial_sin_repeticion>. Cero duplicados y cero repetici\xF3n entre secciones. Formato obligatorio en cada cap\xEDtulo: "T\xEDtulo del cap\xEDtulo :: P\xE1rrafo 1\\n\\nP\xE1rrafo 2...".
 - CAP\xCDTULO 1 (Foco Principal \u2014 EXCLUSIVAMENTE el 1 partido asignado a Cap\xEDtulo 1 en el mapa, 2 o 3 p\xE1rrafos extensos y profundos de 5-7 l\xEDneas / ~95-125 palabras cada uno): P\xE1rrafo 1 narra el guion del duelo, contexto de ritmos y quiebre del marcador probado con cifras exactas; P\xE1rrafo 2 desgrana las claves t\xE1cticas colectivas (desglose oficial NBA.com, Four Factors, acierto exterior/interior, p\xE9rdidas o rebote con cifras exactas); P\xE1rrafo 3 profundiza en los duelos individuales decisivos de ambos bandos y el cierre.
 - CAP\xCDTULO 2 (Segundo Foco \u2014 EXCLUSIVAMENTE el 1 partido asignado a Cap\xEDtulo 2 en el mapa, 2 o 3 p\xE1rrafos desarrollados de 5-7 l\xEDneas / ~90-120 palabras cada uno): el T\xCDTULO del cap\xEDtulo DEBE empezar OBLIGATORIAMENTE con el nombre de ambos equipos y el marcador exacto seguido de un subt\xEDtulo breve (formato exacto sin **: "Equipo Visitante XXX-YYY Equipo Local \u2014 Subt\xEDtulo t\xE1ctico breve :: "); explica con cifras exactas en cada tesis por qu\xE9 se gan\xF3 o perdi\xF3 ese \xFAnico partido, el contraste colectivo y los referentes de ambos equipos; PROHIBIDO mezclar un segundo duelo aqu\xED.
-- CAP\xCDTULO 3 (Panorama Completo del Resto de la Cartelera \u2014 OBLIGATORIO empezar con un T\xCDTULO GENERAL como "Resumen del resto de la cartelera :: " y TERMINANTEMENTE PROHIBIDO poner el nombre o marcador del primer partido como t\xEDtulo del cap\xEDtulo; cubre EXCLUSIVAMENTE los ${totalGamesCount - 2} partidos asignados a Cap\xEDtulo 3 en el mapa, PROHIBIDO repetir los de Cap\xEDtulos 1-2 y PROHIBIDO juntar dos partidos en un mismo p\xE1rrafo): escribe exactamente ${totalGamesCount - 2} p\xE1rrafos EXTENSOS y homog\xE9neos separados por l\xEDnea en blanco (\\n\\n), UN P\xC1RRAFO POR PARTIDO sin vi\xF1etas y SIN usar "::" dentro de los p\xE1rrafos de partidos; es OBLIGATORIO abrir TODOS Y CADA UNO de los p\xE1rrafos con el nombre del partido y resultado exacto en negrita al principio con este formato uniforme: "**Equipo Visitante XXX-YYY Equipo Local.** Texto desarrollado...". Cada p\xE1rrafo DEBE tener una extensi\xF3n sustancial de 5 a 7 l\xEDneas completas (~110-145 palabras; PROHIBIDO despachar partidos en 2-3 l\xEDneas cortas) desarrollando los 4 pilares con cifras exactas: (1) contexto del encuentro, ritmo (Pace) y quiebre; (2) ventaja t\xE1ctica principal demostrada con n\xFAmeros exactos del acta/desglose NBA.com (ej. 18/41 T3, 56 puntos en la pintura, 44 puntos de banquillo o 17 p\xE9rdidas forzadas); (3) impacto y cifras del gran referente ganador; (4) resistencia del mejor jugador rival y fallo num\xE9rico concreto que conden\xF3 al perdedor. NO gastes espacio aqu\xED en rachas largas ni r\xE9cords hist\xF3ricos acumulados: esos pertenecen exclusivamente a HITOS).` : `(Exactamente ${totalGamesCount === 1 ? "2 cap\xEDtulos sobre el \xFAnico duelo disputado" : "2 cap\xEDtulos desarrollados"} separados por una l\xEDnea con --- cubriendo el 100% de los ${totalGamesCount} partidos. Formato: "T\xEDtulo :: P\xE1rrafo 1\\n\\nP\xE1rrafo 2\\n\\nP\xE1rrafo 3". ${totalGamesCount === 2 ? 'En el CAP\xCDTULO 2 (Segundo Foco), el T\xCDTULO DEBE abrir OBLIGATORIAMENTE con "Equipo Visitante XXX-YYY Equipo Local \u2014 Subt\xEDtulo t\xE1ctico breve". ' : ""}Cada p\xE1rrafo extenso de 5-7 l\xEDneas, causal y con respaldo num\xE9rico exacto, sin repetir cifras ya expuestas en RADAR_TACTICO).`;
+- CAP\xCDTULO 3 (Panorama Completo del Resto de la Cartelera \u2014 OBLIGATORIO empezar con "Resumen del resto de la cartelera :: " y NUNCA poner el nombre o marcador del primer partido como t\xEDtulo; cubre EXCLUSIVAMENTE los ${totalGamesCount - 2} partidos asignados a Cap\xEDtulo 3): escribe exactamente ${totalGamesCount - 2} mini-cr\xF3nicas vivas, c\xE1lidas y detalladas de 4 a 5 frases bien construidas (~120-155 palabras cada una; TERMINANTEMENTE PROHIBIDO despachar un partido en 1 o 2 frases fr\xEDas o repetir la f\xF3rmula "[Jugador] anot\xF3 X puntos para liderar a..."), separadas por l\xEDnea en blanco (\\n\\n), abriendo cada una con "**Equipo Visitante XXX-YYY Equipo Local.** ". Cuenta el arco real del partido (parciales por cuarto, rachas, momentos clave de AP/ESPN), la raz\xF3n t\xE1ctica probada con cifras exactas, el l\xEDder ganador junto a su escudero/revulsivo y la pelea o derrumbe del derrotado, variando siempre la apertura entre partidos).` : `(Exactamente ${totalGamesCount === 1 ? "2 cap\xEDtulos sobre el \xFAnico duelo disputado" : "2 cap\xEDtulos desarrollados"} separados por una l\xEDnea con --- cubriendo el 100% de los ${totalGamesCount} partidos. Formato: "T\xEDtulo :: P\xE1rrafo 1\\n\\nP\xE1rrafo 2\\n\\nP\xE1rrafo 3". ${totalGamesCount === 2 ? 'En el CAP\xCDTULO 2 (Segundo Foco), el T\xCDTULO DEBE abrir OBLIGATORIAMENTE con "Equipo Visitante XXX-YYY Equipo Local \u2014 Subt\xEDtulo t\xE1ctico breve". ' : ""}Cada p\xE1rrafo extenso de 5-7 l\xEDneas, causal y con respaldo num\xE9rico exacto, sin repetir cifras ya expuestas en RADAR_TACTICO).`;
         const v2SystemInstruction = [
           "Eres el analista t\xE1ctico jefe de RadarNBA en Espa\xF1a. Escribes la Revista T\xE1ctica H\xEDbrida de la jornada NBA: una cr\xF3nica period\xEDstica profunda, fluida y rigurosa, con verdadera extensi\xF3n anal\xEDtica en cada foco y en cada partido del panorama, explicando con datos exactos POR QU\xC9 gan\xF3 y perdi\xF3 cada equipo, los emparejamientos defensivos clave y declaraciones reales post-partido.",
           "REGLAS INQUEBRANTABLES DE RIGOR, EXTENSI\xD3N EDITORIAL Y FUENTES H\xCDBRIDAS:",
-          "1. JERARQU\xCDA DE FUENTES, PRUEBA NUM\xC9RICA INMEDIATA EN CADA AFIRMACI\xD3N Y CERO EXTRAPOLACI\xD3N T\xC1CTICA: (a) En marcadores, puntos, series de tiro, porcentajes, Four Factors, desglose oficial de anotaci\xF3n NBA.com (Puntos en la Pintura, Contraataque, Tras P\xE9rdida, Segunda Oportunidad y Banquillo), rebotes, p\xE9rdidas, faltas y rachas MANDA SIEMPRE el acta oficial del dossier. (b) Usa `<cronicas_ap_espn_cartelera_completa>` y tu b\xFAsqueda web en vivo sobre los partidos de esta fecha para citar esquemas defensivos concretos (zona, cambios, ayudas, drop, blitz, emparejamientos sobre la estrella), lesiones ocurridas durante el choque y citas textuales reales post-partido. (c) PROHIBICI\xD3N ESTRICTA DE AFIRMACIONES SIN DEMOSTRACI\xD3N NUM\xC9RICA INMEDIATA: CADA VEZ que escribas una causa t\xE1ctica o de rendimiento ('mayor precisi\xF3n en el tiro exterior', 'acierto interior', 'dominio en la pintura', 'superioridad en el rebote', 'cuidado del bal\xF3n', 'empuje del banquillo', 'cerrojo defensivo', 'parcial anotador', 'solidez en el 4Q'), es OBLIGATORIO incluir la cifra o comparativa num\xE9rica exacta del dossier en ESA MISMA FRASE. Ejemplos PROHIBIDOS vs OBLIGATORIOS: \u274C 'remont\xF3 una desventaja de 38-29 mediante una mayor precisi\xF3n en el tiro exterior' -> \u2705 'remont\xF3 un 38-29 inicial gracias a su acierto exterior (18/41 en triples, 43.9%, frente al 10/34 rival)'; \u274C 'gan\xF3 mediante el cerrojo defensivo y un parcial anotador individual de X' -> \u2705 'dej\xF3 al rival en 94 PTS y 39.2% TC forzando 18 p\xE9rdidas, rematado por un parcial personal de 11-0 de X en el 3Q'; \u274C 'la solidez en el 4Q fue determinante' -> \u2705 'cerr\xF3 el partido con un 32-18 en el \xFAltimo cuarto'. Si NO dispones del dato num\xE9rico exacto de un parcial, cuarto o racha individual en el dossier/AP, PROHIBIDO mencionarlo con etiquetas gen\xE9ricas: ap\xF3yate \xFAnicamente en hechos cuantificados que s\xED consten en el dossier. NO inventes ni deduzcas 'penetraciones constantes', 'defensas de ayuda agresivas', 'trampas', 'zona' o 'juego de pases para liberar al tirador' a partir de simples cifras de tiros de 2, asistencias o un mal porcentaje rival. (d) Puedes mencionar el nombre propio de los entrenadores principales SIEMPRE que consten verificados en ENTRENADORES PRINCIPALES VERIFICADOS, en `<cronicas_ap_espn_cartelera_completa>` o en un resultado verificado de b\xFAsqueda web de esta jornada (jam\xE1s cites entrenadores de memoria interna sin verificar; en caso contrario usa 'el cuerpo t\xE9cnico de [Equipo]'). Jam\xE1s inventes citas, esquemas, Career Highs ni Buzzer Beaters/Game Winners que no figuren verificados. (e) CERO HITOS HIST\xD3RICOS VAGOS NI FRASES VAC\xCDAS: siempre que menciones un hito hist\xF3rico, r\xE9cord de franquicia o comparaci\xF3n con una leyenda (procedente de `<cronicas_ap_espn_cartelera_completa>` o de tu b\xFAsqueda web), es OBLIGATORIO especificar con claridad exacta QU\xC9 estad\xEDstica, umbral num\xE9rico, recuento acumulado y \xE1mbito exacto (distinguiendo fielmente 'en su carrera' vs 'en la temporada' seg\xFAn la fuente) se iguala o supera (ej. 'sum\xF3 su X.\xBA partido en su carrera con al menos [umbral exacto], igualando a [Leyenda] en el Y.\xBA puesto hist\xF3rico'). TERMINANTEMENTE PROHIBIDO escribir expresiones ambiguas como 'igualando a X en hitos hist\xF3ricos de la franquicia' o 'tras igualar registros de X' sin detallar exactamente en qu\xE9 consiste el registro; si la fuente no aporta el dato concreto, omite esa comparaci\xF3n hist\xF3rica.",
-          "2. DISCIPLINA ANTI-REPETICI\xD3N Y REPARTO EXCLUSIVO: Respeta estrictamente <mapa_editorial_sin_repeticion>. Ning\xFAn partido, jugador o cifra puede repetirse como tema principal en 3 secciones distintas. Cada bloque tiene su propio territorio: ENTRADILLA (pulso global de la noche), RADAR_TACTICO (tendencias macro/Four Factors de cartelera), CAP\xCDTULOS 1-2 (los 2 duelos asignados con 2-3 p\xE1rrafos desarrollados cada uno), CAP\xCDTULO 3 (1 p\xE1rrafo extenso de 5-7 l\xEDneas / ~110-145 palabras y homog\xE9neo por cada partido restante), PIZARRAS (desglose oficial NBA.com de los OTROS partidos, nunca repitiendo Cap 1-2), HITOS (r\xE9cords, rachas, explosiones y batacazos frente a la media) y CLAVES (4 aprendizajes transversales distintos entre s\xED, cada uno demostrado con cifras exactas).",
-          `3. COBERTURA INTEGRAL OBLIGATORIA: Debes rese\xF1ar TODOS Y CADA UNO de los ${totalGamesCount} partidos del CHECKLIST en CAPITULOS_DINAMICOS sin omitir ninguno y sin duplicar ninguno, citando siempre ambos equipos por su nombre/apodo oficial y el marcador exacto. Cuando un partido incluya \`CANASTA GANADORA DECISIVA DEL PARTIDO\` (Buzzer Beater o Game Winner), es OBLIGATORIO indicarlo y destacarlo expl\xEDcitamente (con protagonista, reloj y tipo de acci\xF3n: **Buzzer Beater sobre la bocina** o **Game Winner decisivo**) dentro del cap\xEDtulo o p\xE1rrafo donde hables de ese partido concreto (nunca en un apartado exclusivo aparte). Evita t\xF3picos gastados ("En conclusi\xF3n", "Cabe destacar", "Sin lugar a dudas", "arma de destrucci\xF3n masiva", "el reverso de la moneda", "dar un golpe sobre la mesa").`,
+          "1. JERARQU\xCDA DE FUENTES, PRUEBA NUM\xC9RICA INMEDIATA EN CADA AFIRMACI\xD3N Y CERO EXTRAPOLACI\xD3N T\xC1CTICA: (a) En marcadores, puntos, series de tiro, porcentajes, Four Factors, desglose oficial de anotaci\xF3n NBA.com (Puntos en la Pintura, Contraataque, Tras P\xE9rdida, Segunda Oportunidad y Banquillo), rebotes, p\xE9rdidas, faltas y rachas MANDA SIEMPRE el acta oficial del dossier. (b) Usa `<cronicas_ap_espn_cartelera_completa>` y tu b\xFAsqueda web en vivo sobre los partidos de esta fecha para citar esquemas defensivos concretos (zona, cambios, ayudas, drop, blitz, emparejamientos sobre la estrella), lesiones ocurridas durante el choque y citas textuales reales post-partido. (c) PROHIBICI\xD3N ESTRICTA DE AFIRMACIONES SIN DEMOSTRACI\xD3N NUM\xC9RICA INMEDIATA: CADA VEZ que escribas una causa t\xE1ctica o de rendimiento ('mayor precisi\xF3n en el tiro exterior', 'acierto interior', 'dominio en la pintura', 'superioridad en el rebote', 'cuidado del bal\xF3n', 'empuje del banquillo', 'cerrojo defensivo', 'parcial anotador', 'solidez en el 4Q'), es OBLIGATORIO incluir la cifra o comparativa num\xE9rica exacta del dossier en ESA MISMA FRASE. Ejemplos PROHIBIDOS vs OBLIGATORIOS: \u274C 'remont\xF3 una desventaja de 38-29 mediante una mayor precisi\xF3n en el tiro exterior' -> \u2705 'remont\xF3 un 38-29 inicial gracias a su acierto exterior (18/41 en triples, 43.9%, frente al 10/34 rival)'; \u274C 'gan\xF3 mediante el cerrojo defensivo y un parcial anotador individual de X' -> \u2705 'dej\xF3 al rival en 94 PTS y 39.2% TC forzando 18 p\xE9rdidas, rematado por un parcial personal de 11-0 de X en el 3Q'; \u274C 'la solidez en el 4Q fue determinante' -> \u2705 'cerr\xF3 el partido con un 32-18 en el \xFAltimo cuarto'. Si NO dispones del dato num\xE9rico exacto de un parcial, cuarto o racha individual en el dossier/AP, PROHIBIDO mencionarlo con etiquetas gen\xE9ricas: ap\xF3yate \xFAnicamente en hechos cuantificados que s\xED consten en el dossier. NO inventes ni deduzcas 'penetraciones constantes', 'defensas de ayuda agresivas', 'trampas', 'zona' o 'juego de pases para liberar al tirador' a partir de simples cifras de tiros de 2, asistencias o un mal porcentaje rival. (d) Puedes mencionar el nombre propio de los entrenadores principales SIEMPRE que consten verificados en ENTRENADORES PRINCIPALES VERIFICADOS, en `<cronicas_ap_espn_cartelera_completa>` o en un resultado verificado de b\xFAsqueda web de esta jornada (jam\xE1s cites entrenadores de memoria interna sin verificar; en caso contrario usa 'el cuerpo t\xE9cnico de [Equipo]'). Jam\xE1s inventes citas, esquemas, Career Highs ni Buzzer Beaters/Game Winners que no figuren verificados. (e) CERO HITOS HIST\xD3RICOS VAGOS NI FRASES VAC\xCDAS: siempre que menciones un hito hist\xF3rico, r\xE9cord de franquicia o comparaci\xF3n con una leyenda (procedente de `<cronicas_ap_espn_cartelera_completa>` o de tu b\xFAsqueda web), es OBLIGATORIO especificar con claridad exacta QU\xC9 estad\xEDstica, umbral num\xE9rico, recuento acumulado y \xE1mbito exacto (distinguiendo fielmente 'en su carrera' vs 'en la temporada' seg\xFAn la fuente) se iguala o supera (ej. 'sum\xF3 su X.\xBA partido en su carrera con al menos [umbral exacto], igualando a [Leyenda] en el Y.\xBA puesto hist\xF3rico'). TERMINANTEMENTE PROHIBIDO escribir expresiones ambiguas como 'igualando a X en hitos hist\xF3ricos de la franquicia' o 'tras igualar registros de X' sin detallar exactamente en qu\xE9 consiste el registro; si la fuente no aporta el dato concreto, omite esa comparaci\xF3n hist\xF3rica. (f) PROHIBICI\xD3N ESTRICTA DE BAJAS O LESIONES AN\xD3NIMAS: NUNCA escribas frases gen\xE9ricas como 'la baja de \xFAltima hora', 'sin sus dos m\xE1ximos anotadores' o 'perdieron a sus dos aleros titulares por contusiones' sin nombrar con nombre y apellido a cada jugador verificado en `Bajas m\xE9dicas y percances en pista verificados` o en `<cronicas_ap_espn_cartelera_completa>` (ej. 'sin **Tyler Herro** ni **Jaime Jaquez Jr.**'; 'perdieron en el primer cuarto a **Brandon Ingram** e **Isaiah Jackson** por contusiones en la cabeza'). Si no consta el nombre verificado, OMITE esa menci\xF3n. (g) COHERENCIA ARITM\xC9TICA OBLIGATORIA EN PARCIALES Y DESVENTAJAS M\xC1XIMAS: JAM\xC1S pegues entre par\xE9ntesis el marcador al cierre de un cuarto inmediatamente despu\xE9s de una desventaja o ventaja m\xE1xima si la resta no coincide exactamente con esa cifra (\u274C 'lleg\xF3 a perder por 11 puntos en el primer cuarto (18-27)' porque 27\u221218=9; \u274C 'desventaja inicial de diez puntos en el primer cuarto (33-30)' porque 33\u221230=3 y adem\xE1s induce a error sobre qui\xE9n ganaba). Separa siempre ambos hechos con precisi\xF3n (\u2705 'lleg\xF3 a perder por 11 puntos en el primer cuarto antes de cerrarlo 18-27'; \u2705 'tras verse diez puntos abajo en el arranque, recort\xF3 antes del cierre del primer cuarto hasta el 30-33' o 'LAC 33-30 MIA') y comprueba que siempre que escribas 'por N puntos (A-B)' se cumpla exactamente |A\u2212B|=N.",
+          useDedicatedPanorama ? "2. DISCIPLINA ANTI-REPETICI\xD3N Y REPARTO EXCLUSIVO: Respeta estrictamente <mapa_editorial_sin_repeticion>. Ning\xFAn partido, jugador o cifra puede repetirse como tema principal en 3 secciones distintas. En esta entrega CAPITULOS_DINAMICOS contiene SOLO los Cap\xEDtulos 1 y 2 (los 2 focos asignados con 2-3 p\xE1rrafos desarrollados cada uno), ya que el Cap\xEDtulo 3 (Panorama de la Cartelera) se redacta aparte. Cada bloque tiene su territorio: ENTRADILLA (pulso global), RADAR_TACTICO (tendencias macro/Four Factors), CAP\xCDTULOS 1-2 (los 2 focos), PIZARRAS (an\xE1lisis t\xE1ctico transversal profundo), HITOS (r\xE9cords, rachas, explosiones y batacazos) y CLAVES (4 aprendizajes distintos)." : "2. DISCIPLINA ANTI-REPETICI\xD3N Y REPARTO EXCLUSIVO: Respeta estrictamente <mapa_editorial_sin_repeticion>. Ning\xFAn partido, jugador o cifra puede repetirse como tema principal en 3 secciones distintas. Cada bloque tiene su propio territorio: ENTRADILLA (pulso global de la noche), RADAR_TACTICO (tendencias macro/Four Factors de cartelera), CAP\xCDTULOS 1-2 (los 2 duelos asignados con 2-3 p\xE1rrafos desarrollados cada uno), CAP\xCDTULO 3 (1 mini-cr\xF3nica viva y detallada de 4-5 frases / ~120-155 palabras por cada partido restante), PIZARRAS (desglose oficial NBA.com de los OTROS partidos, nunca repitiendo Cap 1-2), HITOS (r\xE9cords, rachas, explosiones y batacazos frente a la media) y CLAVES (4 aprendizajes transversales distintos entre s\xED, cada uno demostrado con cifras exactas).",
+          useDedicatedPanorama ? `3. FOCO Y RIGOR EN CAP\xCDTULOS 1 Y 2: Desarrolla a fondo los 2 duelos asignados a Cap\xEDtulo 1 y Cap\xEDtulo 2 en <mapa_editorial_sin_repeticion>, citando siempre ambos equipos por su nombre/apodo oficial y el marcador exacto. Cuando alguno incluya \`CANASTA GANADORA DECISIVA DEL PARTIDO\` (Buzzer Beater o Game Winner), dest\xE1calo expl\xEDcitamente dentro de ese cap\xEDtulo. Evita t\xF3picos gastados ("En conclusi\xF3n", "Cabe destacar", "Sin lugar a dudas", "arma de destrucci\xF3n masiva", "el reverso de la moneda", "dar un golpe sobre la mesa").` : `3. COBERTURA INTEGRAL OBLIGATORIA: Debes rese\xF1ar TODOS Y CADA UNO de los ${totalGamesCount} partidos del CHECKLIST en CAPITULOS_DINAMICOS sin omitir ninguno y sin duplicar ninguno, citando siempre ambos equipos por su nombre/apodo oficial y el marcador exacto. Cuando un partido incluya \`CANASTA GANADORA DECISIVA DEL PARTIDO\` (Buzzer Beater o Game Winner), es OBLIGATORIO indicarlo y destacarlo expl\xEDcitamente (con protagonista, reloj y tipo de acci\xF3n: **Buzzer Beater sobre la bocina** o **Game Winner decisivo**) dentro del cap\xEDtulo o p\xE1rrafo donde hables de ese partido concreto (nunca en un apartado exclusivo aparte). Evita t\xF3picos gastados ("En conclusi\xF3n", "Cabe destacar", "Sin lugar a dudas", "arma de destrucci\xF3n masiva", "el reverso de la moneda", "dar un golpe sobre la mesa").`,
           '4. GRAM\xC1TICA ESPA\xD1OLA, UNIDADES DE CANCHA NBA, PROSA NATURAL, DORSALES Y NEGRITAS (**...**): Jam\xE1s escribas "los Los Angeles Lakers" (escribe "**Los Angeles Lakers**" o "los **Lakers**") ni "espalda con espalda" (usa "en back-to-back"). CONVERSI\xD3N DE UNIDADES NBA (PIES A METROS): una pista NBA mide 28.65 metros (94 pies) de largo y el triple est\xE1 a 7.24 m (23.75 pies); JAM\xC1S traduzcas "feet / ft / -foot" literalmente como "metros" sin convertir (1 pie = 0.305 m): un "75-foot pass" equivale a ~23 metros ("pase de 23 metros" o "de cancha a cancha", jam\xE1s "75 metros") y un "27-foot three" a 8.2 metros (jam\xE1s "27 metros"). Usa referencias de reloj naturales en espa\xF1ol baloncest\xEDstico: PROHIBIDO escribir "a falta de 11:29 del primer cuarto" o tratar una canasta del primer minuto (ej. 3-2) como "canasta decisiva" o "liderazgo definitivo" (calco rob\xF3tico); reserva "a falta de X:XX" solo para los minutos finales de un cuarto o del partido, y si un equipo se adelant\xF3 en el primer minuto y no volvi\xF3 a ir por detr\xE1s expr\xE9salo con naturalidad ("tom\xF3 el mando desde el primer minuto y domin\xF3 de principio a fin"). Cuando un parcial abarque dos cuartos distintos, indica ambos cuartos con claridad (ej. "entre el cierre del segundo cuarto y el arranque del tercero"). NUNCA cites dorsales sueltos sin nombre propio (prohibido escribir "#3", "#22" o "el #3" sin poner su nombre completo), ni incluyas frases de descargo negativo sobre falta de datos ("Ninguna otra informaci\xF3n... ha sido verificada"). En el cuerpo usa **texto** SOLO para jugadores, equipos y UNA sola idea t\xE1ctica breve por p\xE1rrafo. PROHIBIDO poner ** en TITULAR, t\xEDtulos de cap\xEDtulo, t\xEDtulos antes de || o antes de ::.',
           "5. FORMATO EXACTO CON ESTAS 9 ETIQUETAS EN MAY\xDASCULAS:",
           "===TITULAR===",
@@ -14952,9 +15360,48 @@ ${pressCtx.dayNotes.slice(0, 12).map((n) => `  \u2022 ${n}`).join("\n")}` : "",
           '(Ep\xEDgrafe fijo Claves: exactamente 4 aprendizajes de scouting breves y distintos entre s\xED, una por l\xEDnea con formato "T\xEDtulo corto sin ** :: Explicaci\xF3n causal de 1-2 frases con datos concretos": [1] tendencia macro de la cartelera con cifras globales de la fecha; [2] factor silencioso de posesiones, banquillo o rebote en un cruce distinto al Foco 1; [3] alerta de forma, cambio de rol o racha rota/extendida; [4] lecci\xF3n t\xE1ctica de cierre apretado o control defensivo en otro cruce. PROHIBIDO repetir el mismo partido en m\xE1s de una clave o copiar datos ya dichos en RADAR_TACTICO).',
           dailyEditorialBlock
         ].filter(Boolean).join("\n");
+        const buildDedicatedPanoramaRequest = () => {
+          const panGames = editorialPartition.panorama;
+          const panAbbrs = new Set(panGames.flatMap((m) => [m.away.abbr, m.home.abbr]));
+          const panCoaches = Array.from(liveCoaches.entries()).filter(([abbr]) => panAbbrs.has(abbr)).map(([abbr, name]) => `${abbr}: ${name}`).join(" | ");
+          const panBlocks = panGames.map((m, i) => {
+            const base = detailedMatchupBlockByEventId.get(m.eventId) || "";
+            const ffLine = slateRadar.perGameTacticalLines.get(m.eventId);
+            const rec = espnSlateRecaps.digestsByEventId.get(m.eventId);
+            const pressNotes = pressCtx?.byMatchup?.get(`${m.away.abbr}@${m.home.abbr}`)?.notes || [];
+            const recapLine = rec && (rec.digest || rec.headline) ? `  - Cr\xF3nica AP/ESPN del partido: ${rec.headline ? `${rec.headline}. ` : ""}${rec.digest}` : pressNotes.length > 0 ? `  - Teletipo de prensa: ${pressNotes.slice(0, 2).join(" | ")}` : "";
+            return [
+              `### PARTIDO ${i + 1} DE ${panGames.length}: ${m.away.name} ${m.away.score}-${m.home.score} ${m.home.name}`,
+              base,
+              ffLine ? `  - ${ffLine}` : "",
+              recapLine
+            ].filter(Boolean).join("\n");
+          });
+          const panoramaDossier = [
+            `FECHA DE LA JORNADA NBA: ${gd.selectedDate} (Temporada ${gd.seasonLabel}).`,
+            panCoaches ? `ENTRENADORES PRINCIPALES VERIFICADOS (ESPN EN VIVO): ${panCoaches}` : "",
+            `PARTIDOS ASIGNADOS EN EXCLUSIVA AL PANORAMA DE LA CARTELERA (TOTAL: ${panGames.length}, RESE\xD1AR TODOS EN ESTE MISMO ORDEN SIN OMITIR NINGUNO):`,
+            panGames.map((m, idx) => `${idx + 1}. ${m.away.name} ${m.away.score}-${m.home.score} ${m.home.name}`).join("\n"),
+            ``,
+            ...panBlocks
+          ].filter(Boolean).join("\n\n");
+          const panoramaSystemInstruction = [
+            "Eres el cronista estrella de baloncesto NBA de RadarNBA en Espa\xF1a. Tu misi\xF3n EXCLUSIVA en este bloque es redactar el apartado 'Panorama de la Cartelera' con el pulso, la calidez, el detalle de pista y el nivel narrativo de una gran revista deportiva espa\xF1ola (como un cronista apasionado que ha visto cada partido, nunca un teletipo fr\xEDo ni una lista rob\xF3tica de boxscores).",
+            `OBJETIVO CENTRAL: Escribir exactamente ${panGames.length} mini-cr\xF3nicas independientes (UNA POR PARTIDO, en el orden exacto del dossier, separadas por una l\xEDnea en blanco), donde el lector SIENTA c\xF3mo se desarroll\xF3 realmente cada encuentro y entienda los detalles baloncest\xEDsticos que lo decidieron.`,
+            "REGLAS DE CALIDAD PERIOD\xCDSTICA, CALIDEZ Y DETALLE:",
+            "1. EXTENSI\xD3N REAL Y RITMO DE CR\xD3NICA (PROHIBIDO EL FORMATO TELETIPO DE 1 FRASE): Cada partido DEBE ocupar exactamente 1 p\xE1rrafo desarrollado de 4 a 5 frases bien construidas (entre 115 y 155 palabras por partido). TERMINANTEMENTE PROHIBIDO resumir un partido en 1 o 2 frases largas y fr\xEDas. Combina frases \xE1giles con frases explicativas para dar ritmo humano y sabor a baloncesto.",
+            "2. REGLA ESTRICTA ANTI-MONOTON\xCDA (CERO PLANTILLAS REPETIDAS): Est\xE1 TERMINANTEMENTE PROHIBIDO empezar dos partidos consecutivos con la misma estructura sint\xE1ctica y PROHIBIDO repetir la f\xF3rmula mec\xE1nica '[Jugador] aport\xF3/anot\xF3 X puntos para liderar/guiar a unos [Equipo]...'. Adapta el \xE1ngulo de entrada al alma real de cada partido: si hubo un final de infarto, entra por el desenlace y la tensi\xF3n del \xFAltimo minuto; si un jugador explot\xF3 en un cuarto volc\xE1nico, abre con esa tormenta; si un equipo rompi\xF3 el duelo en el tercer cuarto o con un parcial demoledor, arranca por ese quiebre; si el banquillo o la defensa marcaron la noche, pon el foco ah\xED; si hubo una remontada o un dominio de principio a fin, refleja ese pulso desde la primera frase.",
+            "3. QU\xC9 DEBE CONTAR CADA MINI-CR\xD3NICA (INTEGRADO CON NATURALIDAD EN LA PROSA, NO COMO CHECKLIST MEC\xC1NICO): (a) C\xF3mo se jug\xF3 y se decidi\xF3 el partido: el pulso por cuartos (usa los parciales por cuarto, la m\xE1xima ventaja, los cambios de l\xEDder, las rachas PBP y los detalles reales de la cr\xF3nica AP/ESPN cuando consten \u2014lesiones en pista, tiempos muertos, remontadas, cierres clutch\u2014); (b) La raz\xF3n t\xE1ctica/colectiva probada con datos exactos del acta/desglose NBA.com integrados con fluidez (dominio en la pintura, vendaval exterior vs sequ\xEDa, impacto del banquillo, p\xE9rdidas castigadas, rebote ofensivo, protecci\xF3n del aro o contraste de ritmo); (c) El factor humano ganador: no te quedes solo en la estrella \u2014destaca c\xF3mo marc\xF3 el ritmo el l\xEDder Y qui\xE9n ejerci\xF3 de escudero, revulsivo o factor X decisivo\u2014; (d) La mirada al derrotado: qui\xE9n pele\xF3 o brill\xF3 en el equipo perdedor y qu\xE9 tramo de desconexi\xF3n, carencia num\xE9rica o detalle concreto termin\xF3 conden\xE1ndolos.",
+            "4. RIGOR EMP\xCDRICO ABSOLUTO DE MUNDO CERRADO, BAJAS CON NOMBRE Y APELLIDO Y ARITM\xC9TICA EXACTA EN PARCIALES: Usa EXCLUSIVAMENTE datos, marcadores, parciales, porcentajes, bajas, r\xE9cords y detalles presentes en el dossier y en las cr\xF3nicas AP/ESPN adjuntas. Cada afirmaci\xF3n causal ('dominio en la pintura', 'acierto exterior', 'empuje del banquillo', 'cerrojo defensivo', 'parcial decisivo') debe llevar su cifra exacta verificada en esa misma frase. Si un partido incluye `CANASTA GANADORA DECISIVA DEL PARTIDO`, dest\xE1cala expl\xEDcitamente (jugador, reloj, tipo de acci\xF3n: **Buzzer Beater sobre la bocina** o **Game Winner decisivo**). Jam\xE1s cites entrenadores no verificados en el dossier ni supongas rondas de Draft, edad, condici\xF3n de rookie, contratos o clasificaciones que no aparezcan expl\xEDcitamente en el dossier. Si mencionas un hito hist\xF3rico presente en AP/ESPN, detalla exactamente la estad\xEDstica, el umbral y el \xE1mbito. REGLA ESTRICTA DE BAJAS Y LESIONES CON NOMBRE PROPIO Y EQUIPO EXACTO: est\xE1 TERMINANTEMENTE PROHIBIDO aludir a bajas m\xE9dicas o percances en pista de forma an\xF3nima o gen\xE9rica (\u274C 'mermados sin sus dos m\xE1ximos anotadores', \u274C 'la baja de \xFAltima hora', \u274C 'perdieron en el primer cuarto a sus dos aleros titulares por contusiones en la cabeza'). SIEMPRE que cites una ausencia o lesi\xF3n, DEBES escribir el nombre y apellido verificados de cada jugador desde las l\xEDneas `Bajas m\xE9dicas y percances en pista VISITANTE` / `LOCAL` o la cr\xF3nica AP/ESPN, verificando escrupulosamente a qu\xE9 equipo (VISITANTE vs LOCAL) pertenece cada jugador (jam\xE1s atribuyas una lesi\xF3n del equipo visitante al equipo local ni viceversa); si no dispones del nombre verificado, OMITE esa menci\xF3n. REGLA ESTRICTA DE COHERENCIA ARITM\xC9TICA EN PARCIALES DE CUARTO: JAM\xC1S pegues entre par\xE9ntesis el marcador al cierre de un cuarto inmediatamente despu\xE9s de citar una desventaja o ventaja m\xE1xima cuya resta NO coincida exactamente con esa diferencia, ni dejes un marcador ambiguo respecto al sujeto de la frase (\u274C 'lleg\xF3 a perder por 11 puntos en el primer cuarto (18-27)' porque 27\u221218=9; \u274C 'desventaja inicial de diez puntos en el primer cuarto (33-30)' porque 33\u221230=3 y adem\xE1s parece ventaja del equipo local). Si cuentas ambos hechos, sep\xE1ralos con absoluta claridad (\u2705 'lleg\xF3 a perder por 11 puntos en el primer cuarto antes de cerrarlo 18-27'; \u2705 'tras levantarse de una desventaja inicial de diez puntos en el arranque, cerr\xF3 el primer cuarto a solo tres, 30-33' o 'LAC 33-30 MIA') y verifica siempre que si escribes 'por N puntos (A-B)' se cumpla |A\u2212B| === N.",
+            '5. GRAM\xC1TICA ESPA\xD1OLA, UNIDADES NBA Y FORMATO EXACTO: Nunca escribas "los Los Angeles Lakers" (usa "**Los Angeles Lakers**" o "los **Lakers**") ni "espalda con espalda" (usa "en back-to-back"). Convierte siempre pies a metros si aparece una distancia de pista (1 pie = 0.305 m; pista NBA = 28.65 m). No escribas dorsales sueltos sin nombre propio ni frases de descargo negativo. Evita clich\xE9s gastados ("Cabe destacar", "Sin lugar a dudas", "En conclusi\xF3n", "arma de destrucci\xF3n masiva", "el reverso de la moneda", "dar un golpe sobre la mesa").',
+            "6. FORMATO OBLIGATORIO DE SALIDA: Empieza directamente con la etiqueta ===PANORAMA=== en la primera l\xEDnea y, debajo, escribe EXACTAMENTE los " + panGames.length + ' p\xE1rrafos separados por una l\xEDnea en blanco (\\n\\n), sin vi\xF1etas, sin numeraci\xF3n y sin usar "::" dentro de los p\xE1rrafos. Es OBLIGATORIO abrir TODOS Y CADA UNO de los p\xE1rrafos con el formato uniforme en negrita "**Equipo Visitante XXX-YYY Equipo Local.** " seguido de las 4-5 frases de cr\xF3nica. Dentro de cada p\xE1rrafo usa **texto** SOLO para el encabezado inicial del partido, nombres de jugadores, nombres de equipos y UNA sola idea narrativa/t\xE1ctica clave breve (4-10 palabras).',
+            dailyEditorialBlock
+          ].filter(Boolean).join("\n");
+          return { panoramaDossier, panoramaSystemInstruction };
+        };
         try {
           const isDailyServerless = Boolean(process.env.VERCEL) || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME) || process.env.NBA_SNAPSHOT_ONLY === "1";
-          const cascadeBudgetMs = isDailyServerless ? 54e3 : 72e3;
+          const cascadeBudgetMs = isDailyServerless ? 52e3 : 72e3;
           const geminiCall = generateWithGeminiCascade({
             systemInstruction: v2SystemInstruction,
             contents: v2DayDossier,
@@ -14966,7 +15413,39 @@ ${pressCtx.dayNotes.slice(0, 12).map((n) => `  \u2022 ${n}`).join("\n")}` : "",
           const cascadeTimer = new Promise(
             (_, reject) => setTimeout(() => reject(new Error(`Timeout ${cascadeBudgetMs}ms en cr\xF3nica de jornada v2`)), cascadeBudgetMs + 500)
           );
-          const { text: rawText, sources, model: modelUsed, groundingUsed } = await Promise.race([geminiCall, cascadeTimer]);
+          const panoramaPromise = useDedicatedPanorama ? (async () => {
+            try {
+              const { panoramaDossier, panoramaSystemInstruction } = buildDedicatedPanoramaRequest();
+              const panBudgetMs = isDailyServerless ? 44e3 : 58e3;
+              const panCall = generateWithGeminiCascade({
+                systemInstruction: panoramaSystemInstruction,
+                contents: panoramaDossier,
+                seedSources: v2SeedSources,
+                isServerless: isDailyServerless,
+                budgetMs: panBudgetMs,
+                enableGoogleSearch: false
+              });
+              const panTimer = new Promise(
+                (_, reject) => setTimeout(() => reject(new Error(`Timeout ${panBudgetMs}ms en Panorama dedicado`)), panBudgetMs + 500)
+              );
+              const panResp = await Promise.race([panCall, panTimer]);
+              const panRaw = String(panResp?.text || "").trim();
+              if (!panRaw || panRaw.length < 180) return null;
+              const panParsed = parseDelimitedSections(panRaw, ["PANORAMA"]);
+              const bodyRaw = (panParsed.PANORAMA || cleanSectionText(panRaw)).replace(/^={2,}\s*PANORAMA\s*={2,}\s*/i, "").trim();
+              return bodyRaw.length >= 180 ? bodyRaw : null;
+            } catch (panErr) {
+              console.info(
+                `[RadarNBA] Panorama dedicado omitido (${panErr instanceof Error ? panErr.message.slice(0, 120) : "error"}); usando respaldo enriquecido`
+              );
+              return null;
+            }
+          })() : Promise.resolve(null);
+          const [mainResp, dedicatedPanoramaRaw] = await Promise.all([
+            Promise.race([geminiCall, cascadeTimer]),
+            panoramaPromise
+          ]);
+          const { text: rawText, sources, model: modelUsed, groundingUsed } = mainResp;
           const safeRawText = reconcileVerifiedFoulOutTimings(rawText, nightVerifiedFoulOuts);
           const parsed = parseDelimitedSections(safeRawText, [
             "TITULAR",
@@ -14991,7 +15470,41 @@ ${pressCtx.dayNotes.slice(0, 12).map((n) => `  \u2022 ${n}`).join("\n")}` : "",
           );
           const radarKeys = parseTacticalKeys(parsed.RADAR_TACTICO, slateRadar.keys);
           const nightQuotes = parseNightQuotes(parsed.VOCES_NOCHE);
-          const parsedChapters = parseDynamicChapters(parsed.CAPITULOS_DINAMICOS, fallback.dynamicSections);
+          let parsedChapters = parseDynamicChapters(parsed.CAPITULOS_DINAMICOS, fallback.dynamicSections);
+          if (useDedicatedPanorama) {
+            const focusChapters = parsedChapters.slice(0, 2);
+            if (dedicatedPanoramaRaw) {
+              const verifiedPanSourcesText = [
+                ...slateRecapBlocks,
+                ...Array.isArray(pressCtx?.dayNotes) ? pressCtx.dayNotes : []
+              ].join(" ");
+              const cleanedPanParas = sanitizeEditorialSpanishGrammar(
+                reconcileVerifiedFoulOutTimings(
+                  sanitizeUnverifiedCoachClaims(
+                    dedicatedPanoramaRaw,
+                    verifiedNightPlayerNames,
+                    verifiedNightCoaches,
+                    verifiedPanSourcesText
+                  ),
+                  nightVerifiedFoulOuts
+                )
+              ).replace(/([^\n])\n([^\n])/g, "$1\n\n$2").split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+              if (cleanedPanParas.length > 1 && cleanedPanParas[0].length < 95 && !/\b\d{2,3}\s*[-–—]\s*\d{2,3}\b/.test(cleanedPanParas[0])) {
+                cleanedPanParas.shift();
+              }
+              const safePanoramaBody = cleanedPanParas.join("\n\n").trim();
+              parsedChapters = [
+                ...focusChapters,
+                {
+                  kicker: "Panorama de la Cartelera",
+                  title: "Resumen del resto de la cartelera",
+                  body: safePanoramaBody
+                }
+              ];
+            } else if (parsedChapters.length < 3) {
+              parsedChapters = focusChapters;
+            }
+          }
           if (totalGamesCount >= 3 && parsedChapters.length >= 2) {
             const EXTRA_TEAM_ALIASES2 = {
               ATL: ["atlanta", "hawks"],
@@ -15120,21 +15633,14 @@ ${c.body}`);
               const coveredInAnyChapter = chapterTexts.some((txt) => isMatchupCoveredInText(m, txt));
               const coveredCombined = coveredInAnyChapter || isMatchupCoveredInText(m, combinedChaptersRaw);
               if (coveredCombined) continue;
-              const winner = m.away.isWinner ? m.away : m.home;
-              const loser = m.away.isWinner ? m.home : m.away;
-              const enr = matchEnrichments.get(m.eventId);
-              const wLog = enr?.winnerLog;
-              const lLog = enr?.loserLog;
-              const wTop = winner.topPlayer;
-              const lTop = loser.topPlayer;
-              const pbp = enr?.pbp;
-              const missingClinchers = dailyHeroicByEventId.get(m.eventId) || [];
-              const s1 = `**${formatChronicleMatchupLabel(m)}.** **${winner.name}** se impuso ${winner.score}-${loser.score} a **${loser.name}** en un choque disputado a ${m.pace.toFixed(1)} posesiones.`;
-              const sClincher = missingClinchers.length > 0 ? missingClinchers.map((hc) => `El desenlace lleg\xF3 con la firma de **${hc.playerName}** (${hc.teamAbbr}), autor de un ${hc.shotType === "buzzer_beater" ? `**Buzzer Beater sobre la bocina** (0.0s, reloj ${hc.clock}) en el ${hc.periodLabel}` : `**Game Winner decisivo** a falta de ${hc.clock} del ${hc.periodLabel}`} mediante ${hc.actionEs}.`).join(" ") : "";
-              const s2 = wLog && lLog ? `La pizarra se decant\xF3 por **${wLog.efgPct >= lLog.efgPct + 4 ? "la superioridad en eficacia de tiro" : wLog.tov < lLog.tov ? "el cuidado mucho m\xE1s limpio del bal\xF3n" : "la consistencia en las posesiones decisivas"}**, combinando un ${wLog.efgPct.toFixed(1)}% de eFG frente al ${lLog.efgPct.toFixed(1)}% rival con ${wLog.tov} p\xE9rdidas por ${lLog.tov} del adversario y un balance en el rebote de ${wLog.reb}-${lLog.reb}.` : `El conjunto vencedor abri\xF3 una diferencia de ${m.margin} puntos apoyado en **mayor continuidad defensiva y disciplina colectiva**, desactivando la reacci\xF3n final de **${loser.shortName}**.`;
-              const s3 = wTop ? `En pista, **${wTop.playerName}** marc\xF3 el paso de **${winner.shortName}** con ${wTop.points} puntos, ${wTop.rebounds} rebotes y ${wTop.assists} asistencias (${wTop.fgm}/${wTop.fga} TC)${lTop ? `, imponi\xE9ndose al intento de respuesta de **${lTop.playerName}** (${lTop.points} puntos y ${lTop.assists} asistencias) en el lado contrario` : ""}.` : "";
-              const s4 = !sClincher && pbp?.keyRun?.summary ? `El punto de inflexi\xF3n lleg\xF3 con el ${pbp.keyRun.summary}, parcial que sell\xF3 el guion del encuentro.` : "";
-              missingGameParagraphs.push(sanitizeEditorialSpanishGrammar([s1, sClincher, s2, s3, s4].filter(Boolean).join(" ")));
+              missingGameParagraphs.push(
+                buildRichFallbackPanoramaParagraph(
+                  m,
+                  matchEnrichments.get(m.eventId),
+                  dailyHeroicByEventId.get(m.eventId) || [],
+                  missingGameParagraphs.length
+                )
+              );
             }
             const lastIdx = parsedChapters.length - 1;
             const lastParaCount = parsedChapters[lastIdx].body.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).length;
@@ -15300,7 +15806,7 @@ ${missingGameParagraphs.join("\n\n")}` : normalizedCh2
       const candidateDates = [todayEt, addDaysIso(todayEt, -1)];
       const editorialCfg = await loadEditorialConfig(false);
       const dailyVersion = editorialCfg.dailyChronicleVersion === "v1_classic" ? "v1_classic" : "v2_tactical";
-      const cacheSchemaTag = dailyVersion === "v2_tactical" ? "gameday_chronicle_v27" : "gameday_chronicle_v24";
+      const cacheSchemaTag = dailyVersion === "v2_tactical" ? "gameday_chronicle_v28" : "gameday_chronicle_v24";
       const pollSchedule = (await fetchLeagueScheduleGames().catch(() => STATIC_SCHEDULE_2027)).filter((s) => !s.isCupPending);
       for (const dateIso of candidateDates) {
         const scheduledForDate = pollSchedule.filter((s) => s.dateIso === dateIso).sort(
@@ -16977,7 +17483,8 @@ function createScoutingEngine(deps) {
     fetchPlayByPlayHighlights,
     fetchSlateEspnFullRecaps,
     fetchNbaOfficialBlueprintAndMatchups,
-    fetchLiveTeamHeadCoaches
+    fetchLiveTeamHeadCoaches,
+    fetchEspnInjuriesByName
   });
   async function buildGameShotMapPayload(eventId, forceRefresh = false, metaHint) {
     let awayAbbr = String(metaHint?.awayAbbr || "").toUpperCase();
@@ -20324,6 +20831,102 @@ async function buildLeagueContractsPayload(params) {
     const bio = biosByPlainName.get(kPlain) || biosByLookupKey.get(kLook) || null;
     return { player: null, bio };
   };
+  const globalOfficialRawByPlayerId = /* @__PURE__ */ new Map();
+  const globalOfficialRawByPlainName = /* @__PURE__ */ new Map();
+  const globalOfficialRawByLookupKey = /* @__PURE__ */ new Map();
+  for (const rawList of Object.values(teamsRawByAbbr)) {
+    if (!Array.isArray(rawList)) continue;
+    for (const r of rawList) {
+      if (!r || !r.hasOfficialContract || !(Number(r.salary) > 0)) continue;
+      const resolved = resolvePlayer(r.name, "", r.nbaPlayerId);
+      const pid = resolved.player?.id || resolved.bio?.id || r.nbaPlayerId || null;
+      const displayName = resolved.player?.name || resolved.bio?.name || r.name;
+      const kPlain = normalizePlain3(displayName);
+      const kLook = normalizePlayerLookupKey(displayName);
+      const isBetter = (existing) => !existing || existing.isTwoWay && !r.isTwoWay || !existing.exactYearlySalaries && Boolean(r.exactYearlySalaries) || Number(r.salary) > Number(existing.salary || 0);
+      if (pid && isBetter(globalOfficialRawByPlayerId.get(pid))) {
+        globalOfficialRawByPlayerId.set(pid, r);
+      }
+      if (kPlain && isBetter(globalOfficialRawByPlainName.get(kPlain))) {
+        globalOfficialRawByPlainName.set(kPlain, r);
+      }
+      if (kLook && isBetter(globalOfficialRawByLookupKey.get(kLook))) {
+        globalOfficialRawByLookupKey.set(kLook, r);
+      }
+    }
+  }
+  const buildPlayerRecordFromRaw = (r, pObj, bioObj, abbr, meta, teamObj, conf, stats) => {
+    const playerId = pObj?.id || bioObj?.id || r.nbaPlayerId || null;
+    const displayName = pObj?.name || bioObj?.name || r.name;
+    const nameNorm = normalizePlain3(displayName);
+    let salary = r.salary;
+    let isTwoWay = Boolean(r.isTwoWay);
+    let dataQuality = "official_espn";
+    let yearsRemaining = Math.max(1, Math.min(5, Number(r.yearsRemaining) || 1));
+    if (!r.hasOfficialContract || salary <= 0) {
+      const isLikelyTwoWay = isTwoWay || (r.experienceYears ?? 0) <= 2 && stats.gp > 0 && stats.minutesPg < 10 && stats.gp < 25 || (r.experienceYears ?? 0) <= 1 && stats.gp === 0;
+      if (isLikelyTwoWay) {
+        isTwoWay = true;
+        salary = CBA_2026_27_THRESHOLDS.twoWaySalary;
+        dataQuality = "estimated_two_way";
+        yearsRemaining = 1;
+      } else {
+        salary = (r.experienceYears ?? 2) === 0 ? CBA_2026_27_THRESHOLDS.rookieMinimum : CBA_2026_27_THRESHOLDS.veteranMinimum;
+        dataQuality = "estimated_minimum";
+        yearsRemaining = 1;
+      }
+    }
+    const countsAgainstCap = !isTwoWay;
+    const optionType = mapEspnOptionType(r.optionTypeCode, isTwoWay);
+    const yearlySalaries = Array.isArray(r.exactYearlySalaries) && r.exactYearlySalaries.length === FUTURE_SEASONS.length ? r.exactYearlySalaries : buildYearlySalaries(
+      salary,
+      yearsRemaining,
+      optionType,
+      isTwoWay,
+      dataQuality !== "official_espn"
+    );
+    const eff = computeSportingEfficiency(stats, salary, isTwoWay);
+    return {
+      id: playerId ? `p:${playerId}` : `espn:${r.espnId || nameNorm}:${abbr}`,
+      playerId,
+      espnId: r.espnId,
+      name: displayName,
+      nameNorm,
+      teamId: teamObj?.id || meta.id,
+      teamAbbr: abbr,
+      teamName: teamObj?.name || meta.name,
+      conference: conf,
+      position: pObj?.position || bioObj?.position || r.position || "G-F",
+      age: r.age ?? bioObj?.age ?? null,
+      experienceYears: r.experienceYears,
+      headshotUrl: pObj?.headshotUrl || r.headshotUrl,
+      salary: Math.round(salary),
+      capPct: round24(salary / CBA_2026_27_THRESHOLDS.salaryCap * 100),
+      incomingTradeValue: Math.round(r.incomingTradeValue || salary),
+      outgoingTradeValue: Math.round(r.outgoingTradeValue || salary),
+      yearsRemaining,
+      yearlySalaries,
+      optionType,
+      isTwoWay,
+      countsAgainstCap,
+      tradeKickerPct: round111(r.tradeKickerPct || 0),
+      tradeRestriction: Boolean(r.tradeRestriction),
+      poisonPill: Boolean(r.poisonPill),
+      baseYearCompensation: Boolean(r.baseYearCompensation),
+      minimumSalaryException: Boolean(r.minimumSalaryException),
+      dataQuality,
+      gamesPlayed: stats.gp,
+      minutesPg: stats.minutesPg,
+      pointsPg: stats.pointsPg,
+      reboundsPg: stats.reboundsPg,
+      assistsPg: stats.assistsPg,
+      usgPct: stats.usgPct,
+      tsPct: stats.tsPct,
+      sportingImpactScore: eff.sportingImpactScore,
+      valuePerMillion: eff.valuePerMillion,
+      efficiencyTier: eff.efficiencyTier
+    };
+  };
   const teamCapSheets = [];
   const tierCounts = {
     under_floor: 0,
@@ -20350,6 +20953,10 @@ async function buildLeagueContractsPayload(params) {
       const resolved = resolvePlayer(r.name, abbr, r.nbaPlayerId);
       const pObj = resolved.player;
       const bioObj = resolved.bio;
+      const liveTeamAbbr = pObj?.teamAbbr ? String(pObj.teamAbbr).toUpperCase() : "";
+      if (liveTeamAbbr && liveTeamAbbr !== abbr && NBA_TEAMS_MAP[liveTeamAbbr]) {
+        continue;
+      }
       const playerId = pObj?.id || bioObj?.id || r.nbaPlayerId || null;
       const displayName = pObj?.name || bioObj?.name || r.name;
       const nameNorm = normalizePlain3(displayName);
@@ -20367,82 +20974,26 @@ async function buildLeagueContractsPayload(params) {
         usgPct: 0,
         tsPct: 0
       };
-      let salary = r.salary;
-      let isTwoWay = Boolean(r.isTwoWay);
-      let dataQuality = "official_espn";
-      let yearsRemaining = Math.max(1, Math.min(5, Number(r.yearsRemaining) || 1));
-      if (!r.hasOfficialContract || salary <= 0) {
-        const isLikelyTwoWay = isTwoWay || (r.experienceYears ?? 0) <= 2 && stats.gp > 0 && stats.minutesPg < 10 && stats.gp < 25 || (r.experienceYears ?? 0) <= 1 && stats.gp === 0;
-        if (isLikelyTwoWay) {
-          isTwoWay = true;
-          salary = CBA_2026_27_THRESHOLDS.twoWaySalary;
-          dataQuality = "estimated_two_way";
-          yearsRemaining = 1;
-        } else {
-          salary = (r.experienceYears ?? 2) === 0 ? CBA_2026_27_THRESHOLDS.rookieMinimum : CBA_2026_27_THRESHOLDS.veteranMinimum;
-          dataQuality = "estimated_minimum";
-          yearsRemaining = 1;
-        }
-      }
-      const countsAgainstCap = !isTwoWay;
-      const optionType = mapEspnOptionType(r.optionTypeCode, isTwoWay);
-      const yearlySalaries = Array.isArray(r.exactYearlySalaries) && r.exactYearlySalaries.length === FUTURE_SEASONS.length ? r.exactYearlySalaries : buildYearlySalaries(
-        salary,
-        yearsRemaining,
-        optionType,
-        isTwoWay,
-        dataQuality !== "official_espn"
+      teamPlayers.push(
+        buildPlayerRecordFromRaw(r, pObj, bioObj, abbr, meta, teamObj, conf, stats)
       );
-      const eff = computeSportingEfficiency(stats, salary, isTwoWay);
-      teamPlayers.push({
-        id: playerId ? `p:${playerId}` : `espn:${r.espnId || nameNorm}:${abbr}`,
-        playerId,
-        espnId: r.espnId,
-        name: displayName,
-        nameNorm,
-        teamId: teamObj?.id || meta.id,
-        teamAbbr: abbr,
-        teamName: teamObj?.name || meta.name,
-        conference: conf,
-        position: pObj?.position || bioObj?.position || r.position || "G-F",
-        age: r.age ?? bioObj?.age ?? null,
-        experienceYears: r.experienceYears,
-        headshotUrl: pObj?.headshotUrl || r.headshotUrl,
-        salary: Math.round(salary),
-        capPct: round24(salary / CBA_2026_27_THRESHOLDS.salaryCap * 100),
-        incomingTradeValue: Math.round(r.incomingTradeValue || salary),
-        outgoingTradeValue: Math.round(r.outgoingTradeValue || salary),
-        yearsRemaining,
-        yearlySalaries,
-        optionType,
-        isTwoWay,
-        countsAgainstCap,
-        tradeKickerPct: round111(r.tradeKickerPct || 0),
-        tradeRestriction: Boolean(r.tradeRestriction),
-        poisonPill: Boolean(r.poisonPill),
-        baseYearCompensation: Boolean(r.baseYearCompensation),
-        minimumSalaryException: Boolean(r.minimumSalaryException),
-        dataQuality,
-        gamesPlayed: stats.gp,
-        minutesPg: stats.minutesPg,
-        pointsPg: stats.pointsPg,
-        reboundsPg: stats.reboundsPg,
-        assistsPg: stats.assistsPg,
-        usgPct: stats.usgPct,
-        tsPct: stats.tsPct,
-        sportingImpactScore: eff.sportingImpactScore,
-        valuePerMillion: eff.valuePerMillion,
-        efficiencyTier: eff.efficiencyTier
-      });
     }
     const teamActiveS27 = activePlayersByTeam.get(abbr) || [];
     for (const { player: pObj, stats } of teamActiveS27) {
       if (seenPlayerIds.has(pObj.id)) continue;
       const nameNorm = normalizePlain3(pObj.name);
       if (seenPlainNames.has(nameNorm)) continue;
-      if (stats.gp < 3 && teamPlayers.length >= 15) continue;
+      const carriedRaw = globalOfficialRawByPlayerId.get(pObj.id) || globalOfficialRawByPlainName.get(nameNorm) || globalOfficialRawByLookupKey.get(normalizePlayerLookupKey(pObj.name)) || null;
+      if (!carriedRaw && stats.gp < 3 && teamPlayers.length >= 15) continue;
       seenPlayerIds.add(pObj.id);
       seenPlainNames.add(nameNorm);
+      if (carriedRaw) {
+        const bioObj = biosById && typeof biosById.get === "function" ? biosById.get(pObj.id) || null : null;
+        teamPlayers.push(
+          buildPlayerRecordFromRaw(carriedRaw, pObj, bioObj, abbr, meta, teamObj, conf, stats)
+        );
+        continue;
+      }
       const isTwoWay = stats.minutesPg < 10 && stats.gp < 20;
       const salary = isTwoWay ? CBA_2026_27_THRESHOLDS.twoWaySalary : CBA_2026_27_THRESHOLDS.veteranMinimum;
       const dataQuality = isTwoWay ? "estimated_two_way" : "estimated_minimum";
@@ -28922,7 +29473,7 @@ var SIDEBAR_SECTION_CATALOG = [
   {
     id: "standings",
     defaultLabel: "Clasificaci\xF3n y Playoffs",
-    descriptionEs: "Clasificaci\xF3n Este/Oeste, Este vs Oeste, Divisiones 6\xD76 y Simulador Play-In/Playoffs",
+    descriptionEs: "Clasificaci\xF3n Este/Oeste, Este vs Oeste, Divisiones 6\xD76, Simulador Playoffs y SOS/Fatiga",
     defaultGroupId: "today"
   },
   {
@@ -28994,7 +29545,7 @@ var SIDEBAR_SECTION_CATALOG = [
   {
     id: "lineups",
     defaultLabel: "Alineaciones",
-    descriptionEs: "Alineaciones reales (5/3/2) y Quintetos Ideales por tramo",
+    descriptionEs: "Alineaciones reales (5/3/2), Quintetos Ideales, Laboratorio On/Off y Quintetos What-If",
     defaultGroupId: "scouting"
   },
   {
@@ -29059,6 +29610,11 @@ var SECTION_SUBMENUS_CATALOG = {
       id: "playoffs",
       defaultLabel: "Simulador Play-In y Playoffs",
       descriptionEs: "Cuadro proyectado y simulaci\xF3n de series Bo7"
+    },
+    {
+      id: "sos_fatigue",
+      defaultLabel: "SOS y Fatiga",
+      descriptionEs: "Dificultad h\xEDbrida del calendario (pasado/futuro), Radar 4 cuadrantes y Matriz de fatiga 7d/14d/30d"
     }
   ],
   injuries: [
@@ -29198,6 +29754,11 @@ var SECTION_SUBMENUS_CATALOG = {
       id: "lab",
       defaultLabel: "Laboratorio On/Off",
       descriptionEs: "Constructor de quintetos, comparador A vs B y matriz de sinergia"
+    },
+    {
+      id: "whatif",
+      defaultLabel: "Quintetos What-If",
+      descriptionEs: "Constructor t\xE1ctico inter-franquicias (5 jugadores), alerta \u03A3 USG%, duelo A vs B y cruce salarial CBA 2026\u201327"
     }
   ],
   scatter: [
@@ -29220,6 +29781,11 @@ var SECTION_SUBMENUS_CATALOG = {
       id: "zero_cost",
       defaultLabel: "M\xE9tricas Pro",
       descriptionEs: "Central de 10 m\xE9tricas avanzadas de coste cero sobre datos locales"
+    },
+    {
+      id: "myths",
+      defaultLabel: "Mitos vs Realidad",
+      descriptionEs: "Verificador autom\xE1tico de narrativas NBA con radar global y expediente por equipo/jugador"
     }
   ]
 };
@@ -30447,10 +31013,44 @@ var GAMES_DIFFICULTY_PRESETS = {
     minGamesPlayed: 2
   }
 };
+var GRID_DIFFICULTY_PRESETS = {
+  easy: {
+    id: "easy",
+    label: "F\xE1cil (\u22655 opciones)",
+    shortLabel: "F\xE1cil \xB7 \u22655",
+    description: "Cada casilla del 3\xD73 exige al menos 5 jugadores v\xE1lidos distintos.",
+    minCandidatesPerCell: 5
+  },
+  medium: {
+    id: "medium",
+    label: "Media (\u22653 opciones)",
+    shortLabel: "Media \xB7 \u22653",
+    description: "Equilibrio entre variedad y reto: m\xEDnimo 3 soluciones v\xE1lidas por casilla.",
+    minCandidatesPerCell: 3
+  },
+  hard: {
+    id: "hard",
+    label: "Dif\xEDcil (\u22651 opci\xF3n)",
+    shortLabel: "Dif\xEDcil \xB7 \u22651",
+    description: "Permite cruces muy exigentes donde puede existir solo 1 respuesta v\xE1lida.",
+    minCandidatesPerCell: 1
+  }
+};
+var DEFAULT_GRID_CATEGORIES = {
+  basicStats: true,
+  advancedStats: false,
+  team: true,
+  conferenceDiv: true,
+  nationality: false,
+  salary: false,
+  draft: false,
+  profile: false
+};
 var GAMES_CONFIG_BOUNDS = {
   minMinutesPerGame: { min: 0, max: 36, step: 1 },
   minGamesPlayed: { min: 1, max: 50, step: 1 },
-  quinielaKeyGameBonus: { min: 1, max: 5, step: 1 }
+  quinielaKeyGameBonus: { min: 1, max: 5, step: 1 },
+  gridMinCandidatesPerCell: { min: 1, max: 12, step: 1 }
 };
 var DEFAULT_GAMES_CONFIG_VALUES = {
   enabled: true,
@@ -30462,12 +31062,17 @@ var DEFAULT_GAMES_CONFIG_VALUES = {
   minGamesPlayed: 10,
   mysteryOpeningClueMode: "alternate",
   practiceModeEnabled: true,
-  quinielaKeyGameBonus: 2
+  quinielaKeyGameBonus: 2,
+  gridSeasons: ["2026-27"],
+  gridDifficultyPreset: "medium",
+  gridMinCandidatesPerCell: 3,
+  gridCategories: { ...DEFAULT_GRID_CATEGORIES }
 };
 var DEFAULT_GAMES_CONFIG = {
   ...DEFAULT_GAMES_CONFIG_VALUES,
   updatedAt: 0
 };
+var GRID_SEASON_ORDER = ["2026-27", "2025-26", "career"];
 function clampInt4(raw, min, max, fallback) {
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
@@ -30484,6 +31089,43 @@ function normalizeOpeningClueMode(raw) {
     return raw;
   }
   return DEFAULT_GAMES_CONFIG_VALUES.mysteryOpeningClueMode;
+}
+function normalizeGridSeasons(raw) {
+  if (!Array.isArray(raw)) return [...DEFAULT_GAMES_CONFIG_VALUES.gridSeasons];
+  const validSet = /* @__PURE__ */ new Set();
+  for (const item of raw) {
+    if (item === "2026-27" || item === "2025-26" || item === "career") {
+      validSet.add(item);
+    }
+  }
+  const ordered = GRID_SEASON_ORDER.filter((s) => validSet.has(s));
+  return ordered.length > 0 ? ordered : ["2026-27"];
+}
+function normalizeGridDifficultyPreset(raw) {
+  if (raw === "easy" || raw === "medium" || raw === "hard" || raw === "custom") {
+    return raw;
+  }
+  return DEFAULT_GAMES_CONFIG_VALUES.gridDifficultyPreset;
+}
+function normalizeGridCategories(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const d = DEFAULT_GRID_CATEGORIES;
+  const out = {
+    basicStats: typeof src.basicStats === "boolean" ? src.basicStats : d.basicStats,
+    advancedStats: typeof src.advancedStats === "boolean" ? src.advancedStats : d.advancedStats,
+    team: typeof src.team === "boolean" ? src.team : d.team,
+    conferenceDiv: typeof src.conferenceDiv === "boolean" ? src.conferenceDiv : d.conferenceDiv,
+    nationality: typeof src.nationality === "boolean" ? src.nationality : d.nationality,
+    salary: typeof src.salary === "boolean" ? src.salary : d.salary,
+    draft: typeof src.draft === "boolean" ? src.draft : d.draft,
+    profile: typeof src.profile === "boolean" ? src.profile : d.profile
+  };
+  const anyEnabled = Object.values(out).some(Boolean);
+  if (!anyEnabled) {
+    out.basicStats = true;
+    out.team = true;
+  }
+  return out;
 }
 function normalizeGamesConfig(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
@@ -30510,6 +31152,21 @@ function normalizeGamesConfig(raw) {
       minGamesPlayed = presetMeta.minGamesPlayed;
     }
   }
+  let gridDifficultyPreset = normalizeGridDifficultyPreset(src.gridDifficultyPreset);
+  let gridMinCandidatesPerCell = clampInt4(
+    src.gridMinCandidatesPerCell,
+    GAMES_CONFIG_BOUNDS.gridMinCandidatesPerCell.min,
+    GAMES_CONFIG_BOUNDS.gridMinCandidatesPerCell.max,
+    gridDifficultyPreset !== "custom" ? GRID_DIFFICULTY_PRESETS[gridDifficultyPreset].minCandidatesPerCell : d.gridMinCandidatesPerCell
+  );
+  if (gridDifficultyPreset !== "custom") {
+    const expected = GRID_DIFFICULTY_PRESETS[gridDifficultyPreset].minCandidatesPerCell;
+    if (src.gridMinCandidatesPerCell === void 0) {
+      gridMinCandidatesPerCell = expected;
+    } else if (gridMinCandidatesPerCell !== expected) {
+      gridDifficultyPreset = "custom";
+    }
+  }
   return {
     enabled: typeof src.enabled === "boolean" ? src.enabled : d.enabled,
     mysteryEnabled: typeof src.mysteryEnabled === "boolean" ? src.mysteryEnabled : d.mysteryEnabled,
@@ -30526,6 +31183,10 @@ function normalizeGamesConfig(raw) {
       GAMES_CONFIG_BOUNDS.quinielaKeyGameBonus.max,
       d.quinielaKeyGameBonus
     ),
+    gridSeasons: normalizeGridSeasons(src.gridSeasons),
+    gridDifficultyPreset,
+    gridMinCandidatesPerCell,
+    gridCategories: normalizeGridCategories(src.gridCategories),
     updatedAt: typeof src.updatedAt === "number" && Number.isFinite(src.updatedAt) ? src.updatedAt : 0
   };
 }
@@ -31470,6 +32131,8 @@ var DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG = {
   imminentOtherWithin: 3,
   streakMilestoneEnabled: true,
   streakBrokenEnabled: true,
+  streakAllowBothActiveAndBroken: true,
+  streakCrossSeasonEnabled: true,
   streakMinGames: 8,
   teamWinStreakEnabled: true,
   teamWinStreakMin: 5,
@@ -31606,6 +32269,8 @@ function sanitizeMilestoneNotificationsConfig(values) {
     imminentOtherWithin: numClamp(values?.imminentOtherWithin, d.imminentOtherWithin, 1, 15),
     streakMilestoneEnabled: boolVal(values?.streakMilestoneEnabled, d.streakMilestoneEnabled),
     streakBrokenEnabled: boolVal(values?.streakBrokenEnabled, d.streakBrokenEnabled),
+    streakAllowBothActiveAndBroken: boolVal(values?.streakAllowBothActiveAndBroken, d.streakAllowBothActiveAndBroken),
+    streakCrossSeasonEnabled: boolVal(values?.streakCrossSeasonEnabled, d.streakCrossSeasonEnabled),
     streakMinGames: numClamp(values?.streakMinGames, d.streakMinGames, 0, 25),
     teamWinStreakEnabled: boolVal(values?.teamWinStreakEnabled, d.teamWinStreakEnabled),
     teamWinStreakMin: numClamp(values?.teamWinStreakMin, d.teamWinStreakMin, 0, 25),
@@ -37117,6 +37782,90 @@ function mapNotifIdToTriggerKey(notifId) {
   if (id.startsWith("tstreak:") || id.startsWith("tstreakbrk:") || id.startsWith("tlossstreak:")) return "teamWinStreakEnabled";
   return null;
 }
+function buildCrossSeasonGamesMap(full) {
+  const map = /* @__PURE__ */ new Map();
+  if (!full || !Array.isArray(full.allPlayers)) return map;
+  for (const pl of full.allPlayers) {
+    if (!pl || !pl.id || !Array.isArray(pl.games) || pl.games.length === 0) continue;
+    const sorted = [...pl.games].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    map.set(String(pl.id), sorted);
+  }
+  return map;
+}
+function resolveStreakGamesDesc(playerId, seasonGamesDesc, crossSeasonGamesMap, maxDateIso = "") {
+  if (!crossSeasonGamesMap) return seasonGamesDesc;
+  const combined = crossSeasonGamesMap.get(String(playerId));
+  if (!combined || combined.length === 0) return seasonGamesDesc;
+  const filtered = maxDateIso ? combined.filter((g) => String(g.date || "").slice(0, 10) <= maxDateIso) : combined;
+  return filtered.length > 0 ? filtered : seasonGamesDesc;
+}
+function resolveBrokenStreakSeverity(run, requiredGames) {
+  if (run >= Math.max(20, requiredGames + 10)) return "epic";
+  if (run >= requiredGames + 4) return "high";
+  return "info";
+}
+function evaluatePlayerStreakCandidates(streakGamesDesc, rules, opts) {
+  const streakBrokenEnabled = opts?.streakBrokenEnabled !== false;
+  const allowBothActiveAndBroken = opts?.allowBothActiveAndBroken !== false;
+  const includeDetails = opts?.includeDetails !== false;
+  const latestG = streakGamesDesc[0];
+  if (!latestG) return { active: null, broken: null };
+  let bestActive = null;
+  let bestBroken = null;
+  for (const sr of rules) {
+    if (streakGamesDesc.length < sr.requiredGames) continue;
+    const hitLatest = sr.check(latestG);
+    if (hitLatest) {
+      const vals = [];
+      for (const gItem of streakGamesDesc) {
+        if (sr.check(gItem)) vals.push(sr.val(gItem));
+        else break;
+      }
+      const activeRun = vals.length;
+      if (activeRun >= sr.requiredGames) {
+        const cand = {
+          kind: "active",
+          run: activeRun,
+          requiredGames: sr.requiredGames,
+          priority: sr.priority,
+          ruleId: sr.rule.id,
+          label: includeDetails ? sr.computeExactLabelFromVals(vals) : ""
+        };
+        if (!bestActive || cand.run > bestActive.run || cand.run === bestActive.run && cand.priority < bestActive.priority) {
+          bestActive = cand;
+        }
+      }
+    } else if (streakBrokenEnabled) {
+      const vals = [];
+      for (const gItem of streakGamesDesc.slice(1)) {
+        if (sr.check(gItem)) vals.push(sr.val(gItem));
+        else break;
+      }
+      const brokenRun = vals.length;
+      if (brokenRun >= sr.requiredGames) {
+        const avgNum = vals.length > 0 ? vals.reduce((acc, v) => acc + Number(v || 0), 0) / vals.length : null;
+        const cand = {
+          kind: "broken",
+          run: brokenRun,
+          requiredGames: sr.requiredGames,
+          priority: sr.priority,
+          ruleId: sr.rule.id,
+          label: includeDetails ? sr.computeExactLabelFromVals(vals) : "",
+          avgDuringStreak: avgNum !== null && Number.isFinite(avgNum) ? Math.round(avgNum * 10) / 10 : null,
+          unit: sr.unit || "",
+          isBinary: Boolean(sr.isBinary)
+        };
+        if (!bestBroken || cand.run > bestBroken.run || cand.run === bestBroken.run && cand.priority < bestBroken.priority) {
+          bestBroken = cand;
+        }
+      }
+    }
+  }
+  if (!allowBothActiveAndBroken && bestActive) {
+    bestBroken = null;
+  }
+  return { active: bestActive, broken: bestBroken };
+}
 async function getMilestoneNotificationsPayload(forceRefresh = false, overrideConfig = null) {
   const isOverride = Boolean(overrideConfig);
   let cfg = isOverride ? sanitizeMilestoneNotificationsConfig(overrideConfig) : await loadMilestoneNotificationsConfig(forceRefresh);
@@ -37134,6 +37883,8 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
     return milestoneNotificationsCache.value.payload;
   }
   const s27 = await buildSingleSeasonDataset("2026-27", forceRefresh);
+  const fullForCrossSeason = cfg.streakCrossSeasonEnabled !== false ? await getFullLeagueMemory(forceRefresh).catch(() => null) : null;
+  const crossSeasonGamesMap = cfg.streakCrossSeasonEnabled !== false && fullForCrossSeason ? buildCrossSeasonGamesMap(fullForCrossSeason) : null;
   const players = [...s27?.playersById?.values() || []];
   const teams = [...s27?.teamsByAbbr?.values() || []];
   cfg = applyNbaAvgAutoToConfig(cfg, players, teams).effectiveCfg;
@@ -37670,85 +38421,48 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
       const latestG = gamesDesc[0];
       const latestGDate = String(latestG.date || "").slice(0, 10);
       if (activeDatesSet.has(latestGDate)) {
-        let bestCandidate = null;
-        for (const sr of unifiedPlayerStreakRules) {
-          if (gamesDesc.length < sr.requiredGames) continue;
-          const hitLatest = sr.check(latestG);
-          if (hitLatest) {
-            const vals = [];
-            for (const gItem of gamesDesc) {
-              if (sr.check(gItem)) vals.push(sr.val(gItem));
-              else break;
-            }
-            const activeRun = vals.length;
-            const isStreakMilestone = activeRun >= sr.requiredGames;
-            if (isStreakMilestone) {
-              const cand = {
-                kind: "active",
-                run: activeRun,
-                requiredGames: sr.requiredGames,
-                priority: sr.priority,
-                ruleId: sr.rule.id,
-                label: sr.computeExactLabelFromVals(vals)
-              };
-              if (!bestCandidate || bestCandidate.kind === "broken" && cand.kind === "active" || bestCandidate.kind === cand.kind && (cand.run > bestCandidate.run || cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)) {
-                bestCandidate = cand;
-              }
-            }
-          } else if (cfg.streakBrokenEnabled !== false) {
-            const vals = [];
-            for (const gItem of gamesDesc.slice(1)) {
-              if (sr.check(gItem)) vals.push(sr.val(gItem));
-              else break;
-            }
-            const brokenRun = vals.length;
-            if (brokenRun >= sr.requiredGames) {
-              const cand = {
-                kind: "broken",
-                run: brokenRun,
-                requiredGames: sr.requiredGames,
-                priority: sr.priority,
-                ruleId: sr.rule.id,
-                label: sr.computeExactLabelFromVals(vals)
-              };
-              if (!bestCandidate || bestCandidate.kind === "broken" && (cand.run > bestCandidate.run || cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)) {
-                bestCandidate = cand;
-              }
-            }
+        const streakGamesDesc = resolveStreakGamesDesc(p.id, gamesDesc, crossSeasonGamesMap, latestGDate);
+        const { active: activeCand, broken: brokenCand } = evaluatePlayerStreakCandidates(
+          streakGamesDesc,
+          unifiedPlayerStreakRules,
+          {
+            streakBrokenEnabled: cfg.streakBrokenEnabled !== false,
+            allowBothActiveAndBroken: cfg.streakAllowBothActiveAndBroken !== false,
+            includeDetails: true
           }
+        );
+        if (activeCand) {
+          pushNotif({
+            id: `stk:${p.id}:${activeCand.ruleId}:${activeCand.run}`,
+            category: "streak",
+            severity: activeCand.run >= activeCand.requiredGames + 4 ? "epic" : "high",
+            title: `Racha vigente de ${p.name}: ${activeCand.run} partidos seguidos`,
+            detail: `Encadena ${activeCand.run} encuentros consecutivos logrando ${activeCand.label} (${latestG.teamAbbr || p.teamAbbr}).`,
+            badgeText: `Racha ${activeCand.run} PJ`,
+            date: latestGDate,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr: latestG.teamAbbr || p.teamAbbr,
+            eventId: latestG.eventId
+          }, 79 + Math.min(10, activeCand.run - activeCand.requiredGames));
         }
-        if (bestCandidate) {
-          if (bestCandidate.kind === "active") {
-            pushNotif({
-              id: `stk:${p.id}:${bestCandidate.ruleId}:${bestCandidate.run}`,
-              category: "streak",
-              severity: bestCandidate.run >= bestCandidate.requiredGames + 4 ? "epic" : "high",
-              title: `Racha vigente de ${p.name}: ${bestCandidate.run} partidos seguidos`,
-              detail: `Encadena ${bestCandidate.run} encuentros consecutivos logrando ${bestCandidate.label} (${latestG.teamAbbr || p.teamAbbr}).`,
-              badgeText: `Racha ${bestCandidate.run} PJ`,
-              date: latestGDate,
-              entityType: "player",
-              entityId: p.id,
-              entityName: p.name,
-              teamAbbr: latestG.teamAbbr || p.teamAbbr,
-              eventId: latestG.eventId
-            }, 79 + Math.min(10, bestCandidate.run - bestCandidate.requiredGames));
-          } else {
-            pushNotif({
-              id: `stkbrk:${p.id}:${bestCandidate.ruleId}:${latestG.eventId}`,
-              category: "streak",
-              severity: "info",
-              title: `Fin de racha de ${p.name} (${bestCandidate.run} PJ)`,
-              detail: `Se corta su serie de ${bestCandidate.run} partidos consecutivos con ${bestCandidate.label} ante ${latestG.opponentAbbr}.`,
-              badgeText: `Fin ${bestCandidate.run} PJ`,
-              date: latestGDate,
-              entityType: "player",
-              entityId: p.id,
-              entityName: p.name,
-              teamAbbr: latestG.teamAbbr || p.teamAbbr,
-              eventId: latestG.eventId
-            }, 48);
-          }
+        if (brokenCand) {
+          const avgSuffix = !brokenCand.isBinary && brokenCand.avgDuringStreak !== null && brokenCand.unit ? ` (promediaba ${brokenCand.avgDuringStreak} ${brokenCand.unit} en la serie)` : "";
+          pushNotif({
+            id: `stkbrk:${p.id}:${brokenCand.ruleId}:${latestG.eventId}`,
+            category: "streak",
+            severity: resolveBrokenStreakSeverity(brokenCand.run, brokenCand.requiredGames),
+            title: `Fin de racha de ${p.name} (${brokenCand.run} PJ)`,
+            detail: `Se corta su serie de ${brokenCand.run} partidos consecutivos con ${brokenCand.label} ante ${latestG.opponentAbbr}${avgSuffix}.`,
+            badgeText: `Fin ${brokenCand.run} PJ`,
+            date: latestGDate,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr: latestG.teamAbbr || p.teamAbbr,
+            eventId: latestG.eventId
+          }, 58 + Math.min(24, brokenCand.run - brokenCand.requiredGames));
         }
       }
     }
@@ -38114,6 +38828,8 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
 async function getMilestoneNotificationsSeasonCounts(rawConfig) {
   const baseCfg = sanitizeMilestoneNotificationsConfig(rawConfig || getMilestoneNotificationsConfig());
   const s27 = await buildSingleSeasonDataset("2026-27", false);
+  const fullForPreviewCrossSeason = baseCfg.streakCrossSeasonEnabled !== false ? await getFullLeagueMemory(false).catch(() => null) : null;
+  const previewCrossSeasonGamesMap = baseCfg.streakCrossSeasonEnabled !== false && fullForPreviewCrossSeason ? buildCrossSeasonGamesMap(fullForPreviewCrossSeason) : null;
   const players = [...s27?.playersById?.values() || []];
   const teams = [...s27?.teamsByAbbr?.values() || []];
   const { effectiveCfg: cfg, nbaAvgMeta } = applyNbaAvgAutoToConfig(baseCfg, players, teams);
@@ -38392,38 +39108,25 @@ async function getMilestoneNotificationsSeasonCounts(rawConfig) {
       const latestG = gamesDesc[0];
       const latestGDate = String(latestG.date || "").slice(0, 10);
       if (activeDatesSet.has(latestGDate)) {
-        let bestCandidate = null;
-        for (const sr of previewPlayerStreakRules) {
-          if (gamesDesc.length < sr.requiredGames) continue;
-          if (sr.check(latestG)) {
-            let activeRun = 0;
-            for (const gItem of gamesDesc) {
-              if (sr.check(gItem)) activeRun++;
-              else break;
-            }
-            const isStreakMilestone = activeRun >= sr.requiredGames;
-            if (isStreakMilestone) {
-              const cand = { kind: "active", run: activeRun, requiredGames: sr.requiredGames, priority: sr.priority };
-              if (!bestCandidate || bestCandidate.kind === "broken" && cand.kind === "active" || bestCandidate.kind === cand.kind && (cand.run > bestCandidate.run || cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)) {
-                bestCandidate = cand;
-              }
-            }
-          } else if (cfg.streakBrokenEnabled !== false) {
-            let brokenRun = 0;
-            for (const gItem of gamesDesc.slice(1)) {
-              if (sr.check(gItem)) brokenRun++;
-              else break;
-            }
-            if (brokenRun >= sr.requiredGames) {
-              const cand = { kind: "broken", run: brokenRun, requiredGames: sr.requiredGames, priority: sr.priority };
-              if (!bestCandidate || bestCandidate.kind === "broken" && (cand.run > bestCandidate.run || cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)) {
-                bestCandidate = cand;
-              }
-            }
+        const streakGamesDesc = resolveStreakGamesDesc(p.id, gamesDesc, previewCrossSeasonGamesMap, latestGDate);
+        const { active: activeCand, broken: brokenCand } = evaluatePlayerStreakCandidates(
+          streakGamesDesc,
+          previewPlayerStreakRules,
+          {
+            streakBrokenEnabled: cfg.streakBrokenEnabled !== false,
+            allowBothActiveAndBroken: cfg.streakAllowBothActiveAndBroken !== false,
+            includeDetails: false
+          }
+        );
+        if (activeCand) {
+          const stkSev = activeCand.run >= activeCand.requiredGames + 4 ? "epic" : "high";
+          recentRawCounts.streakMilestoneEnabled += 1;
+          if (passesMinSeverity(stkSev)) {
+            recentCounts.streakMilestoneEnabled += 1;
           }
         }
-        if (bestCandidate) {
-          const stkSev = bestCandidate.kind === "active" ? bestCandidate.run >= bestCandidate.requiredGames + 4 ? "epic" : "high" : "info";
+        if (brokenCand) {
+          const stkSev = resolveBrokenStreakSeverity(brokenCand.run, brokenCand.requiredGames);
           recentRawCounts.streakMilestoneEnabled += 1;
           if (passesMinSeverity(stkSev)) {
             recentCounts.streakMilestoneEnabled += 1;
@@ -39193,6 +39896,7 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
   );
   const unifiedPlayerStreakRules = compileUnifiedPlayerStreakRules(activeAutoStreaksNow, cfg.streakMinGames);
   const unifiedTeamStreakCfg = getUnifiedTeamWinLossStreakConfig(activeAutoStreaksNow, cfg.teamWinStreakMin);
+  const gamedayCrossSeasonGamesMap = cfg.streakCrossSeasonEnabled !== false && full ? buildCrossSeasonGamesMap(full) : null;
   const specialGamesForDate = (specialGames || []).filter(
     (sg) => String(sg?.date || "").slice(0, 10) === selectedDate
   );
@@ -39650,87 +40354,55 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
       const latestG = gamesDescUpToDate[0];
       const latestGDate = String(latestG?.date || "").slice(0, 10);
       if (latestG && latestGDate === selectedDate) {
-        let bestCandidate = null;
-        for (const sr of unifiedPlayerStreakRules) {
-          if (gamesDescUpToDate.length < sr.requiredGames) continue;
-          const hitLatest = sr.check(latestG);
-          if (hitLatest) {
-            const vals = [];
-            for (const gItem of gamesDescUpToDate) {
-              if (sr.check(gItem)) vals.push(sr.val(gItem));
-              else break;
-            }
-            const activeRun = vals.length;
-            const isStreakMilestone = activeRun >= sr.requiredGames;
-            if (isStreakMilestone) {
-              const cand = {
-                kind: "active",
-                run: activeRun,
-                requiredGames: sr.requiredGames,
-                priority: sr.priority,
-                ruleId: sr.rule.id,
-                label: sr.computeExactLabelFromVals(vals)
-              };
-              if (!bestCandidate || bestCandidate.kind === "broken" && cand.kind === "active" || bestCandidate.kind === cand.kind && (cand.run > bestCandidate.run || cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)) {
-                bestCandidate = cand;
-              }
-            }
-          } else if (cfg.streakBrokenEnabled !== false) {
-            const vals = [];
-            for (const gItem of gamesDescUpToDate.slice(1)) {
-              if (sr.check(gItem)) vals.push(sr.val(gItem));
-              else break;
-            }
-            const brokenRun = vals.length;
-            if (brokenRun >= sr.requiredGames) {
-              const cand = {
-                kind: "broken",
-                run: brokenRun,
-                requiredGames: sr.requiredGames,
-                priority: sr.priority,
-                ruleId: sr.rule.id,
-                label: sr.computeExactLabelFromVals(vals)
-              };
-              if (!bestCandidate || bestCandidate.kind === "broken" && (cand.run > bestCandidate.run || cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)) {
-                bestCandidate = cand;
-              }
-            }
+        const streakGamesDesc = resolveStreakGamesDesc(
+          p.id,
+          gamesDescUpToDate,
+          gamedayCrossSeasonGamesMap,
+          selectedDate
+        );
+        const { active: activeCand, broken: brokenCand } = evaluatePlayerStreakCandidates(
+          streakGamesDesc,
+          unifiedPlayerStreakRules,
+          {
+            streakBrokenEnabled: cfg.streakBrokenEnabled !== false,
+            allowBothActiveAndBroken: cfg.streakAllowBothActiveAndBroken !== false,
+            includeDetails: true
           }
+        );
+        if (activeCand) {
+          pushAlert({
+            id: `stk:${p.id}:${activeCand.ruleId}:${activeCand.run}`,
+            category: "streak",
+            severity: activeCand.run >= activeCand.requiredGames + 4 ? "epic" : "high",
+            title: `Racha vigente de ${p.name}: ${activeCand.run} partidos seguidos`,
+            detail: `Encadena ${activeCand.run} encuentros consecutivos logrando ${activeCand.label} (${latestG.teamAbbr || p.teamAbbr}).`,
+            badgeText: `Racha ${activeCand.run} PJ`,
+            date: latestGDate,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr: latestG.teamAbbr || p.teamAbbr,
+            eventId: latestG.eventId,
+            opponentAbbr: latestG.opponentAbbr
+          }, 79 + Math.min(10, activeCand.run - activeCand.requiredGames));
         }
-        if (bestCandidate) {
-          if (bestCandidate.kind === "active") {
-            pushAlert({
-              id: `stk:${p.id}:${bestCandidate.ruleId}:${bestCandidate.run}`,
-              category: "streak",
-              severity: bestCandidate.run >= bestCandidate.requiredGames + 4 ? "epic" : "high",
-              title: `Racha vigente de ${p.name}: ${bestCandidate.run} partidos seguidos`,
-              detail: `Encadena ${bestCandidate.run} encuentros consecutivos logrando ${bestCandidate.label} (${latestG.teamAbbr || p.teamAbbr}).`,
-              badgeText: `Racha ${bestCandidate.run} PJ`,
-              date: latestGDate,
-              entityType: "player",
-              entityId: p.id,
-              entityName: p.name,
-              teamAbbr: latestG.teamAbbr || p.teamAbbr,
-              eventId: latestG.eventId,
-              opponentAbbr: latestG.opponentAbbr
-            }, 79 + Math.min(10, bestCandidate.run - bestCandidate.requiredGames));
-          } else {
-            pushAlert({
-              id: `stkbrk:${p.id}:${bestCandidate.ruleId}:${latestG.eventId}`,
-              category: "streak",
-              severity: "info",
-              title: `Fin de racha de ${p.name} (${bestCandidate.run} PJ)`,
-              detail: `Se corta su serie de ${bestCandidate.run} partidos consecutivos con ${bestCandidate.label} ante ${latestG.opponentAbbr}.`,
-              badgeText: `Fin ${bestCandidate.run} PJ`,
-              date: latestGDate,
-              entityType: "player",
-              entityId: p.id,
-              entityName: p.name,
-              teamAbbr: latestG.teamAbbr || p.teamAbbr,
-              eventId: latestG.eventId,
-              opponentAbbr: latestG.opponentAbbr
-            }, 48);
-          }
+        if (brokenCand) {
+          const avgSuffix = !brokenCand.isBinary && brokenCand.avgDuringStreak !== null && brokenCand.unit ? ` (promediaba ${brokenCand.avgDuringStreak} ${brokenCand.unit} en la serie)` : "";
+          pushAlert({
+            id: `stkbrk:${p.id}:${brokenCand.ruleId}:${latestG.eventId}`,
+            category: "streak",
+            severity: resolveBrokenStreakSeverity(brokenCand.run, brokenCand.requiredGames),
+            title: `Fin de racha de ${p.name} (${brokenCand.run} PJ)`,
+            detail: `Se corta su serie de ${brokenCand.run} partidos consecutivos con ${brokenCand.label} ante ${latestG.opponentAbbr}${avgSuffix}.`,
+            badgeText: `Fin ${brokenCand.run} PJ`,
+            date: latestGDate,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr: latestG.teamAbbr || p.teamAbbr,
+            eventId: latestG.eventId,
+            opponentAbbr: latestG.opponentAbbr
+          }, 58 + Math.min(24, brokenCand.run - brokenCand.requiredGames));
         }
       }
     }
@@ -40373,6 +41045,13 @@ async function getCareerLeadersPayload(scope = "regular") {
     getPlayerBiosMap(false)
   ]);
   return getCareerLeadersResponse(scope, s27, biosById);
+}
+async function getGridHistoryIndexPayload() {
+  const [s27, biosById] = await Promise.all([
+    buildSingleSeasonDataset("2026-27", false),
+    getPlayerBiosMap(false)
+  ]);
+  return getGridHistoryIndexResponse(s27, biosById);
 }
 async function getCareerHighPacePayload(overrideConfig = null) {
   const [s27, biosById, storedCfg] = await Promise.all([
@@ -41163,6 +41842,8 @@ var milestoneNotificationsBodySchema = z.strictObject({
   imminentOtherWithin: z.coerce.number().int().min(1).max(15),
   streakMilestoneEnabled: z.boolean(),
   streakBrokenEnabled: z.boolean().optional(),
+  streakAllowBothActiveAndBroken: z.boolean().optional(),
+  streakCrossSeasonEnabled: z.boolean().optional(),
   streakMinGames: z.coerce.number().int().min(0).max(25),
   streakPtsThreshold: z.coerce.number().int().min(0).max(100).optional(),
   teamWinStreakEnabled: z.boolean(),
@@ -41400,6 +42081,16 @@ var archiveConsolidateBodySchema = z.strictObject({
   preserveChroniclesOnSeal: z.boolean().optional(),
   skipExternalRefresh: z.boolean().optional()
 });
+var gridCategoriesSchema = z.strictObject({
+  basicStats: z.boolean(),
+  advancedStats: z.boolean(),
+  team: z.boolean(),
+  conferenceDiv: z.boolean(),
+  nationality: z.boolean(),
+  salary: z.boolean(),
+  draft: z.boolean(),
+  profile: z.boolean()
+});
 var gamesConfigBodySchema = z.strictObject({
   enabled: z.boolean(),
   mysteryEnabled: z.boolean(),
@@ -41415,7 +42106,17 @@ var gamesConfigBodySchema = z.strictObject({
     error: "Modo de pista inicial no v\xE1lido."
   }),
   practiceModeEnabled: z.boolean(),
-  quinielaKeyGameBonus: z.coerce.number({ error: "El bono del Partido Clave debe ser un n\xFAmero entero." }).int("El bono del Partido Clave debe ser un n\xFAmero entero.").min(1, "El bono m\xEDnimo es +1.").max(5, "El bono m\xE1ximo es +5.")
+  quinielaKeyGameBonus: z.coerce.number({ error: "El bono del Partido Clave debe ser un n\xFAmero entero." }).int("El bono del Partido Clave debe ser un n\xFAmero entero.").min(1, "El bono m\xEDnimo es +1.").max(5, "El bono m\xE1ximo es +5."),
+  gridSeasons: z.array(
+    z.enum(["2026-27", "2025-26", "career"], {
+      error: "Temporada de Rejilla no v\xE1lida."
+    })
+  ).min(1, "Debe activar al menos una temporada para la Rejilla.").max(3, "Demasiadas temporadas para la Rejilla.").optional(),
+  gridDifficultyPreset: z.enum(["easy", "medium", "hard", "custom"], {
+    error: "Dificultad de Rejilla no v\xE1lida."
+  }).optional(),
+  gridMinCandidatesPerCell: z.coerce.number({ error: "El m\xEDnimo de opciones por casilla debe ser un n\xFAmero entero." }).int("El m\xEDnimo de opciones por casilla debe ser un n\xFAmero entero.").min(1, "El m\xEDnimo de opciones por casilla es 1.").max(12, "El m\xE1ximo de opciones por casilla es 12.").optional(),
+  gridCategories: gridCategoriesSchema.optional()
 });
 
 // src/server/securityMiddleware.ts
@@ -43619,9 +44320,20 @@ function cleanPlayerDisplayName(raw) {
 function splitEspnTransactionDescription(rawDescription) {
   const cleaned = String(rawDescription || "").replace(/\s+/g, " ").trim();
   if (!cleaned) return [];
-  const protectedText = cleaned.replace(/\b(Jr|Sr|St|Dr|Mr|Ms|No)\./g, "$1__DOT__").replace(/\b([A-Z])\.([A-Z])\./g, "$1__DOT__$2__DOT__").replace(/\b(L\.A|N\.Y|O\.K\.C)\./g, (m) => m.replace(/\./g, "__DOT__"));
+  const protectedText = cleaned.replace(/\b(Jr|Sr|St|Dr|Mr|Ms|No)\./g, "$1__DOT__").replace(/\b(Gs|Fs|Cs|PG|SG|SF|PF|G|F|C)\.\s+(?=[A-Z])/g, "$1 ").replace(/\b([A-Z])\.([A-Z])\./g, "$1__DOT__$2__DOT__").replace(/\b(L\.A|N\.Y|O\.K\.C)\./g, (m) => m.replace(/\./g, "__DOT__"));
   const parts = protectedText.split(/\.\s+(?=[A-Z])/).map((s) => s.replace(/__DOT__/g, ".").trim()).filter((s) => s.length >= 6).map((s) => s.endsWith(".") ? s : `${s}.`);
   return parts.length > 0 ? parts : [cleaned];
+}
+function isNonPlayerStaffTransaction(description) {
+  const low = String(description || "").toLowerCase();
+  if (!low) return false;
+  const hasStaffRole = /\b(head coach|assistant coach|associate head coach|coaching staff|general manager|president of basketball operations|vice president|director of scouting|team president|chief executive|basketball operations|front office)\b/i.test(
+    low
+  );
+  if (!hasStaffRole) return false;
+  return /\b(fired|hired|named|promoted|dismissed|relieved|stepped down|parted ways|resigned|agreed to|signed .* (?:coach|general manager|president)|extended .* (?:coach|general manager|president))\b/i.test(
+    low
+  );
 }
 function getCategoryLabelEs(category) {
   switch (category) {
@@ -44443,6 +45155,7 @@ function buildTransactionsFromFeeds(params) {
     if (!teamAbbr) continue;
     const parts = splitEspnTransactionDescription(String(row?.description || ""));
     for (const sentence of parts) {
+      if (isNonPlayerStaffTransaction(sentence)) continue;
       espnSentences.push({
         date: isoDate,
         teamAbbr,
@@ -44868,55 +45581,75 @@ function buildTransactionsFromFeeds(params) {
       addUniqueAssets(mySide.sent, parsed.sentAssets);
       continue;
     }
+    if (isNonPlayerStaffTransaction(espnItem.sentence)) continue;
     const contractTerms = extractContractTerms(espnItem.sentence, espnItem.category);
-    const players = applySalaryFallbackToPlayers(
+    const extractedPlayers = applySalaryFallbackToPlayers(
       extractPlayersFromSentence(espnItem.sentence, catalog),
       espnItem.category,
       contractTerms,
       [espnItem.sentence],
       catalog.thresholds
     );
-    const primaryPlayerKey = players[0]?.playerId || normalizeTransactionTextKey(players[0]?.name || espnItem.sentence.slice(0, 48));
-    const duplicateOfNba = results.some((ex) => {
-      if (ex.primaryTeamAbbr !== espnItem.teamAbbr) return false;
-      if (dateDiffDays(ex.date, espnItem.date) > 1) return false;
-      if (ex.category === "trade") return false;
-      const exPlayerKeys = ex.players.map(
-        (p) => p.playerId || normalizeTransactionTextKey(p.name)
-      );
-      if (!primaryPlayerKey || !exPlayerKeys.includes(primaryPlayerKey)) return false;
-      if (ex.category === "signing" && espnItem.category === "extension") {
-        ex.category = "extension";
-        ex.categoryLabelEs = getCategoryLabelEs("extension");
-        ex.contractTerms = contractTerms || ex.contractTerms;
-        ex.players = applySalaryFallbackToPlayers(
-          ex.players,
-          "extension",
-          ex.contractTerms,
-          [...ex.rawDescriptions, espnItem.sentence],
-          catalog.thresholds
-        );
-        ex.source = "merged";
-        ex.sourceLabel = "NBA.com + ESPN";
-        if (!ex.rawDescriptions.includes(espnItem.sentence)) {
-          ex.rawDescriptions.push(espnItem.sentence);
+    if (extractedPlayers.length === 0) continue;
+    const uncoveredPlayers = [];
+    for (const player of extractedPlayers) {
+      const matchedExisting = results.find((ex) => {
+        if (ex.primaryTeamAbbr !== espnItem.teamAbbr) return false;
+        if (ex.category === "trade") return false;
+        if (dateDiffDays(ex.date, espnItem.date) > 3) return false;
+        if (!areNonTradeCategoriesCompatible(ex.category, espnItem.category)) return false;
+        return ex.players.some((exP) => transactionPlayersMatch(exP, player));
+      });
+      if (matchedExisting) {
+        if (matchedExisting.source === "nba_official") {
+          matchedExisting.source = "merged";
+          matchedExisting.sourceLabel = "NBA.com + ESPN";
         }
-        const rebuilt = buildDeterministicHeadlineAndSummary({
-          category: ex.category,
-          primaryTeamAbbr: ex.primaryTeamAbbr,
-          teamsInvolved: ex.teamsInvolved,
-          players: ex.players,
-          contractTerms: ex.contractTerms,
-          tradeBreakdown: null,
-          rawDescriptions: ex.rawDescriptions
-        });
-        ex.headlineEs = rebuilt.headlineEs;
-        ex.summaryEs = rebuilt.summaryEs;
-        ex.importanceScore = computeImportanceScore(ex);
+        if (!matchedExisting.rawDescriptions.includes(espnItem.sentence)) {
+          matchedExisting.rawDescriptions.push(espnItem.sentence);
+        }
+        const shouldUpgradeToExtension = matchedExisting.category === "signing" && espnItem.category === "extension";
+        const shouldEnrichTerms = contractTerms !== null && (!matchedExisting.contractTerms || !matchedExisting.contractTerms.totalValueUsd && Boolean(contractTerms.totalValueUsd) || !matchedExisting.contractTerms.years && Boolean(contractTerms.years) || !matchedExisting.contractTerms.optionType && Boolean(contractTerms.optionType));
+        if (shouldUpgradeToExtension || shouldEnrichTerms) {
+          if (shouldUpgradeToExtension) {
+            matchedExisting.category = "extension";
+            matchedExisting.categoryLabelEs = getCategoryLabelEs("extension");
+          }
+          if (contractTerms) {
+            matchedExisting.contractTerms = matchedExisting.contractTerms ? {
+              years: matchedExisting.contractTerms.years ?? contractTerms.years,
+              totalValueUsd: matchedExisting.contractTerms.totalValueUsd ?? contractTerms.totalValueUsd,
+              avgAnnualUsd: matchedExisting.contractTerms.avgAnnualUsd ?? contractTerms.avgAnnualUsd,
+              optionType: matchedExisting.contractTerms.optionType ?? contractTerms.optionType,
+              contractSubtypeEs: contractTerms.contractSubtypeEs || matchedExisting.contractTerms.contractSubtypeEs
+            } : contractTerms;
+          }
+          matchedExisting.players = applySalaryFallbackToPlayers(
+            matchedExisting.players,
+            matchedExisting.category,
+            matchedExisting.contractTerms,
+            matchedExisting.rawDescriptions,
+            catalog.thresholds
+          );
+          const rebuilt = buildDeterministicHeadlineAndSummary({
+            category: matchedExisting.category,
+            primaryTeamAbbr: matchedExisting.primaryTeamAbbr,
+            teamsInvolved: matchedExisting.teamsInvolved,
+            players: matchedExisting.players,
+            contractTerms: matchedExisting.contractTerms,
+            tradeBreakdown: null,
+            rawDescriptions: matchedExisting.rawDescriptions
+          });
+          matchedExisting.headlineEs = rebuilt.headlineEs;
+          matchedExisting.summaryEs = rebuilt.summaryEs;
+          matchedExisting.importanceScore = computeImportanceScore(matchedExisting);
+        }
+      } else {
+        uncoveredPlayers.push(player);
       }
-      return true;
-    });
-    if (duplicateOfNba) continue;
+    }
+    if (uncoveredPlayers.length === 0) continue;
+    const primaryPlayerKey = uncoveredPlayers[0]?.playerId || canonicalPlayerNameKey(uncoveredPlayers[0]?.name || espnItem.sentence.slice(0, 48));
     const dedupeKey = `espn:${espnItem.category}:${espnItem.date}:${espnItem.teamAbbr}:${primaryPlayerKey}`;
     if (dedupeKeySet.has(dedupeKey)) continue;
     dedupeKeySet.add(dedupeKey);
@@ -44924,7 +45657,7 @@ function buildTransactionsFromFeeds(params) {
       category: espnItem.category,
       primaryTeamAbbr: espnItem.teamAbbr,
       teamsInvolved: [espnItem.teamAbbr],
-      players,
+      players: uncoveredPlayers,
       contractTerms,
       tradeBreakdown: null,
       rawDescriptions: [espnItem.sentence]
@@ -44945,13 +45678,13 @@ function buildTransactionsFromFeeds(params) {
       primaryTeamAbbr: espnItem.teamAbbr,
       teamsInvolved: [espnItem.teamAbbr],
       conferences: [getTeamConferenceEn(espnItem.teamAbbr)],
-      players,
+      players: uncoveredPlayers,
       contractTerms,
       tradeBreakdown: null,
       teamCapSnapshots: capSnap ? [capSnap] : [],
       importanceScore: computeImportanceScore({
         category: espnItem.category,
-        players,
+        players: uncoveredPlayers,
         tradeBreakdown: null,
         contractTerms
       })
@@ -45020,7 +45753,7 @@ function buildTransactionsFromFeeds(params) {
       })
     });
   }
-  return sortTransactionsDesc(results);
+  return deduplicateTransactionsList(results);
 }
 function sortTransactionsDesc(items) {
   return [...items].sort((a, b) => {
@@ -45030,6 +45763,265 @@ function sortTransactionsDesc(items) {
     }
     return a.id.localeCompare(b.id);
   });
+}
+function canonicalPlayerNameKey(name) {
+  return normalizeTransactionTextKey(name).replace(/\b(?:jr|sr|ii|iii|iv|v)\b$/g, "").replace(/\s+/g, " ").trim();
+}
+function transactionPlayersMatch(a, b) {
+  if (!a || !b) return false;
+  if (a.playerId && b.playerId && String(a.playerId) === String(b.playerId)) {
+    return true;
+  }
+  const nameA = canonicalPlayerNameKey(a.name || "");
+  const nameB = canonicalPlayerNameKey(b.name || "");
+  return Boolean(nameA && nameB && nameA === nameB);
+}
+function areNonTradeCategoriesCompatible(catA, catB) {
+  if (catA === "trade" || catB === "trade") return false;
+  if (catA === catB) return true;
+  if (catA === "waiver" || catB === "waiver") return false;
+  if (catA === "option" || catB === "option") return false;
+  return true;
+}
+var NON_TRADE_CATEGORY_PRIORITY = {
+  trade: 10,
+  extension: 6,
+  conversion: 5,
+  two_way: 4,
+  option: 4,
+  waiver: 3,
+  signing: 2
+};
+function getSourcePriority(source) {
+  if (source === "merged") return 3;
+  if (source === "nba_official") return 2;
+  return 1;
+}
+function getPicksOriginPriority(origin) {
+  if (origin === "wikipedia") return 4;
+  if (origin === "gemini_search") return 3;
+  if (origin === "future_picks") return 3;
+  if (origin === "espn") return 2;
+  if (origin === "generic") return 1;
+  return 0;
+}
+function isBrokenLegacyGarbageTransaction(tx) {
+  if (tx.category === "trade") return false;
+  const rawJoined = (tx.rawDescriptions || []).join(" ").trim();
+  if (rawJoined && isNonPlayerStaffTransaction(rawJoined)) return true;
+  if (/^waived\s+(?:g|f|c|gs|fs|cs)\.?\s*$/i.test(rawJoined)) return true;
+  const cleanHead = String(tx.headlineEs || "").trim();
+  if (/(?:ficha a|corta a|renueva a)\s*$/i.test(cleanHead)) return true;
+  if ((tx.players || []).length === 0 && /\bcon jugador nba$/i.test(cleanHead)) return true;
+  return false;
+}
+function mergeDuplicatePair(prev, incoming) {
+  const scoreItem = (it) => {
+    let s = getSourcePriority(it.source) * 100;
+    s += (NON_TRADE_CATEGORY_PRIORITY[it.category] || 0) * 15;
+    s += getPicksOriginPriority(it.picksEnrichedOrigin) * 20;
+    if (it.tradeBreakdown) {
+      s += (it.tradeBreakdown.totalPlayersMoved || 0) * 4 + (it.tradeBreakdown.teamCount || 0) * 6;
+    }
+    if (it.contractTerms) s += 12;
+    if (it.players.some((p) => Boolean(p.playerId))) s += 15;
+    if (it.players.some((p) => p.salarySource === "official")) s += 8;
+    if (it.category !== "trade" && it.players.length === 1) s += 10;
+    return s;
+  };
+  const prevScore = scoreItem(prev);
+  const incScore = scoreItem(incoming);
+  const incomingWins = incScore > prevScore || incScore === prevScore && incoming.date >= prev.date;
+  let primary = incomingWins ? { ...incoming } : { ...prev };
+  const secondary = incomingWins ? prev : incoming;
+  if ((secondary.picksEnrichedOrigin === "gemini_search" || secondary.picksEnrichedOrigin === "wikipedia" || secondary.picksEnrichedOrigin === "future_picks") && (primary.picksEnrichedOrigin === "generic" || !primary.picksEnrichedOrigin) && secondary.tradeBreakdown && primary.tradeBreakdown) {
+    const secSidesByAbbr = new Map(secondary.tradeBreakdown.sides.map((s) => [s.teamAbbr, s]));
+    const updatedSides = primary.tradeBreakdown.sides.map((primSide) => {
+      const secSide = secSidesByAbbr.get(primSide.teamAbbr);
+      if (!secSide) return primSide;
+      const secResolvedRec = secSide.received.filter(
+        (a) => (a.kind === "pick" || a.kind === "draft_rights") && (a.pickResolvedSource === "gemini_search" || a.pickResolvedSource === "wikipedia" || a.pickResolvedSource === "future_picks")
+      );
+      const secResolvedSent = secSide.sent.filter(
+        (a) => (a.kind === "pick" || a.kind === "draft_rights") && (a.pickResolvedSource === "gemini_search" || a.pickResolvedSource === "wikipedia" || a.pickResolvedSource === "future_picks")
+      );
+      const received = secResolvedRec.length > 0 ? [
+        ...primSide.received.filter(
+          (a) => !(a.kind === "pick" && a.label === "Consideraci\xF3n de Draft")
+        ),
+        ...secResolvedRec
+      ] : primSide.received;
+      const sent = secResolvedSent.length > 0 ? [
+        ...primSide.sent.filter(
+          (a) => !(a.kind === "pick" && a.label === "Consideraci\xF3n de Draft")
+        ),
+        ...secResolvedSent
+      ] : primSide.sent;
+      return { ...primSide, received, sent };
+    });
+    primary = {
+      ...primary,
+      tradeBreakdown: recomputeTradeBreakdownTotals({
+        ...primary.tradeBreakdown,
+        sides: updatedSides
+      }),
+      picksEnrichedOrigin: secondary.picksEnrichedOrigin
+    };
+  }
+  if (primary.category !== "trade") {
+    const mergedPlayers = primary.players.map((p) => {
+      const matchSec = secondary.players.find((sp) => transactionPlayersMatch(p, sp));
+      if (!matchSec) return p;
+      const useSecSalary = matchSec.salary2026_27 && matchSec.salary2026_27 > 0 && (!p.salary2026_27 || matchSec.salarySource === "official" && p.salarySource !== "official");
+      return {
+        ...p,
+        playerId: p.playerId || matchSec.playerId || null,
+        espnId: p.espnId || matchSec.espnId || null,
+        position: p.position || matchSec.position,
+        salary2026_27: useSecSalary ? matchSec.salary2026_27 : p.salary2026_27,
+        salarySource: useSecSalary ? matchSec.salarySource : p.salarySource,
+        capPct: useSecSalary ? matchSec.capPct : p.capPct
+      };
+    });
+    primary.players = mergedPlayers;
+    if (!primary.contractTerms && secondary.contractTerms) {
+      primary.contractTerms = secondary.contractTerms;
+    }
+    if (primary.source === "nba_official" && secondary.source === "espn" || primary.source === "espn" && secondary.source === "nba_official") {
+      primary.source = "merged";
+      primary.sourceLabel = "NBA.com + ESPN";
+    }
+  }
+  const rawSet = new Set(primary.rawDescriptions || []);
+  for (const desc of secondary.rawDescriptions || []) {
+    if (desc) rawSet.add(desc);
+  }
+  primary.rawDescriptions = Array.from(rawSet);
+  const staleGenericPickSummary = /compensaci[oó]n de draft|consideraci[oó]n de draft/i.test(secondary.summaryEs || "") && (primary.picksEnrichedOrigin === "wikipedia" || primary.picksEnrichedOrigin === "future_picks" || primary.picksEnrichedOrigin === "gemini_search");
+  const justUpgradedPicks = staleGenericPickSummary || (secondary.picksEnrichedOrigin === "generic" || !secondary.picksEnrichedOrigin) && (primary.picksEnrichedOrigin === "future_picks" || primary.picksEnrichedOrigin === "wikipedia" || primary.picksEnrichedOrigin === "gemini_search");
+  if (!justUpgradedPicks && secondary.summaryOrigin === "gemini" && primary.summaryOrigin !== "gemini" && secondary.category === primary.category) {
+    primary = {
+      ...primary,
+      headlineEs: secondary.headlineEs || primary.headlineEs,
+      summaryEs: secondary.summaryEs || primary.summaryEs,
+      summaryOrigin: "gemini"
+    };
+  }
+  return primary;
+}
+function extractTradeGroupKey(tx) {
+  const fromBreakdown = String(tx.tradeBreakdown?.tradeGroupId || "").trim().toLowerCase();
+  if (fromBreakdown) return fromBreakdown.replace(/[^a-z0-9]+/g, "-");
+  const idMatch = /^trade:\d{4}-\d{2}-\d{2}:(.+)$/i.exec(String(tx.id || ""));
+  if (idMatch && idMatch[1]) return idMatch[1].toLowerCase().trim();
+  return null;
+}
+function areTradesSemanticDuplicates(a, b) {
+  if (a.category !== "trade" || b.category !== "trade") return false;
+  if (a.id === b.id) return true;
+  const gA = extractTradeGroupKey(a);
+  const gB = extractTradeGroupKey(b);
+  if (gA && gB && gA === gB) return true;
+  const daysApart = dateDiffDays(a.date, b.date);
+  if (daysApart > 4) return false;
+  const teamsA = [...a.teamsInvolved || []].sort();
+  const teamsB = [...b.teamsInvolved || []].sort();
+  const overlapTeams = teamsA.filter((t) => teamsB.includes(t));
+  if (overlapTeams.length < 2) return false;
+  if (daysApart <= 3 && teamsA.length === teamsB.length && overlapTeams.length === teamsA.length) {
+    return true;
+  }
+  const sharedPlayer = (a.players || []).some(
+    (pA) => (b.players || []).some((pB) => transactionPlayersMatch(pA, pB))
+  );
+  return sharedPlayer;
+}
+function deduplicateTransactionsList(items) {
+  const cleaned = (items || []).filter(
+    (it) => Boolean(it && it.id) && !isBrokenLegacyGarbageTransaction(it)
+  );
+  const tradeItems = cleaned.filter((it) => it.category === "trade");
+  const nonTradeItems = cleaned.filter((it) => it.category !== "trade");
+  const dedupedTrades = [];
+  for (const tx of tradeItems) {
+    const matchIdx = dedupedTrades.findIndex((ex) => areTradesSemanticDuplicates(ex, tx));
+    if (matchIdx === -1) {
+      dedupedTrades.push(tx);
+    } else {
+      dedupedTrades[matchIdx] = mergeDuplicatePair(dedupedTrades[matchIdx], tx);
+    }
+  }
+  const orderedNonTrades = [...nonTradeItems].sort((a, b) => {
+    const multiA = a.players.length > 1 ? 1 : 0;
+    const multiB = b.players.length > 1 ? 1 : 0;
+    if (multiA !== multiB) return multiA - multiB;
+    const srcDiff = getSourcePriority(b.source) - getSourcePriority(a.source);
+    if (srcDiff !== 0) return srcDiff;
+    return b.date.localeCompare(a.date);
+  });
+  const dedupedNonTrades = [];
+  for (const tx of orderedNonTrades) {
+    const exactIdx = dedupedNonTrades.findIndex((ex) => ex.id === tx.id);
+    if (exactIdx !== -1) {
+      dedupedNonTrades[exactIdx] = mergeDuplicatePair(dedupedNonTrades[exactIdx], tx);
+      continue;
+    }
+    if (tx.players.length > 1) {
+      const coveredFlags = tx.players.map((p) => {
+        const matchIdx = dedupedNonTrades.findIndex(
+          (ex) => ex.primaryTeamAbbr === tx.primaryTeamAbbr && dateDiffDays(ex.date, tx.date) <= 3 && areNonTradeCategoriesCompatible(ex.category, tx.category) && ex.players.some((exP) => transactionPlayersMatch(exP, p))
+        );
+        if (matchIdx !== -1) {
+          if (dedupedNonTrades[matchIdx].source === "nba_official" && tx.source === "espn") {
+            dedupedNonTrades[matchIdx] = {
+              ...dedupedNonTrades[matchIdx],
+              source: "merged",
+              sourceLabel: "NBA.com + ESPN",
+              rawDescriptions: Array.from(
+                /* @__PURE__ */ new Set([
+                  ...dedupedNonTrades[matchIdx].rawDescriptions || [],
+                  ...tx.rawDescriptions || []
+                ])
+              )
+            };
+          }
+          return true;
+        }
+        return false;
+      });
+      if (coveredFlags.every(Boolean)) {
+        continue;
+      }
+      if (coveredFlags.some(Boolean)) {
+        const remainingPlayers = tx.players.filter((_, idx) => !coveredFlags[idx]);
+        if (remainingPlayers.length === 0) continue;
+        dedupedNonTrades.push({
+          ...tx,
+          players: remainingPlayers
+        });
+        continue;
+      }
+      dedupedNonTrades.push(tx);
+      continue;
+    }
+    const semIdx = dedupedNonTrades.findIndex((ex) => {
+      if (ex.primaryTeamAbbr !== tx.primaryTeamAbbr) return false;
+      if (dateDiffDays(ex.date, tx.date) > 3) return false;
+      if (!areNonTradeCategoriesCompatible(ex.category, tx.category)) return false;
+      if (tx.players.length > 0 && ex.players.length > 0) {
+        return tx.players.some(
+          (p) => ex.players.some((exP) => transactionPlayersMatch(exP, p))
+        );
+      }
+      return normalizeTransactionTextKey(ex.headlineEs) === normalizeTransactionTextKey(tx.headlineEs);
+    });
+    if (semIdx === -1) {
+      dedupedNonTrades.push(tx);
+    } else {
+      dedupedNonTrades[semIdx] = mergeDuplicatePair(dedupedNonTrades[semIdx], tx);
+    }
+  }
+  return sortTransactionsDesc([...dedupedTrades, ...dedupedNonTrades]);
 }
 function mergeTransactionsArchive(archived, fresh) {
   const byId = /* @__PURE__ */ new Map();
@@ -45045,54 +46037,9 @@ function mergeTransactionsArchive(archived, fresh) {
       byId.set(item.id, item);
       continue;
     }
-    let mergedItem = item;
-    if ((prev.picksEnrichedOrigin === "gemini_search" || prev.picksEnrichedOrigin === "wikipedia") && mergedItem.picksEnrichedOrigin === "generic" && prev.tradeBreakdown && mergedItem.tradeBreakdown) {
-      const prevSidesByAbbr = new Map(prev.tradeBreakdown.sides.map((s) => [s.teamAbbr, s]));
-      const updatedSides = mergedItem.tradeBreakdown.sides.map((freshSide) => {
-        const prevSide = prevSidesByAbbr.get(freshSide.teamAbbr);
-        if (!prevSide) return freshSide;
-        const prevResolvedRec = prevSide.received.filter(
-          (a) => (a.kind === "pick" || a.kind === "draft_rights") && (a.pickResolvedSource === "gemini_search" || a.pickResolvedSource === "wikipedia")
-        );
-        const prevResolvedSent = prevSide.sent.filter(
-          (a) => (a.kind === "pick" || a.kind === "draft_rights") && (a.pickResolvedSource === "gemini_search" || a.pickResolvedSource === "wikipedia")
-        );
-        const received = prevResolvedRec.length > 0 ? [
-          ...freshSide.received.filter(
-            (a) => !(a.kind === "pick" && a.label === "Consideraci\xF3n de Draft")
-          ),
-          ...prevResolvedRec
-        ] : freshSide.received;
-        const sent = prevResolvedSent.length > 0 ? [
-          ...freshSide.sent.filter(
-            (a) => !(a.kind === "pick" && a.label === "Consideraci\xF3n de Draft")
-          ),
-          ...prevResolvedSent
-        ] : freshSide.sent;
-        return { ...freshSide, received, sent };
-      });
-      mergedItem = {
-        ...mergedItem,
-        tradeBreakdown: recomputeTradeBreakdownTotals({
-          ...mergedItem.tradeBreakdown,
-          sides: updatedSides
-        }),
-        picksEnrichedOrigin: prev.picksEnrichedOrigin
-      };
-    }
-    const staleGenericPickSummary = /compensaci[oó]n de draft|consideraci[oó]n de draft/i.test(prev.summaryEs || "") && (mergedItem.picksEnrichedOrigin === "wikipedia" || mergedItem.picksEnrichedOrigin === "future_picks" || mergedItem.picksEnrichedOrigin === "gemini_search");
-    const justUpgradedPicks = staleGenericPickSummary || (prev.picksEnrichedOrigin === "generic" || !prev.picksEnrichedOrigin) && (mergedItem.picksEnrichedOrigin === "future_picks" || mergedItem.picksEnrichedOrigin === "wikipedia" || mergedItem.picksEnrichedOrigin === "gemini_search");
-    if (!justUpgradedPicks && prev.summaryOrigin === "gemini" && mergedItem.summaryOrigin !== "gemini") {
-      mergedItem = {
-        ...mergedItem,
-        headlineEs: prev.headlineEs || mergedItem.headlineEs,
-        summaryEs: prev.summaryEs || mergedItem.summaryEs,
-        summaryOrigin: "gemini"
-      };
-    }
-    byId.set(item.id, mergedItem);
+    byId.set(item.id, mergeDuplicatePair(prev, item));
   }
-  return sortTransactionsDesc(Array.from(byId.values()));
+  return deduplicateTransactionsList(Array.from(byId.values()));
 }
 function computeTransactionsSummary(transactions, referenceDateIso) {
   const todayIso = referenceDateIso || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
@@ -46030,21 +46977,132 @@ function isGameRecapNewsItem(item) {
   }
   return false;
 }
+var SPANISH_SIGNAL_REGEX = /\b(el|la|los|las|un|una|unos|unas|del|al|para|tras|ante|sobre|entre|hasta|desde|seg[uú]n|hacia|pero|aunque|mientras|porque|donde|cuando|como|qu[eé]|qui[eé]n|c[oó]mo|cu[aá]ndo|est[aá]|est[aá]n|ser[aá]|ser[aá]n|fue|fueron|son|han|hay|tiene|tienen|puede|pueden|podr[ií]a|vence|venci[oó]|vencen|gana|gan[oó]|derrota|supera|remonta|firma|ficha|fichaje|traspaso|traspasa|traspasan|renueva|renovaci[oó]n|corta|lesi[oó]n|lesionado|baja|alta|parte|m[eé]dico|partido|partidos|temporada|jornada|equipo|equipos|jugador|jugadores|entrenador|estrella|r[eé]cord|racha|victoria|triunfo|derrotas|puntos|rebotes|asistencias|tapones|triples|rodilla|tobillo|gemelo|hombro|mu[nñ]eca|isquiotibiales|molestias|esguince|cirug[ií]a|multa|multado|sanci[oó]n|sancionado|rumores|actualidad|previa|an[aá]lisis|despachos|mercado|plantilla|banquillo|pr[oó]rroga|hist[oó]rico|hist[oó]rica|pr[oó]ximo|pr[oó]xima|nuevo|nueva|nuevos|nuevas|primero|primera|[uú]ltimo|[uú]ltima|mejor|mejores|m[aá]s|sin|con|por|su|sus|se|le|les|lo)\b/gi;
+var ENGLISH_SIGNAL_REGEX = /\b(the|with|from|after|before|into|about|against|without|through|under|between|around|during|while|because|where|when|what|what['’]s|why|how|who|whose|which|this|that|these|those|their|his|her|him|them|our|your|will|won['’]t|could|would|should|can['’]t|doesn['’]t|didn['’]t|isn['’]t|aren['’]t|has|have|had|been|being|were|was|are|is|says|said|report|reports|reportedly|sources|source|per|according|signs|signed|signing|waives|waived|traded|trades|trading|acquires|acquired|agrees|agreed|extends|extended|hired|fired|dismissed|suspended|fined|ruled|expected|likely|unlikely|set|due|miss|missing|missed|out\s+for|out\s+at\s+least|out\s+indefinitely|returns|returning|returned|beats|beat|downs|tops|topples|edges|routs|rallies|rally|scores|scored|drops|leads|led|guiding|past|over|game|games|season|team|teams|player|players|coach|coaching|head\s+coach|front\s+office|free\s+agent|free\s+agency|contract|extension|injury|injuries|injured|sprain|strain|soreness|surgery|torn|sidelined|concussion|questionable|doubtful|available|unavailable|notes:|rumors:|grades?|winners?|losers?|takeaways?|rankings?|power\s+rankings|mailbag|live\s+chat|subscriber|subscribers|first|second|third|fourth|quarter|halftime|overtime|win|wins|winning|loss|losses|losing|streak|skid|victory|defeat|points|rebounds|assists|blocks|steals|three-pointers|knee|ankle|calf|hamstring|shoulder|wrist|back|hip|foot|groin|guard|forward|center|rookie|veteran|star|stars|more|next|update|updates|latest|breaking|watch|look|here['’]s|still|already|again|now|today|tonight|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/gi;
+var NBA_ALLOWED_LOANWORDS_AND_NAMES = /\b(new york|new orleans|golden state|los angeles|oklahoma city|san antonio|portland trail blazers|trail blazers|timberwolves|all-star game|all-star weekend|all-star|rising stars|play-in|playoffs|nba cup|trade deadline|g league|two-way|buyout|draft|fantasy|career high|season high|buzzer beater|game winner|double-double|triple-double|power ranking|top \d+|rookies|sophomores|coach|day-to-day|dtd|out|questionable|doubtful|probable|mvp|dpoy|roy|sixth man|hall of fame|nba|wnba|ncaa|espn|cbs sports|hoops rumors)\b/gi;
+function looksLikeEnglishHeadlineOrText(text) {
+  const raw = stripHtmlTags(String(text || "")).trim();
+  if (!raw || raw.length < 8) return false;
+  const withoutPrefix = raw.replace(
+    /^(?:Actualidad NBA|Mercado NBA|Rumor NBA|Parte m[eé]dico|R[eé]cord NBA|Previa NBA|Liga NBA):\s*/i,
+    ""
+  ).trim();
+  if (!withoutPrefix) return false;
+  if (/^(?:Sources|Report|NBA Rumors|Injury Notes|[A-Z][a-z]+ Notes|And-Ones|Quick Hits|Hoops Rumors):/i.test(withoutPrefix)) {
+    return true;
+  }
+  const cleaned = withoutPrefix.replace(NBA_ALLOWED_LOANWORDS_AND_NAMES, " ");
+  const hasSpanishAccentsOrPunct = /[áéíóúüñ¡¿]/i.test(withoutPrefix);
+  const esMatches = cleaned.match(SPANISH_SIGNAL_REGEX) || [];
+  const enMatches = cleaned.match(ENGLISH_SIGNAL_REGEX) || [];
+  const esCount = esMatches.length;
+  const enCount = enMatches.length;
+  if (enCount >= 3 && enCount > esCount) return true;
+  if (enCount >= 2 && esCount === 0 && !hasSpanishAccentsOrPunct) return true;
+  if (enCount >= 1 && esCount === 0 && !hasSpanishAccentsOrPunct && /\b(to|for|with|from|after|vs\.?|will|out|signs|waives|trades|notes|rumors)\b/i.test(cleaned)) {
+    return true;
+  }
+  return false;
+}
+function isItemUntranslatedEnglish(item) {
+  if (item.translationSource === "deterministic_es") return true;
+  if (looksLikeEnglishHeadlineOrText(item.headlineEs)) return true;
+  if (item.summaryEs && looksLikeEnglishHeadlineOrText(item.summaryEs)) return true;
+  return false;
+}
 function synthesizeDeterministicSpanishFromEnglish(headlineEn, descriptionEn, category, sourceName, entities) {
   const cleanHead = stripHtmlTags(headlineEn).replace(/\s+/g, " ").trim();
   const cleanDesc = stripHtmlTags(descriptionEn).replace(/\s+/g, " ").trim();
+  const normHead = normalizeTextKey(`${cleanHead} ${cleanDesc}`);
   const playerNames = entities.filter((e) => e.type === "player").map((e) => e.name);
   const teamNames = entities.filter((e) => e.type === "team").map((e) => e.name);
-  const subjectLabel = playerNames.length > 0 && teamNames.length > 0 ? `${playerNames[0]} y ${teamNames[0]}` : playerNames[0] || teamNames.slice(0, 2).join(" y ") || "la liga NBA";
-  const headlinePrefix = {
-    breaking_news: `Actualidad NBA: `,
-    trade_market: `Mercado NBA: `,
-    rumor: `Rumor NBA: `,
-    injury: `Parte m\xE9dico: `,
-    milestone: `R\xE9cord NBA: `,
-    preview: `Previa NBA: `,
-    coaching_league: `Liga NBA: `
-  };
+  const primaryPlayer = playerNames[0] || "";
+  const primaryTeam = teamNames[0] || "";
+  const secondaryTeam = teamNames[1] || "";
+  const subjectLabel = primaryPlayer && primaryTeam ? `${primaryPlayer} y ${primaryTeam}` : primaryPlayer || (secondaryTeam ? `${primaryTeam} y ${secondaryTeam}` : primaryTeam) || "la actualidad de la NBA";
+  let headlineEs = "";
+  switch (category) {
+    case "injury": {
+      const isOut = /\b(out|ruled out|miss|surgery|torn|sidelined|indefinitely)\b/.test(normHead);
+      const isReturn = /\b(return|cleared|available|nearing|back)\b/.test(normHead);
+      if (primaryPlayer && primaryTeam) {
+        headlineEs = isReturn ? `Parte m\xE9dico en ${primaryTeam}: evoluci\xF3n positiva de ${primaryPlayer}` : isOut ? `Parte m\xE9dico en ${primaryTeam}: situaci\xF3n de baja de ${primaryPlayer}` : `Parte m\xE9dico en ${primaryTeam}: novedad f\xEDsica sobre ${primaryPlayer}`;
+      } else if (primaryPlayer) {
+        headlineEs = isReturn ? `Parte m\xE9dico NBA: evoluci\xF3n y regreso de ${primaryPlayer}` : `Parte m\xE9dico NBA: actualizaci\xF3n sobre la lesi\xF3n de ${primaryPlayer}`;
+      } else if (primaryTeam) {
+        headlineEs = `Parte m\xE9dico en ${primaryTeam}: novedades en la enfermer\xEDa`;
+      } else {
+        headlineEs = `Parte m\xE9dico NBA: \xFAltimas novedades f\xEDsicas en la liga`;
+      }
+      break;
+    }
+    case "trade_market": {
+      const isTrade = /\b(trade|traded|blockbuster|deal|swap)\b/.test(normHead);
+      const isSign = /\b(sign|signed|signing|contract|extension|extend|two way|g league)\b/.test(normHead);
+      const isWaive = /\b(waive|waived|buyout|release)\b/.test(normHead);
+      if (isTrade && primaryTeam && secondaryTeam) {
+        headlineEs = primaryPlayer ? `Mercado NBA: movimiento entre ${primaryTeam} y ${secondaryTeam} con ${primaryPlayer}` : `Mercado NBA: operaci\xF3n de traspaso entre ${primaryTeam} y ${secondaryTeam}`;
+      } else if (isWaive && primaryPlayer) {
+        headlineEs = primaryTeam ? `Mercado NBA: ${primaryTeam} decide sobre el futuro de ${primaryPlayer}` : `Mercado NBA: movimiento de corte y mercado en torno a ${primaryPlayer}`;
+      } else if (isSign && primaryPlayer) {
+        headlineEs = primaryTeam ? `Mercado NBA: movimiento contractual de ${primaryTeam} con ${primaryPlayer}` : `Mercado NBA: novedad contractual en torno a ${primaryPlayer}`;
+      } else {
+        headlineEs = `Mercado NBA: \xFAltimos movimientos en torno a ${subjectLabel}`;
+      }
+      break;
+    }
+    case "rumor": {
+      if (primaryPlayer && primaryTeam) {
+        headlineEs = `Rumores NBA: escenario de mercado en ${primaryTeam} con ${primaryPlayer}`;
+      } else if (primaryTeam && secondaryTeam) {
+        headlineEs = `Rumores NBA: movimientos de despachos entre ${primaryTeam} y ${secondaryTeam}`;
+      } else if (primaryTeam) {
+        headlineEs = `Rumores NBA: movimiento de despachos y planes de ${primaryTeam}`;
+      } else if (primaryPlayer) {
+        headlineEs = `Rumores NBA: seguimiento de mercado en torno a ${primaryPlayer}`;
+      } else {
+        headlineEs = `Rumores NBA: \xFAltimos movimientos y sondeos de despachos en la liga`;
+      }
+      break;
+    }
+    case "coaching_league": {
+      const isFine = /\b(fined|fine|suspended|suspension)\b/.test(normHead);
+      const isCoach = /\b(coach|coaching|fired|hired|front office|president|general manager)\b/.test(normHead);
+      if (isFine && primaryPlayer) {
+        headlineEs = `Liga NBA: sanci\xF3n disciplinaria con protagonismo de ${primaryPlayer}`;
+      } else if (isCoach && primaryTeam) {
+        headlineEs = `Banquillos y despachos en ${primaryTeam}: novedad institucional`;
+      } else if (primaryTeam) {
+        headlineEs = `Liga NBA: novedad institucional vinculada a ${primaryTeam}`;
+      } else {
+        headlineEs = `Liga NBA: actualidad institucional, normativa y banquillos`;
+      }
+      break;
+    }
+    case "milestone": {
+      headlineEs = primaryPlayer ? `R\xE9cord NBA: marca destacada firmada por ${primaryPlayer}` : `R\xE9cord NBA: hito destacado en la jornada de la liga`;
+      break;
+    }
+    case "preview": {
+      headlineEs = primaryTeam && secondaryTeam ? `Previa NBA: claves del duelo entre ${primaryTeam} y ${secondaryTeam}` : `Previa NBA: an\xE1lisis previo en torno a ${subjectLabel}`;
+      break;
+    }
+    case "breaking_news":
+    default: {
+      if (primaryPlayer && primaryTeam) {
+        headlineEs = `Actualidad de ${primaryTeam}: novedades en torno a ${primaryPlayer}`;
+      } else if (primaryTeam && secondaryTeam) {
+        headlineEs = `Actualidad NBA: foco en ${primaryTeam} y ${secondaryTeam}`;
+      } else if (primaryTeam) {
+        headlineEs = `Actualidad en ${primaryTeam}: \xFAltima hora de la franquicia`;
+      } else if (primaryPlayer) {
+        headlineEs = `Actualidad NBA: \xFAltima hora sobre ${primaryPlayer}`;
+      } else {
+        headlineEs = `Actualidad NBA: resumen de \xFAltima hora publicado por ${sourceName}`;
+      }
+      break;
+    }
+  }
   const categoryIntro = {
     breaking_news: `Actualidad NBA publicada por ${sourceName} en torno a ${subjectLabel}.`,
     trade_market: `Informaci\xF3n de mercado publicada por ${sourceName} con foco en ${subjectLabel}.`,
@@ -46054,8 +47112,7 @@ function synthesizeDeterministicSpanishFromEnglish(headlineEn, descriptionEn, ca
     preview: `An\xE1lisis previo publicado por ${sourceName} en torno a ${subjectLabel}.`,
     coaching_league: `Novedad institucional y de banquillos publicada por ${sourceName} vinculada a ${subjectLabel}.`
   };
-  const headlineEs = `${headlinePrefix[category]}${cleanHead}`;
-  const summaryEs = cleanDesc ? `${categoryIntro[category]} Abre el informe para consultar el resumen editorial en espa\xF1ol.` : `${categoryIntro[category]} Abre el panel para leer el resumen completo en espa\xF1ol.`;
+  const summaryEs = cleanDesc ? `${categoryIntro[category]} Abre el informe para consultar el resumen editorial completo en espa\xF1ol.` : `${categoryIntro[category]} Abre el panel para leer el an\xE1lisis completo en espa\xF1ol.`;
   return {
     headlineEs,
     summaryEs
@@ -46170,9 +47227,10 @@ function parseEspnNewsArticles(articles, catalog, nowIso, language = "en") {
     );
     const bestImg = (art.images || []).find((img) => isSafeHttpUrl(img.url));
     const sourceUrl = isSafeHttpUrl(art.links?.web?.href) ? art.links.web.href : void 0;
+    const actuallySpanishNative = isSpanishNative && !looksLikeEnglishHeadlineOrText(rawHeadline) && (!rawDesc || !looksLikeEnglishHeadlineOrText(rawDesc));
     let headlineEs = rawHeadline;
     let summaryEs = rawDesc || rawHeadline;
-    if (!isSpanishNative) {
+    if (!actuallySpanishNative) {
       const synth = synthesizeDeterministicSpanishFromEnglish(
         rawHeadline,
         rawDesc,
@@ -46190,7 +47248,7 @@ function parseEspnNewsArticles(articles, catalog, nowIso, language = "en") {
       entities,
       catalog,
       rawHeadline,
-      isSpanishNative ? 4 : 0
+      actuallySpanishNative ? 4 : 0
     );
     const idSeed = String(art.id || art.dataSourceIdentifier || sourceUrl || rawHeadline);
     const candidateItem = {
@@ -46203,9 +47261,9 @@ function parseEspnNewsArticles(articles, catalog, nowIso, language = "en") {
       impactScore,
       headlineEs,
       summaryEs,
-      rawHeadlineEn: isSpanishNative ? void 0 : rawHeadline,
-      rawDescriptionEn: isSpanishNative ? void 0 : rawDesc || void 0,
-      translationSource: isSpanishNative ? "native_es" : "deterministic_es",
+      rawHeadlineEn: actuallySpanishNative ? void 0 : rawHeadline,
+      rawDescriptionEn: actuallySpanishNative ? void 0 : rawDesc || void 0,
+      translationSource: actuallySpanishNative ? "native_es" : "deterministic_es",
       sourceKind: "espn_news",
       sourceName,
       sourceUrl,
@@ -47034,15 +48092,37 @@ function deduplicateAndRankNews(items) {
 }
 function mergeNewsArchive(archived, fresh, retentionDays = 30) {
   const cutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1e3;
+  const sanitizeArchivedItem = (item) => {
+    const headlineIsEn = looksLikeEnglishHeadlineOrText(item.headlineEs);
+    const summaryIsEn = Boolean(item.summaryEs && looksLikeEnglishHeadlineOrText(item.summaryEs));
+    if (!headlineIsEn && !summaryIsEn) return item;
+    const rawHeadlineEn = item.rawHeadlineEn || (headlineIsEn ? item.headlineEs : void 0);
+    const rawDescriptionEn = item.rawDescriptionEn || (summaryIsEn ? item.summaryEs : void 0);
+    const synth = synthesizeDeterministicSpanishFromEnglish(
+      rawHeadlineEn || item.headlineEs,
+      rawDescriptionEn || item.summaryEs,
+      item.category,
+      item.sourceName,
+      item.entities || []
+    );
+    return {
+      ...item,
+      headlineEs: headlineIsEn ? synth.headlineEs : item.headlineEs,
+      summaryEs: summaryIsEn ? synth.summaryEs : item.summaryEs,
+      rawHeadlineEn,
+      rawDescriptionEn,
+      translationSource: "deterministic_es"
+    };
+  };
   const archivedById = /* @__PURE__ */ new Map();
-  for (const item of archived) {
-    if ((Date.parse(item.publishedAt) || 0) >= cutoffMs) {
-      archivedById.set(item.id, item);
+  for (const rawItem of archived) {
+    if ((Date.parse(rawItem.publishedAt) || 0) >= cutoffMs) {
+      archivedById.set(rawItem.id, sanitizeArchivedItem(rawItem));
     }
   }
   const enrichedFresh = fresh.map((item) => {
     const prev = archivedById.get(item.id);
-    if (prev && prev.translationSource === "gemini_ai" && item.translationSource !== "native_es") {
+    if (prev && prev.translationSource === "gemini_ai" && item.translationSource !== "native_es" && !looksLikeEnglishHeadlineOrText(prev.headlineEs)) {
       return {
         ...item,
         headlineEs: prev.headlineEs,
@@ -47153,9 +48233,10 @@ var CBS_NBA_RSS_URL = "https://www.cbssports.com/rss/headlines/nba/";
 var MEMORY_TTL_MS2 = 10 * 60 * 1e3;
 var ARCHIVE_SCHEMA_VERSION2 = 3;
 var SEASON_LABEL2 = "2026-27";
-var GEMINI_BATCH_SIZE = 7;
-var GEMINI_MAX_BATCHES_PER_REFRESH = 6;
+var GEMINI_BATCH_SIZE = 10;
+var GEMINI_MAX_BATCHES_PER_REFRESH = 8;
 var GEMINI_NEWS_LITE_MODEL = "gemini-3.5-flash-lite";
+var GEMINI_NEWS_FALLBACK_MODEL = "gemini-4-hydrogen";
 var memoryCache2 = null;
 var inflightRefresh2 = null;
 var onDemandSummaryCache = /* @__PURE__ */ new Map();
@@ -47374,13 +48455,14 @@ async function translateNewsBatchWithGemini(candidates) {
     id: it.id,
     source: it.sourceName,
     category: it.category,
-    headlineEn: it.rawHeadlineEn,
-    descriptionEn: (it.rawDescriptionEn || "").slice(0, 380)
+    headlineEn: it.rawHeadlineEn || it.headlineEs,
+    descriptionEn: (it.rawDescriptionEn || it.summaryEs || "").slice(0, 380)
   }));
   const prompt = [
     "Eres el redactor jefe de RadarNBA en espa\xF1ol (Espa\xF1a). Traduce por completo al espa\xF1ol period\xEDstico natural, fluido y riguroso cada noticia NBA de la lista.",
     "Reglas estrictas:",
     "- TODO el texto devuelto (headlineEs, summaryEs y bulletsEs) debe estar 100% en espa\xF1ol natural (solo conserva nombres propios de jugadores, equipos, premios NBA o t\xE9rminos t\xE9cnicos como Play-In, All-Star, Draft, Two-Way, Trade Deadline).",
+    "- Jam\xE1s devuelvas un titular ni una frase en ingl\xE9s. Si el original dice 'Notes:', 'Rumors:' o 'Sources:', trad\xFAcelo a un titular natural en espa\xF1ol.",
     "- NO inventes datos, cifras ni lesiones que no figuren en headlineEn/descriptionEn.",
     "- headlineEs: titular period\xEDstico \xE1gil y completo en espa\xF1ol (m\xE1x 125 caracteres), sin prefijos repetitivos.",
     "- summaryEs: resumen ejecutivo claro en 2-3 frases completas en espa\xF1ol (m\xE1x 360 caracteres).",
@@ -47388,7 +48470,10 @@ async function translateNewsBatchWithGemini(candidates) {
     `Noticias a traducir:
 ${JSON.stringify(compactInput)}`
   ].join("\n");
-  const modelsToTry = getAvailableNewsModels([GEMINI_NEWS_LITE_MODEL]);
+  const modelsToTry = getAvailableNewsModels([
+    GEMINI_NEWS_LITE_MODEL,
+    GEMINI_NEWS_FALLBACK_MODEL
+  ]);
   for (const modelName of modelsToTry) {
     const maxAttempts = 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -47427,8 +48512,14 @@ ${JSON.stringify(compactInput)}`
         if (!text) break;
         const parsed = JSON.parse(text);
         for (const t of parsed.translations || []) {
-          if (t?.id && t?.headlineEs && t?.summaryEs) {
-            out.set(t.id, t);
+          const cleanH = String(t?.headlineEs || "").trim();
+          const cleanS = String(t?.summaryEs || "").trim();
+          if (t?.id && cleanH && cleanS && !looksLikeEnglishHeadlineOrText(cleanH)) {
+            out.set(t.id, {
+              headlineEs: cleanH,
+              summaryEs: cleanS,
+              bulletsEs: Array.isArray(t.bulletsEs) ? t.bulletsEs.filter((b) => !looksLikeEnglishHeadlineOrText(String(b || ""))) : void 0
+            });
           }
         }
         if (out.size > 0) return out;
@@ -47447,42 +48538,60 @@ ${JSON.stringify(compactInput)}`
 }
 async function enrichNewsWithGeminiSpanish(items) {
   const ai = getGeminiClient(28e3);
-  if (!ai) return items;
-  const candidates = items.filter(
-    (it) => it.translationSource === "deterministic_es" && Boolean(it.rawHeadlineEn)
-  ).slice(0, GEMINI_BATCH_SIZE * GEMINI_MAX_BATCHES_PER_REFRESH);
-  if (candidates.length === 0) return items;
-  const chunks = [];
-  for (let i = 0; i < candidates.length; i += GEMINI_BATCH_SIZE) {
-    chunks.push(candidates.slice(i, i + GEMINI_BATCH_SIZE));
-  }
-  const batchMaps = [];
-  const MAX_CONCURRENCY = 3;
-  for (let i = 0; i < chunks.length; i += MAX_CONCURRENCY) {
-    const wave = chunks.slice(i, i + MAX_CONCURRENCY);
-    const waveMaps = await Promise.all(
-      wave.map((chunk) => translateNewsBatchWithGemini(chunk))
-    );
-    batchMaps.push(...waveMaps);
-  }
   const byId = /* @__PURE__ */ new Map();
-  for (const map of batchMaps) {
-    for (const [k, v] of map.entries()) {
-      byId.set(k, v);
+  if (ai) {
+    const candidates = items.filter((it) => isItemUntranslatedEnglish(it) && Boolean(it.rawHeadlineEn || it.headlineEs)).slice(0, GEMINI_BATCH_SIZE * GEMINI_MAX_BATCHES_PER_REFRESH);
+    if (candidates.length > 0) {
+      const chunks = [];
+      for (let i = 0; i < candidates.length; i += GEMINI_BATCH_SIZE) {
+        chunks.push(candidates.slice(i, i + GEMINI_BATCH_SIZE));
+      }
+      const MAX_CONCURRENCY = 4;
+      for (let i = 0; i < chunks.length; i += MAX_CONCURRENCY) {
+        const wave = chunks.slice(i, i + MAX_CONCURRENCY);
+        const waveMaps = await Promise.all(
+          wave.map((chunk) => translateNewsBatchWithGemini(chunk))
+        );
+        for (const map of waveMaps) {
+          for (const [k, v] of map.entries()) {
+            byId.set(k, v);
+          }
+        }
+      }
     }
   }
-  if (byId.size === 0) return items;
   return items.map((it) => {
     const tr = byId.get(it.id);
-    if (!tr) return it;
-    const cleanBullets = Array.isArray(tr.bulletsEs) ? tr.bulletsEs.map((b) => String(b || "").trim()).filter(Boolean).slice(0, 3) : void 0;
-    return {
-      ...it,
-      headlineEs: tr.headlineEs.trim(),
-      summaryEs: tr.summaryEs.trim(),
-      bulletsEs: cleanBullets && cleanBullets.length > 0 ? cleanBullets : it.bulletsEs,
-      translationSource: "gemini_ai"
-    };
+    if (tr) {
+      const cleanBullets = Array.isArray(tr.bulletsEs) ? tr.bulletsEs.map((b) => String(b || "").trim()).filter(Boolean).slice(0, 3) : void 0;
+      return {
+        ...it,
+        headlineEs: tr.headlineEs.trim(),
+        summaryEs: tr.summaryEs.trim(),
+        bulletsEs: cleanBullets && cleanBullets.length > 0 ? cleanBullets : it.bulletsEs,
+        translationSource: "gemini_ai"
+      };
+    }
+    if (looksLikeEnglishHeadlineOrText(it.headlineEs) || looksLikeEnglishHeadlineOrText(it.summaryEs)) {
+      const rawEn = it.rawHeadlineEn || it.headlineEs;
+      const rawDescEn = it.rawDescriptionEn || it.summaryEs;
+      const synth = synthesizeDeterministicSpanishFromEnglish(
+        rawEn,
+        rawDescEn,
+        it.category,
+        it.sourceName,
+        it.entities || []
+      );
+      return {
+        ...it,
+        headlineEs: looksLikeEnglishHeadlineOrText(it.headlineEs) ? synth.headlineEs : it.headlineEs,
+        summaryEs: looksLikeEnglishHeadlineOrText(it.summaryEs) ? synth.summaryEs : it.summaryEs,
+        rawHeadlineEn: rawEn,
+        rawDescriptionEn: rawDescEn,
+        translationSource: "deterministic_es"
+      };
+    }
+    return it;
   });
 }
 async function fetchSafeArticleExcerpt(urlStr) {
@@ -47556,7 +48665,10 @@ async function summarizeNewsItemOnDemand(input) {
       source: "fallback"
     };
   }
-  const modelsToTry = getAvailableNewsModels([GEMINI_NEWS_LITE_MODEL]);
+  const modelsToTry = getAvailableNewsModels([
+    GEMINI_NEWS_LITE_MODEL,
+    GEMINI_NEWS_FALLBACK_MODEL
+  ]);
   if (modelsToTry.length === 0) {
     return {
       ok: true,
@@ -47811,7 +48923,7 @@ var app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 var THEME_BOOT_SCRIPT_CSP_HASH = "'sha256-p0lmcPtjXuSSkLSbVxtAof4NkxGYcatdORIB9gXQKT0='";
-app.use(helmet({ contentSecurityPolicy: { useDefaults: true, directives: { defaultSrc: ["'self'"], scriptSrc: isProduction ? ["'self'", THEME_BOOT_SCRIPT_CSP_HASH] : ["'self'", "'unsafe-inline'", "'unsafe-eval'"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"], imgSrc: ["'self'", "data:", "blob:", "https://cdn.nba.com", "https://ak-static.cms.nba.com", "https://a.espncdn.com", "https://s.espncdn.com"], connectSrc: isProduction ? ["'self'"] : ["'self'", "ws:", "wss:"], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"], frameAncestors: isVercelDeployment ? ["'self'"] : ["'self'", "https://aistudio.google.com", "https://*.google.com", "https://*.googleusercontent.com", "https://*.run.app"], upgradeInsecureRequests: isProduction ? [] : null } }, frameguard: isVercelDeployment ? { action: "sameorigin" } : false, crossOriginEmbedderPolicy: false, crossOriginOpenerPolicy: isVercelDeployment ? { policy: "same-origin" } : false, crossOriginResourcePolicy: { policy: "cross-origin" }, dnsPrefetchControl: { allow: true }, referrerPolicy: { policy: "same-origin" }, strictTransportSecurity: { maxAge: 31536e3, includeSubDomains: true, preload: false } }));
+app.use(helmet({ contentSecurityPolicy: { useDefaults: true, directives: { defaultSrc: ["'self'"], scriptSrc: isProduction ? ["'self'", THEME_BOOT_SCRIPT_CSP_HASH] : ["'self'", "'unsafe-inline'", "'unsafe-eval'"], workerSrc: ["'self'"], manifestSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"], imgSrc: ["'self'", "data:", "blob:", "https://cdn.nba.com", "https://ak-static.cms.nba.com", "https://a.espncdn.com", "https://s.espncdn.com"], connectSrc: isProduction ? ["'self'"] : ["'self'", "ws:", "wss:"], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"], frameAncestors: isVercelDeployment ? ["'self'"] : ["'self'", "https://aistudio.google.com", "https://*.google.com", "https://*.googleusercontent.com", "https://*.run.app"], upgradeInsecureRequests: isProduction ? [] : null } }, frameguard: isVercelDeployment ? { action: "sameorigin" } : false, crossOriginEmbedderPolicy: false, crossOriginOpenerPolicy: isVercelDeployment ? { policy: "same-origin" } : false, crossOriginResourcePolicy: { policy: "cross-origin" }, dnsPrefetchControl: { allow: true }, referrerPolicy: { policy: "same-origin" }, strictTransportSecurity: { maxAge: 31536e3, includeSubDomains: true, preload: false } }));
 app.use((req, _res, next) => {
   const reqAny = req;
   const desc = Object.getOwnPropertyDescriptor(req, "body");
@@ -48587,6 +49699,16 @@ app.get("/api/nba/games-config", validateRequest({ query: emptyQuerySchema }), a
     console.error("Error in GET /api/nba/games-config:", err);
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, config: getGamesConfig() });
+  }
+});
+app.get("/api/nba/games/grid-history-index", validateRequest({ query: emptyQuerySchema }), async (_req, res) => {
+  try {
+    const payload = await getGridHistoryIndexPayload();
+    res.setHeader("Cache-Control", "public, max-age=300");
+    res.json({ ok: true, ...payload });
+  } catch (err) {
+    console.error("Error in GET /api/nba/games/grid-history-index:", err);
+    res.status(500).json({ ok: false, error: "No se pudo cargar el \xEDndice hist\xF3rico de la Rejilla." });
   }
 });
 app.get("/api/admin/games-config", requireAdminAuth, validateRequest({ query: emptyQuerySchema }), async (_req, res) => {

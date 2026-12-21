@@ -10,6 +10,7 @@ import type {
   TeamSummary,
 } from '../types/nba.ts';
 import { NBA_TEAMS_MAP } from './teamLogos.ts';
+import { recordLastOfflineSync } from './pwaOfflineSupport.ts';
 
 function round1(val: number): number {
   return Math.round((Number(val) || 0) * 10) / 10;
@@ -869,6 +870,7 @@ export async function loadSingleSeasonSliceClient(
       `/api/nba/bootstrap?${params.toString()}`
     );
     const unpacked = unpackBootstrapWirePayload(raw);
+    recordLastOfflineSync();
     clientBootstrapStore[season] = unpacked;
     notifySliceSubscribers();
     return unpacked;

@@ -32,6 +32,7 @@ import type {
   ScoreboardGame,
 } from "../../types/nba";
 import { TeamLogo } from "../NbaVisuals";
+import { PWAInstallButton } from "../pwa/PWAInstallButton";
 import { SpecialEventBrandEmblem } from "../SpecialEventPixelArt";
 import {
   GlobalCommandPalette,
@@ -834,6 +835,14 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
               )}
             </div>
 
+            {/* PWA Install Action (Mobile Drawer — renders only if installable or iOS Safari) */}
+            <div className="px-3 py-1.5 border-t border-[#1E293B] bg-[#0B1120]/70 empty:hidden shrink-0">
+              <PWAInstallButton
+                variant="menu"
+                onAction={() => setMobileMenuOpen(false)}
+              />
+            </div>
+
             {/* Discreet Admin Footer Button (Mobile Drawer) */}
             <div className="px-3 py-1 border-t border-[#1E293B] bg-[#0B1120]/90 flex items-center justify-between text-[11px] text-slate-500 shrink-0">
               <span>RadarNBA</span>
@@ -1022,6 +1031,11 @@ export function AppTopHeader(props: AppTopHeaderProps) {
               />
             </button>
 
+            {/* PWA In-App Install Prompt (Desktop/Android/iOS — auto-hides when installed) */}
+            <div className="hidden sm:flex items-center shrink-0">
+              <PWAInstallButton variant="header" />
+            </div>
+
             {/* Grouped Display Preferences Menu (Tema · Densidad · Nivel de detalle) */}
             <div ref={prefsRef} className="relative shrink-0">
               <button
@@ -1208,6 +1222,14 @@ export function AppTopHeader(props: AppTopHeaderProps) {
                         <span>Juegos NBA</span>
                       </button>
                     )}
+                  </div>
+
+                  {/* PWA Install Button inside Vista menu (auto-hides if installed/unsupported) */}
+                  <div className="pt-2 border-t border-[#1E293B] empty:hidden">
+                    <PWAInstallButton
+                      variant="menu"
+                      onAction={() => setPrefsOpen(false)}
+                    />
                   </div>
                 </div>
               )}

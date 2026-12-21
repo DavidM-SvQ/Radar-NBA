@@ -2,10 +2,12 @@ import type {
   CbaSeasonThresholds,
   CbaTeamTier,
   FutureDraftPickItem,
+  NbaTransactionItem,
   PlayerContractRecord,
   TeamCapSheet,
   TeamFutureDraftInventory,
   TradeExceptionRecord,
+  TransactionPlayerRef,
 } from '../types/nba';
 import { formatSalaryCompact, formatSalaryShort, formatSignedSalaryShort } from './contractsClient';
 import { TPE_CBA_ALLOWANCE } from './tradeExceptionsEngine';
@@ -973,3 +975,367 @@ export function buildDidacticTradePresets(
 
   return presets;
 }
+
+export interface HistoricalTradeReplayState {
+  transaction: NbaTransactionItem;
+  teamCount: 2 | 3 | 4;
+  teams: [string, string, string, string];
+  replayTeamsList: TeamCapSheet[];
+  outgoingPlayerIds: Record<number, Set<string>>;
+  playerDestinations: Record<string, number>;
+  isPreTradeSnapshot: boolean;
+}
+
+function normalizeReplayPlayerName(name: string): string {
+  return String(name || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function recomputeCapSheetTotals(
+  sheet: TeamCapSheet,
+  players: PlayerContractRecord[],
+  th: CbaSeasonThresholds
+): TeamCapSheet {
+  const sortedPlayers = [...players].sort((a, b) => {
+    if (b.salary !== a.salary) return b.salary - a.salary;
+    return (b.minutesPg || 0) - (a.minutesPg || 0);
+  });
+  const capCounting = sortedPlayers.filter((p) => p.countsAgainstCap !== false && !p.isTwoWay);
+  const activePayroll = capCounting.reduce((sum, p) => sum + (p.salary || 0), 0);
+  const cbaTier = classifyPayrollCbaTier(activePayroll, th);
+  const futurePayroll: Record<'2026-27' | '2027-28' | '2028-29' | '2029-30', number> = {
+    '2026-27': activePayroll,
+    '2027-28': 0,
+    '2028-29': 0,
+    '2029-30': 0,
+  };
+  for (const p of capCounting) {
+    for (const slot of p.yearlySalaries || []) {
+      if (slot.season !== '2026-27' && slot.salary && slot.salary > 0) {
+        futurePayroll[slot.season] = (futurePayroll[slot.season] || 0) + slot.salary;
+      }
+    }
+  }
+  const topPlayer = sortedPlayers[0] || null;
+  const officialCount = sortedPlayers.filter((p) => p.dataQuality === 'official_espn').length;
+  const twoWayCount = sortedPlayers.filter((p) => p.isTwoWay).length;
+
+  return {
+    ...sheet,
+    activePayroll,
+    capPct: Number(((activePayroll / th.salaryCap) * 100).toFixed(1)),
+    capSpace: Math.max(0, th.salaryCap - activePayroll),
+    overCapBy: Math.max(0, activePayroll - th.salaryCap),
+    distanceToFloor: th.salaryFloor - activePayroll,
+    distanceToTax: th.luxuryTax - activePayroll,
+    distanceToFirstApron: th.firstApron - activePayroll,
+    distanceToSecondApron: th.secondApron - activePayroll,
+    cbaTier,
+    rosterCount: sortedPlayers.length,
+    standardContractsCount: capCounting.length,
+    twoWayCount,
+    officialContractsCount: officialCount,
+    estimatedContractsCount: sortedPlayers.length - officialCount,
+    topContractPlayerId: topPlayer?.playerId || null,
+    topContractPlayerName: topPlayer?.name || null,
+    topContractSalary: topPlayer?.salary || 0,
+    futurePayroll,
+    players: sortedPlayers,
+  };
+}
+
+/**
+ * Reconstructs a faithful pre-trade Trade Machine replay state for an official executed NBA trade:
+ * - Restores involved teams to their pre-trade rosters (removing received players and restoring sent players
+ *   with their true official contract and 2026-27 season stats).
+ * - Selects each team's `sent` players as outgoing toward their actual `toTeamAbbr` destination so
+ *   direction, CBA Pre -> Post tiers, payroll deltas, and PTS/REB/AST/IMPACTO match the real trade.
+ */
+export function buildHistoricalTradeReplayState(params: {
+  transaction: NbaTransactionItem;
+  teamsList: TeamCapSheet[];
+  thresholds: CbaSeasonThresholds;
+}): HistoricalTradeReplayState | null {
+  const { transaction, teamsList, thresholds } = params;
+  const tb = transaction.tradeBreakdown;
+  if (transaction.category !== 'trade' || !tb || tb.sides.length < 2) {
+    return null;
+  }
+
+  const sides = tb.sides.slice(0, 4);
+  const involvedAbbrs = sides.map((s) => s.teamAbbr.toUpperCase());
+  const fallbackPool = ['LAL', 'BOS', 'GSW', 'MIA'];
+  const filledTeams = [...involvedAbbrs];
+  for (const abbr of fallbackPool) {
+    if (filledTeams.length >= 4) break;
+    if (!filledTeams.includes(abbr)) filledTeams.push(abbr);
+  }
+
+  const teamCount = Math.min(4, Math.max(2, involvedAbbrs.length)) as 2 | 3 | 4;
+  const teams = [
+    filledTeams[0] || 'LAL',
+    filledTeams[1] || 'BOS',
+    filledTeams[2] || 'GSW',
+    filledTeams[3] || 'MIA',
+  ] as [string, string, string, string];
+
+  // Build global player contract catalog across all teams, preferring official salaries over estimates
+  const globalByPlayerId = new Map<string, PlayerContractRecord>();
+  const globalByNameNorm = new Map<string, PlayerContractRecord>();
+  const isPreferredRecord = (
+    candidate: PlayerContractRecord,
+    existing: PlayerContractRecord | undefined
+  ): boolean => {
+    if (!existing) return true;
+    const candOfficial = candidate.dataQuality === 'official_espn' ? 1 : 0;
+    const exOfficial = existing.dataQuality === 'official_espn' ? 1 : 0;
+    if (candOfficial !== exOfficial) return candOfficial > exOfficial;
+    if ((candidate.salary || 0) !== (existing.salary || 0)) {
+      return (candidate.salary || 0) > (existing.salary || 0);
+    }
+    return (candidate.gamesPlayed || 0) > (existing.gamesPlayed || 0);
+  };
+
+  for (const sheet of teamsList) {
+    for (const cp of sheet.players || []) {
+      if (cp.playerId && isPreferredRecord(cp, globalByPlayerId.get(String(cp.playerId)))) {
+        globalByPlayerId.set(String(cp.playerId), cp);
+      }
+      if (cp.espnId && isPreferredRecord(cp, globalByPlayerId.get(String(cp.espnId)))) {
+        globalByPlayerId.set(String(cp.espnId), cp);
+      }
+      const norm = normalizeReplayPlayerName(cp.nameNorm || cp.name);
+      if (norm && isPreferredRecord(cp, globalByNameNorm.get(norm))) {
+        globalByNameNorm.set(norm, cp);
+      }
+    }
+  }
+
+  const matchesTxPlayer = (cp: PlayerContractRecord, txP: TransactionPlayerRef): boolean => {
+    if (txP.playerId && (cp.playerId === txP.playerId || cp.espnId === txP.playerId)) {
+      return true;
+    }
+    const txNorm = normalizeReplayPlayerName(txP.name);
+    const cpNorm = normalizeReplayPlayerName(cp.nameNorm || cp.name);
+    return Boolean(txNorm && cpNorm && txNorm === cpNorm);
+  };
+
+  const findGlobalContract = (txP: TransactionPlayerRef): PlayerContractRecord | null => {
+    if (txP.playerId && globalByPlayerId.has(String(txP.playerId))) {
+      return globalByPlayerId.get(String(txP.playerId))!;
+    }
+    const txNorm = normalizeReplayPlayerName(txP.name);
+    if (txNorm && globalByNameNorm.has(txNorm)) {
+      return globalByNameNorm.get(txNorm)!;
+    }
+    return null;
+  };
+
+  const sideByAbbr = new Map(sides.map((s) => [s.teamAbbr.toUpperCase(), s]));
+  let isPreTradeSnapshot = false;
+
+  const replayTeamsList: TeamCapSheet[] = teamsList.map((sheet) => {
+    const abbr = sheet.teamAbbr.toUpperCase();
+    const side = sideByAbbr.get(abbr);
+    if (!side) return sheet;
+
+    const receivedPlayers = side.received
+      .filter((a) => a.kind === 'player' && Boolean(a.player))
+      .map((a) => a.player!);
+    const sentPlayers = side.sent
+      .filter((a) => a.kind === 'player' && Boolean(a.player))
+      .map((a) => a.player!);
+
+    // 1. Remove any players already received by this team in the post-trade roster
+    let preRoster = sheet.players.filter((cp) => {
+      const wasReceived = receivedPlayers.some((rp) => matchesTxPlayer(cp, rp));
+      if (wasReceived) isPreTradeSnapshot = true;
+      return !wasReceived;
+    });
+
+    // 2. Ensure every player sent by this team is present on its pre-trade roster with official salary + real stats
+    for (const sp of sentPlayers) {
+      const existingIdx = preRoster.findIndex((cp) => matchesTxPlayer(cp, sp));
+      const bestGlobal = findGlobalContract(sp);
+      const txOfficialSalary =
+        sp.salarySource === 'official' && sp.salary2026_27 && sp.salary2026_27 > 0
+          ? Math.round(sp.salary2026_27)
+          : null;
+
+      if (existingIdx >= 0) {
+        const cur = preRoster[existingIdx];
+        // Upgrade estimated salary to official if global or transaction record has official salary
+        const upgradedSal =
+          cur.dataQuality !== 'official_espn'
+            ? bestGlobal?.dataQuality === 'official_espn'
+              ? bestGlobal.salary
+              : txOfficialSalary || cur.salary
+            : cur.salary;
+        if (upgradedSal !== cur.salary) {
+          preRoster[existingIdx] = {
+            ...(bestGlobal?.dataQuality === 'official_espn' ? bestGlobal : cur),
+            id: cur.id,
+            teamId: sheet.teamId,
+            teamAbbr: sheet.teamAbbr,
+            teamName: sheet.teamName,
+            conference: sheet.conference,
+            salary: upgradedSal,
+            incomingTradeValue: upgradedSal,
+            outgoingTradeValue: upgradedSal,
+            capPct: Number(((upgradedSal / thresholds.salaryCap) * 100).toFixed(2)),
+            isTwoWay: upgradedSal < 950_000 ? cur.isTwoWay : false,
+            countsAgainstCap: upgradedSal < 950_000 ? cur.countsAgainstCap : true,
+            dataQuality: 'official_espn',
+          };
+        }
+        continue;
+      }
+
+      isPreTradeSnapshot = true;
+      if (bestGlobal) {
+        const resolvedSalary =
+          bestGlobal.dataQuality === 'official_espn'
+            ? bestGlobal.salary
+            : txOfficialSalary || bestGlobal.salary;
+        const isTwoWayResolved = resolvedSalary >= 950_000 ? false : bestGlobal.isTwoWay;
+        preRoster.push({
+          ...bestGlobal,
+          teamId: sheet.teamId,
+          teamAbbr: sheet.teamAbbr,
+          teamName: sheet.teamName,
+          conference: sheet.conference,
+          salary: resolvedSalary,
+          incomingTradeValue:
+            bestGlobal.dataQuality === 'official_espn'
+              ? bestGlobal.incomingTradeValue || resolvedSalary
+              : resolvedSalary,
+          outgoingTradeValue:
+            bestGlobal.dataQuality === 'official_espn'
+              ? bestGlobal.outgoingTradeValue || resolvedSalary
+              : resolvedSalary,
+          capPct: Number(((resolvedSalary / thresholds.salaryCap) * 100).toFixed(2)),
+          isTwoWay: isTwoWayResolved,
+          countsAgainstCap: !isTwoWayResolved,
+          dataQuality:
+            bestGlobal.dataQuality === 'official_espn' || txOfficialSalary
+              ? 'official_espn'
+              : bestGlobal.dataQuality,
+        });
+      } else {
+        const fallbackSal = Math.round(sp.salary2026_27 || thresholds.veteranMinimum);
+        const isTwoWayFallback = fallbackSal > 0 && fallbackSal < 950_000;
+        const normName = normalizeReplayPlayerName(sp.name);
+        const fallbackOption: 'GTD' | 'PO' | 'TO' | 'TWO_WAY' =
+          sp.contractOptionType === 'PO' ||
+          sp.contractOptionType === 'TO' ||
+          sp.contractOptionType === 'TWO_WAY'
+            ? sp.contractOptionType
+            : isTwoWayFallback
+            ? 'TWO_WAY'
+            : 'GTD';
+        preRoster.push({
+          id: sp.playerId ? `p:${sp.playerId}` : `replay:${normName}:${sheet.teamAbbr}`,
+          playerId: sp.playerId || null,
+          espnId: sp.espnId || null,
+          name: sp.name,
+          nameNorm: normName,
+          teamId: sheet.teamId,
+          teamAbbr: sheet.teamAbbr,
+          teamName: sheet.teamName,
+          conference: sheet.conference,
+          position: sp.position || 'G-F',
+          age: null,
+          experienceYears: null,
+          salary: fallbackSal,
+          capPct: Number(((fallbackSal / thresholds.salaryCap) * 100).toFixed(2)),
+          incomingTradeValue: fallbackSal,
+          outgoingTradeValue: fallbackSal,
+          yearsRemaining: sp.contractYearsRemaining || 1,
+          yearlySalaries: [
+            { season: '2026-27', salary: fallbackSal, option: fallbackOption, isProjected: false },
+            { season: '2027-28', salary: null, option: null, isProjected: false },
+            { season: '2028-29', salary: null, option: null, isProjected: false },
+            { season: '2029-30', salary: null, option: null, isProjected: false },
+          ],
+          optionType: fallbackOption,
+          isTwoWay: isTwoWayFallback,
+          countsAgainstCap: !isTwoWayFallback,
+          tradeKickerPct: 0,
+          tradeRestriction: false,
+          poisonPill: false,
+          baseYearCompensation: false,
+          minimumSalaryException: fallbackSal <= thresholds.veteranMinimum,
+          dataQuality: sp.salarySource === 'official' ? 'official_espn' : 'estimated_minimum',
+          gamesPlayed: 0,
+          minutesPg: 0,
+          pointsPg: 0,
+          reboundsPg: 0,
+          assistsPg: 0,
+          usgPct: 0,
+          tsPct: 0,
+          sportingImpactScore: 0,
+          valuePerMillion: 0,
+          efficiencyTier: 'muestra_baja',
+        });
+      }
+    }
+
+    return recomputeCapSheetTotals(sheet, preRoster, thresholds);
+  });
+
+  // 3. Mark each team's SENT players as outgoing toward their actual receiver (TRUE trade direction)
+  const outgoingPlayerIds: Record<number, Set<string>> = {
+    0: new Set(),
+    1: new Set(),
+    2: new Set(),
+    3: new Set(),
+  };
+  const playerDestinations: Record<string, number> = {};
+
+  sides.forEach((side, sideIdx) => {
+    const preSheet = replayTeamsList.find(
+      (t) => t.teamAbbr.toUpperCase() === side.teamAbbr.toUpperCase()
+    );
+    if (!preSheet) return;
+
+    for (const asset of side.sent) {
+      if (asset.kind !== 'player' || !asset.player) continue;
+      const matched = preSheet.players.find((cp) => matchesTxPlayer(cp, asset.player!));
+      if (!matched) continue;
+
+      let destIdx = asset.toTeamAbbr
+        ? teams.indexOf(asset.toTeamAbbr.toUpperCase())
+        : -1;
+      if (destIdx < 0 || destIdx >= teamCount || destIdx === sideIdx) {
+        // Fallback: find which other side listed this player in `received`
+        const receiverSideIdx = sides.findIndex(
+          (otherSide, otherIdx) =>
+            otherIdx !== sideIdx &&
+            otherSide.received.some(
+              (ra) => ra.kind === 'player' && ra.player && matchesTxPlayer(matched, ra.player)
+            )
+        );
+        destIdx = receiverSideIdx >= 0 ? receiverSideIdx : (sideIdx + 1) % teamCount;
+      }
+
+      outgoingPlayerIds[sideIdx].add(matched.id);
+      playerDestinations[matched.id] = destIdx;
+    }
+  });
+
+  return {
+    transaction,
+    teamCount,
+    teams,
+    replayTeamsList,
+    outgoingPlayerIds,
+    playerDestinations,
+    isPreTradeSnapshot,
+  };
+}
+

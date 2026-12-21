@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   LayoutGrid,
   Loader2,
+  Scale,
   Shield,
   Sparkles,
   TrendingUp,
@@ -50,6 +51,8 @@ import {
 } from '../utils/zeroCostClient';
 import { ScatterTeamsTab } from './scatter/ScatterTeamsTab';
 
+import type { MythNavigationTarget } from './scatter/MythsRealityTab';
+
 // Re-export para compatibilidad 100% con importadores existentes
 export { TEAM_PRESETS };
 
@@ -59,6 +62,7 @@ const ScatterCorrelationTab = lazy(
   () => import('./scatter/ScatterCorrelationTab')
 );
 const ZeroCostMetricsTab = lazy(() => import('./scatter/ZeroCostMetricsTab'));
+const MythsRealityTab = lazy(() => import('./scatter/MythsRealityTab'));
 
 interface ScatterAnalyticsViewProps {
   players: PlayerSummary[];
@@ -77,6 +81,7 @@ interface ScatterAnalyticsViewProps {
     metricId: ZeroCostMetricId;
     nonce: number;
   } | null;
+  initialMythNav?: MythNavigationTarget | null;
 }
 
 export function ScatterAnalyticsView({
@@ -89,6 +94,7 @@ export function ScatterAnalyticsView({
   onToggleWatchlist,
   onInspectEntity,
   initialZeroCostNav,
+  initialMythNav,
 }: ScatterAnalyticsViewProps) {
   const { isMetricAllowed } = useExperienceMetrics();
   const baseScatterTabs = useMemo(
@@ -97,12 +103,17 @@ export function ScatterAnalyticsView({
       { id: 'players' as const, label: 'Jugadores NBA', icon: Users },
       { id: 'correlation' as const, label: 'Matriz de Correlación', icon: TrendingUp },
       { id: 'zero_cost' as const, label: 'Métricas Pro', icon: Sparkles },
+      { id: 'myths' as const, label: 'Mitos vs Realidad', icon: Scale },
     ],
     []
   );
   const resolvedSubmenus = useResolvedSubmenus('scatter', baseScatterTabs);
   const [activeTab, setActiveTab] = useState<ScatterTabId>(() =>
-    initialZeroCostNav ? 'zero_cost' : resolvedSubmenus.defaultTabId
+    initialMythNav
+      ? 'myths'
+      : initialZeroCostNav
+      ? 'zero_cost'
+      : resolvedSubmenus.defaultTabId
   );
 
   // Jump directly to Métricas Pro when invoked from Player/Team Inspector Drawer
@@ -111,6 +122,13 @@ export function ScatterAnalyticsView({
       setActiveTab('zero_cost');
     }
   }, [initialZeroCostNav, resolvedSubmenus.visibleItems]);
+
+  // Jump directly to Mitos vs Realidad when invoked from Inspector or Cmd+K
+  useEffect(() => {
+    if (initialMythNav && resolvedSubmenus.visibleItems.some((t) => t.id === 'myths')) {
+      setActiveTab('myths');
+    }
+  }, [initialMythNav, resolvedSubmenus.visibleItems]);
 
   useEffect(() => {
     if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === activeTab)) {
@@ -531,37 +549,37 @@ export function ScatterAnalyticsView({
 
   return (
     <div className="space-y-4">
-      {/* 1. Header with View Mode Switcher (Equipos | Jugadores | Matriz Correlación) */}
-      <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 bg-orange-500/10 rounded-lg flex items-center justify-center text-orange-400 shrink-0">
-              <LayoutGrid className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-bold text-slate-100 truncate">
-                  Explorador Analítico Avanzado
-                </h2>
-                <span className="text-[11px] font-mono font-semibold text-orange-400 pl-2 border-l border-[#283548]">
-                  10 Capas NBA
-                </span>
-                {loadingSnapshot && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-300 pl-2 border-l border-[#283548]">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    Sincronizando métricas...
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-400 truncate mt-0.5">
-                Matrices multidimensionales con las 10 capas oficiales NBA.com,
-                escudos oficiales e indicadores explicados
-              </p>
-            </div>
+      {/* 1. Header with View Mode Switcher stacked below title & subtitle */}
+      <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-4 space-y-3.5">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
+          <div className="w-10 h-10 bg-orange-500/10 rounded-lg flex items-center justify-center text-orange-400 shrink-0">
+            <LayoutGrid className="w-5 h-5" />
           </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-slate-100">
+                Explorador Analítico Avanzado
+              </h2>
+              <span className="text-[11px] font-mono font-semibold text-orange-400 pl-2 border-l border-[#283548]">
+                10 Capas NBA
+              </span>
+              {loadingSnapshot && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-300 pl-2 border-l border-[#283548]">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Sincronizando métricas...
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
+              Matrices multidimensionales con las 10 capas oficiales NBA.com,
+              escudos oficiales, métricas Pro y verificador automático de narrativas
+            </p>
+          </div>
+        </div>
 
-          {/* Primary View Segment Tabs */}
-          <div className="flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg self-start lg:self-auto overflow-x-auto no-scrollbar max-w-full">
+        {/* Primary View Segment Tabs */}
+        <div className="pt-3 border-t border-[#1E293B]">
+          <div className="inline-flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar max-w-full">
             {resolvedSubmenus.visibleItems.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
@@ -570,13 +588,13 @@ export function ScatterAnalyticsView({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`min-h-[28px] flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[34px] flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
                     active
                       ? 'bg-orange-500 text-slate-950 font-semibold shadow-sm'
                       : 'text-slate-300 hover:text-white hover:bg-[#182338]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{tab.label}</span>
                 </button>
               );
@@ -700,6 +718,25 @@ export function ScatterAnalyticsView({
             onOpenInScatter={handleOpenPairInScatter}
             initialScope={initialZeroCostNav?.scope}
             initialMetricId={initialZeroCostNav?.metricId}
+          />
+        </Suspense>
+      )}
+
+      {/* 6. Tab 5: Verificador Automático Mitos vs Realidad (Fase 38) */}
+      {activeTab === 'myths' && (
+        <Suspense
+          fallback={
+            <ScatterTabSuspenseFallback label="Cargando verificador automático Mitos vs Realidad..." />
+          }
+        >
+          <MythsRealityTab
+            teams={teams}
+            players={players}
+            zeroCostData={zeroCostData}
+            seasonToken={seasonToken}
+            watchlistIds={watchlistIds}
+            onInspectEntity={onInspectEntity}
+            initialTarget={initialMythNav}
           />
         </Suspense>
       )}

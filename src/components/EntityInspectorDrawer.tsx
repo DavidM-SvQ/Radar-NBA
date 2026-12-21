@@ -141,6 +141,7 @@ interface EntityInspectorDrawerProps {
   }) => void;
   onOpenInDuel?: (playerId: string) => void;
   onOpenTeamCapSheet?: (teamAbbr: string) => void;
+  onOpenTeamMultiYearCapSheet?: (teamAbbr: string) => void;
   onOpenTeamTradeExceptions?: (teamAbbr: string) => void;
   onUseTpeInTradeMachine?: (tpe: TradeExceptionRecord) => void;
   onOpenDraftClass?: (year: number) => void;
@@ -148,6 +149,12 @@ interface EntityInspectorDrawerProps {
   onOpenZeroCostHub?: (
     scope: import('../types/nba').ZeroCostScope,
     metricId: import('../types/nba').ZeroCostMetricId
+  ) => void;
+  onOpenSosFatigueHub?: (teamAbbr: string) => void;
+  onOpenMythsHub?: (
+    entityType: 'team' | 'player',
+    entityId: string,
+    teamAbbr?: string
   ) => void;
   careerPaceConfig?: CareerHighPaceConfig;
   shortcutsBlocked?: boolean;
@@ -182,11 +189,14 @@ export function EntityInspectorDrawer({
   onOpenTradeMachine,
   onOpenInDuel,
   onOpenTeamCapSheet,
+  onOpenTeamMultiYearCapSheet,
   onOpenTeamTradeExceptions,
   onUseTpeInTradeMachine,
   onOpenDraftClass,
   onOpenLineupLab,
   onOpenZeroCostHub,
+  onOpenSosFatigueHub,
+  onOpenMythsHub,
   careerPaceConfig,
   shortcutsBlocked = false,
 }: EntityInspectorDrawerProps) {
@@ -1396,6 +1406,7 @@ export function EntityInspectorDrawer({
                   ownBaselineSelection={ownBaselineSelection}
                   setActiveInspectorTab={setActiveInspectorTab}
                   onOpenZeroCostHub={onOpenZeroCostHub}
+                  onOpenMythsHub={onOpenMythsHub}
                 />
               )}
 
@@ -1587,10 +1598,14 @@ export function EntityInspectorDrawer({
                       (s) => s.teamAbbr.toUpperCase() === team.abbreviation.toUpperCase()
                     ) ?? null
                   }
+                  contractsThresholds={contractsData?.thresholds ?? null}
                   onOpenTeamCapSheet={onOpenTeamCapSheet}
+                  onOpenTeamMultiYearCapSheet={onOpenTeamMultiYearCapSheet}
                   onOpenTeamTradeExceptions={onOpenTeamTradeExceptions}
                   onUseTpeInTradeMachine={onUseTpeInTradeMachine}
                   onOpenZeroCostHub={onOpenZeroCostHub}
+                  onOpenSosFatigueHub={onOpenSosFatigueHub}
+                  onOpenMythsHub={onOpenMythsHub}
                 />
               )}
 

@@ -73,6 +73,7 @@ import {
   detectActivePreset,
   type LeagueBenchmarks,
 } from './utils/humanize';
+import type { TradePlayoffsScenario } from './utils/tradePlayoffsBridgeEngine';
 import { LiveGamedayBanner } from './components/LiveGamedayBanner';
 import { BroadcastScoreboardRibbon } from './components/BroadcastScoreboardRibbon';
 import { GuidedHomeView } from './components/GuidedHomeView';
@@ -243,6 +244,7 @@ import {
   SpecialEventBanner,
   SpecialEventHairline,
 } from './components/SpecialEventPixelArt';
+import { OfflineIndicator } from './components/pwa/OfflineIndicator';
 
 export { ALL_AVAILABLE_SEASONS };
 
@@ -409,7 +411,11 @@ export default function App() {
     playerId?: string | null;
     playerName?: string | null;
     tpeId?: string | null;
+    capSheetSubMode?: 'current' | 'multiyear';
+    preserveDraft?: boolean;
   } | null>(null);
+  const [activeTradePlayoffsScenario, setActiveTradePlayoffsScenario] =
+    useState<TradePlayoffsScenario | null>(null);
   const [preselectDraftTarget, setPreselectDraftTarget] = useState<{
     year: number;
     tab?: 'class' | 'redraft';
@@ -417,6 +423,17 @@ export default function App() {
   const [preselectZeroCostNav, setPreselectZeroCostNav] = useState<{
     scope: ZeroCostScope;
     metricId: ZeroCostMetricId;
+    nonce: number;
+  } | null>(null);
+  const [preselectStandingsNav, setPreselectStandingsNav] = useState<{
+    tab: 'standings' | 'interconf' | 'playoffs' | 'sos_fatigue';
+    focusTeamAbbr?: string | null;
+    nonce: number;
+  } | null>(null);
+  const [preselectMythNav, setPreselectMythNav] = useState<{
+    entityType: 'team' | 'player';
+    entityId: string;
+    teamAbbr?: string;
     nonce: number;
   } | null>(null);
   const [awardsByScope, setAwardsByScope] = useState<
@@ -523,11 +540,12 @@ export default function App() {
     return null;
   });
   const [requestedLineupsTab, setRequestedLineupsTab] = useState<
-    'real' | 'quintetos' | 'lab' | null
+    'real' | 'quintetos' | 'lab' | 'whatif' | null
   >(() => {
     if (typeof window === 'undefined') return null;
     const rawView = new URLSearchParams(window.location.search).get('view')?.trim();
     if (rawView === 'lineup_lab') return 'lab';
+    if (rawView === 'whatif_lineups') return 'whatif';
     return null;
   });
   const [requestedLabTeamId, setRequestedLabTeamId] = useState<string | null>(() => {
@@ -2473,6 +2491,17 @@ export default function App() {
                 watchlistIds={watchlistIds}
                 onToggleWatchlist={handleToggleWatchlist}
                 onInspectEntity={handleInspectEntity}
+                initialStandingsNav={preselectStandingsNav}
+                tradeScenario={activeTradePlayoffsScenario}
+                onReturnToTradeMachine={() => {
+                  setPreselectContractTarget({
+                    mode: 'trademachine',
+                    teamAbbr: '',
+                    preserveDraft: true,
+                  });
+                  handleNavigateSection('contracts');
+                }}
+                onClearTradeScenario={() => setActiveTradePlayoffsScenario(null)}
               />
             ) : activeSection === 'news' ? (
               <NewsHubView
@@ -2502,6 +2531,8 @@ export default function App() {
               <ContractsHubView
                 contractsData={contractsData}
                 futurePicksData={futurePicksData}
+                players={players}
+                teams={teams}
                 watchlistIds={watchlistIds}
                 loading={contractsLoading && !contractsData}
                 errorMsg={contractsError}
@@ -2511,6 +2542,14 @@ export default function App() {
                 onClearPreselectContractTarget={() => setPreselectContractTarget(null)}
                 onInspectEntity={handleInspectEntity}
                 onNavigateSection={handleNavigateSection}
+                onSimulateTradeInPlayoffs={(scenario) => {
+                  setActiveTradePlayoffsScenario(scenario);
+                  setPreselectStandingsNav({
+                    tab: 'playoffs',
+                    nonce: Date.now(),
+                  });
+                  handleNavigateSection('standings');
+                }}
                 onRefresh={() => void fetchContractsReport(true)}
               />
             ) : activeSection === 'draft' ? (
@@ -2673,6 +2712,7 @@ export default function App() {
                     onInspectEntity={handleInspectEntity}
                     windowSize={settings.windowSize}
                     initialZeroCostNav={preselectZeroCostNav}
+                    initialMythNav={preselectMythNav}
                   />
                 )}
 
@@ -2703,6 +2743,7 @@ export default function App() {
                 {activeSection === 'duel' && (
                   <HeadToHeadBattleView
                     players={players}
+                    teams={teams}
                     experienceMode={experienceMode}
                     benchmarks={benchmarks}
                     seasonMode={seasonMode}
@@ -2902,6 +2943,16 @@ export default function App() {
                 setPreselectContractTarget({
                   mode: 'sheets',
                   teamAbbr,
+                  capSheetSubMode: 'current',
+                });
+                handleCloseInspector();
+                handleNavigateSection('contracts');
+              }}
+              onOpenTeamMultiYearCapSheet={(teamAbbr) => {
+                setPreselectContractTarget({
+                  mode: 'sheets',
+                  teamAbbr,
+                  capSheetSubMode: 'multiyear',
                 });
                 handleCloseInspector();
                 handleNavigateSection('contracts');
@@ -2931,6 +2982,25 @@ export default function App() {
               onOpenLineupLab={handleOpenLineupLab}
               onOpenZeroCostHub={(scope, metricId) => {
                 setPreselectZeroCostNav({ scope, metricId, nonce: Date.now() });
+                handleCloseInspector();
+                handleNavigateSection('scatter');
+              }}
+              onOpenSosFatigueHub={(teamAbbr) => {
+                setPreselectStandingsNav({
+                  tab: 'sos_fatigue',
+                  focusTeamAbbr: teamAbbr,
+                  nonce: Date.now(),
+                });
+                handleCloseInspector();
+                handleNavigateSection('standings');
+              }}
+              onOpenMythsHub={(entityType, entityId, teamAbbr) => {
+                setPreselectMythNav({
+                  entityType,
+                  entityId,
+                  teamAbbr,
+                  nonce: Date.now(),
+                });
                 handleCloseInspector();
                 handleNavigateSection('scatter');
               }}
@@ -2967,6 +3037,10 @@ export default function App() {
               onNavigateCareerPace={handleNavigateCareerPaceFromPalette}
               onNavigateIdealLineups={handleNavigateIdealLineupsFromPalette}
               onNavigateLineupLab={handleOpenLineupLab}
+              onNavigateWhatIfLineups={() => {
+                setRequestedLineupsTab('whatif');
+                handleNavigateSection('lineups');
+              }}
               onNavigateTradeExceptions={() => {
                 setPreselectContractTarget({
                   mode: 'tpe',
@@ -2976,6 +3050,22 @@ export default function App() {
                   void fetchContractsReport(false);
                 }
                 handleNavigateSection('contracts');
+              }}
+              onNavigateSosFatigue={() => {
+                setPreselectStandingsNav({
+                  tab: 'sos_fatigue',
+                  focusTeamAbbr: null,
+                  nonce: Date.now(),
+                });
+                handleNavigateSection('standings');
+              }}
+              onNavigateMyths={() => {
+                setPreselectMythNav({
+                  entityType: 'team',
+                  entityId: '',
+                  nonce: Date.now(),
+                });
+                handleNavigateSection('scatter');
               }}
               onToggleExperienceMode={() =>
                 handleChangeExperienceMode(
@@ -3047,6 +3137,7 @@ export default function App() {
         onClose={() => setShortcutsHelpOpen(false)}
       />
       <KeyboardChordToast visible={chordPending} />
+      <OfflineIndicator />
       </div>
       </HoverPreviewProvider>
       </SidebarMenuConfigProvider>

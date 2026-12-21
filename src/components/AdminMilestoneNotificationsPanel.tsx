@@ -221,6 +221,8 @@ type TriggerToggleKey = Exclude<
   | 'enabled'
   | 'dedupePlayerGame'
   | 'streakBrokenEnabled'
+  | 'streakAllowBothActiveAndBroken'
+  | 'streakCrossSeasonEnabled'
   | 'imminentOnlyTeamsPlayedThatNight'
   | 'nbaAvgAutoEnabled'
 >;
@@ -1477,7 +1479,9 @@ export function AdminMilestoneNotificationsPanel({
       }
       if (
         item.toggleKey === 'streakMilestoneEnabled' &&
-        draft.streakBrokenEnabled !== savedConfig.streakBrokenEnabled
+        (draft.streakBrokenEnabled !== savedConfig.streakBrokenEnabled ||
+          draft.streakAllowBothActiveAndBroken !== savedConfig.streakAllowBothActiveAndBroken ||
+          draft.streakCrossSeasonEnabled !== savedConfig.streakCrossSeasonEnabled)
       ) {
         return true;
       }
@@ -1511,6 +1515,8 @@ export function AdminMilestoneNotificationsPanel({
         }
         if (item.toggleKey === 'streakMilestoneEnabled') {
           next.streakBrokenEnabled = savedConfig.streakBrokenEnabled;
+          next.streakAllowBothActiveAndBroken = savedConfig.streakAllowBothActiveAndBroken;
+          next.streakCrossSeasonEnabled = savedConfig.streakCrossSeasonEnabled;
         }
         const savedNoGroup = (savedConfig.noGroupTriggerKeys || []).includes(item.toggleKey);
         const currNoGroup = (prev.noGroupTriggerKeys || []).filter((k) => k !== item.toggleKey);
@@ -1732,6 +1738,8 @@ export function AdminMilestoneNotificationsPanel({
         teamSeasonWinsStep: 20,
         imminentMilestonesEnabled: false,
         streakBrokenEnabled: false,
+        streakAllowBothActiveAndBroken: false,
+        streakCrossSeasonEnabled: true,
         streakMinGames: 10,
         teamWinStreakMin: 7,
       }));
@@ -1756,6 +1764,8 @@ export function AdminMilestoneNotificationsPanel({
           scoringThreshold: 35,
           threePointThreshold: 7,
           streakBrokenEnabled: true,
+          streakAllowBothActiveAndBroken: true,
+          streakCrossSeasonEnabled: true,
           streakMinGames: 0,
           teamWinStreakMin: 0,
         };
@@ -3413,6 +3423,64 @@ export function AdminMilestoneNotificationsPanel({
                         <span
                           className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
                             draft.streakBrokenEnabled ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    {draft.streakBrokenEnabled && (
+                      <div className="flex items-center justify-between gap-2 bg-[#0B1120] border border-[#1E293B] rounded-md px-2.5 py-1.5">
+                        <div className="min-w-0">
+                          <span className="text-[11px] text-slate-300 block">
+                            Mostrar racha activa y racha rota a la vez (mismo jugador)
+                          </span>
+                          <span className="text-[10px] text-slate-500 block">
+                            Evita que una racha vigente (ej. 2+ STK) oculte una racha rota esa misma noche (ej. 1+ TAP).
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={draft.streakAllowBothActiveAndBroken}
+                          aria-label="Mostrar racha activa y racha rota a la vez en el mismo jugador"
+                          onClick={() => toggleBool('streakAllowBothActiveAndBroken')}
+                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 ${
+                            draft.streakAllowBothActiveAndBroken
+                              ? 'bg-orange-500'
+                              : 'bg-[#131C2E] border-[#283548]'
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                              draft.streakAllowBothActiveAndBroken ? 'translate-x-4' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 bg-[#0B1120] border border-[#1E293B] rounded-md px-2.5 py-1.5">
+                      <div className="min-w-0">
+                        <span className="text-[11px] text-slate-300 block">
+                          Encadenar rachas entre temporadas (ej. 25–26 + 26–27)
+                        </span>
+                        <span className="text-[10px] text-slate-500 block">
+                          Igual que en la Crónica de la Jornada; si lo desactivas solo cuenta partidos de la temporada actual.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.streakCrossSeasonEnabled}
+                        aria-label="Encadenar rachas entre temporadas"
+                        onClick={() => toggleBool('streakCrossSeasonEnabled')}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 ${
+                          draft.streakCrossSeasonEnabled
+                            ? 'bg-orange-500'
+                            : 'bg-[#131C2E] border-[#283548]'
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            draft.streakCrossSeasonEnabled ? 'translate-x-4' : 'translate-x-0'
                           }`}
                         />
                       </button>

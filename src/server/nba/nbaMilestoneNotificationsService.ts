@@ -73,6 +73,108 @@ function mapNotifIdToTriggerKey(notifId) {
   return null;
 }
 
+function buildCrossSeasonGamesMap(full) {
+  const map = new Map();
+  if (!full || !Array.isArray(full.allPlayers)) return map;
+  for (const pl of full.allPlayers) {
+    if (!pl || !pl.id || !Array.isArray(pl.games) || pl.games.length === 0) continue;
+    const sorted = [...pl.games].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    map.set(String(pl.id), sorted);
+  }
+  return map;
+}
+
+function resolveStreakGamesDesc(playerId, seasonGamesDesc, crossSeasonGamesMap, maxDateIso = "") {
+  if (!crossSeasonGamesMap) return seasonGamesDesc;
+  const combined = crossSeasonGamesMap.get(String(playerId));
+  if (!combined || combined.length === 0) return seasonGamesDesc;
+  const filtered = maxDateIso
+    ? combined.filter((g) => String(g.date || "").slice(0, 10) <= maxDateIso)
+    : combined;
+  return filtered.length > 0 ? filtered : seasonGamesDesc;
+}
+
+function resolveBrokenStreakSeverity(run, requiredGames) {
+  if (run >= Math.max(20, requiredGames + 10)) return "epic";
+  if (run >= requiredGames + 4) return "high";
+  return "info";
+}
+
+function evaluatePlayerStreakCandidates(streakGamesDesc, rules, opts) {
+  const streakBrokenEnabled = opts?.streakBrokenEnabled !== false;
+  const allowBothActiveAndBroken = opts?.allowBothActiveAndBroken !== false;
+  const includeDetails = opts?.includeDetails !== false;
+  const latestG = streakGamesDesc[0];
+  if (!latestG) return { active: null, broken: null };
+
+  let bestActive = null;
+  let bestBroken = null;
+
+  for (const sr of rules) {
+    if (streakGamesDesc.length < sr.requiredGames) continue;
+    const hitLatest = sr.check(latestG);
+    if (hitLatest) {
+      const vals = [];
+      for (const gItem of streakGamesDesc) {
+        if (sr.check(gItem)) vals.push(sr.val(gItem));
+        else break;
+      }
+      const activeRun = vals.length;
+      if (activeRun >= sr.requiredGames) {
+        const cand = {
+          kind: "active",
+          run: activeRun,
+          requiredGames: sr.requiredGames,
+          priority: sr.priority,
+          ruleId: sr.rule.id,
+          label: includeDetails ? sr.computeExactLabelFromVals(vals) : "",
+        };
+        if (
+          !bestActive ||
+          cand.run > bestActive.run ||
+          (cand.run === bestActive.run && cand.priority < bestActive.priority)
+        ) {
+          bestActive = cand;
+        }
+      }
+    } else if (streakBrokenEnabled) {
+      const vals = [];
+      for (const gItem of streakGamesDesc.slice(1)) {
+        if (sr.check(gItem)) vals.push(sr.val(gItem));
+        else break;
+      }
+      const brokenRun = vals.length;
+      if (brokenRun >= sr.requiredGames) {
+        const avgNum = vals.length > 0 ? vals.reduce((acc, v) => acc + Number(v || 0), 0) / vals.length : null;
+        const cand = {
+          kind: "broken",
+          run: brokenRun,
+          requiredGames: sr.requiredGames,
+          priority: sr.priority,
+          ruleId: sr.rule.id,
+          label: includeDetails ? sr.computeExactLabelFromVals(vals) : "",
+          avgDuringStreak: avgNum !== null && Number.isFinite(avgNum) ? Math.round(avgNum * 10) / 10 : null,
+          unit: sr.unit || "",
+          isBinary: Boolean(sr.isBinary),
+        };
+        if (
+          !bestBroken ||
+          cand.run > bestBroken.run ||
+          (cand.run === bestBroken.run && cand.priority < bestBroken.priority)
+        ) {
+          bestBroken = cand;
+        }
+      }
+    }
+  }
+
+  if (!allowBothActiveAndBroken && bestActive) {
+    bestBroken = null;
+  }
+
+  return { active: bestActive, broken: bestBroken };
+}
+
 async function getMilestoneNotificationsPayload(forceRefresh = false, overrideConfig = null) {
   const isOverride = Boolean(overrideConfig);
   let cfg = isOverride
@@ -100,6 +202,14 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
   }
 
   const s27 = await buildSingleSeasonDataset("2026-27", forceRefresh);
+  const fullForCrossSeason =
+    cfg.streakCrossSeasonEnabled !== false
+      ? await getFullLeagueMemory(forceRefresh).catch(() => null)
+      : null;
+  const crossSeasonGamesMap =
+    cfg.streakCrossSeasonEnabled !== false && fullForCrossSeason
+      ? buildCrossSeasonGamesMap(fullForCrossSeason)
+      : null;
   const players = [...(s27?.playersById?.values() || [])];
   const teams = [...(s27?.teamsByAbbr?.values() || [])];
   cfg = applyNbaAvgAutoToConfig(cfg, players, teams).effectiveCfg;
@@ -707,96 +817,51 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
       const latestG = gamesDesc[0];
       const latestGDate = String(latestG.date || "").slice(0, 10);
       if (activeDatesSet.has(latestGDate)) {
-        let bestCandidate = null;
-        for (const sr of unifiedPlayerStreakRules) {
-          if (gamesDesc.length < sr.requiredGames) continue;
-          const hitLatest = sr.check(latestG);
-          if (hitLatest) {
-            const vals = [];
-            for (const gItem of gamesDesc) {
-              if (sr.check(gItem)) vals.push(sr.val(gItem));
-              else break;
-            }
-            const activeRun = vals.length;
-            const isStreakMilestone = activeRun >= sr.requiredGames;
-            if (isStreakMilestone) {
-              const cand = {
-                kind: "active",
-                run: activeRun,
-                requiredGames: sr.requiredGames,
-                priority: sr.priority,
-                ruleId: sr.rule.id,
-                label: sr.computeExactLabelFromVals(vals),
-              };
-              if (
-                !bestCandidate ||
-                (bestCandidate.kind === "broken" && cand.kind === "active") ||
-                (bestCandidate.kind === cand.kind &&
-                  (cand.run > bestCandidate.run ||
-                    (cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)))
-              ) {
-                bestCandidate = cand;
-              }
-            }
-          } else if (cfg.streakBrokenEnabled !== false) {
-            const vals = [];
-            for (const gItem of gamesDesc.slice(1)) {
-              if (sr.check(gItem)) vals.push(sr.val(gItem));
-              else break;
-            }
-            const brokenRun = vals.length;
-            if (brokenRun >= sr.requiredGames) {
-              const cand = {
-                kind: "broken",
-                run: brokenRun,
-                requiredGames: sr.requiredGames,
-                priority: sr.priority,
-                ruleId: sr.rule.id,
-                label: sr.computeExactLabelFromVals(vals),
-              };
-              if (
-                !bestCandidate ||
-                (bestCandidate.kind === "broken" &&
-                  (cand.run > bestCandidate.run ||
-                    (cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)))
-              ) {
-                bestCandidate = cand;
-              }
-            }
+        const streakGamesDesc = resolveStreakGamesDesc(p.id, gamesDesc, crossSeasonGamesMap, latestGDate);
+        const { active: activeCand, broken: brokenCand } = evaluatePlayerStreakCandidates(
+          streakGamesDesc,
+          unifiedPlayerStreakRules,
+          {
+            streakBrokenEnabled: cfg.streakBrokenEnabled !== false,
+            allowBothActiveAndBroken: cfg.streakAllowBothActiveAndBroken !== false,
+            includeDetails: true,
           }
+        );
+        if (activeCand) {
+          pushNotif({
+            id: `stk:${p.id}:${activeCand.ruleId}:${activeCand.run}`,
+            category: "streak",
+            severity: activeCand.run >= activeCand.requiredGames + 4 ? "epic" : "high",
+            title: `Racha vigente de ${p.name}: ${activeCand.run} partidos seguidos`,
+            detail: `Encadena ${activeCand.run} encuentros consecutivos logrando ${activeCand.label} (${latestG.teamAbbr || p.teamAbbr}).`,
+            badgeText: `Racha ${activeCand.run} PJ`,
+            date: latestGDate,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr: latestG.teamAbbr || p.teamAbbr,
+            eventId: latestG.eventId,
+          }, 79 + Math.min(10, activeCand.run - activeCand.requiredGames));
         }
-        if (bestCandidate) {
-          if (bestCandidate.kind === "active") {
-            pushNotif({
-              id: `stk:${p.id}:${bestCandidate.ruleId}:${bestCandidate.run}`,
-              category: "streak",
-              severity: bestCandidate.run >= bestCandidate.requiredGames + 4 ? "epic" : "high",
-              title: `Racha vigente de ${p.name}: ${bestCandidate.run} partidos seguidos`,
-              detail: `Encadena ${bestCandidate.run} encuentros consecutivos logrando ${bestCandidate.label} (${latestG.teamAbbr || p.teamAbbr}).`,
-              badgeText: `Racha ${bestCandidate.run} PJ`,
-              date: latestGDate,
-              entityType: "player",
-              entityId: p.id,
-              entityName: p.name,
-              teamAbbr: latestG.teamAbbr || p.teamAbbr,
-              eventId: latestG.eventId,
-            }, 79 + Math.min(10, bestCandidate.run - bestCandidate.requiredGames));
-          } else {
-            pushNotif({
-              id: `stkbrk:${p.id}:${bestCandidate.ruleId}:${latestG.eventId}`,
-              category: "streak",
-              severity: "info",
-              title: `Fin de racha de ${p.name} (${bestCandidate.run} PJ)`,
-              detail: `Se corta su serie de ${bestCandidate.run} partidos consecutivos con ${bestCandidate.label} ante ${latestG.opponentAbbr}.`,
-              badgeText: `Fin ${bestCandidate.run} PJ`,
-              date: latestGDate,
-              entityType: "player",
-              entityId: p.id,
-              entityName: p.name,
-              teamAbbr: latestG.teamAbbr || p.teamAbbr,
-              eventId: latestG.eventId,
-            }, 48);
-          }
+        if (brokenCand) {
+          const avgSuffix =
+            !brokenCand.isBinary && brokenCand.avgDuringStreak !== null && brokenCand.unit
+              ? ` (promediaba ${brokenCand.avgDuringStreak} ${brokenCand.unit} en la serie)`
+              : "";
+          pushNotif({
+            id: `stkbrk:${p.id}:${brokenCand.ruleId}:${latestG.eventId}`,
+            category: "streak",
+            severity: resolveBrokenStreakSeverity(brokenCand.run, brokenCand.requiredGames),
+            title: `Fin de racha de ${p.name} (${brokenCand.run} PJ)`,
+            detail: `Se corta su serie de ${brokenCand.run} partidos consecutivos con ${brokenCand.label} ante ${latestG.opponentAbbr}${avgSuffix}.`,
+            badgeText: `Fin ${brokenCand.run} PJ`,
+            date: latestGDate,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr: latestG.teamAbbr || p.teamAbbr,
+            eventId: latestG.eventId,
+          }, 58 + Math.min(24, brokenCand.run - brokenCand.requiredGames));
         }
       }
     }
@@ -1217,6 +1282,14 @@ async function getMilestoneNotificationsPayload(forceRefresh = false, overrideCo
 async function getMilestoneNotificationsSeasonCounts(rawConfig) {
   const baseCfg = sanitizeMilestoneNotificationsConfig(rawConfig || getMilestoneNotificationsConfig());
   const s27 = await buildSingleSeasonDataset("2026-27", false);
+  const fullForPreviewCrossSeason =
+    baseCfg.streakCrossSeasonEnabled !== false
+      ? await getFullLeagueMemory(false).catch(() => null)
+      : null;
+  const previewCrossSeasonGamesMap =
+    baseCfg.streakCrossSeasonEnabled !== false && fullForPreviewCrossSeason
+      ? buildCrossSeasonGamesMap(fullForPreviewCrossSeason)
+      : null;
   const players = [...(s27?.playersById?.values() || [])];
   const teams = [...(s27?.teamsByAbbr?.values() || [])];
   const { effectiveCfg: cfg, nbaAvgMeta } = applyNbaAvgAutoToConfig(baseCfg, players, teams);
@@ -1520,54 +1593,25 @@ async function getMilestoneNotificationsSeasonCounts(rawConfig) {
       const latestG = gamesDesc[0];
       const latestGDate = String(latestG.date || "").slice(0, 10);
       if (activeDatesSet.has(latestGDate)) {
-        let bestCandidate = null;
-        for (const sr of previewPlayerStreakRules) {
-          if (gamesDesc.length < sr.requiredGames) continue;
-          if (sr.check(latestG)) {
-            let activeRun = 0;
-            for (const gItem of gamesDesc) {
-              if (sr.check(gItem)) activeRun++;
-              else break;
-            }
-            const isStreakMilestone = activeRun >= sr.requiredGames;
-            if (isStreakMilestone) {
-              const cand = { kind: "active", run: activeRun, requiredGames: sr.requiredGames, priority: sr.priority };
-              if (
-                !bestCandidate ||
-                (bestCandidate.kind === "broken" && cand.kind === "active") ||
-                (bestCandidate.kind === cand.kind &&
-                  (cand.run > bestCandidate.run ||
-                    (cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)))
-              ) {
-                bestCandidate = cand;
-              }
-            }
-          } else if (cfg.streakBrokenEnabled !== false) {
-            let brokenRun = 0;
-            for (const gItem of gamesDesc.slice(1)) {
-              if (sr.check(gItem)) brokenRun++;
-              else break;
-            }
-            if (brokenRun >= sr.requiredGames) {
-              const cand = { kind: "broken", run: brokenRun, requiredGames: sr.requiredGames, priority: sr.priority };
-              if (
-                !bestCandidate ||
-                (bestCandidate.kind === "broken" &&
-                  (cand.run > bestCandidate.run ||
-                    (cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)))
-              ) {
-                bestCandidate = cand;
-              }
-            }
+        const streakGamesDesc = resolveStreakGamesDesc(p.id, gamesDesc, previewCrossSeasonGamesMap, latestGDate);
+        const { active: activeCand, broken: brokenCand } = evaluatePlayerStreakCandidates(
+          streakGamesDesc,
+          previewPlayerStreakRules,
+          {
+            streakBrokenEnabled: cfg.streakBrokenEnabled !== false,
+            allowBothActiveAndBroken: cfg.streakAllowBothActiveAndBroken !== false,
+            includeDetails: false,
+          }
+        );
+        if (activeCand) {
+          const stkSev = activeCand.run >= activeCand.requiredGames + 4 ? "epic" : "high";
+          recentRawCounts.streakMilestoneEnabled += 1;
+          if (passesMinSeverity(stkSev)) {
+            recentCounts.streakMilestoneEnabled += 1;
           }
         }
-        if (bestCandidate) {
-          const stkSev =
-            bestCandidate.kind === "active"
-              ? bestCandidate.run >= bestCandidate.requiredGames + 4
-                ? "epic"
-                : "high"
-              : "info";
+        if (brokenCand) {
+          const stkSev = resolveBrokenStreakSeverity(brokenCand.run, brokenCand.requiredGames);
           recentRawCounts.streakMilestoneEnabled += 1;
           if (passesMinSeverity(stkSev)) {
             recentCounts.streakMilestoneEnabled += 1;
@@ -2438,6 +2482,10 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
   );
   const unifiedPlayerStreakRules = compileUnifiedPlayerStreakRules(activeAutoStreaksNow, cfg.streakMinGames);
   const unifiedTeamStreakCfg = getUnifiedTeamWinLossStreakConfig(activeAutoStreaksNow, cfg.teamWinStreakMin);
+  const gamedayCrossSeasonGamesMap =
+    cfg.streakCrossSeasonEnabled !== false && full
+      ? buildCrossSeasonGamesMap(full)
+      : null;
   const specialGamesForDate = (specialGames || []).filter(
     (sg) => String(sg?.date || "").slice(0, 10) === selectedDate
   );
@@ -2948,98 +2996,58 @@ async function getGameDayAlertsPayload(requestedDate = "", forceRefresh = false)
       const latestG = gamesDescUpToDate[0];
       const latestGDate = String(latestG?.date || "").slice(0, 10);
       if (latestG && latestGDate === selectedDate) {
-        let bestCandidate = null;
-        for (const sr of unifiedPlayerStreakRules) {
-          if (gamesDescUpToDate.length < sr.requiredGames) continue;
-          const hitLatest = sr.check(latestG);
-          if (hitLatest) {
-            const vals = [];
-            for (const gItem of gamesDescUpToDate) {
-              if (sr.check(gItem)) vals.push(sr.val(gItem));
-              else break;
-            }
-            const activeRun = vals.length;
-            const isStreakMilestone = activeRun >= sr.requiredGames;
-            if (isStreakMilestone) {
-              const cand = {
-                kind: "active",
-                run: activeRun,
-                requiredGames: sr.requiredGames,
-                priority: sr.priority,
-                ruleId: sr.rule.id,
-                label: sr.computeExactLabelFromVals(vals),
-              };
-              if (
-                !bestCandidate ||
-                (bestCandidate.kind === "broken" && cand.kind === "active") ||
-                (bestCandidate.kind === cand.kind &&
-                  (cand.run > bestCandidate.run ||
-                    (cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)))
-              ) {
-                bestCandidate = cand;
-              }
-            }
-          } else if (cfg.streakBrokenEnabled !== false) {
-            const vals = [];
-            for (const gItem of gamesDescUpToDate.slice(1)) {
-              if (sr.check(gItem)) vals.push(sr.val(gItem));
-              else break;
-            }
-            const brokenRun = vals.length;
-            if (brokenRun >= sr.requiredGames) {
-              const cand = {
-                kind: "broken",
-                run: brokenRun,
-                requiredGames: sr.requiredGames,
-                priority: sr.priority,
-                ruleId: sr.rule.id,
-                label: sr.computeExactLabelFromVals(vals),
-              };
-              if (
-                !bestCandidate ||
-                (bestCandidate.kind === "broken" &&
-                  (cand.run > bestCandidate.run ||
-                    (cand.run === bestCandidate.run && cand.priority < bestCandidate.priority)))
-              ) {
-                bestCandidate = cand;
-              }
-            }
+        const streakGamesDesc = resolveStreakGamesDesc(
+          p.id,
+          gamesDescUpToDate,
+          gamedayCrossSeasonGamesMap,
+          selectedDate
+        );
+        const { active: activeCand, broken: brokenCand } = evaluatePlayerStreakCandidates(
+          streakGamesDesc,
+          unifiedPlayerStreakRules,
+          {
+            streakBrokenEnabled: cfg.streakBrokenEnabled !== false,
+            allowBothActiveAndBroken: cfg.streakAllowBothActiveAndBroken !== false,
+            includeDetails: true,
           }
+        );
+        if (activeCand) {
+          pushAlert({
+            id: `stk:${p.id}:${activeCand.ruleId}:${activeCand.run}`,
+            category: "streak",
+            severity: activeCand.run >= activeCand.requiredGames + 4 ? "epic" : "high",
+            title: `Racha vigente de ${p.name}: ${activeCand.run} partidos seguidos`,
+            detail: `Encadena ${activeCand.run} encuentros consecutivos logrando ${activeCand.label} (${latestG.teamAbbr || p.teamAbbr}).`,
+            badgeText: `Racha ${activeCand.run} PJ`,
+            date: latestGDate,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr: latestG.teamAbbr || p.teamAbbr,
+            eventId: latestG.eventId,
+            opponentAbbr: latestG.opponentAbbr,
+          }, 79 + Math.min(10, activeCand.run - activeCand.requiredGames));
         }
-        if (bestCandidate) {
-          if (bestCandidate.kind === "active") {
-            pushAlert({
-              id: `stk:${p.id}:${bestCandidate.ruleId}:${bestCandidate.run}`,
-              category: "streak",
-              severity: bestCandidate.run >= bestCandidate.requiredGames + 4 ? "epic" : "high",
-              title: `Racha vigente de ${p.name}: ${bestCandidate.run} partidos seguidos`,
-              detail: `Encadena ${bestCandidate.run} encuentros consecutivos logrando ${bestCandidate.label} (${latestG.teamAbbr || p.teamAbbr}).`,
-              badgeText: `Racha ${bestCandidate.run} PJ`,
-              date: latestGDate,
-              entityType: "player",
-              entityId: p.id,
-              entityName: p.name,
-              teamAbbr: latestG.teamAbbr || p.teamAbbr,
-              eventId: latestG.eventId,
-              opponentAbbr: latestG.opponentAbbr,
-            }, 79 + Math.min(10, bestCandidate.run - bestCandidate.requiredGames));
-          } else {
-            pushAlert({
-              id: `stkbrk:${p.id}:${bestCandidate.ruleId}:${latestG.eventId}`,
-              category: "streak",
-              severity: "info",
-              title: `Fin de racha de ${p.name} (${bestCandidate.run} PJ)`,
-              detail: `Se corta su serie de ${bestCandidate.run} partidos consecutivos con ${bestCandidate.label} ante ${latestG.opponentAbbr}.`,
-              badgeText: `Fin ${bestCandidate.run} PJ`,
-              date: latestGDate,
-              entityType: "player",
-              entityId: p.id,
-              entityName: p.name,
-              teamAbbr: latestG.teamAbbr || p.teamAbbr,
-              eventId: latestG.eventId,
-              opponentAbbr: latestG.opponentAbbr,
-            }, 48);
-          }
+        if (brokenCand) {
+          const avgSuffix =
+            !brokenCand.isBinary && brokenCand.avgDuringStreak !== null && brokenCand.unit
+              ? ` (promediaba ${brokenCand.avgDuringStreak} ${brokenCand.unit} en la serie)`
+              : "";
+          pushAlert({
+            id: `stkbrk:${p.id}:${brokenCand.ruleId}:${latestG.eventId}`,
+            category: "streak",
+            severity: resolveBrokenStreakSeverity(brokenCand.run, brokenCand.requiredGames),
+            title: `Fin de racha de ${p.name} (${brokenCand.run} PJ)`,
+            detail: `Se corta su serie de ${brokenCand.run} partidos consecutivos con ${brokenCand.label} ante ${latestG.opponentAbbr}${avgSuffix}.`,
+            badgeText: `Fin ${brokenCand.run} PJ`,
+            date: latestGDate,
+            entityType: "player",
+            entityId: p.id,
+            entityName: p.name,
+            teamAbbr: latestG.teamAbbr || p.teamAbbr,
+            eventId: latestG.eventId,
+            opponentAbbr: latestG.opponentAbbr,
+          }, 58 + Math.min(24, brokenCand.run - brokenCand.requiredGames));
         }
       }
     }

@@ -1287,14 +1287,28 @@ export async function getLeaguePlaytypesAdvanced(seasonToken?: string, scope: "t
     }
   }
 
-  const results = await mapWithConcurrency(jobs, 5, async ({ pt, grouping }) => {
+  // Gentle sequential pacing + single retry to avoid stats.nba.com rate-limiting on Synergy endpoints
+  const results = await mapWithConcurrency(jobs, 1, async ({ pt, grouping }) => {
     const ep = `https://stats.nba.com/stats/synergyplaytypes?LeagueID=00&PerMode=PerGame&PlayType=${pt}&PlayerOrTeam=${scope === "team" ? "T" : "P"}&SeasonType=Regular+Season&SeasonYear=${season}&TypeGrouping=${grouping}`;
-    try {
-      const raw = await cachedFetchAdvancedJson(ep, 60 * 60 * 1000, forceRefresh);
-      return { playType: pt, grouping, objects: parseObjects(raw) };
-    } catch {
-      return { playType: pt, grouping, objects: [] };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (attempt > 0) {
+          await new Promise((r) => setTimeout(r, 900));
+        } else {
+          await new Promise((r) => setTimeout(r, 320));
+        }
+        const raw = await cachedFetchAdvancedJson(ep, 60 * 60 * 1000, forceRefresh || attempt > 0);
+        const objects = parseObjects(raw);
+        if (objects.length > 0 || attempt === 1) {
+          return { playType: pt, grouping, objects };
+        }
+      } catch {
+        if (attempt === 1) {
+          return { playType: pt, grouping, objects: [] };
+        }
+      }
     }
+    return { playType: pt, grouping, objects: [] };
   });
 
   const entityMap = new Map<string, any>();

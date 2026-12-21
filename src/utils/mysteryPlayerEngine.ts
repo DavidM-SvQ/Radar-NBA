@@ -34,6 +34,7 @@ export interface MysteryPlayerFactProfile {
   positionRoles: Array<'G' | 'F' | 'C'>;
   age: number | null;
   height: string;
+  heightCm: number | null;
   country: string;
   salaryM: number | null;
   salaryDisplay: string;
@@ -196,6 +197,27 @@ export function buildMysteryPlayerProfile(
     }
   }
 
+  let heightCm: number | null = null;
+  if (typeof player.height === 'string' && player.height.trim()) {
+    const hRaw = player.height.trim();
+    const imperial = hRaw.match(/^(\d+)\s*['’-]\s*(\d+)/);
+    if (imperial) {
+      const feet = Number(imperial[1]);
+      const inches = Number(imperial[2]);
+      if (Number.isFinite(feet) && Number.isFinite(inches)) {
+        heightCm = Math.round((feet * 12 + inches) * 2.54);
+      }
+    } else {
+      const metric = hRaw.match(/(\d+(?:[.,]\d+)?)\s*m/i);
+      if (metric) {
+        const meters = Number(metric[1].replace(',', '.'));
+        if (Number.isFinite(meters) && meters > 1.4 && meters < 2.6) {
+          heightCm = Math.round(meters * 100);
+        }
+      }
+    }
+  }
+
   return {
     player,
     id: player.id,
@@ -209,6 +231,7 @@ export function buildMysteryPlayerProfile(
     positionRoles: pos.roles,
     age,
     height: player.height || 'N/D',
+    heightCm,
     country: player.country || 'N/D',
     salaryM,
     salaryDisplay: formatSalaryM(salaryM),

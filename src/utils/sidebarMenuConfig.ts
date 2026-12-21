@@ -62,7 +62,7 @@ export const SIDEBAR_SECTION_CATALOG: SidebarSectionCatalogItem[] = [
   {
     id: 'standings',
     defaultLabel: 'Clasificación y Playoffs',
-    descriptionEs: 'Clasificación Este/Oeste, Este vs Oeste, Divisiones 6×6 y Simulador Play-In/Playoffs',
+    descriptionEs: 'Clasificación Este/Oeste, Este vs Oeste, Divisiones 6×6, Simulador Playoffs y SOS/Fatiga',
     defaultGroupId: 'today',
   },
   {
@@ -134,7 +134,7 @@ export const SIDEBAR_SECTION_CATALOG: SidebarSectionCatalogItem[] = [
   {
     id: 'lineups',
     defaultLabel: 'Alineaciones',
-    descriptionEs: 'Alineaciones reales (5/3/2) y Quintetos Ideales por tramo',
+    descriptionEs: 'Alineaciones reales (5/3/2), Quintetos Ideales, Laboratorio On/Off y Quintetos What-If',
     defaultGroupId: 'scouting',
   },
   {
@@ -202,6 +202,11 @@ export const SECTION_SUBMENUS_CATALOG: Partial<
       id: 'playoffs',
       defaultLabel: 'Simulador Play-In y Playoffs',
       descriptionEs: 'Cuadro proyectado y simulación de series Bo7',
+    },
+    {
+      id: 'sos_fatigue',
+      defaultLabel: 'SOS y Fatiga',
+      descriptionEs: 'Dificultad híbrida del calendario (pasado/futuro), Radar 4 cuadrantes y Matriz de fatiga 7d/14d/30d',
     },
   ],
   injuries: [
@@ -342,6 +347,11 @@ export const SECTION_SUBMENUS_CATALOG: Partial<
       defaultLabel: 'Laboratorio On/Off',
       descriptionEs: 'Constructor de quintetos, comparador A vs B y matriz de sinergia',
     },
+    {
+      id: 'whatif',
+      defaultLabel: 'Quintetos What-If',
+      descriptionEs: 'Constructor táctico inter-franquicias (5 jugadores), alerta Σ USG%, duelo A vs B y cruce salarial CBA 2026–27',
+    },
   ],
   scatter: [
     {
@@ -363,6 +373,11 @@ export const SECTION_SUBMENUS_CATALOG: Partial<
       id: 'zero_cost',
       defaultLabel: 'Métricas Pro',
       descriptionEs: 'Central de 10 métricas avanzadas de coste cero sobre datos locales',
+    },
+    {
+      id: 'myths',
+      defaultLabel: 'Mitos vs Realidad',
+      descriptionEs: 'Verificador automático de narrativas NBA con radar global y expediente por equipo/jugador',
     },
   ],
 };

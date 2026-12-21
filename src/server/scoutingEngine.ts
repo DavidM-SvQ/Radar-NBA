@@ -73,6 +73,7 @@ export function createScoutingEngine(deps: ScoutingEngineDeps) {
     fetchSlateEspnFullRecaps,
     fetchNbaOfficialBlueprintAndMatchups,
     fetchLiveTeamHeadCoaches,
+    fetchEspnInjuriesByName,
   });
 
   async function buildGameShotMapPayload(

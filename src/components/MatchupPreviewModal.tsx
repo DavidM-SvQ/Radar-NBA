@@ -14,7 +14,9 @@ import type {
   MatchupTacticalPreview,
   MatchupTeamSidePreview,
 } from '../utils/matchupPreviewEngine';
+import type { PlayerSummary, TeamSummary } from '../types/nba';
 import { PlayerAvatar, TeamLogo, getTeamBrandColors } from './NbaVisuals';
+import { PlaytypeMatchupPanel } from './PlaytypeMatchupPanel';
 
 interface MatchupPreviewModalProps {
   preview: MatchupTacticalPreview;
@@ -23,6 +25,8 @@ interface MatchupPreviewModalProps {
   onSelectGame: (gameId: string) => void;
   onClose: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
+  allTeams?: TeamSummary[];
+  allPlayers?: PlayerSummary[];
 }
 
 function formatSignedPts(n: number): string {
@@ -208,6 +212,8 @@ export function MatchupPreviewModal({
   onSelectGame,
   onClose,
   onInspectEntity,
+  allTeams = [],
+  allPlayers = [],
 }: MatchupPreviewModalProps) {
   const [ffScope, setFfScope] = useState<'season' | 'l10'>('season');
 
@@ -475,6 +481,118 @@ export function MatchupPreviewModal({
             </div>
           </section>
 
+          {/* BLOCK 1.5: VENTAJA DE DESCANSO, FATIGA Y CONTEXTO SOS 14D (Fase 37B) */}
+          <section className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Clock className="w-4 h-4 text-orange-400 shrink-0" />
+                <h3 className="text-sm font-bold text-white">
+                  Ventaja de Descanso, Fatiga y Contexto SOS (14 días)
+                </h3>
+              </div>
+              <span
+                className={`text-xs font-mono tabular-nums font-semibold ${
+                  preview.scheduleRestContext.restAdvantageDays >= 1
+                    ? 'text-emerald-300'
+                    : 'text-slate-300'
+                }`}
+              >
+                {preview.scheduleRestContext.restAdvantageLabel}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                {
+                  roleLabel: 'Visitante',
+                  team: away,
+                  ctx: preview.scheduleRestContext.away,
+                  hasAdvantage: preview.scheduleRestContext.restAdvantageSide === 'away',
+                },
+                {
+                  roleLabel: 'Local',
+                  team: home,
+                  ctx: preview.scheduleRestContext.home,
+                  hasAdvantage: preview.scheduleRestContext.restAdvantageSide === 'home',
+                },
+              ].map(({ roleLabel, team, ctx, hasAdvantage }) => (
+                <div
+                  key={team.abbr}
+                  className="p-3.5 rounded-lg bg-[#0B1120] border border-[#1E293B] space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <TeamLogo abbr={team.abbr} teamId={team.teamId} size="xs" />
+                      <span className="text-xs font-bold text-white truncate">
+                        {team.shortName}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        · {roleLabel}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-xs font-mono tabular-nums font-semibold shrink-0 ${
+                        ctx.isB2B
+                          ? 'text-rose-400'
+                          : hasAdvantage
+                          ? 'text-emerald-300'
+                          : 'text-slate-300'
+                      }`}
+                    >
+                      {ctx.restLabel}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-[11px] font-mono tabular-nums pt-2 border-t border-[#1E293B]/70">
+                    <div>
+                      <div className="font-sans text-slate-400">Carga 7d</div>
+                      <div className="text-slate-100 font-semibold mt-0.5">
+                        {ctx.gamesLast7d} PJ
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-sans text-slate-400">SOS Próx. 14d</div>
+                      <div className="text-slate-100 font-semibold mt-0.5">
+                        {ctx.sos14dGames > 0
+                          ? `${ctx.sos14d.toFixed(1)} (#${ctx.sos14dRank})`
+                          : '0 PJ'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-sans text-slate-400">Fatiga 14d</div>
+                      <div
+                        className={`font-semibold mt-0.5 ${
+                          ctx.fatigueTier14d === 'critical'
+                            ? 'text-rose-400'
+                            : ctx.fatigueTier14d === 'high'
+                            ? 'text-amber-300'
+                            : ctx.fatigueTier14d === 'favorable'
+                            ? 'text-emerald-300'
+                            : 'text-sky-300'
+                        }`}
+                      >
+                        {ctx.fatigueScore14d.toFixed(0)} · {ctx.fatigueTierLabel14d}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-[11px] pt-1.5 border-t border-[#1E293B]/70 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="text-slate-400">Alertas:</span>
+                    {ctx.alerts.length > 0 ? (
+                      <span className="font-mono font-semibold text-amber-300">
+                        {ctx.alerts.join(' · ')}
+                      </span>
+                    ) : (
+                      <span className="text-emerald-300">
+                        Sin alertas (B2B / 3-en-4 / 4-en-6 / gira)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
           {/* BLOCK 2: CLAVES DEL CRUCE */}
           <section className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-4 sm:p-5 space-y-3">
             <div className="flex items-center gap-2">
@@ -626,6 +744,30 @@ export function MatchupPreviewModal({
               ))}
             </div>
           </section>
+
+          {/* BLOCK 3.5: PLAYTYPE MATCHUP SIMULATOR (11 SYNERGY ACTIONS) */}
+          {(() => {
+            const awayTeamObj = allTeams.find(
+              (t) =>
+                String(t.id) === String(away.teamId) ||
+                String(t.abbreviation || '').toUpperCase() === away.abbr.toUpperCase()
+            );
+            const homeTeamObj = allTeams.find(
+              (t) =>
+                String(t.id) === String(home.teamId) ||
+                String(t.abbreviation || '').toUpperCase() === home.abbr.toUpperCase()
+            );
+            if (!awayTeamObj || !homeTeamObj) return null;
+            return (
+              <PlaytypeMatchupPanel
+                awayTeam={awayTeamObj}
+                homeTeam={homeTeamObj}
+                allTeams={allTeams}
+                allPlayers={allPlayers}
+                onInspectTeam={(teamId) => onInspectEntity('team', teamId)}
+              />
+            );
+          })()}
 
           {/* BLOCK 4: RECENT FORM (L10) & REST CONTEXT */}
           <section className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-4 sm:p-5 space-y-4">

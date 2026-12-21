@@ -7,10 +7,12 @@ import {
   Loader2,
   Plus,
   Search,
+  Shield,
   Shuffle,
   Sliders,
   Star,
   Swords,
+  TrendingUp,
   Trophy,
   Users,
 } from 'lucide-react';
@@ -23,6 +25,7 @@ import {
   type PlayerSummary,
   type SearchPlayerResult,
   type SeasonMode,
+  type TeamSummary,
   type WindowSize,
 } from '../types/nba';
 import {
@@ -45,13 +48,21 @@ import { MiniSparkline, PlayerAvatar, getTeamBrandColors } from './NbaVisuals';
 import { useThemeStyle } from '../context/ThemeStyleContext';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
 import { ExportImageButton } from './ExportImageButton';
+import { SocialExportToolbar } from './standings/SocialExportToolbar';
 import {
   buildComparisonSnapshotBlob,
   buildSvgChartSnapshotBlob,
 } from '../utils/exportImageCard';
+import type {
+  SocialCardExportConfig,
+  SocialExportFormat,
+} from '../utils/exportSocialCard';
+import { TeamHeadToHeadDuelPanel } from './TeamHeadToHeadDuelPanel';
+import { CareerTrajectoryOverlayPanel } from './CareerTrajectoryOverlayPanel';
 
 interface HeadToHeadBattleViewProps {
   players: PlayerSummary[];
+  teams?: TeamSummary[];
   experienceMode: ExperienceMode;
   benchmarks: LeagueBenchmarks;
   seasonMode: SeasonMode;
@@ -770,6 +781,7 @@ const BattleFighterSelector = memo(function BattleFighterSelector({
 
 export function HeadToHeadBattleView({
   players,
+  teams = [],
   experienceMode,
   benchmarks: _benchmarks,
   seasonMode,
@@ -789,6 +801,7 @@ export function HeadToHeadBattleView({
   totalLeaguePlayersAvailable,
   onLoadAllPlayers,
 }: HeadToHeadBattleViewProps) {
+  const [duelEntityMode, setDuelEntityMode] = useState<'players' | 'trajectory' | 'teams'>('players');
   const { isV2, isV3 } = useThemeStyle();
   const { isMetricAllowed } = useExperienceMetrics();
   const defaultPair = useMemo(() => {
@@ -1753,6 +1766,75 @@ export function HeadToHeadBattleView({
 
   return (
     <div className="space-y-4 sm:space-y-5">
+      {/* Mode Switcher: Jugadores 1v1 · Trayectorias Históricas (Edad / Temp. N) · Equipos 1v1 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#131C2E] border border-[#1E293B] rounded-lg px-3.5 py-2.5">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
+          <button
+            type="button"
+            onClick={() => setDuelEntityMode('players')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              duelEntityMode === 'players'
+                ? 'bg-orange-500 text-slate-950'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Jugadores 1v1</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDuelEntityMode('trajectory')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              duelEntityMode === 'trajectory'
+                ? 'bg-orange-500 text-slate-950'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>Trayectorias (Edad)</span>
+          </button>
+          {teams.length >= 2 && (
+            <button
+              type="button"
+              onClick={() => setDuelEntityMode('teams')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                duelEntityMode === 'teams'
+                  ? 'bg-orange-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>Equipos 1v1 · Playtypes</span>
+            </button>
+          )}
+        </div>
+        <span className="text-[11px] text-slate-400">
+          {duelEntityMode === 'teams'
+            ? 'Cruce táctico de las 11 acciones Synergy entre dos franquicias'
+            : duelEntityMode === 'trajectory'
+            ? 'Superposición histórica de 2 a 4 jugadores a la misma edad o año de carrera'
+            : 'Cara a cara completo entre dos jugadores NBA con radar y carrera'}
+        </span>
+      </div>
+
+      {duelEntityMode === 'trajectory' ? (
+        <CareerTrajectoryOverlayPanel
+          players={players}
+          initialPlayerIds={[playerAId, playerBId].filter(Boolean)}
+          onInspectEntity={onInspectEntity}
+          allPlayersLoaded={allPlayersLoaded}
+          loadingAllPlayers={loadingAllPlayers}
+          onLoadAllPlayers={onLoadAllPlayers}
+        />
+      ) : duelEntityMode === 'teams' && teams.length >= 2 ? (
+        <TeamHeadToHeadDuelPanel
+          teams={teams}
+          players={players}
+          seasonToken={seasonMode}
+          onInspectEntity={onInspectEntity}
+        />
+      ) : (
+        <>
       {/* Row 1: Homogeneous 4-Cell Summary KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden [&>*:nth-child(odd)]:border-r [&>*:nth-child(odd)]:border-[#1E293B] [&>*:nth-child(-n+2)]:border-b [&>*:nth-child(-n+2)]:border-[#1E293B] lg:[&>*]:border-b-0 lg:[&>*]:border-r lg:[&>*:last-child]:border-r-0">
         <div className="p-3.5 sm:p-4">
@@ -2073,6 +2155,64 @@ export function HeadToHeadBattleView({
                   })),
                 })
               }
+            />
+
+            <SocialExportToolbar
+              disabled={!playerA || !playerB}
+              onBuildConfig={(format: SocialExportFormat): SocialCardExportConfig => {
+                const winnerLine =
+                  scoreboard.winsA > scoreboard.winsB
+                    ? `Domina ${shortA} (${scoreboard.winsA}-${scoreboard.winsB})`
+                    : scoreboard.winsB > scoreboard.winsA
+                    ? `Domina ${shortB} (${scoreboard.winsB}-${scoreboard.winsA})`
+                    : `Empate técnico (${scoreboard.winsA}-${scoreboard.winsB})`;
+                const verdictCopy =
+                  [verdictNotes[0], verdictNotes[1]].filter(Boolean).join(' ') ||
+                  `${winnerLine} · Valoración Radar 6 ejes: ${ovrA} vs ${ovrB}.`;
+                return {
+                  format,
+                  filename: `radarnba-duelo-1v1-${shortA.toLowerCase()}-vs-${shortB.toLowerCase()}-${format.replace(':', 'x')}.png`,
+                  kicker: `CARA A CARA 1V1 · ${scopeLabel.toUpperCase()}`,
+                  title: `${playerA?.name || shortA} vs ${playerB?.name || shortB}`,
+                  subtitle: `Valoración Radar: ${ovrA} (${tierA.label}) vs ${ovrB} (${tierB.label}) · ${winnerLine}`,
+                  h2hDuel: {
+                    playerA: {
+                      name: playerA?.name || shortA,
+                      teamAbbr: playerA?.teamAbbr || 'NBA',
+                      headshotUrl: playerA?.headshotUrl,
+                      overallRating: ovrA,
+                      statLine: `${statsA.pts.toFixed(1)} PTS · ${statsA.reb.toFixed(1)} REB · ${statsA.ast.toFixed(1)} AST`,
+                      roleLabel: `${playerA?.position || '—'} · ${roleA.label}`,
+                    },
+                    playerB: {
+                      name: playerB?.name || shortB,
+                      teamAbbr: playerB?.teamAbbr || 'NBA',
+                      headshotUrl: playerB?.headshotUrl,
+                      overallRating: ovrB,
+                      statLine: `${statsB.pts.toFixed(1)} PTS · ${statsB.reb.toFixed(1)} REB · ${statsB.ast.toFixed(1)} AST`,
+                      roleLabel: `${playerB?.position || '—'} · ${roleB.label}`,
+                    },
+                    axes: radarAxes.slice(0, 6).map((ax) => ({
+                      label: ax.label,
+                      scoreA: ax.scoreA,
+                      scoreB: ax.scoreB,
+                    })),
+                    scoreSummary: `Categorías ${scoreboard.winsA}-${scoreboard.winsB}`,
+                  },
+                  rows: visibleCategories.slice(0, 7).map((r) => ({
+                    label: experienceMode === 'simple' ? r.simpleLabel : r.label,
+                    sublabel:
+                      r.winner === 'tie'
+                        ? 'Empate técnico'
+                        : `Ventaja ${r.winner === 'A' ? shortA : shortB} (+${r.advantageAbs.toFixed(r.decimals)})`,
+                    primaryValue: `${formatMetricVal(r.valA, r.decimals, r.suffix, r.signed)} vs ${formatMetricVal(r.valB, r.decimals, r.suffix, r.signed)}`,
+                    accent:
+                      r.winner === 'A' ? 'amber' : r.winner === 'B' ? 'sky' : 'neutral',
+                  })),
+                  editorialVerdict: verdictCopy,
+                  footerLeft: `Duelo 1v1 · ${scopeLabel} · Temporada 2026-27`,
+                };
+              }}
             />
 
             {!allPlayersLoaded && totalLeaguePlayersAvailable > players.length && (
@@ -3586,6 +3726,8 @@ export function HeadToHeadBattleView({
           ))}
         </ul>
       </section>
+        </>
+      )}
     </div>
   );
 }

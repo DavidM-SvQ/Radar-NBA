@@ -6,6 +6,7 @@ import { syncNbaAdvancedSnapshotToDisk } from "./nbaAdvancedStatsService.ts";
 import {
   getCareerHighPaceResponse,
   getCareerLeadersResponse,
+  getGridHistoryIndexResponse,
   getPlayerCareerProfile,
   getTeamCareerHistory,
   invalidateCareerPaceServerCache,
@@ -182,6 +183,14 @@ async function getCareerLeadersPayload(scope = "regular") {
     getPlayerBiosMap(false),
   ]);
   return getCareerLeadersResponse(scope, s27, biosById);
+}
+
+async function getGridHistoryIndexPayload() {
+  const [s27, biosById] = await Promise.all([
+    buildSingleSeasonDataset("2026-27", false),
+    getPlayerBiosMap(false),
+  ]);
+  return getGridHistoryIndexResponse(s27, biosById);
 }
 
 async function getCareerHighPacePayload(overrideConfig: any = null) {
@@ -366,6 +375,7 @@ export {
   getMilestonesPayload,
   getPlayerBiosMap,
   getPlayerCareerHistoryPayload,
+  getGridHistoryIndexPayload,
   getPlayerInspectorDossier,
   getSeasonAwardsPayload,
   getScoreboardDeltaPayload,

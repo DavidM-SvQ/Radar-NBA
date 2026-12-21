@@ -20,12 +20,15 @@ import {
   deduplicateAndRankNews,
   inferNewsRecordType,
   isGameRecapNewsItem,
+  isItemUntranslatedEnglish,
   isPromotionalBettingSpam,
+  looksLikeEnglishHeadlineOrText,
   mergeNewsArchive,
   parseEspnNewsArticles,
   parseExternalRssNews,
   parseRssFeedXml,
   stripHtmlTags,
+  synthesizeDeterministicSpanishFromEnglish,
 } from '../src/utils/newsEngine';
 import { normalizeNewsHubConfig } from '../src/utils/newsHubConfig';
 
@@ -803,4 +806,66 @@ describe('newsEngine — Central de Noticias NBA (Fase 34)', () => {
       })
     ).toBe(false);
   });
+
+  it('never leaks raw English headlines in deterministic fallback, detects English items inside ESPN Deportes, and sanitizes stale archived English headlines', () => {
+    // 1. English detector catches real English headlines while allowing Spanish headlines with NBA terms
+    expect(looksLikeEnglishHeadlineOrText('Sources: Celtics interested in trade talks before deadline')).toBe(true);
+    expect(looksLikeEnglishHeadlineOrText('Jayson Tatum ruled out with ankle sprain for Celtics')).toBe(true);
+    expect(looksLikeEnglishHeadlineOrText('Western Notes: Lakers, Timberwolves, Trade Deadline')).toBe(true);
+    expect(looksLikeEnglishHeadlineOrText('Los Celtics cierran un contrato Two-Way antes del Trade Deadline')).toBe(false);
+    expect(looksLikeEnglishHeadlineOrText('Jayson Tatum lidera a los Celtics rumbo al All-Star y los Playoffs')).toBe(false);
+    expect(looksLikeEnglishHeadlineOrText('New Orleans Pelicans y New York Knicks negocian un traspaso en el Draft')).toBe(false);
+
+    // 2. Deterministic fallback produces 100% Spanish headline without concatenating raw English text
+    const synth = synthesizeDeterministicSpanishFromEnglish(
+      'Sources: Celtics exploring trade options before deadline for veteran big man',
+      'Boston Celtics are surveying the market ahead of the trade deadline.',
+      'rumor',
+      'Hoops Rumors',
+      [{ type: 'team', id: '1610612738', name: 'Boston Celtics', teamAbbr: 'BOS' }]
+    );
+    expect(looksLikeEnglishHeadlineOrText(synth.headlineEs)).toBe(false);
+    expect(synth.headlineEs).not.toContain('exploring trade options');
+    expect(synth.headlineEs).toContain('Boston Celtics');
+
+    // 3. English article accidentally returned by ESPN Deportes (lang='es') is detected and translated
+    const leakedEspnEs = parseEspnNewsArticles(
+      [
+        {
+          id: 'es-leak-1',
+          headline: 'Sources: LeBron James ruled out for Lakers with ankle soreness',
+          description: 'Los Angeles Lakers forward LeBron James will miss tonight with ankle soreness.',
+          published: nowIso,
+          links: { web: { href: 'https://www.espn.es/basquetbol/nota/_/id/999999' } },
+        },
+      ],
+      catalog,
+      nowIso,
+      'es'
+    );
+    expect(leakedEspnEs).toHaveLength(1);
+    expect(leakedEspnEs[0].translationSource).toBe('deterministic_es');
+    expect(leakedEspnEs[0].rawHeadlineEn).toBe('Sources: LeBron James ruled out for Lakers with ankle soreness');
+    expect(looksLikeEnglishHeadlineOrText(leakedEspnEs[0].headlineEs)).toBe(false);
+    expect(isItemUntranslatedEnglish(leakedEspnEs[0])).toBe(true);
+
+    // 4. Stale archived item with English headline (even if previously marked gemini_ai) is sanitized on archive merge
+    const staleEnglishArchived = {
+      ...leakedEspnEs[0],
+      id: 'hr_stale_en',
+      sourceKind: 'hoops_rumors' as const,
+      sourceName: 'Hoops Rumors',
+      headlineEs: 'Rumor NBA: Sources: Celtics interested in trade talks before deadline',
+      summaryEs: 'Celtics exploring trade talks with multiple teams.',
+      rawHeadlineEn: 'Sources: Celtics interested in trade talks before deadline',
+      translationSource: 'gemini_ai' as const,
+    };
+
+    const sanitizedMerged = mergeNewsArchive([staleEnglishArchived], [], 30);
+    expect(sanitizedMerged).toHaveLength(1);
+    expect(sanitizedMerged[0].translationSource).toBe('deterministic_es');
+    expect(looksLikeEnglishHeadlineOrText(sanitizedMerged[0].headlineEs)).toBe(false);
+    expect(sanitizedMerged[0].headlineEs).not.toContain('interested in trade talks');
+  });
 });
+

@@ -9,8 +9,10 @@ import {
   buildTransactionsFromFeeds,
   classifyTransactionCategory,
   computeTransactionsSummary,
+  deduplicateTransactionsList,
   DEFAULT_TRANSACTIONS_CBA_THRESHOLDS,
   extractContractTerms,
+  isNonPlayerStaffTransaction,
   mergeTransactionsArchive,
   parseWikipediaSeasonTrades,
   resolveTeamAbbr,
@@ -696,4 +698,229 @@ describe('transactionsEngine — Fase 33', () => {
     expect(nopSide.prePayrollEstimated).toBe(202_821_606 - 2 * 2_296_274);
     expect(nopSide.postPayrollEstimated).toBeLessThan(200_428_000); // Below luxury tax after shedding net salary
   });
+
+  it('deduplicates shifted-date trades, playerId mismatches, 2-day cross-source signings, multi-player ESPN rows, and filters coaching/staff moves', () => {
+    const catalog = buildTransactionsCatalogContext({
+      contractsData: buildMockContractsPayload(),
+    });
+
+    // 1. Coaching moves & stray "Gs." abbreviations
+    expect(isNonPlayerStaffTransaction('Fired head coach Doug Christie.')).toBe(true);
+    expect(isNonPlayerStaffTransaction('Hired Micah Nori as head coach.')).toBe(true);
+    expect(isNonPlayerStaffTransaction('Signed G John Ukomadu to a two-way contract.')).toBe(false);
+
+    const splitWithPluralPos = splitEspnTransactionDescription(
+      'Waived Gs. Jarkel Joiner and Latrell Wrightsell.'
+    );
+    expect(splitWithPluralPos).toHaveLength(1);
+    expect(splitWithPluralPos[0]).toContain('Jarkel Joiner');
+    expect(splitWithPluralPos[0]).toContain('Latrell Wrightsell');
+
+    // 2. Cross-source single-player mismatch (NBA has playerId, ESPN has playerId: null),
+    //    2-day drift (Nov 30 vs Dec 2), multi-player ESPN lump row vs individual NBA rows,
+    //    AND distinct waiver + signing of same player 2 days apart (must stay separate!)
+    const nbaRows: RawNbaMovementRow[] = [
+      {
+        Transaction_Type: 'Signing',
+        TRANSACTION_DATE: '2026-12-09T00:00:00',
+        TRANSACTION_DESCRIPTION: 'Celtics signed guard John Ukomadu to a Two-Way contract.',
+        TEAM_ID: 1610612738,
+        PLAYER_ID: 1642578,
+      },
+      {
+        Transaction_Type: 'Signing',
+        TRANSACTION_DATE: '2026-11-30T00:00:00',
+        TRANSACTION_DESCRIPTION: 'Lakers signed guard Cam Thomas.',
+        TEAM_ID: 1610612747,
+        PLAYER_ID: 1630560,
+      },
+      {
+        Transaction_Type: 'Waiver',
+        TRANSACTION_DATE: '2026-11-28T00:00:00',
+        TRANSACTION_DESCRIPTION: 'Lakers waived guard Cam Thomas.',
+        TEAM_ID: 1610612747,
+        PLAYER_ID: 1630560,
+      },
+      {
+        Transaction_Type: 'Signing',
+        TRANSACTION_DATE: '2026-10-15T00:00:00',
+        TRANSACTION_DESCRIPTION: 'Jazz signed guard Otega Oweh to a Two-Way contract.',
+        TEAM_ID: 1610612762,
+        PLAYER_ID: 1649001,
+      },
+      {
+        Transaction_Type: 'Signing',
+        TRANSACTION_DATE: '2026-10-15T00:00:00',
+        TRANSACTION_DESCRIPTION: 'Jazz signed guard Josh Dix to a Two-Way contract.',
+        TEAM_ID: 1610612762,
+        PLAYER_ID: 1649002,
+      },
+    ];
+
+    const espnRows: RawEspnTransactionRow[] = [
+      {
+        date: '2026-12-09T20:00:00Z',
+        team: { abbreviation: 'BOS', displayName: 'Boston Celtics' },
+        description: 'Signed G John Ukomadu to a two-way contract.',
+      },
+      {
+        date: '2026-12-02T17:00:00Z',
+        team: { abbreviation: 'LAL', displayName: 'Los Angeles Lakers' },
+        description: 'Signed G Cam Thomas to a 1-year, $3.3M contract.',
+      },
+      {
+        date: '2026-10-16T15:00:00Z',
+        team: { abbreviation: 'UTA', displayName: 'Utah Jazz' },
+        description: 'Signed Gs Otega Oweh and Josh Dix to two-way contracts.',
+      },
+      {
+        date: '2026-12-05T15:00:00Z',
+        team: { abbreviation: 'SAC', displayName: 'Sacramento Kings' },
+        description: 'Fired head coach Doug Christie.',
+      },
+    ];
+
+    const built = buildTransactionsFromFeeds({
+      nbaRows,
+      espnRows,
+      catalog,
+      minDateIso: '2026-06-20',
+    });
+
+    // John Ukomadu -> 1 merged row with playerId 1642578
+    const ukomadu = built.filter((t) => t.players.some((p) => p.name.includes('John Ukomadu')));
+    expect(ukomadu).toHaveLength(1);
+    expect(ukomadu[0].source).toBe('merged');
+    expect(ukomadu[0].players[0].playerId).toBe('1642578');
+
+    // Cam Thomas -> 1 signing (merged with 2-day drift + contractTerms) AND 1 separate waiver
+    const camMoves = built.filter((t) => t.players.some((p) => p.name.includes('Cam Thomas')));
+    expect(camMoves).toHaveLength(2);
+    const camSigning = camMoves.find((t) => t.category === 'signing');
+    const camWaiver = camMoves.find((t) => t.category === 'waiver');
+    expect(camSigning?.source).toBe('merged');
+    expect(camSigning?.contractTerms?.totalValueUsd).toBe(3_300_000);
+    expect(camWaiver).toBeDefined();
+
+    // Otega Oweh & Josh Dix -> 2 individual NBA rows, NO duplicate multi-player ESPN row
+    const jazzTwoWays = built.filter((t) => t.primaryTeamAbbr === 'UTA');
+    expect(jazzTwoWays).toHaveLength(2);
+
+    // Coaching move completely filtered out
+    expect(built.some((t) => t.rawDescriptions.some((d) => d.includes('Doug Christie')))).toBe(false);
+
+    // 3. Archive merge & deduplicateTransactionsList collapses shifted-date same tradeGroupId
+    //    and cleans legacy broken rows without touching valid mock items
+    const oldDateTrade: NbaTransactionItem = {
+      id: 'trade:2026-12-16:trade-2026021',
+      date: '2026-12-16',
+      season: '2026-27',
+      category: 'trade',
+      categoryLabelEs: 'Traspaso',
+      headlineEs: 'Nuggets y Clippers cierran un traspaso (Gemini)',
+      summaryEs: 'Resumen editorial verificado de Gemini para el traspaso DEN-LAC.',
+      summaryOrigin: 'gemini',
+      rawDescriptions: ['Nuggets acquired Nicolas Batum from Clippers.'],
+      source: 'nba_official',
+      sourceLabel: 'NBA.com Oficial',
+      primaryTeamAbbr: 'DEN',
+      teamsInvolved: ['DEN', 'LAC'],
+      conferences: ['West'],
+      players: [
+        {
+          name: 'Nicolas Batum',
+          playerId: '201587',
+          salary2026_27: 5_000_000,
+          salarySource: 'official',
+          currentTeamAbbr: 'DEN',
+        },
+      ],
+      contractTerms: null,
+      tradeBreakdown: {
+        tradeGroupId: 'trade-2026021',
+        teamCount: 2,
+        totalPlayersMoved: 1,
+        totalPicksAssets: 1,
+        totalSalaryMoved: 5_000_000,
+        hasCash: false,
+        hasTpe: false,
+        sides: [],
+      },
+      importanceScore: 78,
+    };
+
+    const shiftedDateTrade: NbaTransactionItem = {
+      ...oldDateTrade,
+      id: 'trade:2026-12-17:trade-2026021',
+      date: '2026-12-17',
+      headlineEs: 'Nuggets y Clippers acuerdan un traspaso',
+      summaryEs: 'Resumen determinista.',
+      summaryOrigin: 'deterministic',
+    };
+
+    const brokenLegacyRow: NbaTransactionItem = {
+      id: 'espn:2026-12-05:sac:signing:legacy-coach',
+      date: '2026-12-05',
+      season: '2026-27',
+      category: 'signing',
+      categoryLabelEs: 'Fichaje',
+      headlineEs: 'Sacramento Kings ficha a ',
+      summaryEs: 'Sacramento Kings ejecuta un movimiento: Fired head coach Doug Christie.',
+      summaryOrigin: 'deterministic',
+      rawDescriptions: ['Fired head coach Doug Christie.'],
+      source: 'espn',
+      sourceLabel: 'ESPN NBA',
+      primaryTeamAbbr: 'SAC',
+      teamsInvolved: ['SAC'],
+      conferences: ['West'],
+      players: [],
+      contractTerms: null,
+      tradeBreakdown: null,
+      importanceScore: 30,
+    };
+
+    const cleanedArchive = mergeTransactionsArchive([oldDateTrade, brokenLegacyRow], [shiftedDateTrade]);
+    expect(cleanedArchive).toHaveLength(1);
+    expect(cleanedArchive[0].date).toBe('2026-12-17');
+    expect(cleanedArchive[0].summaryOrigin).toBe('gemini');
+    expect(cleanedArchive[0].headlineEs).toBe('Nuggets y Clippers cierran un traspaso (Gemini)');
+
+    // Also verify deduplicateTransactionsList directly collapses same-source consecutive-day signing duplicates
+    const dupDay1: NbaTransactionItem = {
+      id: 'nba:2026-07-02:tor:signing:1642918',
+      date: '2026-07-02',
+      season: '2026-27',
+      category: 'signing',
+      categoryLabelEs: 'Fichaje',
+      headlineEs: 'Toronto Raptors ficha a Alijah Martin',
+      summaryEs: 'Toronto Raptors firma a Alijah Martin.',
+      summaryOrigin: 'deterministic',
+      rawDescriptions: ['Raptors signed Alijah Martin.'],
+      source: 'nba_official',
+      sourceLabel: 'NBA.com Oficial',
+      primaryTeamAbbr: 'TOR',
+      teamsInvolved: ['TOR'],
+      conferences: ['East'],
+      players: [
+        {
+          name: 'Alijah Martin',
+          playerId: '1642918',
+          salary2026_27: 2_000_000,
+          salarySource: 'cba_estimate',
+          currentTeamAbbr: 'TOR',
+        },
+      ],
+      contractTerms: null,
+      tradeBreakdown: null,
+      importanceScore: 42,
+    };
+    const dupDay2: NbaTransactionItem = {
+      ...dupDay1,
+      id: 'nba:2026-07-03:tor:signing:1642918',
+      date: '2026-07-03',
+    };
+    const dedupedConsecutive = deduplicateTransactionsList([dupDay1, dupDay2]);
+    expect(dedupedConsecutive).toHaveLength(1);
+  });
 });
+

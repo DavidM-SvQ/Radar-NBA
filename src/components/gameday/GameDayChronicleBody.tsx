@@ -22,7 +22,10 @@ import {
 import { PlayerAvatar, TeamLogo } from '../NbaVisuals';
 import { GameDayShotMapSection } from '../shotmap/GameDayShotMapSection';
 import { useThemeStyle } from '../../context/ThemeStyleContext';
-import { formatChronicleDynamicSections } from '../../utils/chronicleHeadingsFormatter';
+import {
+  findChronicleMatchupInText,
+  formatChronicleDynamicSections,
+} from '../../utils/chronicleHeadingsFormatter';
 import type { CalendarChipDate } from './gamedayHelpers';
 
 interface GameDayChronicleBodyProps {
@@ -362,6 +365,8 @@ export default function GameDayChronicleBody({
                     {/* DYNAMIC CHAPTERS (1-3 AI-Curated Chapters for Tonight's Slate) */}
                     {formatChronicleDynamicSections(ch.dynamicSections, data.matchups).map((sec, idx) => {
                       const displayTitle = String(sec.title || '').trim();
+                      const isPanoramaSec =
+                        idx >= 2 || /panorama de la cartelera/i.test(String(sec.kicker || ''));
                       const displayParagraphs = String(sec.body || '')
                         .trim()
                         .split(/\n{2,}/)
@@ -391,11 +396,79 @@ export default function GameDayChronicleBody({
                           <h4 className="font-display text-base sm:text-lg font-bold text-slate-100 w-full">
                             {displayTitle}
                           </h4>
-                          <div className="space-y-3.5 text-[14px] sm:text-[15px] leading-[1.76] text-slate-300 w-full">
+                          <div
+                            className={`${
+                              isPanoramaSec ? 'space-y-4 pt-1' : 'space-y-3.5'
+                            } text-[14px] sm:text-[15px] leading-[1.76] text-slate-300 w-full`}
+                          >
                             {displayParagraphs.map((para, pIdx) => {
                                 const paraClinchers = matchParagraphClinchers(para);
+                                const matchedPanRef = isPanoramaSec
+                                  ? findChronicleMatchupInText(para, data.matchups).matched
+                                  : null;
+                                const matchedPanGame =
+                                  matchedPanRef?.eventId
+                                    ? matchCardByEvent.get(matchedPanRef.eventId) ?? null
+                                    : null;
+                                let displayParaText = para.replace(/\n/g, ' ');
+                                if (matchedPanGame) {
+                                  const stripped = displayParaText.replace(
+                                    /^\*\*[^*\n]{3,130}\b\d{2,3}\s*[-–—]\s*\d{2,3}\b[^*\n]*\*\*\s*/,
+                                    ''
+                                  );
+                                  if (stripped.length >= 40) {
+                                    displayParaText = stripped;
+                                  }
+                                }
                                 return (
-                                  <div key={pIdx} className="space-y-2">
+                                  <div
+                                    key={pIdx}
+                                    className={
+                                      isPanoramaSec
+                                        ? 'pt-4 border-t border-[#1E293B]/75 first:pt-0 first:border-t-0 space-y-2'
+                                        : 'space-y-2'
+                                    }
+                                  >
+                                    {matchedPanGame && (
+                                      <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
+                                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-[13px]">
+                                          <span className="inline-flex items-center gap-1.5">
+                                            <TeamLogo abbr={matchedPanGame.away.abbr} size="xs" />
+                                            <span
+                                              className={
+                                                matchedPanGame.away.isWinner
+                                                  ? 'font-bold text-white'
+                                                  : 'font-medium text-slate-300'
+                                              }
+                                            >
+                                              {matchedPanGame.away.name}
+                                            </span>
+                                          </span>
+                                          <span className="font-mono tabular-nums font-bold text-orange-300 px-1.5 py-0.5 rounded bg-[#0B1120] border border-[#1E293B]">
+                                            {matchedPanGame.away.score} - {matchedPanGame.home.score}
+                                          </span>
+                                          <span className="inline-flex items-center gap-1.5">
+                                            <span
+                                              className={
+                                                matchedPanGame.home.isWinner
+                                                  ? 'font-bold text-white'
+                                                  : 'font-medium text-slate-300'
+                                              }
+                                            >
+                                              {matchedPanGame.home.name}
+                                            </span>
+                                            <TeamLogo abbr={matchedPanGame.home.abbr} size="xs" />
+                                          </span>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => onOpenReport(matchedPanGame.eventId)}
+                                          className="text-[11px] font-medium text-slate-400 hover:text-orange-300 transition-colors whitespace-nowrap"
+                                        >
+                                          Ver informe →
+                                        </button>
+                                      </div>
+                                    )}
                                     {paraClinchers.map((hc, hcIdx) => {
                                       const isBB = hc.shotType === 'buzzer_beater';
                                       return (
@@ -461,7 +534,7 @@ export default function GameDayChronicleBody({
                                       }`.trim()}
                                     >
                                       {renderHighlightedInline(
-                                        para.replace(/\n/g, ' '),
+                                        displayParaText,
                                         chronicleHighlightEntities
                                       )}
                                     </p>

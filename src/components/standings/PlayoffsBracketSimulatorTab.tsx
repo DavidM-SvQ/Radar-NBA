@@ -8,12 +8,17 @@ import {
   type TeamStandingRow,
 } from '../../utils/standingsPlayoffsEngine';
 import type { SocialCardExportConfig, SocialExportFormat } from '../../utils/exportSocialCard';
+import type { TradePlayoffsScenario } from '../../utils/tradePlayoffsBridgeEngine';
 import { TeamLogo, getTeamBrandColors } from '../NbaVisuals';
 import { SocialExportToolbar } from './SocialExportToolbar';
+import { TradePlayoffsImpactBanner } from './TradePlayoffsImpactBanner';
 
 interface PlayoffsBracketSimulatorTabProps {
   report: StandingsReport;
   onInspectTeam: (teamId: string) => void;
+  tradeScenario?: TradePlayoffsScenario | null;
+  onReturnToTradeMachine?: () => void;
+  onClearTradeScenario?: () => void;
 }
 
 type SeriesScore = '4-0' | '4-1' | '4-2' | '4-3';
@@ -63,10 +68,29 @@ function resolvePairWinner(
 }
 
 export function PlayoffsBracketSimulatorTab({
-  report,
+  report: baseReport,
   onInspectTeam,
+  tradeScenario = null,
+  onReturnToTradeMachine,
+  onClearTradeScenario,
 }: PlayoffsBracketSimulatorTabProps) {
-  const [bracket, setBracket] = useState<BracketState>(() => loadBracketState());
+  const [savedBracket, setSavedBracket] = useState<BracketState>(() => loadBracketState());
+  const [tradeBracket, setTradeBracket] = useState<BracketState>({ playIn: {}, series: {} });
+  const [scenarioViewMode, setScenarioViewMode] = useState<'trade' | 'actual'>('trade');
+
+  useEffect(() => {
+    if (tradeScenario?.id) {
+      setScenarioViewMode('trade');
+      setTradeBracket({ playIn: {}, series: {} });
+    }
+  }, [tradeScenario?.id]);
+
+  const isViewingTradeScenario = Boolean(tradeScenario && scenarioViewMode === 'trade');
+  const report =
+    isViewingTradeScenario && tradeScenario ? tradeScenario.adjustedReport : baseReport;
+  const bracket = isViewingTradeScenario ? tradeBracket : savedBracket;
+  const setBracket = isViewingTradeScenario ? setTradeBracket : setSavedBracket;
+
   const { showPreview, hidePreview } = useHoverPreview();
   const getTeamHoverProps = (teamId: string) => ({
     onMouseEnter: (e: MouseEvent<HTMLElement>) =>
@@ -78,8 +102,8 @@ export function PlayoffsBracketSimulatorTab({
   });
 
   useEffect(() => {
-    saveBracketState(bracket);
-  }, [bracket]);
+    saveBracketState(savedBracket);
+  }, [savedBracket]);
 
   const setPlayInWinner = (key: string, abbr: string) => {
     setBracket((prev) => ({
@@ -619,6 +643,18 @@ export function PlayoffsBracketSimulatorTab({
 
   return (
     <div className="space-y-6">
+      {/* Active Trade Machine -> Playoffs Comparative Banner */}
+      {tradeScenario && (
+        <TradePlayoffsImpactBanner
+          scenario={tradeScenario}
+          viewMode={scenarioViewMode}
+          onChangeViewMode={setScenarioViewMode}
+          onReturnToTradeMachine={onReturnToTradeMachine}
+          onClearScenario={onClearTradeScenario}
+          onInspectTeam={onInspectTeam}
+        />
+      )}
+
       {/* Control Bar */}
       <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="space-y-0.5">

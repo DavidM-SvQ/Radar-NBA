@@ -14,6 +14,11 @@ import {
   getEasternTodayIso,
   type StaticScheduledGame,
 } from './staticSchedule';
+import {
+  buildMatchupScheduleRestContext,
+  buildScheduleSosFatigueReport,
+  type MatchupScheduleRestContext,
+} from './scheduleSosFatigueEngine';
 import { NBA_TEAMS_MAP } from './teamLogos';
 
 export interface TeamEfficiencyMetrics {
@@ -157,6 +162,7 @@ export interface MatchupTacticalPreview {
     label: string;
   };
   streaksAtStake: MatchupStreakAtStake[];
+  scheduleRestContext: MatchupScheduleRestContext;
   appealScore: number;
 }
 
@@ -1114,6 +1120,11 @@ export function buildNextDaySlatePreview(params: {
     injuryByTeam.set(ti.teamAbbr.toUpperCase(), ti);
   }
 
+  const sosFatigueReport = buildScheduleSosFatigueReport(teams, {
+    seasonLabel: '2026-27',
+    referenceDateIso: nextDayDateIso,
+  });
+
   const previews: MatchupTacticalPreview[] = nextDayRawGames.map((sg) => {
     const sbMatch =
       scoreboardByGameId.get(sg.gameId) ||
@@ -1284,6 +1295,12 @@ export function buildNextDaySlatePreview(params: {
       players
     );
     const streaksAtStake = buildStreaksAtStake(sg.awayAbbr, sg.homeAbbr, streaks);
+    const scheduleRestContext = buildMatchupScheduleRestContext(
+      sg.awayAbbr,
+      sg.homeAbbr,
+      sg.dateIso,
+      sosFatigueReport
+    );
 
     // Matchup Appeal Score (0–100) for sorting by attractiveness
     const combinedWinQuality = ((home.winPct + away.winPct) / 2) * 55;
@@ -1313,6 +1330,7 @@ export function buildNextDaySlatePreview(params: {
       h2hMeetings: h2h.meetings,
       h2hSeriesSummary: h2h.seriesSummary,
       streaksAtStake,
+      scheduleRestContext,
       appealScore,
     };
   });

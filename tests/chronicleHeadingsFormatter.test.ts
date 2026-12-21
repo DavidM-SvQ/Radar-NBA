@@ -8,6 +8,7 @@ import {
 import {
   sanitizeEditorialSpanishGrammar,
   sanitizeImperialCourtDistancesEs,
+  sanitizeInconsistentParentheticalMarginScores,
   sanitizeNarrativePayloadCourtDistances,
 } from '../src/server/scouting/scoutingTextAndSanitizers';
 
@@ -163,5 +164,31 @@ describe('sanitizeImperialCourtDistancesEs (conversión pies -> metros en pista 
     const cleaned = sanitizeNarrativePayloadCourtDistances(payload);
     expect(cleaned.gameFlowSection).toBe('asistió con un pase de 23 metros a Desmond Bane');
     expect(cleaned.dynamicSections[0].body).toBe('un triple de 8.2 metros liquidó el encuentro');
+  });
+});
+
+describe('sanitizeInconsistentParentheticalMarginScores (coherencia aritmética de parciales)', () => {
+  it('strips contradictory Q1 end score after peak deficit in Orlando-Nets example', () => {
+    const raw =
+      'Orlando levantó un partido que llegó a perder por 11 puntos en el primer cuarto (18-27) gracias a un segundo periodo de 35-29.';
+    expect(sanitizeEditorialSpanishGrammar(raw)).toBe(
+      'Orlando levantó un partido que llegó a perder por 11 puntos en el primer cuarto gracias a un segundo periodo de 35-29.'
+    );
+  });
+
+  it('strips contradictory Q1 end score after spelled-out ten-point deficit in Clippers-Heat example', () => {
+    const raw =
+      'Sobreponiéndose a una desventaja inicial de diez puntos en el primer cuarto (33-30), los locales arrollaron a su rival.';
+    expect(sanitizeEditorialSpanishGrammar(raw)).toBe(
+      'Sobreponiéndose a una desventaja inicial de diez puntos en el primer cuarto, los locales arrollaron a su rival.'
+    );
+  });
+
+  it('preserves mathematically consistent parenthetical scores untouched', () => {
+    const valid1 = 'Orlando levantó un partido que llegó a perder por 9 puntos en el primer cuarto (18-27).';
+    expect(sanitizeInconsistentParentheticalMarginScores(valid1)).toBe(valid1);
+
+    const valid2 = 'Boston tomó una ventaja inicial de doce puntos (34-22) antes del primer tiempo muerto.';
+    expect(sanitizeInconsistentParentheticalMarginScores(valid2)).toBe(valid2);
   });
 });

@@ -578,9 +578,10 @@ export function splitEspnTransactionDescription(rawDescription: string): string[
   const cleaned = String(rawDescription || '').replace(/\s+/g, ' ').trim();
   if (!cleaned) return [];
 
-  // Protect common basketball name/title abbreviations before sentence split
+  // Protect common basketball name/title/position abbreviations before sentence split
   const protectedText = cleaned
     .replace(/\b(Jr|Sr|St|Dr|Mr|Ms|No)\./g, '$1__DOT__')
+    .replace(/\b(Gs|Fs|Cs|PG|SG|SF|PF|G|F|C)\.\s+(?=[A-Z])/g, '$1 ')
     .replace(/\b([A-Z])\.([A-Z])\./g, '$1__DOT__$2__DOT__')
     .replace(/\b(L\.A|N\.Y|O\.K\.C)\./g, (m) => m.replace(/\./g, '__DOT__'));
 
@@ -591,6 +592,20 @@ export function splitEspnTransactionDescription(rawDescription: string): string[
     .map((s) => (s.endsWith('.') ? s : `${s}.`));
 
   return parts.length > 0 ? parts : [cleaned];
+}
+
+export function isNonPlayerStaffTransaction(description: string): boolean {
+  const low = String(description || '').toLowerCase();
+  if (!low) return false;
+  const hasStaffRole =
+    /\b(head coach|assistant coach|associate head coach|coaching staff|general manager|president of basketball operations|vice president|director of scouting|team president|chief executive|basketball operations|front office)\b/i.test(
+      low
+    );
+  if (!hasStaffRole) return false;
+  // Make sure it's not mentioning a player alongside a coach quote
+  return /\b(fired|hired|named|promoted|dismissed|relieved|stepped down|parted ways|resigned|agreed to|signed .* (?:coach|general manager|president)|extended .* (?:coach|general manager|president))\b/i.test(
+    low
+  );
 }
 
 export function getCategoryLabelEs(category: TransactionCategory): string {
@@ -1708,6 +1723,7 @@ export function buildTransactionsFromFeeds(params: {
     if (!teamAbbr) continue;
     const parts = splitEspnTransactionDescription(String(row?.description || ''));
     for (const sentence of parts) {
+      if (isNonPlayerStaffTransaction(sentence)) continue;
       espnSentences.push({
         date: isoDate,
         teamAbbr,
@@ -2239,61 +2255,101 @@ export function buildTransactionsFromFeeds(params: {
     }
 
     // Non-trade ESPN item (extensions, options, signings, waivers)
+    if (isNonPlayerStaffTransaction(espnItem.sentence)) continue;
+
     const contractTerms = extractContractTerms(espnItem.sentence, espnItem.category);
-    const players = applySalaryFallbackToPlayers(
+    const extractedPlayers = applySalaryFallbackToPlayers(
       extractPlayersFromSentence(espnItem.sentence, catalog),
       espnItem.category,
       contractTerms,
       [espnItem.sentence],
       catalog.thresholds
     );
-    const primaryPlayerKey =
-      players[0]?.playerId ||
-      normalizeTransactionTextKey(players[0]?.name || espnItem.sentence.slice(0, 48));
+    // Drop broken/non-player ESPN rows where no player could be resolved
+    if (extractedPlayers.length === 0) continue;
 
-    // Check if NBA.com already logged the exact same move (±1 day, same team, same player)
-    const duplicateOfNba = results.some((ex) => {
-      if (ex.primaryTeamAbbr !== espnItem.teamAbbr) return false;
-      if (dateDiffDays(ex.date, espnItem.date) > 1) return false;
-      if (ex.category === 'trade') return false;
-      const exPlayerKeys = ex.players.map(
-        (p) => p.playerId || normalizeTransactionTextKey(p.name)
-      );
-      if (!primaryPlayerKey || !exPlayerKeys.includes(primaryPlayerKey)) return false;
-      // Upgrade generic NBA "signing" to ESPN "extension" if ESPN explicitly notes extension/re-signing!
-      if (ex.category === 'signing' && espnItem.category === 'extension') {
-        ex.category = 'extension';
-        ex.categoryLabelEs = getCategoryLabelEs('extension');
-        ex.contractTerms = contractTerms || ex.contractTerms;
-        ex.players = applySalaryFallbackToPlayers(
-          ex.players,
-          'extension',
-          ex.contractTerms,
-          [...ex.rawDescriptions, espnItem.sentence],
-          catalog.thresholds
-        );
-        ex.source = 'merged';
-        ex.sourceLabel = 'NBA.com + ESPN';
-        if (!ex.rawDescriptions.includes(espnItem.sentence)) {
-          ex.rawDescriptions.push(espnItem.sentence);
+    // Check each player against existing NBA.com/merged rows (±3 days, same team, compatible category)
+    // Matches by BOTH playerId AND normalized canonical player name so missing catalog IDs on ESPN never duplicate NBA.com rows.
+    const uncoveredPlayers: TransactionPlayerRef[] = [];
+    for (const player of extractedPlayers) {
+      const matchedExisting = results.find((ex) => {
+        if (ex.primaryTeamAbbr !== espnItem.teamAbbr) return false;
+        if (ex.category === 'trade') return false;
+        if (dateDiffDays(ex.date, espnItem.date) > 3) return false;
+        if (!areNonTradeCategoriesCompatible(ex.category, espnItem.category)) return false;
+        return ex.players.some((exP) => transactionPlayersMatch(exP, player));
+      });
+
+      if (matchedExisting) {
+        // Confirm cross-source verification (NBA.com + ESPN)
+        if (matchedExisting.source === 'nba_official') {
+          matchedExisting.source = 'merged';
+          matchedExisting.sourceLabel = 'NBA.com + ESPN';
         }
-        const rebuilt = buildDeterministicHeadlineAndSummary({
-          category: ex.category,
-          primaryTeamAbbr: ex.primaryTeamAbbr,
-          teamsInvolved: ex.teamsInvolved,
-          players: ex.players,
-          contractTerms: ex.contractTerms,
-          tradeBreakdown: null,
-          rawDescriptions: ex.rawDescriptions,
-        });
-        ex.headlineEs = rebuilt.headlineEs;
-        ex.summaryEs = rebuilt.summaryEs;
-        ex.importanceScore = computeImportanceScore(ex);
-      }
-      return true;
-    });
+        if (!matchedExisting.rawDescriptions.includes(espnItem.sentence)) {
+          matchedExisting.rawDescriptions.push(espnItem.sentence);
+        }
 
-    if (duplicateOfNba) continue;
+        // Upgrade generic NBA "signing" to ESPN "extension" (or enrich contract terms) when ESPN adds richer detail
+        const shouldUpgradeToExtension =
+          matchedExisting.category === 'signing' && espnItem.category === 'extension';
+        const shouldEnrichTerms =
+          contractTerms !== null &&
+          (!matchedExisting.contractTerms ||
+            (!matchedExisting.contractTerms.totalValueUsd && Boolean(contractTerms.totalValueUsd)) ||
+            (!matchedExisting.contractTerms.years && Boolean(contractTerms.years)) ||
+            (!matchedExisting.contractTerms.optionType && Boolean(contractTerms.optionType)));
+
+        if (shouldUpgradeToExtension || shouldEnrichTerms) {
+          if (shouldUpgradeToExtension) {
+            matchedExisting.category = 'extension';
+            matchedExisting.categoryLabelEs = getCategoryLabelEs('extension');
+          }
+          if (contractTerms) {
+            matchedExisting.contractTerms = matchedExisting.contractTerms
+              ? {
+                  years: matchedExisting.contractTerms.years ?? contractTerms.years,
+                  totalValueUsd:
+                    matchedExisting.contractTerms.totalValueUsd ?? contractTerms.totalValueUsd,
+                  avgAnnualUsd:
+                    matchedExisting.contractTerms.avgAnnualUsd ?? contractTerms.avgAnnualUsd,
+                  optionType: matchedExisting.contractTerms.optionType ?? contractTerms.optionType,
+                  contractSubtypeEs:
+                    contractTerms.contractSubtypeEs ||
+                    matchedExisting.contractTerms.contractSubtypeEs,
+                }
+              : contractTerms;
+          }
+          matchedExisting.players = applySalaryFallbackToPlayers(
+            matchedExisting.players,
+            matchedExisting.category,
+            matchedExisting.contractTerms,
+            matchedExisting.rawDescriptions,
+            catalog.thresholds
+          );
+          const rebuilt = buildDeterministicHeadlineAndSummary({
+            category: matchedExisting.category,
+            primaryTeamAbbr: matchedExisting.primaryTeamAbbr,
+            teamsInvolved: matchedExisting.teamsInvolved,
+            players: matchedExisting.players,
+            contractTerms: matchedExisting.contractTerms,
+            tradeBreakdown: null,
+            rawDescriptions: matchedExisting.rawDescriptions,
+          });
+          matchedExisting.headlineEs = rebuilt.headlineEs;
+          matchedExisting.summaryEs = rebuilt.summaryEs;
+          matchedExisting.importanceScore = computeImportanceScore(matchedExisting);
+        }
+      } else {
+        uncoveredPlayers.push(player);
+      }
+    }
+
+    if (uncoveredPlayers.length === 0) continue;
+
+    const primaryPlayerKey =
+      uncoveredPlayers[0]?.playerId ||
+      canonicalPlayerNameKey(uncoveredPlayers[0]?.name || espnItem.sentence.slice(0, 48));
 
     const dedupeKey = `espn:${espnItem.category}:${espnItem.date}:${espnItem.teamAbbr}:${primaryPlayerKey}`;
     if (dedupeKeySet.has(dedupeKey)) continue;
@@ -2303,7 +2359,7 @@ export function buildTransactionsFromFeeds(params: {
       category: espnItem.category,
       primaryTeamAbbr: espnItem.teamAbbr,
       teamsInvolved: [espnItem.teamAbbr],
-      players,
+      players: uncoveredPlayers,
       contractTerms,
       tradeBreakdown: null,
       rawDescriptions: [espnItem.sentence],
@@ -2326,13 +2382,13 @@ export function buildTransactionsFromFeeds(params: {
       primaryTeamAbbr: espnItem.teamAbbr,
       teamsInvolved: [espnItem.teamAbbr],
       conferences: [getTeamConferenceEn(espnItem.teamAbbr)],
-      players,
+      players: uncoveredPlayers,
       contractTerms,
       tradeBreakdown: null,
       teamCapSnapshots: capSnap ? [capSnap] : [],
       importanceScore: computeImportanceScore({
         category: espnItem.category,
-        players,
+        players: uncoveredPlayers,
         tradeBreakdown: null,
         contractTerms,
       }),
@@ -2413,7 +2469,7 @@ export function buildTransactionsFromFeeds(params: {
     });
   }
 
-  return sortTransactionsDesc(results);
+  return deduplicateTransactionsList(results);
 }
 
 export function sortTransactionsDesc(items: NbaTransactionItem[]): NbaTransactionItem[] {
@@ -2424,6 +2480,395 @@ export function sortTransactionsDesc(items: NbaTransactionItem[]): NbaTransactio
     }
     return a.id.localeCompare(b.id);
   });
+}
+
+function canonicalPlayerNameKey(name: string): string {
+  return normalizeTransactionTextKey(name)
+    .replace(/\b(?:jr|sr|ii|iii|iv|v)\b$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function transactionPlayersMatch(
+  a: TransactionPlayerRef | null | undefined,
+  b: TransactionPlayerRef | null | undefined
+): boolean {
+  if (!a || !b) return false;
+  if (a.playerId && b.playerId && String(a.playerId) === String(b.playerId)) {
+    return true;
+  }
+  const nameA = canonicalPlayerNameKey(a.name || '');
+  const nameB = canonicalPlayerNameKey(b.name || '');
+  return Boolean(nameA && nameB && nameA === nameB);
+}
+
+function areNonTradeCategoriesCompatible(
+  catA: TransactionCategory,
+  catB: TransactionCategory
+): boolean {
+  if (catA === 'trade' || catB === 'trade') return false;
+  if (catA === catB) return true;
+  if (catA === 'waiver' || catB === 'waiver') return false;
+  if (catA === 'option' || catB === 'option') return false;
+  // signing, extension, two_way, conversion frequently differ across NBA.com vs ESPN for the same contract move
+  return true;
+}
+
+const NON_TRADE_CATEGORY_PRIORITY: Record<TransactionCategory, number> = {
+  trade: 10,
+  extension: 6,
+  conversion: 5,
+  two_way: 4,
+  option: 4,
+  waiver: 3,
+  signing: 2,
+};
+
+function getSourcePriority(source: NbaTransactionItem['source']): number {
+  if (source === 'merged') return 3;
+  if (source === 'nba_official') return 2;
+  return 1;
+}
+
+function getPicksOriginPriority(
+  origin: NbaTransactionItem['picksEnrichedOrigin']
+): number {
+  if (origin === 'wikipedia') return 4;
+  if (origin === 'gemini_search') return 3;
+  if (origin === 'future_picks') return 3;
+  if (origin === 'espn') return 2;
+  if (origin === 'generic') return 1;
+  return 0;
+}
+
+function isBrokenLegacyGarbageTransaction(tx: NbaTransactionItem): boolean {
+  if (tx.category === 'trade') return false;
+  const rawJoined = (tx.rawDescriptions || []).join(' ').trim();
+  if (rawJoined && isNonPlayerStaffTransaction(rawJoined)) return true;
+  if (/^waived\s+(?:g|f|c|gs|fs|cs)\.?\s*$/i.test(rawJoined)) return true;
+  const cleanHead = String(tx.headlineEs || '').trim();
+  if (/(?:ficha a|corta a|renueva a)\s*$/i.test(cleanHead)) return true;
+  if ((tx.players || []).length === 0 && /\bcon jugador nba$/i.test(cleanHead)) return true;
+  return false;
+}
+
+function mergeDuplicatePair(
+  prev: NbaTransactionItem,
+  incoming: NbaTransactionItem
+): NbaTransactionItem {
+  // Determine which item serves as the stronger primary base
+  const scoreItem = (it: NbaTransactionItem): number => {
+    let s = getSourcePriority(it.source) * 100;
+    s += (NON_TRADE_CATEGORY_PRIORITY[it.category] || 0) * 15;
+    s += getPicksOriginPriority(it.picksEnrichedOrigin) * 20;
+    if (it.tradeBreakdown) {
+      s += (it.tradeBreakdown.totalPlayersMoved || 0) * 4 + (it.tradeBreakdown.teamCount || 0) * 6;
+    }
+    if (it.contractTerms) s += 12;
+    if (it.players.some((p) => Boolean(p.playerId))) s += 15;
+    if (it.players.some((p) => p.salarySource === 'official')) s += 8;
+    // Slight preference for single-player official row over multi-player ESPN lump row
+    if (it.category !== 'trade' && it.players.length === 1) s += 10;
+    return s;
+  };
+
+  const prevScore = scoreItem(prev);
+  const incScore = scoreItem(incoming);
+  // On tie (e.g., same NBA trade updated from Dec 16 to Dec 17), prefer the newer record (incoming / later date)
+  const incomingWins =
+    incScore > prevScore ||
+    (incScore === prevScore && incoming.date >= prev.date);
+
+  let primary: NbaTransactionItem = incomingWins ? { ...incoming } : { ...prev };
+  const secondary: NbaTransactionItem = incomingWins ? prev : incoming;
+
+  // Preserve verified Wikipedia / Gemini-Search exact draft picks when raw NBA/ESPN feeds still only say generic "Consideración de Draft"
+  if (
+    (secondary.picksEnrichedOrigin === 'gemini_search' ||
+      secondary.picksEnrichedOrigin === 'wikipedia' ||
+      secondary.picksEnrichedOrigin === 'future_picks') &&
+    (primary.picksEnrichedOrigin === 'generic' || !primary.picksEnrichedOrigin) &&
+    secondary.tradeBreakdown &&
+    primary.tradeBreakdown
+  ) {
+    const secSidesByAbbr = new Map(secondary.tradeBreakdown.sides.map((s) => [s.teamAbbr, s]));
+    const updatedSides = primary.tradeBreakdown.sides.map((primSide) => {
+      const secSide = secSidesByAbbr.get(primSide.teamAbbr);
+      if (!secSide) return primSide;
+      const secResolvedRec = secSide.received.filter(
+        (a) =>
+          (a.kind === 'pick' || a.kind === 'draft_rights') &&
+          (a.pickResolvedSource === 'gemini_search' ||
+            a.pickResolvedSource === 'wikipedia' ||
+            a.pickResolvedSource === 'future_picks')
+      );
+      const secResolvedSent = secSide.sent.filter(
+        (a) =>
+          (a.kind === 'pick' || a.kind === 'draft_rights') &&
+          (a.pickResolvedSource === 'gemini_search' ||
+            a.pickResolvedSource === 'wikipedia' ||
+            a.pickResolvedSource === 'future_picks')
+      );
+      const received =
+        secResolvedRec.length > 0
+          ? [
+              ...primSide.received.filter(
+                (a) => !(a.kind === 'pick' && a.label === 'Consideración de Draft')
+              ),
+              ...secResolvedRec,
+            ]
+          : primSide.received;
+      const sent =
+        secResolvedSent.length > 0
+          ? [
+              ...primSide.sent.filter(
+                (a) => !(a.kind === 'pick' && a.label === 'Consideración de Draft')
+              ),
+              ...secResolvedSent,
+            ]
+          : primSide.sent;
+      return { ...primSide, received, sent };
+    });
+    primary = {
+      ...primary,
+      tradeBreakdown: recomputeTradeBreakdownTotals({
+        ...primary.tradeBreakdown,
+        sides: updatedSides,
+      }),
+      picksEnrichedOrigin: secondary.picksEnrichedOrigin,
+    };
+  }
+
+  // Merge non-trade richer metadata (playerId, official salary, contractTerms, rawDescriptions, source='merged')
+  if (primary.category !== 'trade') {
+    const mergedPlayers = primary.players.map((p) => {
+      const matchSec = secondary.players.find((sp) => transactionPlayersMatch(p, sp));
+      if (!matchSec) return p;
+      const useSecSalary =
+        matchSec.salary2026_27 &&
+        matchSec.salary2026_27 > 0 &&
+        (!p.salary2026_27 ||
+          (matchSec.salarySource === 'official' && p.salarySource !== 'official'));
+      return {
+        ...p,
+        playerId: p.playerId || matchSec.playerId || null,
+        espnId: p.espnId || matchSec.espnId || null,
+        position: p.position || matchSec.position,
+        salary2026_27: useSecSalary ? matchSec.salary2026_27 : p.salary2026_27,
+        salarySource: useSecSalary ? matchSec.salarySource : p.salarySource,
+        capPct: useSecSalary ? matchSec.capPct : p.capPct,
+      };
+    });
+    primary.players = mergedPlayers;
+    if (!primary.contractTerms && secondary.contractTerms) {
+      primary.contractTerms = secondary.contractTerms;
+    }
+    if (
+      (primary.source === 'nba_official' && secondary.source === 'espn') ||
+      (primary.source === 'espn' && secondary.source === 'nba_official')
+    ) {
+      primary.source = 'merged';
+      primary.sourceLabel = 'NBA.com + ESPN';
+    }
+  }
+
+  // Combine rawDescriptions without duplicates
+  const rawSet = new Set<string>(primary.rawDescriptions || []);
+  for (const desc of secondary.rawDescriptions || []) {
+    if (desc) rawSet.add(desc);
+  }
+  primary.rawDescriptions = Array.from(rawSet);
+
+  // Preserve cached Gemini Spanish editorial synthesis across refreshes UNLESS picks were just upgraded or old summary still had generic wording
+  const staleGenericPickSummary =
+    /compensaci[oó]n de draft|consideraci[oó]n de draft/i.test(secondary.summaryEs || '') &&
+    (primary.picksEnrichedOrigin === 'wikipedia' ||
+      primary.picksEnrichedOrigin === 'future_picks' ||
+      primary.picksEnrichedOrigin === 'gemini_search');
+  const justUpgradedPicks =
+    staleGenericPickSummary ||
+    ((secondary.picksEnrichedOrigin === 'generic' || !secondary.picksEnrichedOrigin) &&
+      (primary.picksEnrichedOrigin === 'future_picks' ||
+        primary.picksEnrichedOrigin === 'wikipedia' ||
+        primary.picksEnrichedOrigin === 'gemini_search'));
+
+  if (
+    !justUpgradedPicks &&
+    secondary.summaryOrigin === 'gemini' &&
+    primary.summaryOrigin !== 'gemini' &&
+    secondary.category === primary.category
+  ) {
+    primary = {
+      ...primary,
+      headlineEs: secondary.headlineEs || primary.headlineEs,
+      summaryEs: secondary.summaryEs || primary.summaryEs,
+      summaryOrigin: 'gemini',
+    };
+  }
+
+  return primary;
+}
+
+function extractTradeGroupKey(tx: NbaTransactionItem): string | null {
+  const fromBreakdown = String(tx.tradeBreakdown?.tradeGroupId || '').trim().toLowerCase();
+  if (fromBreakdown) return fromBreakdown.replace(/[^a-z0-9]+/g, '-');
+  const idMatch = /^trade:\d{4}-\d{2}-\d{2}:(.+)$/i.exec(String(tx.id || ''));
+  if (idMatch && idMatch[1]) return idMatch[1].toLowerCase().trim();
+  return null;
+}
+
+function areTradesSemanticDuplicates(
+  a: NbaTransactionItem,
+  b: NbaTransactionItem
+): boolean {
+  if (a.category !== 'trade' || b.category !== 'trade') return false;
+  if (a.id === b.id) return true;
+
+  // Same official NBA.com GroupSort (even if NBA.com shifted TRANSACTION_DATE by 1–3 days)
+  const gA = extractTradeGroupKey(a);
+  const gB = extractTradeGroupKey(b);
+  if (gA && gB && gA === gB) return true;
+
+  const daysApart = dateDiffDays(a.date, b.date);
+  if (daysApart > 4) return false;
+
+  const teamsA = [...(a.teamsInvolved || [])].sort();
+  const teamsB = [...(b.teamsInvolved || [])].sort();
+  const overlapTeams = teamsA.filter((t) => teamsB.includes(t));
+  if (overlapTeams.length < 2) return false;
+
+  // Exact same team set within 3 days
+  if (daysApart <= 3 && teamsA.length === teamsB.length && overlapTeams.length === teamsA.length) {
+    return true;
+  }
+
+  // Multi-team overlap with at least one shared player moved
+  const sharedPlayer = (a.players || []).some((pA) =>
+    (b.players || []).some((pB) => transactionPlayersMatch(pA, pB))
+  );
+  return sharedPlayer;
+}
+
+/**
+ * Eliminates exact AND semantic duplicates across NBA.com, ESPN, multi-player rows,
+ * shifted trade dates, and legacy archived records while preserving the richest metadata & Gemini summaries.
+ */
+export function deduplicateTransactionsList(
+  items: NbaTransactionItem[]
+): NbaTransactionItem[] {
+  const cleaned = (items || []).filter(
+    (it) => Boolean(it && it.id) && !isBrokenLegacyGarbageTransaction(it)
+  );
+
+  // Separate trades vs non-trades for deterministic, order-independent semantic deduplication
+  const tradeItems = cleaned.filter((it) => it.category === 'trade');
+  const nonTradeItems = cleaned.filter((it) => it.category !== 'trade');
+
+  // 1. Deduplicate trades
+  const dedupedTrades: NbaTransactionItem[] = [];
+  for (const tx of tradeItems) {
+    const matchIdx = dedupedTrades.findIndex((ex) => areTradesSemanticDuplicates(ex, tx));
+    if (matchIdx === -1) {
+      dedupedTrades.push(tx);
+    } else {
+      dedupedTrades[matchIdx] = mergeDuplicatePair(dedupedTrades[matchIdx], tx);
+    }
+  }
+
+  // 2. Deduplicate non-trade moves: process single-player official/merged rows BEFORE multi-player ESPN rows
+  const orderedNonTrades = [...nonTradeItems].sort((a, b) => {
+    const multiA = a.players.length > 1 ? 1 : 0;
+    const multiB = b.players.length > 1 ? 1 : 0;
+    if (multiA !== multiB) return multiA - multiB;
+    const srcDiff = getSourcePriority(b.source) - getSourcePriority(a.source);
+    if (srcDiff !== 0) return srcDiff;
+    return b.date.localeCompare(a.date);
+  });
+
+  const dedupedNonTrades: NbaTransactionItem[] = [];
+  for (const tx of orderedNonTrades) {
+    // Exact ID match first
+    const exactIdx = dedupedNonTrades.findIndex((ex) => ex.id === tx.id);
+    if (exactIdx !== -1) {
+      dedupedNonTrades[exactIdx] = mergeDuplicatePair(dedupedNonTrades[exactIdx], tx);
+      continue;
+    }
+
+    // Multi-player row (e.g., ESPN "Waived A, B, C and D" or "Signed A and B to two-way contracts")
+    if (tx.players.length > 1) {
+      const coveredFlags = tx.players.map((p) => {
+        const matchIdx = dedupedNonTrades.findIndex(
+          (ex) =>
+            ex.primaryTeamAbbr === tx.primaryTeamAbbr &&
+            dateDiffDays(ex.date, tx.date) <= 3 &&
+            areNonTradeCategoriesCompatible(ex.category, tx.category) &&
+            ex.players.some((exP) => transactionPlayersMatch(exP, p))
+        );
+        if (matchIdx !== -1) {
+          // Enrich the individual row with any missing info from the multi-player row
+          if (
+            dedupedNonTrades[matchIdx].source === 'nba_official' &&
+            tx.source === 'espn'
+          ) {
+            dedupedNonTrades[matchIdx] = {
+              ...dedupedNonTrades[matchIdx],
+              source: 'merged',
+              sourceLabel: 'NBA.com + ESPN',
+              rawDescriptions: Array.from(
+                new Set([
+                  ...(dedupedNonTrades[matchIdx].rawDescriptions || []),
+                  ...(tx.rawDescriptions || []),
+                ])
+              ),
+            };
+          }
+          return true;
+        }
+        return false;
+      });
+
+      // If EVERY player in this multi-player ESPN row is already covered by individual rows, drop it!
+      if (coveredFlags.every(Boolean)) {
+        continue;
+      }
+      // If SOME players are already covered, trim the remaining list cleanly
+      if (coveredFlags.some(Boolean)) {
+        const remainingPlayers = tx.players.filter((_, idx) => !coveredFlags[idx]);
+        if (remainingPlayers.length === 0) continue;
+        dedupedNonTrades.push({
+          ...tx,
+          players: remainingPlayers,
+        });
+        continue;
+      }
+      dedupedNonTrades.push(tx);
+      continue;
+    }
+
+    // Single-player (or 0-player mock fixture) semantic match
+    const semIdx = dedupedNonTrades.findIndex((ex) => {
+      if (ex.primaryTeamAbbr !== tx.primaryTeamAbbr) return false;
+      if (dateDiffDays(ex.date, tx.date) > 3) return false;
+      if (!areNonTradeCategoriesCompatible(ex.category, tx.category)) return false;
+      if (tx.players.length > 0 && ex.players.length > 0) {
+        return tx.players.some((p) =>
+          ex.players.some((exP) => transactionPlayersMatch(exP, p))
+        );
+      }
+      return (
+        normalizeTransactionTextKey(ex.headlineEs) ===
+        normalizeTransactionTextKey(tx.headlineEs)
+      );
+    });
+
+    if (semIdx === -1) {
+      dedupedNonTrades.push(tx);
+    } else {
+      dedupedNonTrades[semIdx] = mergeDuplicatePair(dedupedNonTrades[semIdx], tx);
+    }
+  }
+
+  return sortTransactionsDesc([...dedupedTrades, ...dedupedNonTrades]);
 }
 
 export function mergeTransactionsArchive(
@@ -2443,89 +2888,9 @@ export function mergeTransactionsArchive(
       byId.set(item.id, item);
       continue;
     }
-
-    let mergedItem: NbaTransactionItem = item;
-
-    // Preserve previously verified Wikipedia / Gemini-Search exact draft picks when raw NBA/ESPN feeds still only say generic "Consideración de Draft"
-    if (
-      (prev.picksEnrichedOrigin === 'gemini_search' || prev.picksEnrichedOrigin === 'wikipedia') &&
-      mergedItem.picksEnrichedOrigin === 'generic' &&
-      prev.tradeBreakdown &&
-      mergedItem.tradeBreakdown
-    ) {
-      const prevSidesByAbbr = new Map(prev.tradeBreakdown.sides.map((s) => [s.teamAbbr, s]));
-      const updatedSides = mergedItem.tradeBreakdown.sides.map((freshSide) => {
-        const prevSide = prevSidesByAbbr.get(freshSide.teamAbbr);
-        if (!prevSide) return freshSide;
-        const prevResolvedRec = prevSide.received.filter(
-          (a) =>
-            (a.kind === 'pick' || a.kind === 'draft_rights') &&
-            (a.pickResolvedSource === 'gemini_search' || a.pickResolvedSource === 'wikipedia')
-        );
-        const prevResolvedSent = prevSide.sent.filter(
-          (a) =>
-            (a.kind === 'pick' || a.kind === 'draft_rights') &&
-            (a.pickResolvedSource === 'gemini_search' || a.pickResolvedSource === 'wikipedia')
-        );
-        const received =
-          prevResolvedRec.length > 0
-            ? [
-                ...freshSide.received.filter(
-                  (a) => !(a.kind === 'pick' && a.label === 'Consideración de Draft')
-                ),
-                ...prevResolvedRec,
-              ]
-            : freshSide.received;
-        const sent =
-          prevResolvedSent.length > 0
-            ? [
-                ...freshSide.sent.filter(
-                  (a) => !(a.kind === 'pick' && a.label === 'Consideración de Draft')
-                ),
-                ...prevResolvedSent,
-              ]
-            : freshSide.sent;
-        return { ...freshSide, received, sent };
-      });
-      mergedItem = {
-        ...mergedItem,
-        tradeBreakdown: recomputeTradeBreakdownTotals({
-          ...mergedItem.tradeBreakdown,
-          sides: updatedSides,
-        }),
-        picksEnrichedOrigin: prev.picksEnrichedOrigin,
-      };
-    }
-
-    // Preserve cached Gemini Spanish editorial synthesis across refreshes UNLESS picks were just upgraded or old summary still had generic wording
-    const staleGenericPickSummary =
-      /compensaci[oó]n de draft|consideraci[oó]n de draft/i.test(prev.summaryEs || '') &&
-      (mergedItem.picksEnrichedOrigin === 'wikipedia' ||
-        mergedItem.picksEnrichedOrigin === 'future_picks' ||
-        mergedItem.picksEnrichedOrigin === 'gemini_search');
-    const justUpgradedPicks =
-      staleGenericPickSummary ||
-      ((prev.picksEnrichedOrigin === 'generic' || !prev.picksEnrichedOrigin) &&
-        (mergedItem.picksEnrichedOrigin === 'future_picks' ||
-          mergedItem.picksEnrichedOrigin === 'wikipedia' ||
-          mergedItem.picksEnrichedOrigin === 'gemini_search'));
-
-    if (
-      !justUpgradedPicks &&
-      prev.summaryOrigin === 'gemini' &&
-      mergedItem.summaryOrigin !== 'gemini'
-    ) {
-      mergedItem = {
-        ...mergedItem,
-        headlineEs: prev.headlineEs || mergedItem.headlineEs,
-        summaryEs: prev.summaryEs || mergedItem.summaryEs,
-        summaryOrigin: 'gemini',
-      };
-    }
-
-    byId.set(item.id, mergedItem);
+    byId.set(item.id, mergeDuplicatePair(prev, item));
   }
-  return sortTransactionsDesc(Array.from(byId.values()));
+  return deduplicateTransactionsList(Array.from(byId.values()));
 }
 
 export function computeTransactionsSummary(

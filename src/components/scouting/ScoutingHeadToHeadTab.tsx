@@ -1,5 +1,9 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import type { GameOfficialReportData } from '../../types/nba';
+import type {
+  GameOfficialReportData,
+  PlayerSummary,
+  TeamSummary,
+} from '../../types/nba';
 import {
   STICKY_THEAD_CLASS,
   sortRows,
@@ -7,6 +11,7 @@ import {
 } from '../../utils/tableSort';
 import { MetricInfoTooltip, SortableTh } from '../MetricUiHelpers';
 import { PlayerAvatar, TeamLogo } from '../NbaVisuals';
+import { PlaytypeMatchupPanel } from '../PlaytypeMatchupPanel';
 import {
   computeLeaderBarSplit,
   MatchupPulseBar,
@@ -20,6 +25,8 @@ export interface ScoutingHeadToHeadTabProps {
   matchupColors: MatchupColors;
   onClose: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
+  teams?: TeamSummary[];
+  players?: PlayerSummary[];
 }
 
 export default function ScoutingHeadToHeadTab({
@@ -28,6 +35,8 @@ export default function ScoutingHeadToHeadTab({
   matchupColors,
   onClose,
   onInspectEntity,
+  teams = [],
+  players = [],
 }: ScoutingHeadToHeadTabProps) {
   const [leaderFilter, setLeaderFilter] = useState<
     'all' | 'away' | 'home' | 'elite'
@@ -1492,6 +1501,34 @@ export default function ScoutingHeadToHeadTab({
                       </div>
                     </div>
                   </section>
+
+                  {/* Contexto táctico de temporada: Cruce de Playtypes (11 acciones Synergy) */}
+                  {(() => {
+                    const awayAbbr = String(report.awayTeam?.abbreviation || '').toUpperCase();
+                    const homeAbbr = String(report.homeTeam?.abbreviation || '').toUpperCase();
+                    const awayTeamObj = teams.find(
+                      (t) => String(t.abbreviation || '').toUpperCase() === awayAbbr
+                    );
+                    const homeTeamObj = teams.find(
+                      (t) => String(t.abbreviation || '').toUpperCase() === homeAbbr
+                    );
+                    if (!awayTeamObj || !homeTeamObj) return null;
+                    return (
+                      <PlaytypeMatchupPanel
+                        awayTeam={awayTeamObj}
+                        homeTeam={homeTeamObj}
+                        allTeams={teams}
+                        allPlayers={players}
+                        title="Cruce de Playtypes de Temporada (11 acciones Synergy)"
+                        collapsible
+                        defaultOpen={false}
+                        onInspectTeam={(teamId) => {
+                          onClose();
+                          onInspectEntity('team', teamId);
+                        }}
+                      />
+                    );
+                  })()}
                 </div>
   );
 }

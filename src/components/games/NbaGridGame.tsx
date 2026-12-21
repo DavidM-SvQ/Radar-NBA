@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Grid3X3,
   HelpCircle,
+  Info,
   RotateCcw,
   Search,
   Sparkles,
@@ -19,7 +20,13 @@ import type {
 } from '../../types/nba';
 import { normalizeSearchText } from '../../utils/analytics';
 import { playGameSound } from '../../utils/gamesAudioFx';
-import type { GamesConfig } from '../../utils/gamesConfig';
+import {
+  buildGridConfigSignature,
+  GRID_SEASON_OPTIONS,
+  normalizeGamesConfig,
+  type GamesConfig,
+  type GridHistoryIndexPayload,
+} from '../../utils/gamesConfig';
 import {
   areConsecutiveIsoDates,
   type GamesStorageState,
@@ -39,6 +46,8 @@ interface NbaGridGameProps {
   players: PlayerSummary[];
   contractsData: LeagueContractsPayload | null;
   draftData: DraftHistoryPayload | null;
+  historyIndex?: GridHistoryIndexPayload | null;
+  historyLoading?: boolean;
   gamesConfig: GamesConfig;
   todayIso: string;
   storageState: GamesStorageState;
@@ -49,6 +58,26 @@ interface NbaGridGameProps {
 const MAX_GRID_LIVES = 9;
 
 function CriterionHeaderCell({ criterion }: { criterion: GridCriterion }) {
+  const seasonToneClass =
+    criterion.seasonTag === '25-26'
+      ? 'text-sky-300'
+      : criterion.seasonTag === 'Carrera'
+      ? 'text-emerald-300'
+      : 'text-amber-400/95';
+
+  const groupLabel =
+    criterion.group === 'geo'
+      ? 'Zona'
+      : criterion.group === 'stat'
+      ? criterion.seasonTag || '26-27'
+      : criterion.group === 'nationality'
+      ? 'País'
+      : criterion.group === 'salary'
+      ? 'Salario'
+      : criterion.group === 'draft'
+      ? 'Draft'
+      : 'Perfil';
+
   return (
     <div
       title={criterion.hint}
@@ -63,19 +92,15 @@ function CriterionHeaderCell({ criterion }: { criterion: GridCriterion }) {
         </>
       ) : (
         <>
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-400/90">
-            {criterion.group === 'geo'
-              ? 'Zona'
-              : criterion.group === 'stat'
-              ? '26-27'
-              : criterion.group === 'salary'
-              ? 'Salario'
-              : criterion.group === 'draft'
-              ? 'Draft'
-              : 'Perfil'}
+          <span
+            className={`text-[10px] font-semibold uppercase tracking-wider font-mono ${
+              criterion.group === 'stat' ? seasonToneClass : 'text-amber-400/90'
+            }`}
+          >
+            {groupLabel}
           </span>
           <span className="text-xs sm:text-[13px] font-bold text-slate-100 leading-tight">
-            {criterion.shortLabel}
+            {criterion.flag ? `${criterion.flag} ${criterion.shortLabel}` : criterion.shortLabel}
           </span>
         </>
       )}
@@ -87,6 +112,8 @@ export function NbaGridGame({
   players,
   contractsData,
   draftData,
+  historyIndex = null,
+  historyLoading = false,
   gamesConfig,
   todayIso,
   storageState,
@@ -109,10 +136,28 @@ export function NbaGridGame({
 
   const modalInputRef = useRef<HTMLInputElement | null>(null);
 
+  const normalizedConfig = useMemo(() => normalizeGamesConfig(gamesConfig), [gamesConfig]);
+  const configSig = useMemo(
+    () => buildGridConfigSignature(normalizedConfig),
+    [normalizedConfig]
+  );
+
+  const activeSeasonsLabel = useMemo(
+    () =>
+      normalizedConfig.gridSeasons
+        .map((s) => GRID_SEASON_OPTIONS.find((opt) => opt.id === s)?.shortTag ?? s)
+        .join(' · '),
+    [normalizedConfig.gridSeasons]
+  );
+
   const seedKey =
     mode === 'daily'
-      ? `daily:${todayIso}:${contractsData ? 'c1' : 'c0'}:${draftData ? 'd1' : 'd0'}`
-      : `practice:${todayIso}:${practiceNonce}`;
+      ? `daily:${todayIso}:${configSig}:${
+          contractsData && normalizedConfig.gridCategories.salary ? 'c1' : 'c0'
+        }:${draftData && normalizedConfig.gridCategories.draft ? 'd1' : 'd0'}:${
+          historyIndex ? 'h1' : 'h0'
+        }`
+      : `practice:${todayIso}:${configSig}:${practiceNonce}`;
 
   const { grid, profilesById } = useMemo(
     () =>
@@ -120,11 +165,13 @@ export function NbaGridGame({
         allPlayers: players,
         contractsData,
         draftData,
+        historyIndex,
+        gamesConfig: normalizedConfig,
         seedKey,
         dateIso: mode === 'daily' ? todayIso : null,
         isPractice: mode === 'practice',
       }),
-    [players, contractsData, draftData, seedKey, mode, todayIso]
+    [players, contractsData, draftData, historyIndex, normalizedConfig, seedKey, mode, todayIso]
   );
 
   // Sync focus when cell picker opens
@@ -406,9 +453,21 @@ export function NbaGridGame({
             para rellenar las 9 casillas. No puedes repetir el mismo jugador en dos casillas.
           </p>
           <p>
-            • Todos los criterios (franquicia, conferencia, estadísticas, salario y draft) se validan
-            con los datos oficiales de la temporada 2026-27 y garantizamos matemáticamente que existen
-            9 jugadores distintos válidos.
+            • <span className="font-semibold text-slate-100">¿Qué es la Rareza (%)?</span> Mide lo
+            poco habitual que es el jugador elegido entre todos los candidatos válidos de esa casilla
+            (estilo <em>Immaculate Grid</em>). Una estrella muy obvia da un % alto (~50–70%) y un
+            jugador de rotación menos evidente da un % bajo (~1–15%).{' '}
+            <span className="font-semibold text-emerald-300">Cuanto menor sea el %, mejor.</span>
+          </p>
+          <p>
+            • Cada casilla estadística indica en su cabecera el ámbito exacto (
+            <span className="font-mono text-amber-300">{activeSeasonsLabel}</span>). Esta rejilla
+            garantiza al menos{' '}
+            <span className="font-mono text-sky-300">
+              {grid.effectiveMinCandidates}{' '}
+              {grid.effectiveMinCandidates === 1 ? 'opción válida' : 'opciones válidas'}
+            </span>{' '}
+            por casilla y 9 jugadores distintos posibles.
           </p>
           <p>
             • Al terminar (o rendirte) puedes pulsar cualquier casilla para explorar todas las
@@ -435,10 +494,21 @@ export function NbaGridGame({
             {livesLeft}
           </div>
         </div>
-        <div className="p-3 sm:p-4 text-center">
-          <div className="text-[11px] text-slate-400">Rareza (menor = mejor)</div>
+        <div className="p-3 sm:p-4 text-center relative group" tabIndex={0}>
+          <div className="text-[11px] text-slate-400 inline-flex items-center justify-center gap-1">
+            <span>Rareza total</span>
+            <Info className="w-3 h-3 text-sky-400/80" />
+          </div>
           <div className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-sky-300 mt-0.5">
             {rarityScore}
+          </div>
+          <div
+            role="tooltip"
+            className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 absolute right-2 sm:right-4 top-full mt-2 z-30 w-64 rounded-lg bg-[#080E1B] border border-[#283548] p-2.5 text-left text-[11px] leading-relaxed text-slate-200 shadow-xl"
+          >
+            <div className="font-semibold text-sky-300 mb-0.5">Índice de Rareza (menor = mejor)</div>
+            Suma el % de rareza de tus casillas acertadas (cada casilla vacía suma 100). Elegir
+            jugadores válidos menos obvios reduce tu puntuación total.
           </div>
         </div>
       </div>
@@ -466,11 +536,21 @@ export function NbaGridGame({
         <div className="max-w-2xl mx-auto">
           <div className="grid grid-cols-4 gap-2 sm:gap-3">
             {/* Top-left corner badge */}
-            <div className="flex flex-col items-center justify-center rounded-xl bg-[#080E1B] border border-[#1E293B] p-2 text-center">
+            <div
+              title={`Temporadas activas: ${activeSeasonsLabel} · Mínimo ≥${grid.effectiveMinCandidates} opciones por casilla`}
+              className="flex flex-col items-center justify-center rounded-xl bg-[#080E1B] border border-[#1E293B] p-2 text-center"
+            >
               <Grid3X3 className="w-5 h-5 text-orange-400 mb-1" />
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                2026-27
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 leading-tight">
+                {normalizedConfig.gridSeasons.length === 1 ? activeSeasonsLabel : 'Multi-temp.'}
               </span>
+              {historyLoading ? (
+                <span className="text-[9px] font-mono text-sky-400 mt-0.5">Cargando…</span>
+              ) : (
+                <span className="text-[9px] font-mono tabular-nums text-slate-500 mt-0.5">
+                  ≥{grid.effectiveMinCandidates} opc.
+                </span>
+              )}
             </div>
 
             {/* 3 Column Criteria Headers */}
@@ -485,7 +565,14 @@ export function NbaGridGame({
                 {grid.cols.map((col, cIdx) => {
                   const key = `${rIdx}-${cIdx}`;
                   const answer = cells[key];
-                  const candCount = grid.candidatesByCell[key]?.length || 0;
+                  const cellCandidates = grid.candidatesByCell[key] || [];
+                  const candCount = cellCandidates.length;
+                  const availableCandCount = cellCandidates.filter(
+                    (pid) => !usedPlayerIds.has(pid)
+                  ).length;
+                  const answerRank = answer
+                    ? Math.max(1, cellCandidates.indexOf(answer.playerId) + 1)
+                    : null;
                   const isInspectingSolutions = solutionsCellKey === key;
 
                   return (
@@ -502,14 +589,18 @@ export function NbaGridGame({
                           playGameSound('tap', storageState.soundEnabled);
                         }
                       }}
-                      className={`relative min-h-[92px] sm:min-h-[112px] p-2 rounded-xl border flex flex-col items-center justify-center text-center transition-all duration-150 ${
+                      className={`group relative min-h-[96px] sm:min-h-[116px] p-2 rounded-xl border flex flex-col items-center justify-center text-center transition-all duration-150 ${
                         answer
                           ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-100'
                           : isFinished
                           ? 'bg-[#080E1B] border-[#283548] hover:border-sky-400/50 text-slate-400'
                           : 'bg-[#080E1B] border-[#1E293B] hover:border-orange-500/60 hover:bg-[#0D1628] text-slate-300 cursor-pointer active:scale-[0.98]'
                       } ${isInspectingSolutions ? 'ring-2 ring-sky-400' : ''}`}
-                      aria-label={`Casilla ${row.shortLabel} y ${col.shortLabel}`}
+                      aria-label={
+                        answer
+                          ? `${answer.playerName} (${answer.teamAbbr}), Rareza ${answer.rarityPct}%, ${candCount} alternativas en ${row.label} y ${col.label}`
+                          : `Casilla ${row.label} y ${col.label}, ${availableCandCount} alternativas`
+                      }
                     >
                       {answer ? (
                         <>
@@ -522,9 +613,33 @@ export function NbaGridGame({
                           <span className="mt-1 text-[11px] sm:text-xs font-bold text-slate-100 leading-tight line-clamp-2">
                             {answer.playerName}
                           </span>
-                          <span className="mt-0.5 font-mono tabular-nums text-[10px] text-emerald-300">
-                            ✓ {answer.teamAbbr} · {answer.rarityPct}%
+                          <span className="mt-0.5 font-mono tabular-nums text-[10px] text-emerald-300 inline-flex items-center gap-1">
+                            <span>✓ {answer.teamAbbr}</span>
+                            <span className="text-emerald-400/50">·</span>
+                            <span className="underline decoration-dotted decoration-emerald-400/60 underline-offset-2">
+                              Rareza {answer.rarityPct}%
+                            </span>
                           </span>
+                          <span className="font-mono tabular-nums text-[9px] text-emerald-300/75">
+                            {candCount} {candCount === 1 ? 'alternativa' : 'alternativas'}
+                          </span>
+                          {/* Rarity Explanation Tooltip on Hover / Keyboard Focus */}
+                          <div
+                            role="tooltip"
+                            className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-30 w-56 rounded-lg bg-[#080E1B] border border-[#283548] p-2.5 text-left text-[11px] leading-snug text-slate-200 shadow-xl"
+                          >
+                            <div className="font-semibold text-emerald-300 font-mono tabular-nums mb-0.5">
+                              Rareza {answer.rarityPct}%{' '}
+                              {answerRank ? `(#${answerRank} de ${candCount})` : ''}
+                            </div>
+                            <p className="text-slate-300">
+                              Indica lo habitual que es este acierto entre las {candCount}{' '}
+                              alternativas válidas de esta casilla.{' '}
+                              <span className="text-slate-100 font-semibold">
+                                Menor % = elección más rara y mejor puntuación.
+                              </span>
+                            </p>
+                          </div>
                         </>
                       ) : isFinished ? (
                         <div className="space-y-1">
@@ -532,13 +647,20 @@ export function NbaGridGame({
                             Ver respuestas
                           </span>
                           <span className="font-mono tabular-nums text-[10px] text-slate-400 block">
-                            {candCount} válidos
+                            {candCount} {candCount === 1 ? 'alternativa' : 'alternativas'}
                           </span>
                         </div>
                       ) : (
-                        <span className="text-xs font-medium text-slate-500 group-hover:text-slate-300">
-                          + Elegir
-                        </span>
+                        <div className="space-y-1">
+                          <span className="text-xs font-medium text-slate-400 group-hover:text-slate-200 block transition-colors">
+                            + Elegir
+                          </span>
+                          <span className="font-mono tabular-nums text-[10px] text-slate-500 group-hover:text-amber-300/90 block transition-colors">
+                            {availableCandCount !== candCount
+                              ? `${availableCandCount}/${candCount} alt.`
+                              : `${candCount} ${candCount === 1 ? 'alternativa' : 'alternativas'}`}
+                          </span>
+                        </div>
                       )}
                     </button>
                   );
@@ -622,7 +744,7 @@ export function NbaGridGame({
                     Soluciones válidas: {rowC.label} × {colC.label}
                   </h3>
                   <p className="text-xs text-slate-400 font-mono tabular-nums">
-                    {activeSolutionsList.length} jugadores cumplen ambos criterios en 2026-27
+                    {activeSolutionsList.length} jugadores cumplen ambos criterios ({activeSeasonsLabel})
                   </p>
                 </div>
                 <button
@@ -683,6 +805,20 @@ export function NbaGridGame({
                 <div className="text-sm font-bold text-slate-100 truncate">
                   {grid.rows[activeCell.r].label} × {grid.cols[activeCell.c].label}
                 </div>
+                {(() => {
+                  const modalCandidates =
+                    grid.candidatesByCell[`${activeCell.r}-${activeCell.c}`] || [];
+                  const modalAvail = modalCandidates.filter((pid) => !usedPlayerIds.has(pid)).length;
+                  return (
+                    <div className="font-mono tabular-nums text-[11px] text-slate-400 mt-0.5">
+                      {modalAvail}{' '}
+                      {modalAvail === 1 ? 'alternativa disponible' : 'alternativas disponibles'}
+                      {modalAvail !== modalCandidates.length
+                        ? ` (${modalCandidates.length} totales)`
+                        : ''}
+                    </div>
+                  );
+                })()}
               </div>
               <button
                 type="button"

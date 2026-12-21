@@ -9,6 +9,52 @@ export type GamesDifficultyPreset =
 
 export type MysteryOpeningClueMode = 'alternate' | 'stats' | 'shot_chart';
 
+export type GridSeasonSource = '2026-27' | '2025-26' | 'career';
+
+export type GridDifficultyPreset = 'easy' | 'medium' | 'hard' | 'custom';
+
+export interface GridCategoriesConfig {
+  basicStats: boolean;
+  advancedStats: boolean;
+  team: boolean;
+  conferenceDiv: boolean;
+  nationality: boolean;
+  salary: boolean;
+  draft: boolean;
+  profile: boolean;
+}
+
+export interface GridHistoryStatSnapshot {
+  gp: number;
+  mpg: number;
+  ppg: number;
+  rpg: number;
+  apg: number;
+  spg: number;
+  bpg: number;
+  fg3mPg: number;
+  fgPct: number;
+  fg3Pct: number;
+  ftPct: number;
+  tsPct: number;
+  seasonsCount?: number;
+  totalPts?: number;
+  totalReb?: number;
+  totalAst?: number;
+  total3pm?: number;
+}
+
+export interface GridPlayerHistoryEntry {
+  prev2526?: GridHistoryStatSnapshot;
+  career?: GridHistoryStatSnapshot;
+}
+
+export interface GridHistoryIndexPayload {
+  generatedAt: string;
+  playerCount: number;
+  players: Record<string, GridPlayerHistoryEntry>;
+}
+
 export interface GamesConfigValues {
   enabled: boolean;
   mysteryEnabled: boolean;
@@ -20,6 +66,10 @@ export interface GamesConfigValues {
   mysteryOpeningClueMode: MysteryOpeningClueMode;
   practiceModeEnabled: boolean;
   quinielaKeyGameBonus: number;
+  gridSeasons: GridSeasonSource[];
+  gridDifficultyPreset: GridDifficultyPreset;
+  gridMinCandidatesPerCell: number;
+  gridCategories: GridCategoriesConfig;
 }
 
 export interface GamesConfig extends GamesConfigValues {
@@ -74,10 +124,139 @@ export const GAMES_DIFFICULTY_PRESETS: Record<
   },
 };
 
+export interface GridDifficultyPresetMeta {
+  id: Exclude<GridDifficultyPreset, 'custom'>;
+  label: string;
+  shortLabel: string;
+  description: string;
+  minCandidatesPerCell: number;
+}
+
+export const GRID_DIFFICULTY_PRESETS: Record<
+  Exclude<GridDifficultyPreset, 'custom'>,
+  GridDifficultyPresetMeta
+> = {
+  easy: {
+    id: 'easy',
+    label: 'Fácil (≥5 opciones)',
+    shortLabel: 'Fácil · ≥5',
+    description: 'Cada casilla del 3×3 exige al menos 5 jugadores válidos distintos.',
+    minCandidatesPerCell: 5,
+  },
+  medium: {
+    id: 'medium',
+    label: 'Media (≥3 opciones)',
+    shortLabel: 'Media · ≥3',
+    description: 'Equilibrio entre variedad y reto: mínimo 3 soluciones válidas por casilla.',
+    minCandidatesPerCell: 3,
+  },
+  hard: {
+    id: 'hard',
+    label: 'Difícil (≥1 opción)',
+    shortLabel: 'Difícil · ≥1',
+    description: 'Permite cruces muy exigentes donde puede existir solo 1 respuesta válida.',
+    minCandidatesPerCell: 1,
+  },
+};
+
+export const GRID_SEASON_OPTIONS: Array<{
+  id: GridSeasonSource;
+  label: string;
+  shortTag: string;
+  description: string;
+}> = [
+  {
+    id: '2026-27',
+    label: 'Temporada actual (2026-27)',
+    shortTag: '26-27',
+    description: 'Promedios y porcentajes de la campaña en curso.',
+  },
+  {
+    id: '2025-26',
+    label: 'Temporada anterior (2025-26)',
+    shortTag: '25-26',
+    description: 'Promedios y porcentajes cerrados de la campaña 2025-26.',
+  },
+  {
+    id: 'career',
+    label: 'Medias de carrera',
+    shortTag: 'Carrera',
+    description: 'Promedios históricos acumulados en temporada regular NBA.',
+  },
+];
+
+export const GRID_CATEGORY_OPTIONS: Array<{
+  key: keyof GridCategoriesConfig;
+  group: 'stats' | 'context';
+  label: string;
+  description: string;
+}> = [
+  {
+    key: 'basicStats',
+    group: 'stats',
+    label: 'Ratios básicos',
+    description: 'PTS, REB, AST, 3PM, ROB, TAP, %TC, %3P y %TL (activo por defecto).',
+  },
+  {
+    key: 'advancedStats',
+    group: 'stats',
+    label: 'Ratios avanzados y élite',
+    description: 'TS%, Stocks (ROB+TAP), anotación ≥30 PTS y eficiencia élite.',
+  },
+  {
+    key: 'team',
+    group: 'context',
+    label: 'Equipo / Franquicia',
+    description: 'Franquicias NBA actuales en 2026-27.',
+  },
+  {
+    key: 'conferenceDiv',
+    group: 'context',
+    label: 'Conferencia y División',
+    description: 'Conferencia Este/Oeste y divisiones oficiales.',
+  },
+  {
+    key: 'nationality',
+    group: 'context',
+    label: 'Nacionalidad',
+    description: 'Jugadores internacionales y países representados con bandera.',
+  },
+  {
+    key: 'salary',
+    group: 'context',
+    label: 'Salario',
+    description: 'Franjas salariales oficiales 2026-27 (contratos altos y económicos).',
+  },
+  {
+    key: 'draft',
+    group: 'context',
+    label: 'Año y ronda del Draft',
+    description: 'Top 5, Lotería, 1ª ronda, 2ª ronda/Undrafted y generaciones.',
+  },
+  {
+    key: 'profile',
+    group: 'context',
+    label: 'Físico, posición y edad',
+    description: 'Estatura (altura exterior/interior), puesto y franjas de edad.',
+  },
+];
+
+export const DEFAULT_GRID_CATEGORIES: GridCategoriesConfig = {
+  basicStats: true,
+  advancedStats: false,
+  team: true,
+  conferenceDiv: true,
+  nationality: false,
+  salary: false,
+  draft: false,
+  profile: false,
+};
+
 export const GAMES_CONFIG_BOUNDS = {
   minMinutesPerGame: { min: 0, max: 36, step: 1 },
   minGamesPlayed: { min: 1, max: 50, step: 1 },
   quinielaKeyGameBonus: { min: 1, max: 5, step: 1 },
+  gridMinCandidatesPerCell: { min: 1, max: 12, step: 1 },
 } as const;
 
 export const DEFAULT_GAMES_CONFIG_VALUES: GamesConfigValues = {
@@ -91,6 +270,10 @@ export const DEFAULT_GAMES_CONFIG_VALUES: GamesConfigValues = {
   mysteryOpeningClueMode: 'alternate',
   practiceModeEnabled: true,
   quinielaKeyGameBonus: 2,
+  gridSeasons: ['2026-27'],
+  gridDifficultyPreset: 'medium',
+  gridMinCandidatesPerCell: 3,
+  gridCategories: { ...DEFAULT_GRID_CATEGORIES },
 };
 
 export const DEFAULT_GAMES_CONFIG: GamesConfig = {
@@ -99,6 +282,8 @@ export const DEFAULT_GAMES_CONFIG: GamesConfig = {
 };
 
 const GAMES_CONFIG_BACKUP_KEY = 'radarnba_games_config_v1';
+
+const GRID_SEASON_ORDER: GridSeasonSource[] = ['2026-27', '2025-26', 'career'];
 
 function clampInt(raw: unknown, min: number, max: number, fallback: number): number {
   const n = Number(raw);
@@ -124,6 +309,46 @@ function normalizeOpeningClueMode(raw: unknown): MysteryOpeningClueMode {
     return raw;
   }
   return DEFAULT_GAMES_CONFIG_VALUES.mysteryOpeningClueMode;
+}
+
+function normalizeGridSeasons(raw: unknown): GridSeasonSource[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_GAMES_CONFIG_VALUES.gridSeasons];
+  const validSet = new Set<GridSeasonSource>();
+  for (const item of raw) {
+    if (item === '2026-27' || item === '2025-26' || item === 'career') {
+      validSet.add(item);
+    }
+  }
+  const ordered = GRID_SEASON_ORDER.filter((s) => validSet.has(s));
+  return ordered.length > 0 ? ordered : ['2026-27'];
+}
+
+function normalizeGridDifficultyPreset(raw: unknown): GridDifficultyPreset {
+  if (raw === 'easy' || raw === 'medium' || raw === 'hard' || raw === 'custom') {
+    return raw;
+  }
+  return DEFAULT_GAMES_CONFIG_VALUES.gridDifficultyPreset;
+}
+
+function normalizeGridCategories(raw: unknown): GridCategoriesConfig {
+  const src = raw && typeof raw === 'object' ? (raw as Partial<GridCategoriesConfig>) : {};
+  const d = DEFAULT_GRID_CATEGORIES;
+  const out: GridCategoriesConfig = {
+    basicStats: typeof src.basicStats === 'boolean' ? src.basicStats : d.basicStats,
+    advancedStats: typeof src.advancedStats === 'boolean' ? src.advancedStats : d.advancedStats,
+    team: typeof src.team === 'boolean' ? src.team : d.team,
+    conferenceDiv: typeof src.conferenceDiv === 'boolean' ? src.conferenceDiv : d.conferenceDiv,
+    nationality: typeof src.nationality === 'boolean' ? src.nationality : d.nationality,
+    salary: typeof src.salary === 'boolean' ? src.salary : d.salary,
+    draft: typeof src.draft === 'boolean' ? src.draft : d.draft,
+    profile: typeof src.profile === 'boolean' ? src.profile : d.profile,
+  };
+  const anyEnabled = Object.values(out).some(Boolean);
+  if (!anyEnabled) {
+    out.basicStats = true;
+    out.team = true;
+  }
+  return out;
 }
 
 export function normalizeGamesConfig(raw?: Partial<GamesConfig> | null): GamesConfig {
@@ -155,6 +380,25 @@ export function normalizeGamesConfig(raw?: Partial<GamesConfig> | null): GamesCo
     }
   }
 
+  let gridDifficultyPreset = normalizeGridDifficultyPreset(src.gridDifficultyPreset);
+  let gridMinCandidatesPerCell = clampInt(
+    src.gridMinCandidatesPerCell,
+    GAMES_CONFIG_BOUNDS.gridMinCandidatesPerCell.min,
+    GAMES_CONFIG_BOUNDS.gridMinCandidatesPerCell.max,
+    gridDifficultyPreset !== 'custom'
+      ? GRID_DIFFICULTY_PRESETS[gridDifficultyPreset].minCandidatesPerCell
+      : d.gridMinCandidatesPerCell
+  );
+
+  if (gridDifficultyPreset !== 'custom') {
+    const expected = GRID_DIFFICULTY_PRESETS[gridDifficultyPreset].minCandidatesPerCell;
+    if (src.gridMinCandidatesPerCell === undefined) {
+      gridMinCandidatesPerCell = expected;
+    } else if (gridMinCandidatesPerCell !== expected) {
+      gridDifficultyPreset = 'custom';
+    }
+  }
+
   return {
     enabled: typeof src.enabled === 'boolean' ? src.enabled : d.enabled,
     mysteryEnabled:
@@ -176,11 +420,46 @@ export function normalizeGamesConfig(raw?: Partial<GamesConfig> | null): GamesCo
       GAMES_CONFIG_BOUNDS.quinielaKeyGameBonus.max,
       d.quinielaKeyGameBonus
     ),
+    gridSeasons: normalizeGridSeasons(src.gridSeasons),
+    gridDifficultyPreset,
+    gridMinCandidatesPerCell,
+    gridCategories: normalizeGridCategories(src.gridCategories),
     updatedAt:
       typeof src.updatedAt === 'number' && Number.isFinite(src.updatedAt)
         ? src.updatedAt
         : 0,
   };
+}
+
+export function buildGridConfigSignature(config: GamesConfigValues): string {
+  const n = normalizeGamesConfig(config);
+  const seasonCode = n.gridSeasons
+    .map((s) => (s === '2026-27' ? '27' : s === '2025-26' ? '26' : 'cr'))
+    .join('+');
+  const c = n.gridCategories;
+  const catMask =
+    (c.basicStats ? 'b' : '') +
+    (c.advancedStats ? 'a' : '') +
+    (c.team ? 't' : '') +
+    (c.conferenceDiv ? 'g' : '') +
+    (c.nationality ? 'n' : '') +
+    (c.salary ? 's' : '') +
+    (c.draft ? 'd' : '') +
+    (c.profile ? 'p' : '');
+  return `s:${seasonCode}|m:${n.gridMinCandidatesPerCell}|c:${catMask || 'bt'}`;
+}
+
+export function getGridDifficultyLabel(config: GamesConfigValues): string {
+  const n = normalizeGamesConfig(config);
+  if (n.gridDifficultyPreset !== 'custom') {
+    return GRID_DIFFICULTY_PRESETS[n.gridDifficultyPreset].label;
+  }
+  return `Personalizada (≥${n.gridMinCandidatesPerCell} opciones/casilla)`;
+}
+
+export function gridConfigNeedsHistoryIndex(config: GamesConfigValues): boolean {
+  const n = normalizeGamesConfig(config);
+  return n.gridSeasons.includes('2025-26') || n.gridSeasons.includes('career');
 }
 
 export function readLocalGamesConfig(): GamesConfig | null {

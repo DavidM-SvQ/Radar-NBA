@@ -1244,6 +1244,8 @@ export function GameDayAnalyzerView({
           onSelectGame={(gameId) => setActivePreviewGameId(gameId)}
           onClose={() => setActivePreviewGameId(null)}
           onInspectEntity={onInspectEntity}
+          allTeams={teams}
+          allPlayers={players}
         />
       )}
 
@@ -1272,6 +1274,8 @@ export function GameDayAnalyzerView({
               onInspectEntity={onInspectEntity}
               onRecordRecentGame={onRecordRecentGame}
               shortcutsBlocked={shortcutsBlocked}
+              teams={teams}
+              players={players}
             />
           </Suspense>
         </SectionErrorBoundary>

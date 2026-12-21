@@ -23,10 +23,13 @@ import {
   buildNewsFromNextDayPreviews,
   buildNewsFromTransactions,
   computeNewsSummary,
+  isItemUntranslatedEnglish,
+  looksLikeEnglishHeadlineOrText,
   mergeNewsArchive,
   parseEspnNewsArticles,
   parseExternalRssNews,
   stripHtmlTags,
+  synthesizeDeterministicSpanishFromEnglish,
   type InjuryTrackerMap,
   type RawEspnNewsArticle,
 } from "../utils/newsEngine.ts";
@@ -97,11 +100,12 @@ const CBS_NBA_RSS_URL = "https://www.cbssports.com/rss/headlines/nba/";
 const MEMORY_TTL_MS = 10 * 60 * 1000;
 const ARCHIVE_SCHEMA_VERSION = 3;
 const SEASON_LABEL = "2026-27";
-const GEMINI_BATCH_SIZE = 7;
-const GEMINI_MAX_BATCHES_PER_REFRESH = 6; // Up to 42 articles translated cleanly per refresh in small, timeout-safe chunks
-// Central de Noticias uses exclusively the high-quota, low-latency secondary model (gemini-3.5-flash-lite)
-// so 100% of gemini-4-hydrogen's free-tier quota is reserved for Analizador de Jornadas.
+const GEMINI_BATCH_SIZE = 10;
+const GEMINI_MAX_BATCHES_PER_REFRESH = 8; // Up to 80 articles translated per refresh so all EN feeds finish in one pass
+// Central de Noticias prioritizes the high-quota secondary model (gemini-3.5-flash-lite),
+// falling back to gemini-4-hydrogen ONLY if flash-lite hits temporary overload or quota cooldown.
 const GEMINI_NEWS_LITE_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_NEWS_FALLBACK_MODEL = "gemini-4-hydrogen";
 
 interface StoredNewsArchive {
   schemaVersion: number;
@@ -429,14 +433,15 @@ async function translateNewsBatchWithGemini(
     id: it.id,
     source: it.sourceName,
     category: it.category,
-    headlineEn: it.rawHeadlineEn,
-    descriptionEn: (it.rawDescriptionEn || "").slice(0, 380),
+    headlineEn: it.rawHeadlineEn || it.headlineEs,
+    descriptionEn: (it.rawDescriptionEn || it.summaryEs || "").slice(0, 380),
   }));
 
   const prompt = [
     "Eres el redactor jefe de RadarNBA en español (España). Traduce por completo al español periodístico natural, fluido y riguroso cada noticia NBA de la lista.",
     "Reglas estrictas:",
     "- TODO el texto devuelto (headlineEs, summaryEs y bulletsEs) debe estar 100% en español natural (solo conserva nombres propios de jugadores, equipos, premios NBA o términos técnicos como Play-In, All-Star, Draft, Two-Way, Trade Deadline).",
+    "- Jamás devuelvas un titular ni una frase en inglés. Si el original dice 'Notes:', 'Rumors:' o 'Sources:', tradúcelo a un titular natural en español.",
     "- NO inventes datos, cifras ni lesiones que no figuren en headlineEn/descriptionEn.",
     "- headlineEs: titular periodístico ágil y completo en español (máx 125 caracteres), sin prefijos repetitivos.",
     "- summaryEs: resumen ejecutivo claro en 2-3 frases completas en español (máx 360 caracteres).",
@@ -444,8 +449,10 @@ async function translateNewsBatchWithGemini(
     `Noticias a traducir:\n${JSON.stringify(compactInput)}`,
   ].join("\n");
 
-  // Dedicated secondary model (gemini-3.5-flash-lite) for Central de Noticias
-  const modelsToTry = getAvailableNewsModels([GEMINI_NEWS_LITE_MODEL]);
+  const modelsToTry = getAvailableNewsModels([
+    GEMINI_NEWS_LITE_MODEL,
+    GEMINI_NEWS_FALLBACK_MODEL,
+  ]);
   for (const modelName of modelsToTry) {
     const maxAttempts = 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -492,8 +499,21 @@ async function translateNewsBatchWithGemini(
           }>;
         };
         for (const t of parsed.translations || []) {
-          if (t?.id && t?.headlineEs && t?.summaryEs) {
-            out.set(t.id, t);
+          const cleanH = String(t?.headlineEs || "").trim();
+          const cleanS = String(t?.summaryEs || "").trim();
+          if (
+            t?.id &&
+            cleanH &&
+            cleanS &&
+            !looksLikeEnglishHeadlineOrText(cleanH)
+          ) {
+            out.set(t.id, {
+              headlineEs: cleanH,
+              summaryEs: cleanS,
+              bulletsEs: Array.isArray(t.bulletsEs)
+                ? t.bulletsEs.filter((b) => !looksLikeEnglishHeadlineOrText(String(b || "")))
+                : undefined,
+            });
           }
         }
         if (out.size > 0) return out;
@@ -513,64 +533,78 @@ async function translateNewsBatchWithGemini(
 
 /**
  * Batch-translates ALL untranslated English NBA news items into natural Spanish journalism
- * via Gemini (`gemini-4-hydrogen`, fallback `gemini-3.5-flash-lite`), running batches in parallel.
+ * via Gemini (`gemini-3.5-flash-lite`, fallback `gemini-4-hydrogen`), running batches in parallel.
+ * Also guarantees that no raw English headline can ever escape into the returned payload.
  */
 async function enrichNewsWithGeminiSpanish(items: NbaNewsItem[]): Promise<NbaNewsItem[]> {
   const ai = getGeminiClient(28_000);
-  if (!ai) return items;
-
-  const candidates = items
-    .filter(
-      (it) =>
-        it.translationSource === "deterministic_es" &&
-        Boolean(it.rawHeadlineEn)
-    )
-    .slice(0, GEMINI_BATCH_SIZE * GEMINI_MAX_BATCHES_PER_REFRESH);
-
-  if (candidates.length === 0) return items;
-
-  const chunks: NbaNewsItem[][] = [];
-  for (let i = 0; i < candidates.length; i += GEMINI_BATCH_SIZE) {
-    chunks.push(candidates.slice(i, i + GEMINI_BATCH_SIZE));
-  }
-
-  const batchMaps: Array<
-    Map<string, { headlineEs: string; summaryEs: string; bulletsEs?: string[] }>
-  > = [];
-  const MAX_CONCURRENCY = 3;
-  for (let i = 0; i < chunks.length; i += MAX_CONCURRENCY) {
-    const wave = chunks.slice(i, i + MAX_CONCURRENCY);
-    const waveMaps = await Promise.all(
-      wave.map((chunk) => translateNewsBatchWithGemini(chunk))
-    );
-    batchMaps.push(...waveMaps);
-  }
-
   const byId = new Map<
     string,
     { headlineEs: string; summaryEs: string; bulletsEs?: string[] }
   >();
-  for (const map of batchMaps) {
-    for (const [k, v] of map.entries()) {
-      byId.set(k, v);
+
+  if (ai) {
+    const candidates = items
+      .filter((it) => isItemUntranslatedEnglish(it) && Boolean(it.rawHeadlineEn || it.headlineEs))
+      .slice(0, GEMINI_BATCH_SIZE * GEMINI_MAX_BATCHES_PER_REFRESH);
+
+    if (candidates.length > 0) {
+      const chunks: NbaNewsItem[][] = [];
+      for (let i = 0; i < candidates.length; i += GEMINI_BATCH_SIZE) {
+        chunks.push(candidates.slice(i, i + GEMINI_BATCH_SIZE));
+      }
+
+      const MAX_CONCURRENCY = 4;
+      for (let i = 0; i < chunks.length; i += MAX_CONCURRENCY) {
+        const wave = chunks.slice(i, i + MAX_CONCURRENCY);
+        const waveMaps = await Promise.all(
+          wave.map((chunk) => translateNewsBatchWithGemini(chunk))
+        );
+        for (const map of waveMaps) {
+          for (const [k, v] of map.entries()) {
+            byId.set(k, v);
+          }
+        }
+      }
     }
   }
 
-  if (byId.size === 0) return items;
-
   return items.map((it) => {
     const tr = byId.get(it.id);
-    if (!tr) return it;
-    const cleanBullets = Array.isArray(tr.bulletsEs)
-      ? tr.bulletsEs.map((b) => String(b || "").trim()).filter(Boolean).slice(0, 3)
-      : undefined;
-    return {
-      ...it,
-      headlineEs: tr.headlineEs.trim(),
-      summaryEs: tr.summaryEs.trim(),
-      bulletsEs: cleanBullets && cleanBullets.length > 0 ? cleanBullets : it.bulletsEs,
-      translationSource: "gemini_ai",
-    };
+    if (tr) {
+      const cleanBullets = Array.isArray(tr.bulletsEs)
+        ? tr.bulletsEs.map((b) => String(b || "").trim()).filter(Boolean).slice(0, 3)
+        : undefined;
+      return {
+        ...it,
+        headlineEs: tr.headlineEs.trim(),
+        summaryEs: tr.summaryEs.trim(),
+        bulletsEs: cleanBullets && cleanBullets.length > 0 ? cleanBullets : it.bulletsEs,
+        translationSource: "gemini_ai",
+      };
+    }
+
+    // Final hard guarantee: never expose an untranslated English headline or summary
+    if (looksLikeEnglishHeadlineOrText(it.headlineEs) || looksLikeEnglishHeadlineOrText(it.summaryEs)) {
+      const rawEn = it.rawHeadlineEn || it.headlineEs;
+      const rawDescEn = it.rawDescriptionEn || it.summaryEs;
+      const synth = synthesizeDeterministicSpanishFromEnglish(
+        rawEn,
+        rawDescEn,
+        it.category,
+        it.sourceName,
+        it.entities || []
+      );
+      return {
+        ...it,
+        headlineEs: looksLikeEnglishHeadlineOrText(it.headlineEs) ? synth.headlineEs : it.headlineEs,
+        summaryEs: looksLikeEnglishHeadlineOrText(it.summaryEs) ? synth.summaryEs : it.summaryEs,
+        rawHeadlineEn: rawEn,
+        rawDescriptionEn: rawDescEn,
+        translationSource: "deterministic_es",
+      };
+    }
+    return it;
   });
 }
 
@@ -656,8 +690,10 @@ export async function summarizeNewsItemOnDemand(
     };
   }
 
-  // Dedicated secondary model (gemini-3.5-flash-lite) for Central de Noticias
-  const modelsToTry = getAvailableNewsModels([GEMINI_NEWS_LITE_MODEL]);
+  const modelsToTry = getAvailableNewsModels([
+    GEMINI_NEWS_LITE_MODEL,
+    GEMINI_NEWS_FALLBACK_MODEL,
+  ]);
   if (modelsToTry.length === 0) {
     return {
       ok: true,

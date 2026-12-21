@@ -1,17 +1,33 @@
-import { useEffect, useMemo, useState } from 'react';
-import { CalendarRange, GitBranch, Globe2, ListOrdered, RotateCcw } from 'lucide-react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import {
+  CalendarDays,
+  CalendarRange,
+  GitBranch,
+  Globe2,
+  ListOrdered,
+  RotateCcw,
+} from 'lucide-react';
 import type { ExperienceMode, TeamSummary } from '../../types/nba';
 import {
+  STANDINGS_SPLIT_OPTIONS,
   buildStandingsReport,
+  type StandingsSplitFilter,
   type StandingsWindowFilter,
   type StandingsWindowMode,
 } from '../../utils/standingsPlayoffsEngine';
+import type { TradePlayoffsScenario } from '../../utils/tradePlayoffsBridgeEngine';
 import { EastWestDivisionsTab } from './EastWestDivisionsTab';
 import { PlayoffsBracketSimulatorTab } from './PlayoffsBracketSimulatorTab';
 import { StandingsConferenceTab } from './StandingsConferenceTab';
 import { useResolvedSubmenus } from '../../context/SidebarMenuConfigContext';
 
-export type StandingsSubTab = 'standings' | 'interconf' | 'playoffs';
+const StandingsSosFatigueTab = lazy(() =>
+  import('./StandingsSosFatigueTab').then((m) => ({
+    default: m.StandingsSosFatigueTab,
+  }))
+);
+
+export type StandingsSubTab = 'standings' | 'interconf' | 'playoffs' | 'sos_fatigue';
 
 const LAST_N_PRESETS = [5, 10, 15, 20] as const;
 
@@ -23,6 +39,14 @@ interface StandingsPlayoffsHubViewProps {
   onToggleWatchlist: (entityKey: string) => void;
   onInspectEntity: (type: 'player' | 'team', id: string) => void;
   initialTab?: StandingsSubTab;
+  initialStandingsNav?: {
+    tab: StandingsSubTab;
+    focusTeamAbbr?: string | null;
+    nonce: number;
+  } | null;
+  tradeScenario?: TradePlayoffsScenario | null;
+  onReturnToTradeMachine?: () => void;
+  onClearTradeScenario?: () => void;
 }
 
 function shiftIsoDateDays(iso: string, deltaDays: number): string {
@@ -41,24 +65,41 @@ export function StandingsPlayoffsHubView({
   onToggleWatchlist,
   onInspectEntity,
   initialTab,
+  initialStandingsNav = null,
+  tradeScenario = null,
+  onReturnToTradeMachine,
+  onClearTradeScenario,
 }: StandingsPlayoffsHubViewProps) {
   const baseSubmenuTabs = useMemo(
     () => [
       { id: 'standings' as const, label: 'Clasificación Este / Oeste', icon: ListOrdered },
       { id: 'interconf' as const, label: 'Este vs Oeste y Divisiones', icon: Globe2 },
       { id: 'playoffs' as const, label: 'Play-In y Simulador Playoffs', icon: GitBranch },
+      { id: 'sos_fatigue' as const, label: 'SOS y Fatiga', icon: CalendarDays },
     ],
     []
   );
   const resolvedSubmenus = useResolvedSubmenus('standings', baseSubmenuTabs);
   const [activeTab, setActiveTab] = useState<StandingsSubTab>(
-    initialTab ?? resolvedSubmenus.defaultTabId
+    initialStandingsNav?.tab ?? initialTab ?? resolvedSubmenus.defaultTabId
+  );
+  const [focusSosTeamAbbr, setFocusSosTeamAbbr] = useState<string | null>(
+    initialStandingsNav?.focusTeamAbbr ?? null
   );
   const [windowMode, setWindowMode] = useState<StandingsWindowMode>('season');
   const [lastN, setLastN] = useState<number>(10);
   const [lastNInput, setLastNInput] = useState<string>('10');
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
+  const [selectedMonth, setSelectedMonth] = useState<string>('');
+  const [splitFilter, setSplitFilter] = useState<StandingsSplitFilter>('all');
+
+  useEffect(() => {
+    if (initialStandingsNav) {
+      setActiveTab(initialStandingsNav.tab);
+      setFocusSosTeamAbbr(initialStandingsNav.focusTeamAbbr ?? null);
+    }
+  }, [initialStandingsNav]);
 
   useEffect(() => {
     if (initialTab) {
@@ -82,9 +123,13 @@ export function StandingsPlayoffsHubView({
   const seasonMaxDate = baseReport.windowMeta.maxDate || '';
   const maxTeamGames = Math.max(1, baseReport.windowMeta.maxTeamGames || 82);
 
-  // Keep date bounds valid whenever season changes
+  const availableMonths = baseReport.windowMeta.availableMonths;
+
+  // Keep date bounds & partial selections valid whenever season changes
   useEffect(() => {
     setWindowMode('season');
+    setSplitFilter('all');
+    setSelectedMonth('');
     if (seasonMinDate && seasonMaxDate) {
       const recentStart = shiftIsoDateDays(seasonMaxDate, -29);
       setDateFrom(recentStart > seasonMinDate ? recentStart : seasonMinDate);
@@ -96,21 +141,45 @@ export function StandingsPlayoffsHubView({
   }, [seasonLabel, seasonMinDate, seasonMaxDate]);
 
   const activeFilter: StandingsWindowFilter = useMemo(() => {
-    if (windowMode === 'lastN') {
-      return { mode: 'lastN', lastN };
-    }
-    if (windowMode === 'dateRange') {
-      return {
-        mode: 'dateRange',
-        dateFrom: dateFrom || seasonMinDate,
-        dateTo: dateTo || seasonMaxDate,
-      };
-    }
-    return { mode: 'season' };
-  }, [windowMode, lastN, dateFrom, dateTo, seasonMinDate, seasonMaxDate]);
+    const base: StandingsWindowFilter =
+      windowMode === 'lastN'
+        ? { mode: 'lastN', lastN }
+        : windowMode === 'dateRange'
+        ? {
+            mode: 'dateRange',
+            dateFrom: dateFrom || seasonMinDate,
+            dateTo: dateTo || seasonMaxDate,
+          }
+        : windowMode === 'month'
+        ? {
+            mode: 'month',
+            month: selectedMonth || availableMonths[availableMonths.length - 1]?.key,
+          }
+        : windowMode === 'preAllStar'
+        ? { mode: 'preAllStar' }
+        : windowMode === 'postAllStar'
+        ? { mode: 'postAllStar' }
+        : { mode: 'season' };
+    return { ...base, split: splitFilter };
+  }, [
+    windowMode,
+    lastN,
+    dateFrom,
+    dateTo,
+    seasonMinDate,
+    seasonMaxDate,
+    selectedMonth,
+    availableMonths,
+    splitFilter,
+  ]);
 
   const activeReport = useMemo(() => {
-    if (activeFilter.mode === 'season') return baseReport;
+    if (
+      activeFilter.mode === 'season' &&
+      (!activeFilter.split || activeFilter.split === 'all')
+    ) {
+      return baseReport;
+    }
     return buildStandingsReport(teams, seasonLabel, activeFilter, baseReport);
   }, [teams, seasonLabel, activeFilter, baseReport]);
 
@@ -162,8 +231,15 @@ export function StandingsPlayoffsHubView({
     setWindowMode('dateRange');
   };
 
+  const handleSelectMonth = (monthKey: string) => {
+    setSelectedMonth(monthKey);
+    setWindowMode('month');
+  };
+
   const handleResetWindow = () => {
     setWindowMode('season');
+    setSplitFilter('all');
+    setSelectedMonth('');
   };
 
   return (
@@ -262,19 +338,23 @@ export function StandingsPlayoffsHubView({
         })}
       </div>
 
-      {/* Partial Standings Window Bar (applies to Clasificación & Este vs Oeste / Divisiones) */}
+      {/* Partial Standings Window & Splits Bar (applies to Clasificación & Este vs Oeste / Divisiones) */}
       {supportsPartial && (
         <section
-          aria-label="Selector de clasificación parcial"
+          aria-label="Selector de clasificación parcial y splits"
           className="bg-[#131C2E] border border-[#1E293B] rounded-xl px-3.5 py-3 space-y-2.5"
         >
+          {/* Row 1: Time Window Presets (Season, Last N, Pre/Post All-Star, Custom Date Range) */}
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {/* Base Season + Last-N Presets */}
               <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0B1120] border border-[#1E293B]">
                 <button
                   type="button"
-                  onClick={handleResetWindow}
+                  onClick={() => {
+                    setWindowMode('season');
+                    setSelectedMonth('');
+                  }}
                   className={`min-h-[32px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                     windowMode === 'season'
                       ? 'bg-orange-500 text-slate-950'
@@ -302,6 +382,34 @@ export function StandingsPlayoffsHubView({
                 })}
               </div>
 
+              {/* Pre / Post All-Star Cutoffs */}
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0B1120] border border-[#1E293B]">
+                <button
+                  type="button"
+                  onClick={() => setWindowMode('preAllStar')}
+                  title={`Partidos disputados hasta el parón del All-Star (${baseReport.windowMeta.allStarCutoffDate})`}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                    windowMode === 'preAllStar'
+                      ? 'bg-orange-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  Pre All-Star
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWindowMode('postAllStar')}
+                  title={`Partidos disputados tras el parón del All-Star (desde ${baseReport.windowMeta.allStarCutoffDate})`}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                    windowMode === 'postAllStar'
+                      ? 'bg-orange-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  Post All-Star
+                </button>
+              </div>
+
               {/* Free Last-X Numeric Input */}
               <div
                 className={`inline-flex items-center gap-1.5 px-2.5 min-h-[40px] rounded-lg bg-[#0B1120] border text-xs transition-colors ${
@@ -327,7 +435,7 @@ export function StandingsPlayoffsHubView({
                   aria-label="Número exacto de últimos partidos"
                   className="w-12 bg-[#131C2E] border border-[#24324A] rounded px-1.5 py-0.5 text-center font-mono tabular-nums text-xs font-semibold text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-400"
                 />
-                <span className="text-[11px] text-slate-400 whitespace-nowrap">partidos</span>
+                <span className="text-[11px] text-slate-400 whitespace-nowrap">PJ</span>
               </div>
 
               {/* Custom Date Range Toggle */}
@@ -342,7 +450,7 @@ export function StandingsPlayoffsHubView({
                 }`}
               >
                 <CalendarRange className="w-3.5 h-3.5 shrink-0" />
-                <span>Rango de fechas</span>
+                <span>Fechas</span>
               </button>
             </div>
 
@@ -358,7 +466,7 @@ export function StandingsPlayoffsHubView({
               {activeReport.windowMeta.isPartial && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-slate-400">▲/▼ respecto a general</span>
+                  <span className="text-slate-400">Δ Pos y Δ NetRtg vs general</span>
                   <button
                     type="button"
                     onClick={handleResetWindow}
@@ -369,6 +477,64 @@ export function StandingsPlayoffsHubView({
                   </button>
                 </>
               )}
+            </div>
+          </div>
+
+          {/* Row 2: Calendar Months + Composable Situational Splits */}
+          <div className="pt-2.5 border-t border-[#1E293B] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            {/* Dynamic Calendar Months */}
+            {availableMonths.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-[11px] text-slate-400 mr-1 whitespace-nowrap">
+                  Mes:
+                </span>
+                {availableMonths.map((m) => {
+                  const active =
+                    windowMode === 'month' && activeReport.windowMeta.month === m.key;
+                  return (
+                    <button
+                      key={m.key}
+                      type="button"
+                      onClick={() => handleSelectMonth(m.key)}
+                      title={`${m.fullLabel} (${m.gameCount} partidos)`}
+                      className={`min-h-[28px] px-2.5 py-0.5 rounded-md text-xs font-mono font-semibold border transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-orange-500 text-slate-950 border-orange-500'
+                          : 'bg-[#0B1120] border-[#1E293B] text-slate-300 hover:text-white hover:bg-[#182338]'
+                      }`}
+                    >
+                      {m.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Situational Splits (composable with any time window) */}
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[11px] text-slate-400 mr-1 whitespace-nowrap">
+                Split:
+              </span>
+              {STANDINGS_SPLIT_OPTIONS.map((opt) => {
+                const active = splitFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSplitFilter(opt.id)}
+                    title={opt.description}
+                    className={`min-h-[28px] px-2.5 py-0.5 rounded-md text-xs font-semibold border transition-colors whitespace-nowrap ${
+                      active
+                        ? opt.id === 'all'
+                          ? 'bg-[#182338] text-slate-100 border-[#334155]'
+                          : 'bg-sky-500/20 text-sky-300 border-sky-400/55'
+                        : 'bg-[#0B1120] border-[#1E293B] text-slate-400 hover:text-slate-100 hover:bg-[#182338]'
+                    }`}
+                  >
+                    {opt.id === 'clutch' ? 'Clutch ≤5' : opt.shortLabel}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -471,11 +637,31 @@ export function StandingsPlayoffsHubView({
           report={activeReport}
           onInspectTeam={(id) => onInspectEntity('team', id)}
         />
-      ) : (
+      ) : activeTab === 'playoffs' ? (
         <PlayoffsBracketSimulatorTab
           report={baseReport}
           onInspectTeam={(id) => onInspectEntity('team', id)}
+          tradeScenario={tradeScenario}
+          onReturnToTradeMachine={onReturnToTradeMachine}
+          onClearTradeScenario={onClearTradeScenario}
         />
+      ) : (
+        <Suspense
+          fallback={
+            <div className="bg-white dark:bg-[#131C2E] border border-[#D5E0EC] dark:border-[#1E293B] rounded-xl p-8 text-center text-xs text-slate-600 dark:text-slate-400">
+              Cargando Evaluador SOS Híbrido y Matriz de Fatiga…
+            </div>
+          }
+        >
+          <StandingsSosFatigueTab
+            teams={teams}
+            seasonLabel={seasonLabel}
+            watchlistIds={watchlistIds}
+            onToggleWatchlist={onToggleWatchlist}
+            onInspectTeam={(id) => onInspectEntity('team', id)}
+            initialFocusTeamAbbr={focusSosTeamAbbr}
+          />
+        </Suspense>
       )}
     </div>
   );

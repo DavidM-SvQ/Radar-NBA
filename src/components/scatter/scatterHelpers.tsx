@@ -12,7 +12,7 @@ import type {
 } from '../../utils/scatterMetricsCatalog';
 import type { IndexedZeroCostAnalytics } from '../../utils/zeroCostClient';
 
-export type ScatterTabId = 'teams' | 'players' | 'correlation' | 'zero_cost';
+export type ScatterTabId = 'teams' | 'players' | 'correlation' | 'zero_cost' | 'myths';
 export type AdvSnapshotCacheMap = Record<string, Record<string, any>>;
 export type HeroicSnapshotCacheMap = Record<
   string,

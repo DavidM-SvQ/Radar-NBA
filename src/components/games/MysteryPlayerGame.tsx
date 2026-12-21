@@ -26,6 +26,7 @@ import type {
   TeamSummary,
 } from '../../types/nba';
 import { normalizeSearchText } from '../../utils/analytics';
+import { resolveCountryMeta } from '../../utils/countryFlags';
 import { playGameSound } from '../../utils/gamesAudioFx';
 import {
   filterPlayersByGamesConfig,
@@ -863,8 +864,7 @@ export function MysteryPlayerGame({
             un valor mayor o menor.
           </p>
           <p>
-            • Con cada fallo se desbloquea una nueva pista de scouting (conferencia y físico, pista
-            complementaria de tiro/estadísticas, salario y draft, evolución histórica y franquicia).
+            • Con cada fallo se desbloquea una nueva pista de scouting: <strong className="text-slate-100">#1</strong> conferencia, división y posición; <strong className="text-slate-100">#2</strong> pista complementaria de estadísticas/tiro + altura; <strong className="text-slate-100">#3</strong> salario, draft y edad; <strong className="text-slate-100">#4</strong> evolución anotadora, historial y nacionalidad con bandera; y <strong className="text-slate-100">#5</strong> franquicia actual.
           </p>
         </div>
       )}
@@ -909,49 +909,84 @@ export function MysteryPlayerGame({
           </div>
 
           <div className="space-y-2">
-            {[
-              {
-                step: 1,
-                label: 'Conferencia, División y Perfil Físico',
-                content: `Conf. ${targetProfile.conference} · Div. ${targetProfile.division} · Pos. ${targetProfile.positionBucket} · Altura ${targetProfile.height} · Edad ${targetProfile.age ?? 'N/D'} · ${targetProfile.country}`,
-              },
-              {
-                step: 2,
-                label:
-                  effectiveOpeningMode === 'shot_chart'
-                    ? 'Línea Estadística Anónima 26-27'
-                    : 'Silueta de Mapa de Tiro 26-27',
-                custom:
-                  effectiveOpeningMode === 'shot_chart' ? (
-                    <AnonymousStatLineStrip profile={targetProfile} compact />
-                  ) : shotZones ? (
-                    <AnonymousShotChartSvg zones={shotZones} compact />
-                  ) : (
-                    <span>Mapa de tiro no disponible para este jugador.</span>
+            {(() => {
+              const countryMeta = resolveCountryMeta(targetProfile.country);
+              const heightMetric = targetProfile.heightCm
+                ? `${(targetProfile.heightCm / 100).toFixed(2).replace('.', ',')} m`
+                : null;
+              const heightDisplay =
+                targetProfile.height && targetProfile.height !== '—'
+                  ? heightMetric
+                    ? `${targetProfile.height} (${heightMetric})`
+                    : targetProfile.height
+                  : heightMetric || 'N/D';
+
+              return [
+                {
+                  step: 1,
+                  label: 'Conferencia, División y Posición',
+                  content: `Conf. ${targetProfile.conference} · Div. ${targetProfile.division} · Pos. ${targetProfile.positionBucket}`,
+                },
+                {
+                  step: 2,
+                  label:
+                    effectiveOpeningMode === 'shot_chart'
+                      ? 'Línea Estadística 26-27 y Altura'
+                      : 'Mapa de Tiro 26-27 y Altura',
+                  custom: (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#1E293B] text-[11px]">
+                        <span className="text-slate-400">Altura oficial</span>
+                        <span className="font-mono tabular-nums font-semibold text-amber-300">
+                          {heightDisplay}
+                        </span>
+                      </div>
+                      {effectiveOpeningMode === 'shot_chart' ? (
+                        <AnonymousStatLineStrip profile={targetProfile} compact />
+                      ) : shotZones ? (
+                        <AnonymousShotChartSvg zones={shotZones} compact />
+                      ) : (
+                        <span>Mapa de tiro no disponible para este jugador.</span>
+                      )}
+                    </div>
                   ),
-              },
-              {
-                step: 3,
-                label: 'Salario Oficial 2026-27 y Origen Draft',
-                content: `${targetProfile.salaryDisplay} · ${targetProfile.draftLabelFull}`,
-              },
-              {
-                step: 4,
-                label: 'Evolución Anotadora e Historial',
-                custom: (
-                  <CareerSparklineMini
-                    points={careerMini.points}
-                    careerHighPts={careerMini.careerHighPts}
-                    seasonsCount={careerMini.seasonsCount}
-                  />
-                ),
-              },
-              {
-                step: 5,
-                label: 'Última Pista · Franquicia',
-                content: `${targetProfile.teamName} (${targetProfile.teamAbbr})`,
-              },
-            ].map((clue) => {
+                },
+                {
+                  step: 3,
+                  label: 'Salario Oficial 2026-27, Draft y Edad',
+                  content: `${targetProfile.salaryDisplay} · ${targetProfile.draftLabelFull} · Edad: ${
+                    targetProfile.age !== null ? `${targetProfile.age} años` : 'N/D'
+                  }`,
+                },
+                {
+                  step: 4,
+                  label: 'Evolución Anotadora, Historial y Nacionalidad',
+                  custom: (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#1E293B] text-[11px]">
+                        <span className="text-slate-400">Nacionalidad</span>
+                        <span className="font-semibold text-slate-100 inline-flex items-center gap-1.5">
+                          <span aria-hidden="true" className="text-sm leading-none">
+                            {countryMeta.flag}
+                          </span>
+                          <span>{countryMeta.labelEs}</span>
+                        </span>
+                      </div>
+                      <CareerSparklineMini
+                        points={careerMini.points}
+                        careerHighPts={careerMini.careerHighPts}
+                        seasonsCount={careerMini.seasonsCount}
+                      />
+                    </div>
+                  ),
+                },
+                {
+                  step: 5,
+                  label: 'Última Pista · Franquicia',
+                  content: `${targetProfile.teamName} (${targetProfile.teamAbbr})`,
+                },
+              ];
+            })().map((clue) => {
               const isOpen = unlockedLevel >= clue.step;
               return (
                 <div

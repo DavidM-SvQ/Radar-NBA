@@ -40,6 +40,7 @@ import { InspectorAllNbaKpisPanel } from '../InspectorAllNbaKpisPanel';
 import { MetricInfoTooltip } from '../MetricUiHelpers';
 import { PlayerContractDraftSummaryStrip } from '../PlayerContractDraftPanel';
 import { ReferenceSelectorBar } from './inspectorHelpers';
+import { EntityMythsRealityBlock } from './EntityMythsRealityBlock';
 import { ZeroCostInspectorBlock } from './ZeroCostInspectorBlock';
 
 export interface PlayerOverviewTabProps {
@@ -105,6 +106,11 @@ export interface PlayerOverviewTabProps {
     tab: 'overview' | 'charts' | 'gamelog' | 'career' | 'contract_draft' | 'roster' | 'nba_lab'
   ) => void;
   onOpenZeroCostHub?: (scope: ZeroCostScope, metricId: ZeroCostMetricId) => void;
+  onOpenMythsHub?: (
+    entityType: 'team' | 'player',
+    entityId: string,
+    teamAbbr?: string
+  ) => void;
 }
 
 export function PlayerOverviewTab({
@@ -158,6 +164,7 @@ export function PlayerOverviewTab({
   ownBaselineSelection,
   setActiveInspectorTab,
   onOpenZeroCostHub,
+  onOpenMythsHub,
 }: PlayerOverviewTabProps) {
   const setHoveredChartIdx = (_idx: number | null) => {};
 
@@ -739,6 +746,15 @@ export function PlayerOverviewTab({
                 entityId={player.id}
                 teamAbbr={player.teamAbbr}
                 onOpenZeroCostHub={onOpenZeroCostHub}
+              />
+
+              {/* Verificador Automático Mitos vs Realidad (Fase 38) */}
+              <EntityMythsRealityBlock
+                entityType="player"
+                player={player}
+                allTeams={teams}
+                allPlayers={players}
+                onOpenMythsHub={onOpenMythsHub}
               />
                 </>
   );

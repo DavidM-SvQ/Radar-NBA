@@ -634,9 +634,65 @@ export function isGameRecapNewsItem(
   return false;
 }
 
+const SPANISH_SIGNAL_REGEX =
+  /\b(el|la|los|las|un|una|unos|unas|del|al|para|tras|ante|sobre|entre|hasta|desde|seg[uú]n|hacia|pero|aunque|mientras|porque|donde|cuando|como|qu[eé]|qui[eé]n|c[oó]mo|cu[aá]ndo|est[aá]|est[aá]n|ser[aá]|ser[aá]n|fue|fueron|son|han|hay|tiene|tienen|puede|pueden|podr[ií]a|vence|venci[oó]|vencen|gana|gan[oó]|derrota|supera|remonta|firma|ficha|fichaje|traspaso|traspasa|traspasan|renueva|renovaci[oó]n|corta|lesi[oó]n|lesionado|baja|alta|parte|m[eé]dico|partido|partidos|temporada|jornada|equipo|equipos|jugador|jugadores|entrenador|estrella|r[eé]cord|racha|victoria|triunfo|derrotas|puntos|rebotes|asistencias|tapones|triples|rodilla|tobillo|gemelo|hombro|mu[nñ]eca|isquiotibiales|molestias|esguince|cirug[ií]a|multa|multado|sanci[oó]n|sancionado|rumores|actualidad|previa|an[aá]lisis|despachos|mercado|plantilla|banquillo|pr[oó]rroga|hist[oó]rico|hist[oó]rica|pr[oó]ximo|pr[oó]xima|nuevo|nueva|nuevos|nuevas|primero|primera|[uú]ltimo|[uú]ltima|mejor|mejores|m[aá]s|sin|con|por|su|sus|se|le|les|lo)\b/gi;
+
+const ENGLISH_SIGNAL_REGEX =
+  /\b(the|with|from|after|before|into|about|against|without|through|under|between|around|during|while|because|where|when|what|what['’]s|why|how|who|whose|which|this|that|these|those|their|his|her|him|them|our|your|will|won['’]t|could|would|should|can['’]t|doesn['’]t|didn['’]t|isn['’]t|aren['’]t|has|have|had|been|being|were|was|are|is|says|said|report|reports|reportedly|sources|source|per|according|signs|signed|signing|waives|waived|traded|trades|trading|acquires|acquired|agrees|agreed|extends|extended|hired|fired|dismissed|suspended|fined|ruled|expected|likely|unlikely|set|due|miss|missing|missed|out\s+for|out\s+at\s+least|out\s+indefinitely|returns|returning|returned|beats|beat|downs|tops|topples|edges|routs|rallies|rally|scores|scored|drops|leads|led|guiding|past|over|game|games|season|team|teams|player|players|coach|coaching|head\s+coach|front\s+office|free\s+agent|free\s+agency|contract|extension|injury|injuries|injured|sprain|strain|soreness|surgery|torn|sidelined|concussion|questionable|doubtful|available|unavailable|notes:|rumors:|grades?|winners?|losers?|takeaways?|rankings?|power\s+rankings|mailbag|live\s+chat|subscriber|subscribers|first|second|third|fourth|quarter|halftime|overtime|win|wins|winning|loss|losses|losing|streak|skid|victory|defeat|points|rebounds|assists|blocks|steals|three-pointers|knee|ankle|calf|hamstring|shoulder|wrist|back|hip|foot|groin|guard|forward|center|rookie|veteran|star|stars|more|next|update|updates|latest|breaking|watch|look|here['’]s|still|already|again|now|today|tonight|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/gi;
+
+const NBA_ALLOWED_LOANWORDS_AND_NAMES =
+  /\b(new york|new orleans|golden state|los angeles|oklahoma city|san antonio|portland trail blazers|trail blazers|timberwolves|all-star game|all-star weekend|all-star|rising stars|play-in|playoffs|nba cup|trade deadline|g league|two-way|buyout|draft|fantasy|career high|season high|buzzer beater|game winner|double-double|triple-double|power ranking|top \d+|rookies|sophomores|coach|day-to-day|dtd|out|questionable|doubtful|probable|mvp|dpoy|roy|sixth man|hall of fame|nba|wnba|ncaa|espn|cbs sports|hoops rumors)\b/gi;
+
+/**
+ * Detects whether a headline or deck is still written in English rather than Spanish,
+ * while ignoring legitimate NBA proper names and standard Spanish-NBA loanwords.
+ */
+export function looksLikeEnglishHeadlineOrText(text: string): boolean {
+  const raw = stripHtmlTags(String(text || "")).trim();
+  if (!raw || raw.length < 8) return false;
+
+  // Strip known Spanish category prefix if an older deterministic fallback prepended one
+  const withoutPrefix = raw
+    .replace(
+      /^(?:Actualidad NBA|Mercado NBA|Rumor NBA|Parte m[eé]dico|R[eé]cord NBA|Previa NBA|Liga NBA):\s*/i,
+      ""
+    )
+    .trim();
+  if (!withoutPrefix) return false;
+
+  // Quick structural checks for unmistakable English NBA wire formats
+  if (/^(?:Sources|Report|NBA Rumors|Injury Notes|[A-Z][a-z]+ Notes|And-Ones|Quick Hits|Hoops Rumors):/i.test(withoutPrefix)) {
+    return true;
+  }
+
+  // Mask NBA team/award loanwords before counting language signals
+  const cleaned = withoutPrefix.replace(NBA_ALLOWED_LOANWORDS_AND_NAMES, " ");
+  const hasSpanishAccentsOrPunct = /[áéíóúüñ¡¿]/i.test(withoutPrefix);
+
+  const esMatches = cleaned.match(SPANISH_SIGNAL_REGEX) || [];
+  const enMatches = cleaned.match(ENGLISH_SIGNAL_REGEX) || [];
+
+  const esCount = esMatches.length;
+  const enCount = enMatches.length;
+
+  if (enCount >= 3 && enCount > esCount) return true;
+  if (enCount >= 2 && esCount === 0 && !hasSpanishAccentsOrPunct) return true;
+  if (enCount >= 1 && esCount === 0 && !hasSpanishAccentsOrPunct && /\b(to|for|with|from|after|vs\.?|will|out|signs|waives|trades|notes|rumors)\b/i.test(cleaned)) {
+    return true;
+  }
+  return false;
+}
+
+export function isItemUntranslatedEnglish(item: NbaNewsItem): boolean {
+  if (item.translationSource === "deterministic_es") return true;
+  if (looksLikeEnglishHeadlineOrText(item.headlineEs)) return true;
+  if (item.summaryEs && looksLikeEnglishHeadlineOrText(item.summaryEs)) return true;
+  return false;
+}
+
 /**
  * Deterministic Spanish translator/synthesizer fallback for English NBA news headlines & decks.
- * Guarantees crisp Spanish journalism even when external AI quota is temporarily exhausted.
+ * Guarantees 100% Spanish copy (never leaking raw English headlines) even if Gemini is temporarily unavailable.
  */
 export function synthesizeDeterministicSpanishFromEnglish(
   headlineEn: string,
@@ -647,26 +703,121 @@ export function synthesizeDeterministicSpanishFromEnglish(
 ): { headlineEs: string; summaryEs: string } {
   const cleanHead = stripHtmlTags(headlineEn).replace(/\s+/g, " ").trim();
   const cleanDesc = stripHtmlTags(descriptionEn).replace(/\s+/g, " ").trim();
+  const normHead = normalizeTextKey(`${cleanHead} ${cleanDesc}`);
 
   const playerNames = entities.filter((e) => e.type === "player").map((e) => e.name);
   const teamNames = entities.filter((e) => e.type === "team").map((e) => e.name);
+
+  const primaryPlayer = playerNames[0] || "";
+  const primaryTeam = teamNames[0] || "";
+  const secondaryTeam = teamNames[1] || "";
+
   const subjectLabel =
-    playerNames.length > 0 && teamNames.length > 0
-      ? `${playerNames[0]} y ${teamNames[0]}`
-      : playerNames[0] || teamNames.slice(0, 2).join(" y ") || "la liga NBA";
+    primaryPlayer && primaryTeam
+      ? `${primaryPlayer} y ${primaryTeam}`
+      : primaryPlayer || (secondaryTeam ? `${primaryTeam} y ${secondaryTeam}` : primaryTeam) || "la actualidad de la NBA";
 
-  const headlinePrefix: Record<NbaNewsCategory, string> = {
-    breaking_news: `Actualidad NBA: `,
-    trade_market: `Mercado NBA: `,
-    rumor: `Rumor NBA: `,
-    injury: `Parte médico: `,
-    milestone: `Récord NBA: `,
-    preview: `Previa NBA: `,
-    coaching_league: `Liga NBA: `,
-  };
+  let headlineEs = "";
+  switch (category) {
+    case "injury": {
+      const isOut = /\b(out|ruled out|miss|surgery|torn|sidelined|indefinitely)\b/.test(normHead);
+      const isReturn = /\b(return|cleared|available|nearing|back)\b/.test(normHead);
+      if (primaryPlayer && primaryTeam) {
+        headlineEs = isReturn
+          ? `Parte médico en ${primaryTeam}: evolución positiva de ${primaryPlayer}`
+          : isOut
+          ? `Parte médico en ${primaryTeam}: situación de baja de ${primaryPlayer}`
+          : `Parte médico en ${primaryTeam}: novedad física sobre ${primaryPlayer}`;
+      } else if (primaryPlayer) {
+        headlineEs = isReturn
+          ? `Parte médico NBA: evolución y regreso de ${primaryPlayer}`
+          : `Parte médico NBA: actualización sobre la lesión de ${primaryPlayer}`;
+      } else if (primaryTeam) {
+        headlineEs = `Parte médico en ${primaryTeam}: novedades en la enfermería`;
+      } else {
+        headlineEs = `Parte médico NBA: últimas novedades físicas en la liga`;
+      }
+      break;
+    }
+    case "trade_market": {
+      const isTrade = /\b(trade|traded|blockbuster|deal|swap)\b/.test(normHead);
+      const isSign = /\b(sign|signed|signing|contract|extension|extend|two way|g league)\b/.test(normHead);
+      const isWaive = /\b(waive|waived|buyout|release)\b/.test(normHead);
+      if (isTrade && primaryTeam && secondaryTeam) {
+        headlineEs = primaryPlayer
+          ? `Mercado NBA: movimiento entre ${primaryTeam} y ${secondaryTeam} con ${primaryPlayer}`
+          : `Mercado NBA: operación de traspaso entre ${primaryTeam} y ${secondaryTeam}`;
+      } else if (isWaive && primaryPlayer) {
+        headlineEs = primaryTeam
+          ? `Mercado NBA: ${primaryTeam} decide sobre el futuro de ${primaryPlayer}`
+          : `Mercado NBA: movimiento de corte y mercado en torno a ${primaryPlayer}`;
+      } else if (isSign && primaryPlayer) {
+        headlineEs = primaryTeam
+          ? `Mercado NBA: movimiento contractual de ${primaryTeam} con ${primaryPlayer}`
+          : `Mercado NBA: novedad contractual en torno a ${primaryPlayer}`;
+      } else {
+        headlineEs = `Mercado NBA: últimos movimientos en torno a ${subjectLabel}`;
+      }
+      break;
+    }
+    case "rumor": {
+      if (primaryPlayer && primaryTeam) {
+        headlineEs = `Rumores NBA: escenario de mercado en ${primaryTeam} con ${primaryPlayer}`;
+      } else if (primaryTeam && secondaryTeam) {
+        headlineEs = `Rumores NBA: movimientos de despachos entre ${primaryTeam} y ${secondaryTeam}`;
+      } else if (primaryTeam) {
+        headlineEs = `Rumores NBA: movimiento de despachos y planes de ${primaryTeam}`;
+      } else if (primaryPlayer) {
+        headlineEs = `Rumores NBA: seguimiento de mercado en torno a ${primaryPlayer}`;
+      } else {
+        headlineEs = `Rumores NBA: últimos movimientos y sondeos de despachos en la liga`;
+      }
+      break;
+    }
+    case "coaching_league": {
+      const isFine = /\b(fined|fine|suspended|suspension)\b/.test(normHead);
+      const isCoach = /\b(coach|coaching|fired|hired|front office|president|general manager)\b/.test(normHead);
+      if (isFine && primaryPlayer) {
+        headlineEs = `Liga NBA: sanción disciplinaria con protagonismo de ${primaryPlayer}`;
+      } else if (isCoach && primaryTeam) {
+        headlineEs = `Banquillos y despachos en ${primaryTeam}: novedad institucional`;
+      } else if (primaryTeam) {
+        headlineEs = `Liga NBA: novedad institucional vinculada a ${primaryTeam}`;
+      } else {
+        headlineEs = `Liga NBA: actualidad institucional, normativa y banquillos`;
+      }
+      break;
+    }
+    case "milestone": {
+      headlineEs = primaryPlayer
+        ? `Récord NBA: marca destacada firmada por ${primaryPlayer}`
+        : `Récord NBA: hito destacado en la jornada de la liga`;
+      break;
+    }
+    case "preview": {
+      headlineEs =
+        primaryTeam && secondaryTeam
+          ? `Previa NBA: claves del duelo entre ${primaryTeam} y ${secondaryTeam}`
+          : `Previa NBA: análisis previo en torno a ${subjectLabel}`;
+      break;
+    }
+    case "breaking_news":
+    default: {
+      if (primaryPlayer && primaryTeam) {
+        headlineEs = `Actualidad de ${primaryTeam}: novedades en torno a ${primaryPlayer}`;
+      } else if (primaryTeam && secondaryTeam) {
+        headlineEs = `Actualidad NBA: foco en ${primaryTeam} y ${secondaryTeam}`;
+      } else if (primaryTeam) {
+        headlineEs = `Actualidad en ${primaryTeam}: última hora de la franquicia`;
+      } else if (primaryPlayer) {
+        headlineEs = `Actualidad NBA: última hora sobre ${primaryPlayer}`;
+      } else {
+        headlineEs = `Actualidad NBA: resumen de última hora publicado por ${sourceName}`;
+      }
+      break;
+    }
+  }
 
-  // Avoid Spanglish word-by-word substitutions; keep clean Spanish editorial framing
-  // while Gemini batch/on-demand translation supplies full natural Spanish copy.
   const categoryIntro: Record<NbaNewsCategory, string> = {
     breaking_news: `Actualidad NBA publicada por ${sourceName} en torno a ${subjectLabel}.`,
     trade_market: `Información de mercado publicada por ${sourceName} con foco en ${subjectLabel}.`,
@@ -677,10 +828,9 @@ export function synthesizeDeterministicSpanishFromEnglish(
     coaching_league: `Novedad institucional y de banquillos publicada por ${sourceName} vinculada a ${subjectLabel}.`,
   };
 
-  const headlineEs = `${headlinePrefix[category]}${cleanHead}`;
   const summaryEs = cleanDesc
-    ? `${categoryIntro[category]} Abre el informe para consultar el resumen editorial en español.`
-    : `${categoryIntro[category]} Abre el panel para leer el resumen completo en español.`;
+    ? `${categoryIntro[category]} Abre el informe para consultar el resumen editorial completo en español.`
+    : `${categoryIntro[category]} Abre el panel para leer el análisis completo en español.`;
 
   return {
     headlineEs,
@@ -858,9 +1008,15 @@ export function parseEspnNewsArticles(
     const bestImg = (art.images || []).find((img) => isSafeHttpUrl(img.url));
     const sourceUrl = isSafeHttpUrl(art.links?.web?.href) ? art.links!.web!.href : undefined;
 
+    // Guard against ESPN Deportes occasionally serving untranslated English AP/wire items
+    const actuallySpanishNative =
+      isSpanishNative &&
+      !looksLikeEnglishHeadlineOrText(rawHeadline) &&
+      (!rawDesc || !looksLikeEnglishHeadlineOrText(rawDesc));
+
     let headlineEs = rawHeadline;
     let summaryEs = rawDesc || rawHeadline;
-    if (!isSpanishNative) {
+    if (!actuallySpanishNative) {
       const synth = synthesizeDeterministicSpanishFromEnglish(
         rawHeadline,
         rawDesc,
@@ -879,7 +1035,7 @@ export function parseEspnNewsArticles(
       entities,
       catalog,
       rawHeadline,
-      isSpanishNative ? 4 : 0
+      actuallySpanishNative ? 4 : 0
     );
 
     const idSeed = String(art.id || art.dataSourceIdentifier || sourceUrl || rawHeadline);
@@ -893,9 +1049,9 @@ export function parseEspnNewsArticles(
       impactScore,
       headlineEs,
       summaryEs,
-      rawHeadlineEn: isSpanishNative ? undefined : rawHeadline,
-      rawDescriptionEn: isSpanishNative ? undefined : rawDesc || undefined,
-      translationSource: isSpanishNative ? "native_es" : "deterministic_es",
+      rawHeadlineEn: actuallySpanishNative ? undefined : rawHeadline,
+      rawDescriptionEn: actuallySpanishNative ? undefined : rawDesc || undefined,
+      translationSource: actuallySpanishNative ? "native_es" : "deterministic_es",
       sourceKind: "espn_news",
       sourceName,
       sourceUrl,
@@ -2110,20 +2266,45 @@ export function mergeNewsArchive(
   retentionDays = 30
 ): NbaNewsItem[] {
   const cutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+  const sanitizeArchivedItem = (item: NbaNewsItem): NbaNewsItem => {
+    const headlineIsEn = looksLikeEnglishHeadlineOrText(item.headlineEs);
+    const summaryIsEn = Boolean(item.summaryEs && looksLikeEnglishHeadlineOrText(item.summaryEs));
+    if (!headlineIsEn && !summaryIsEn) return item;
+
+    const rawHeadlineEn = item.rawHeadlineEn || (headlineIsEn ? item.headlineEs : undefined);
+    const rawDescriptionEn = item.rawDescriptionEn || (summaryIsEn ? item.summaryEs : undefined);
+    const synth = synthesizeDeterministicSpanishFromEnglish(
+      rawHeadlineEn || item.headlineEs,
+      rawDescriptionEn || item.summaryEs,
+      item.category,
+      item.sourceName,
+      item.entities || []
+    );
+    return {
+      ...item,
+      headlineEs: headlineIsEn ? synth.headlineEs : item.headlineEs,
+      summaryEs: summaryIsEn ? synth.summaryEs : item.summaryEs,
+      rawHeadlineEn,
+      rawDescriptionEn,
+      translationSource: "deterministic_es",
+    };
+  };
+
   const archivedById = new Map<string, NbaNewsItem>();
-  for (const item of archived) {
-    if ((Date.parse(item.publishedAt) || 0) >= cutoffMs) {
-      archivedById.set(item.id, item);
+  for (const rawItem of archived) {
+    if ((Date.parse(rawItem.publishedAt) || 0) >= cutoffMs) {
+      archivedById.set(rawItem.id, sanitizeArchivedItem(rawItem));
     }
   }
 
-  // Preserve cached Gemini AI Spanish translations across refreshes
+  // Preserve cached Gemini AI Spanish translations across refreshes (only when genuinely Spanish)
   const enrichedFresh = fresh.map((item) => {
     const prev = archivedById.get(item.id);
     if (
       prev &&
       prev.translationSource === "gemini_ai" &&
-      item.translationSource !== "native_es"
+      item.translationSource !== "native_es" &&
+      !looksLikeEnglishHeadlineOrText(prev.headlineEs)
     ) {
       return {
         ...item,
