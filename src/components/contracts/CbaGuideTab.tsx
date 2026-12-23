@@ -162,26 +162,23 @@ export default function CbaGuideTab({
   >({});
 
   return (
-    <div className="space-y-6">
-      {/* Intro Header */}
-      <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-5 space-y-2">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <h3 className="text-base font-display font-bold text-slate-100 flex items-center gap-2">
-            <BookOpen className="w-5 h-5 text-orange-400 shrink-0" />
-            Guía Didáctica del Convenio Colectivo CBA 2023 (Temporada 2026–27)
-          </h3>
-          <button
-            type="button"
-            onClick={onOpenTradeMachine}
-            className="h-8 px-3 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap"
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5" />
-            Probar reglas en Trade Machine
-          </button>
+    <div className="space-y-5">
+      {/* Compact Contextual Bar */}
+      <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <BookOpen className="w-4 h-4 text-orange-400 shrink-0" />
+          <p className="text-xs text-slate-300 leading-snug">
+            Seis escalones salariales del CBA 2023. Haz clic en cualquier franquicia para abrir su Cap Sheet detallado.
+          </p>
         </div>
-        <p className="text-xs text-slate-300 leading-relaxed max-w-4xl">
-          El convenio NBA divide a las 30 franquicias en seis escalones salariales. Cada línea que cruza un equipo activa nuevas herramientas o restricciones estrictas en traspasos, excepciones de agencia libre y rondas futuras del Draft. Haz clic en cualquier equipo del mapa para abrir su nómina detallada.
-        </p>
+        <button
+          type="button"
+          onClick={onOpenTradeMachine}
+          className="h-8 px-3 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap shrink-0"
+        >
+          <ArrowLeftRight className="w-3.5 h-3.5" />
+          Probar en Trade Machine
+        </button>
       </div>
 
       {/* 6 Escalones CBA Cards */}

@@ -3,7 +3,6 @@ import {
   ArrowLeftRight,
   ChevronDown,
   Eye,
-  HeartPulse,
   Info,
   Search,
 } from 'lucide-react';
@@ -75,7 +74,7 @@ interface FantasyWaiversTabProps {
   onOpenManagerModal: (tab: ManagerModalTab) => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
   onInspectPlayerLogs: (playerId: string) => void;
-  onOpenRadarMinutesUsage?: () => void;
+  onOpenMarketRadar: () => void;
 }
 
 export function FantasyWaiversTab({
@@ -118,7 +117,7 @@ export function FantasyWaiversTab({
   onOpenManagerModal,
   onInspectEntity,
   onInspectPlayerLogs,
-  onOpenRadarMinutesUsage,
+  onOpenMarketRadar,
 }: FantasyWaiversTabProps) {
   const [activeActionMenuId, setActiveActionMenuId] = useState<string | null>(null);
   const [hoveredBreakdown, setHoveredBreakdown] = useState<{
@@ -165,260 +164,70 @@ export function FantasyWaiversTab({
         )}
       </section>
 
-      {/* Phase 12: Injury-Driven Rotation Beneficiaries Free in League */}
-      {injuryWaiverOpportunities.length > 0 && (
-        <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden divide-y divide-[#1E293B] min-w-0 max-w-full">
-          <div className="px-4 py-3 bg-[#0F172A]/70 flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-300">
-                <HeartPulse className="w-3.5 h-3.5" />
-                <span>Beneficiarios de Lesiones Libres en tu Liga</span>
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Agentes libres que absorben minutos, Usage % y FPTS directos por bajas confirmadas o dudas clave en su franquicia.
-              </p>
-            </div>
-            <span className="text-[11px] font-mono text-slate-400">
-              {injuryWaiverOpportunities.length} libres detectados
+      {/* Compact Contextual Jump Strip to Unified Radar (Bajas & Chollos) */}
+      {(streamingRadarAlerts.length > 0 || injuryWaiverOpportunities.length > 0) && (
+        <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-300 min-w-0">
+            <span className="font-semibold text-emerald-400">
+              Radar activo
+            </span>
+            <span aria-hidden="true" className="text-slate-600">
+              ·
+            </span>
+            <span className="font-mono tabular-nums">
+              {streamingRadarAlerts.length} chollos de rol ·{' '}
+              {injuryWaiverOpportunities.length} beneficiarios libres por lesión
+            </span>
+            <span aria-hidden="true" className="text-slate-600">
+              ·
+            </span>
+            <span className="text-slate-400">
+              Huecos ({activeWeek?.label || 'Semana'}):{' '}
+              <strong className="text-amber-300 font-mono tabular-nums">
+                {weeklyLineupCoverage.gapDaysSummaryLabel}
+              </strong>
             </span>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 divide-y md:divide-y-0 md:gap-px bg-[#1E293B]">
-            {injuryWaiverOpportunities.map((ben) => (
-              <button
-                key={ben.playerId}
-                type="button"
-                onClick={() => onInspectEntity('player', ben.playerId)}
-                className="bg-[#131C2E] hover:bg-[#182338] px-4 py-3 text-left transition-colors flex flex-col justify-between gap-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <PlayerAvatar
-                      playerId={ben.playerId}
-                      name={ben.name}
-                      headshotUrl={ben.headshotUrl}
-                      teamAbbr={ben.teamAbbr}
-                      showTeamBadge
-                      size="sm"
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-100 truncate">
-                        {ben.name}
-                      </div>
-                      <div className="text-[11px] text-slate-400 truncate">
-                        {ben.teamAbbr} · {ben.position} · Libre
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-right font-mono shrink-0">
-                    <div className="text-xs font-bold text-orange-400">
-                      +{ben.projectedFptsDelta.toFixed(1)} FPTS
-                    </div>
-                    <div className="text-[10px] text-emerald-400">
-                      +{ben.projectedMinDelta.toFixed(1)}m · +{ben.projectedUsgDelta.toFixed(1)}% USG
-                    </div>
-                  </div>
-                </div>
-                <div className="text-[11px] text-slate-400 truncate">
-                  {ben.roleShiftLabel}
-                  {ben.triggeredBy.length > 0
-                    ? ` · por ${ben.triggeredBy.map((t) => t.name).join(', ')}`
-                    : ''}
-                  {ben.empiricalGamesWithout > 0
-                    ? ` · ${ben.empiricalGamesWithout} PJ reales sin baja`
-                    : ''}
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
 
-      {/* Radar Minutes/Usage × League Free Agents × Lineup Gaps Streaming Panel */}
-      <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden divide-y divide-[#1E293B] min-w-0 max-w-full">
-        <div className="px-4 py-3.5 bg-[#0F172A]/70 flex flex-col lg:flex-row lg:items-center justify-between gap-3 min-w-0">
-          <div className="space-y-0.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
-              <span className="font-semibold text-emerald-400 flex items-center gap-1">
-                <span>⚡ Radar de Chollos (Smart Waiver Watcher)</span>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Días con huecos ({activeWeek?.label || 'Semana'}):{' '}
-                <strong className="text-amber-300 font-mono">
-                  {weeklyLineupCoverage.gapDaysSummaryLabel}
-                </strong>
-              </span>
-            </div>
-            <h3 className="text-sm font-bold text-slate-100">
-              Detección Automática de Oportunidades en Agentes Libres
-            </h3>
-            <p className="text-xs text-slate-400">
-              Detección automática en agentes libres de aumentos en USG% y minutos en suplentes tras confirmarse lesiones de titulares o promociones en la rotación.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={() => setWaiverOnlyRoleBreakouts((prev) => !prev)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+              className={`text-xs font-semibold transition-colors whitespace-nowrap ${
                 waiverOnlyRoleBreakouts
-                  ? 'bg-orange-500 border-orange-500 text-slate-950'
-                  : 'bg-[#0B1120] border-[#1E293B] hover:border-orange-500/60 text-slate-200'
+                  ? 'text-orange-400 hover:text-orange-300'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
               {waiverOnlyRoleBreakouts
-                ? 'Mostrando solo rupturas en tabla'
-                : `Filtrar tabla (${streamingRadarAlerts.length})`}
+                ? 'Quitar filtro de rupturas'
+                : `Filtrar rupturas (${streamingRadarAlerts.length})`}
             </button>
-            {onOpenRadarMinutesUsage && (
-              <button
-                type="button"
-                onClick={onOpenRadarMinutesUsage}
-                className="px-3 py-1.5 text-xs font-medium bg-[#0B1120] border border-[#1E293B] hover:border-slate-600 text-slate-300 hover:text-white rounded-lg transition-colors"
-              >
-                Abrir Radar Minutos/Uso →
-              </button>
-            )}
+            <span aria-hidden="true" className="text-slate-700">
+              |
+            </span>
+            <button
+              type="button"
+              onClick={onOpenMarketRadar}
+              className="text-xs font-semibold text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap"
+            >
+              Abrir Radar de Bajas y Chollos →
+            </button>
           </div>
         </div>
-
-        {streamingRadarAlerts.length === 0 ? (
-          <div className="p-5 text-xs text-slate-400 text-center">
-            No se detectan agentes libres disponibles con ruptura positiva de Minutos/Uso en este momento. Revisa la tabla general inferior.
-          </div>
-        ) : (
-          <div className="divide-y divide-[#1E293B]/80">
-            {streamingRadarAlerts.slice(0, 6).map(({ item, meta, netWeekGain }) => (
-              <div
-                key={item.player.id}
-                className="px-4 py-3 hover:bg-[#182338] transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
-              >
-                <div className="flex items-start sm:items-center gap-3 min-w-0">
-                  <PlayerAvatar
-                    playerId={item.player.id}
-                    name={item.player.name}
-                    teamAbbr={item.player.teamAbbr}
-                    size="sm"
-                  />
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <button
-                        type="button"
-                        onClick={() => onInspectEntity('player', item.player.id)}
-                        className="font-semibold text-sm text-slate-100 hover:text-orange-400 transition-colors text-left"
-                      >
-                        {item.player.name}
-                      </button>
-                      <span className="font-mono text-slate-400">
-                        {item.player.teamAbbr} · {item.player.position}
-                      </span>
-                      {meta.promotedToStarter && (
-                        <>
-                          <span className="text-slate-600">·</span>
-                          <span className="text-emerald-400 font-semibold">
-                            Nuevo titular
-                          </span>
-                        </>
-                      )}
-                      {meta.radarVerified && meta.radarZScore !== null && (
-                        <>
-                          <span className="text-slate-600">·</span>
-                          <span className="font-mono text-orange-400">
-                            Radar Z {meta.radarZScore >= 0 ? '+' : ''}
-                            {meta.radarZScore.toFixed(1)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-2 text-[11px] font-mono tabular-nums text-slate-300">
-                      <span>
-                        MIN {meta.minSeason.toFixed(1)} →{' '}
-                        <strong className="text-emerald-400">
-                          {meta.minRecent.toFixed(1)}
-                        </strong>{' '}
-                        ({meta.minDelta >= 0 ? '+' : ''}
-                        {meta.minDelta.toFixed(1)})
-                      </span>
-                      <span className="text-slate-600">·</span>
-                      <span>
-                        USG {meta.usgSeason.toFixed(1)}% →{' '}
-                        <strong className="text-slate-100">
-                          {meta.usgRecent.toFixed(1)}%
-                        </strong>{' '}
-                        ({meta.usgDelta >= 0 ? '+' : ''}
-                        {meta.usgDelta.toFixed(1)}%)
-                      </span>
-                      {meta.teammateOutName && (
-                        <>
-                          <span className="text-slate-600">·</span>
-                          <span className="font-sans text-amber-300">
-                            Relevo por baja de {meta.teammateOutName}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 shrink-0 font-mono tabular-nums">
-                  <div className="text-left lg:text-right">
-                    <span className="text-slate-200 font-semibold block">
-                      {item.weekly.playableGamesEst}/{item.teamSched.gamesCount} PJ est.
-                      {meta.gapGamesCount > 0 && (
-                        <span className="text-amber-300">
-                          {' '}
-                          · {meta.gapGamesCount} en huecos (
-                          {meta.gapDayShortLabels.join(', ')})
-                        </span>
-                      )}
-                    </span>
-                    <span className="text-[11px] text-slate-400 font-sans">
-                      {meta.sustainabilityLabel}
-                    </span>
-                  </div>
-
-                  <div className="text-right min-w-[92px]">
-                    <span className="font-bold text-orange-400 block">
-                      {item.weekly.lockAdjustedFpts.toFixed(1)} FPTS
-                    </span>
-                    <span
-                      className={`text-[11px] ${
-                        netWeekGain >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
-                    >
-                      {netWeekGain >= 0 ? '+' : ''}
-                      {netWeekGain.toFixed(1)} vs corte
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onExecuteWaiverSwap(item.player.id, effectiveDropMember?.player.id)
-                    }
-                    className="px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 font-sans font-semibold text-xs transition-colors whitespace-nowrap shrink-0"
-                  >
-                    {myRosterEnriched.length >= OFFICIAL_LEAGUE_RULES.maxContracts
-                      ? 'Alta × Corte'
-                      : 'Fichar'}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      )}
 
       {/* Filters + Waiver Table */}
       <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden min-w-0 max-w-full">
         {/* Main Section Title */}
         <div className="px-4 pt-3.5 pb-2.5 border-b border-[#1E293B] bg-[#0F172A]/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
           <div className="min-w-0">
-            <h3 className="text-base font-bold text-slate-100 flex flex-wrap items-center gap-2">
-              <span>Agentes Libres Disponibles — Mercado de Fichajes y Streaming</span>
-              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-orange-500/20 text-orange-400 border border-orange-500/30 font-mono">
+            <h3 className="text-base font-bold text-slate-100 flex flex-wrap items-center gap-x-2">
+              <span>Agentes Libres Disponibles</span>
+              <span aria-hidden="true" className="text-slate-600 font-normal">
+                ·
+              </span>
+              <span className="text-xs font-semibold text-orange-400 font-mono tabular-nums">
                 {availableWaiverPool.length} disponibles
               </span>
             </h3>

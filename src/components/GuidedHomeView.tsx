@@ -1,13 +1,23 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Activity,
+  ArrowLeftRight,
   ArrowRight,
   BarChart3,
+  CalendarDays,
+  ChevronDown,
+  ChevronUp,
   Flame,
   HeartPulse,
+  Layers,
+  LayoutGrid,
   Shield,
+  Star,
+  Swords,
   TrendingDown,
   TrendingUp,
+  Trophy,
+  Users,
 } from 'lucide-react';
 import {
   WINDOW_SIZE_PRESETS,
@@ -60,7 +70,23 @@ import {
   NbaComparisonBar,
   SortableTh,
 } from './MetricUiHelpers';
-import { useIsSectionHidden } from '../context/SidebarMenuConfigContext';
+import {
+  useIsSectionHidden,
+  useSidebarMenuConfig,
+} from '../context/SidebarMenuConfigContext';
+import {
+  getSectionDisplayLabel,
+  isSectionHiddenInMenu,
+  type PublicSidebarSectionId,
+} from '../utils/sidebarMenuConfig';
+import {
+  HOME_LAYOUT_CHANGE_EVENT,
+  persistUserHomeLayoutOverride,
+  readUserHomeLayoutOverride,
+  resolveEffectiveHomeLayout,
+  type HomeBlockTabId,
+  type HomeLayoutMode,
+} from '../utils/navigationUxPrefs';
 import {
   STICKY_THEAD_CLASS,
   sortRows,
@@ -173,7 +199,106 @@ export function GuidedHomeView({
   onOpenTradeMachine,
 }: GuidedHomeViewProps) {
   const { showPreview, hidePreview } = useHoverPreview();
+  const sidebarMenuConfig = useSidebarMenuConfig();
   const isNewsHidden = useIsSectionHidden('news');
+  const [userLayoutOverride, setUserLayoutOverride] =
+    useState<HomeLayoutMode | null>(() => readUserHomeLayoutOverride());
+  const [activeHomeTab, setActiveHomeTab] = useState<HomeBlockTabId>('pulse');
+  const [showAllMobileKpis, setShowAllMobileKpis] = useState(false);
+
+  const adminDefaultLayout: HomeLayoutMode =
+    dailySummaryConfig.defaultHomeLayout === 'tabs' ? 'tabs' : 'stacked';
+  const allowUserHomeLayoutSwitch =
+    dailySummaryConfig.allowUserHomeLayoutSwitch !== false;
+  const homeLayoutMode = resolveEffectiveHomeLayout(
+    adminDefaultLayout,
+    allowUserHomeLayoutSwitch,
+    userLayoutOverride
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onLayoutChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<HomeLayoutMode | null>).detail;
+      if (detail === 'stacked' || detail === 'tabs' || detail === null) {
+        setUserLayoutOverride(detail);
+      } else {
+        setUserLayoutOverride(readUserHomeLayoutOverride());
+      }
+    };
+    window.addEventListener(HOME_LAYOUT_CHANGE_EVENT, onLayoutChange);
+    return () => {
+      window.removeEventListener(HOME_LAYOUT_CHANGE_EVENT, onLayoutChange);
+    };
+  }, []);
+
+  const handleSelectHomeLayoutMode = (mode: HomeLayoutMode) => {
+    setUserLayoutOverride(mode);
+    persistUserHomeLayoutOverride(mode);
+  };
+
+  const quickShortcuts = useMemo(() => {
+    const candidates: Array<{
+      id: PublicSidebarSectionId;
+      fallbackLabel: string;
+      subtitle: string;
+      icon: typeof CalendarDays;
+      accentCls: string;
+    }> = [
+      {
+        id: 'gameday',
+        fallbackLabel: 'Jornadas',
+        subtitle: 'Partidos y crónicas',
+        icon: CalendarDays,
+        accentCls: 'text-orange-400 bg-orange-500/12',
+      },
+      {
+        id: 'players',
+        fallbackLabel: 'Jugadores',
+        subtitle: 'Scouting y filtros',
+        icon: Users,
+        accentCls: 'text-sky-400 bg-sky-500/12',
+      },
+      {
+        id: 'contracts',
+        fallbackLabel: 'Contratos',
+        subtitle: 'Cap y Trade Machine',
+        icon: ArrowLeftRight,
+        accentCls: 'text-emerald-400 bg-emerald-500/12',
+      },
+      {
+        id: 'duel',
+        fallbackLabel: 'Duelo 1v1',
+        subtitle: 'Cara a cara',
+        icon: Swords,
+        accentCls: 'text-amber-400 bg-amber-500/12',
+      },
+      {
+        id: 'standings',
+        fallbackLabel: 'Clasificación',
+        subtitle: 'Playoffs y SOS',
+        icon: Trophy,
+        accentCls: 'text-violet-400 bg-violet-500/12',
+      },
+      {
+        id: 'my_nba',
+        fallbackLabel: 'Mi NBA',
+        subtitle:
+          watchlistIds.size > 0
+            ? `${watchlistIds.size} favoritos`
+            : 'Favoritos y reglas',
+        icon: Star,
+        accentCls: 'text-amber-300 bg-amber-500/12',
+      },
+    ];
+    return candidates
+      .filter((item) => !isSectionHiddenInMenu(sidebarMenuConfig, item.id))
+      .map((item) => ({
+        ...item,
+        label: getSectionDisplayLabel(sidebarMenuConfig, item.id, item.fallbackLabel),
+      }));
+  }, [sidebarMenuConfig, watchlistIds.size]);
+
   const resolvedFormConfig = useMemo(
     () => normalizeFormIndexConfig(formIndexConfig),
     [formIndexConfig]
@@ -1876,25 +2001,212 @@ export function GuidedHomeView({
     ),
   };
 
+  const showPulseBlock = homeLayoutMode === 'stacked' || activeHomeTab === 'pulse';
+  const showStreaksBlock = homeLayoutMode === 'stacked' || activeHomeTab === 'streaks';
+  const showExtremesBlock = homeLayoutMode === 'stacked' || activeHomeTab === 'extremes';
+  const showTeamsBlock = homeLayoutMode === 'stacked' || activeHomeTab === 'teams';
+  const showInjuriesBlock = homeLayoutMode === 'stacked' || activeHomeTab === 'injuries';
+
+  const homeTabs: Array<{
+    id: HomeBlockTabId;
+    label: string;
+    icon: typeof Activity;
+    badge?: number;
+  }> = [
+    { id: 'pulse', label: 'Pulso y Forma', icon: Activity },
+    {
+      id: 'streaks',
+      label: 'Rachas',
+      icon: Flame,
+      badge: playerStreaksPool.length > 0 ? playerStreaksPool.length : undefined,
+    },
+    { id: 'extremes', label: 'Extremos', icon: BarChart3 },
+    { id: 'teams', label: 'Equipos', icon: Shield },
+    {
+      id: 'injuries',
+      label: 'Lesiones',
+      icon: HeartPulse,
+      badge:
+        injuriesData && injuriesData.summary.outOrIrCount > 0
+          ? injuriesData.summary.outOrIrCount
+          : undefined,
+    },
+  ];
+
+  const isModularTabs = homeLayoutMode === 'tabs';
+  const shouldFoldMobileKpis = isModularTabs && !showAllMobileKpis;
+
   return (
     <div className="space-y-6 sm:space-y-7">
-      {/* TOP PULSE STRIP (8 KPIs in 2 rows) + UNIFIED FILTER BAR */}
+      {/* TOP PULSE STRIP + UNIFIED FILTER BAR */}
       <div className="space-y-3">
-        <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden [&>*]:border-[#1E293B] [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+6)]:border-b lg:[&>*]:border-r lg:[&>*:nth-child(4n)]:border-r-0 lg:[&>*:nth-child(-n+4)]:border-b lg:[&>*:nth-child(n+5)]:border-b-0">
-          {orderedKpiIds.map((kpiId) => kpiCardsById[kpiId])}
+        <div>
+          <div
+            className={`grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden [&>*]:border-[#1E293B] [&>*:nth-child(odd)]:border-r ${
+              shouldFoldMobileKpis
+                ? '[&>*:nth-child(-n+2)]:border-b'
+                : '[&>*:nth-child(-n+6)]:border-b'
+            } lg:[&>*]:border-r lg:[&>*:nth-child(4n)]:border-r-0 lg:[&>*:nth-child(-n+4)]:border-b lg:[&>*:nth-child(n+5)]:border-b-0`}
+          >
+            {orderedKpiIds.map((kpiId, idx) => (
+              <div
+                key={kpiId}
+                className={
+                  shouldFoldMobileKpis && idx >= 4 ? 'hidden lg:block' : 'block'
+                }
+              >
+                {kpiCardsById[kpiId]}
+              </div>
+            ))}
+          </div>
+          {isModularTabs && orderedKpiIds.length > 4 && (
+            <button
+              type="button"
+              onClick={() => setShowAllMobileKpis((prev) => !prev)}
+              className="lg:hidden mt-1.5 w-full py-1.5 px-3 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#131C2E]/80 hover:bg-[#182338] border border-[#1E293B] text-[11px] font-medium text-slate-300 transition-colors"
+            >
+              {showAllMobileKpis ? (
+                <>
+                  <span>Ocultar indicadores extra</span>
+                  <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                </>
+              ) : (
+                <>
+                  <span>Ver {orderedKpiIds.length - 4} indicadores más</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-orange-400" />
+                </>
+              )}
+            </button>
+          )}
         </div>
 
-        <UnifiedEntityFilterBar
-          filters={unifiedFilters}
-          onChange={setUnifiedFilters}
-          players={players}
-          teams={teams}
-          entityScope="mixed"
-        />
+        {/* MORNING & SCOUTING QUICK SHORTCUTS (only in modular tabs layout) */}
+        {isModularTabs && quickShortcuts.length > 0 && (
+          <div
+            aria-label="Accesos directos matutinos y de scouting"
+            className="flex sm:grid sm:grid-cols-3 lg:grid-cols-6 gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0"
+          >
+            {quickShortcuts.map((sc) => {
+              const Icon = sc.icon;
+              return (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => onNavigateSection(sc.id)}
+                  className="min-w-[144px] sm:min-w-0 flex items-center gap-2.5 px-3 py-2 rounded-lg bg-[#131C2E] hover:bg-[#182338] active:bg-[#182338] border border-[#1E293B] hover:border-orange-500/35 text-left transition-colors shrink-0 sm:shrink group"
+                >
+                  <span
+                    className={`w-8 h-8 rounded-lg inline-flex items-center justify-center shrink-0 ${sc.accentCls}`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold text-slate-100 group-hover:text-orange-300 transition-colors truncate">
+                      {sc.label}
+                    </span>
+                    <span className="block text-[10.5px] text-slate-400 truncate">
+                      {sc.subtitle}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row sm:items-start gap-2">
+          <UnifiedEntityFilterBar
+            filters={unifiedFilters}
+            onChange={setUnifiedFilters}
+            players={players}
+            teams={teams}
+            entityScope="mixed"
+            className="flex-1 min-w-0"
+          />
+
+          {allowUserHomeLayoutSwitch && (
+            <div
+              role="group"
+              aria-label="Formato de portada"
+              className="inline-flex items-center self-end sm:self-auto p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => handleSelectHomeLayoutMode('stacked')}
+                aria-pressed={homeLayoutMode === 'stacked'}
+                title="Vista completa (clásica): todos los bloques visibles"
+                className={`min-h-[30px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  homeLayoutMode === 'stacked'
+                    ? 'bg-orange-500 text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span>Completa</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectHomeLayoutMode('tabs')}
+                aria-pressed={homeLayoutMode === 'tabs'}
+                title="Portada modular organizada por pestañas"
+                className={`min-h-[30px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  homeLayoutMode === 'tabs'
+                    ? 'bg-orange-500 text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+                <span>Pestañas</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* MODULAR BLOCK TABS (only shown when modular tabs mode is active) */}
+        {isModularTabs && (
+          <div
+            role="tablist"
+            aria-label="Bloques del Resumen del Día"
+            className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto no-scrollbar"
+          >
+            {homeTabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeHomeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveHomeTab(tab.id)}
+                  className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-orange-500 text-slate-950 font-semibold shadow-sm'
+                      : 'text-slate-300 hover:text-white hover:bg-[#182338]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                  {typeof tab.badge === 'number' && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded font-mono text-[10px] tabular-nums ${
+                        active
+                          ? 'bg-slate-950/20 text-slate-950 font-bold'
+                          : 'bg-[#0B1120] text-slate-400'
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* BLOCK 00: Actualidad y Noticias NBA (Top editorial zone right below KPIs) */}
-      {dailySummaryConfig.showNewsBlock !== false && !isNewsHidden && (
+      {/* BLOCK 00: Actualidad y Noticias NBA (Top editorial zone inside Pulso y Forma / Stacked) */}
+      {showPulseBlock && dailySummaryConfig.showNewsBlock !== false && !isNewsHidden && (
         <HomeNewsDigestBlock
           newsData={newsData}
           newsLoading={newsLoading}
@@ -1915,6 +2227,7 @@ export function GuidedHomeView({
       )}
 
       {/* BLOCK 01: Top N Desviaciones Positivas y Negativas (Vs su Media Habitual | Vs Media NBA) */}
+      {showPulseBlock && (
       <section className="space-y-3">
         <div className="space-y-2.5">
           {/* Row 1: Title + Info Tooltip cleanly on a single line */}
@@ -2140,8 +2453,10 @@ export function GuidedHomeView({
           />
         )}
       </section>
+      )}
 
       {/* BLOCK 02: Rachas Consecutivas Activas */}
+      {showStreaksBlock && (
       <HomeStreaksSection
         streaksRows={activeStreakRows}
         totalScopedStreaks={playerStreaksPool.length}
@@ -2159,8 +2474,10 @@ export function GuidedHomeView({
         onNavigateSection={onNavigateSection}
         onResetFilters={handleResetFilters}
       />
+      )}
 
       {/* BLOCK 03: Extremos Absolutos Recientes (con indicadores avanzados ampliados) */}
+      {showExtremesBlock && (
       <HomeAbsoluteExtremesSection
         absoluteMetric={effectiveAbsoluteMetric}
         onChangeAbsoluteMetric={setAbsoluteMetric}
@@ -2175,8 +2492,10 @@ export function GuidedHomeView({
         onToggleWatchlist={onToggleWatchlist}
         onInspectEntity={onInspectEntity}
       />
+      )}
 
       {/* BLOCK 04: Equipos Destacados en dos columnas (Dominantes | En Bache) */}
+      {showTeamsBlock && (
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -2222,8 +2541,10 @@ export function GuidedHomeView({
           )}
         </div>
       </section>
+      )}
 
       {/* BLOCK 05: Parte de Lesiones e Impacto en Rotaciones */}
+      {showInjuriesBlock && (
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -2397,6 +2718,7 @@ export function GuidedHomeView({
           )}
         </div>
       </section>
+      )}
     </div>
   );
 }

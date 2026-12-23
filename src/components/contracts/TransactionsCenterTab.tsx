@@ -296,46 +296,52 @@ export default function TransactionsCenterTab({
   }
 
   return (
-    <div className="space-y-5">
-      {/* Market Pulse KPI Strip */}
+    <div className="space-y-4">
+      {/* Compact Market Pulse KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#1E293B]">
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Movimientos filtrados</div>
-          <div className="font-mono tabular-nums text-2xl font-bold text-slate-100 mt-1">
-            {filteredStats.total}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">
-            De {data?.summary.totalTransactions || 0} archivados en 2026–27
-          </div>
-        </div>
-
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Traspasos cerrados</div>
-          <div className="font-mono tabular-nums text-2xl font-bold text-orange-400 mt-1">
-            {filteredStats.trades}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">
-            Con desglose multibanda y enlace a Trade Machine
+        <div className="px-3.5 py-2.5">
+          <div className="text-[11px] text-slate-400">Movimientos</div>
+          <div className="mt-0.5 flex items-baseline gap-2">
+            <span className="font-mono tabular-nums text-lg font-bold text-slate-100">
+              {filteredStats.total}
+            </span>
+            <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+              de {data?.summary.totalTransactions || 0} en 26–27
+            </span>
           </div>
         </div>
 
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Renovaciones y extensiones</div>
-          <div className="font-mono tabular-nums text-2xl font-bold text-emerald-400 mt-1">
-            {filteredStats.extensions}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">
-            {filteredStats.signings} fichajes y acuerdos Two-Way en vista
+        <div className="px-3.5 py-2.5">
+          <div className="text-[11px] text-slate-400">Traspasos cerrados</div>
+          <div className="mt-0.5 flex items-baseline gap-2">
+            <span className="font-mono tabular-nums text-lg font-bold text-orange-400">
+              {filteredStats.trades}
+            </span>
+            <span className="text-[11px] text-slate-500">Multibanda · Trade Machine</span>
           </div>
         </div>
 
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Última actualización</div>
-          <div className="font-mono tabular-nums text-lg font-bold text-sky-400 mt-1.5">
-            {data?.summary.latestDate ? formatTransactionDateEs(data.summary.latestDate) : '—'}
+        <div className="px-3.5 py-2.5">
+          <div className="text-[11px] text-slate-400">Renovaciones</div>
+          <div className="mt-0.5 flex items-baseline gap-2">
+            <span className="font-mono tabular-nums text-lg font-bold text-emerald-400">
+              {filteredStats.extensions}
+            </span>
+            <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+              · {filteredStats.signings} fichajes/2W
+            </span>
           </div>
-          <div className="text-[11px] text-slate-400 mt-1 truncate">
-            {data?.source || 'NBA.com + ESPN'}
+        </div>
+
+        <div className="px-3.5 py-2.5">
+          <div className="text-[11px] text-slate-400">Último registro</div>
+          <div className="mt-0.5 flex items-baseline gap-2 min-w-0">
+            <span className="font-mono tabular-nums text-base font-bold text-sky-400 whitespace-nowrap">
+              {data?.summary.latestDate ? formatTransactionDateEs(data.summary.latestDate) : '—'}
+            </span>
+            <span className="text-[11px] text-slate-500 truncate">
+              {data?.source || 'NBA.com + ESPN'}
+            </span>
           </div>
         </div>
       </div>
@@ -395,17 +401,6 @@ export default function TransactionsCenterTab({
                 </button>
               ))}
             </div>
-
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={loading}
-              aria-label="Actualizar movimientos de mercado"
-              className="h-8 px-3 rounded-md border border-[#334155] bg-[#0B1120]/60 hover:bg-[#1E293B] text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Actualizar</span>
-            </button>
           </div>
         </div>
 

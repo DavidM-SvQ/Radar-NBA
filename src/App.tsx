@@ -245,14 +245,32 @@ import {
   SpecialEventHairline,
 } from './components/SpecialEventPixelArt';
 import { OfflineIndicator } from './components/pwa/OfflineIndicator';
+import { BrowserNotificationsModal } from './components/notifications/BrowserNotificationsModal';
+import { useBrowserNotifications } from './hooks/useBrowserNotifications';
+import {
+  BROWSER_NOTIFS_OPEN_EVENT,
+  type BrowserNotificationTarget,
+} from './utils/browserNotificationsEngine';
+import {
+  persistRecentSections,
+  readRecentSections,
+  recordRecentSection,
+} from './utils/navigationUxPrefs';
+import {
+  USER_CLOUD_PREFS_APPLIED_EVENT,
+  useUserAuth,
+} from './context/UserAuthContext';
+import { UserAccountModal } from './components/auth/UserAccountModal';
+import type { SyncedUserPreferences } from './utils/userCloudSync';
 
 export { ALL_AVAILABLE_SEASONS };
 
 export default function App() {
-  const { isV2, isV3, setThemeStyle } = useThemeStyle();
-  const { applyServerDefaultColorMode } = useColorMode();
-  const { applyServerDefaultDensity } = useVisualDensity();
+  const { themeStyle, isV2, isV3, setThemeStyle } = useThemeStyle();
+  const { colorMode, setColorMode, applyServerDefaultColorMode } = useColorMode();
+  const { density, setDensity, applyServerDefaultDensity } = useVisualDensity();
   const { applyServerSpecialEventConfig } = useSpecialEvent();
+  const { schedulePreferencesSync } = useUserAuth();
   const [isWorkerUpdating, setIsWorkerUpdating] = useState(false);
   const hasLoadedPlayersRef = useRef(false);
   const initialRoute = useMemo(
@@ -268,6 +286,17 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<ActiveSection>(
     initialRoute.section
   );
+  const [recentSections, setRecentSections] = useState<ActiveSection[]>(() =>
+    readRecentSections()
+  );
+
+  useEffect(() => {
+    setRecentSections((prev) => {
+      const next = recordRecentSection(activeSection, prev);
+      persistRecentSections(next);
+      return next;
+    });
+  }, [activeSection]);
   const {
     experienceMode,
     setExperienceMode,
@@ -283,6 +312,7 @@ export default function App() {
     settings,
     setSettings,
     watchlistIds,
+    setWatchlistIds,
     onlyWatchlist,
     setOnlyWatchlist,
     handleToggleWatchlist,
@@ -291,6 +321,65 @@ export default function App() {
     handleClearRecentHistory,
     handleRecordRecentGame,
   } = useWatchlistAndPreferences();
+
+  const currentCloudPreferences = useMemo<SyncedUserPreferences>(
+    () => ({
+      watchlistIds: Array.from(watchlistIds),
+      experienceMode,
+      colorMode,
+      visualDensity: density,
+      themeStyle,
+      seasonMode,
+    }),
+    [watchlistIds, experienceMode, colorMode, density, themeStyle, seasonMode]
+  );
+
+  // Merge cloud preferences into local state when a user signs in with Google
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onCloudPrefs = (ev: Event) => {
+      const prefs = (ev as CustomEvent<SyncedUserPreferences>).detail;
+      if (!prefs) return;
+      if (Array.isArray(prefs.watchlistIds) && prefs.watchlistIds.length > 0) {
+        setWatchlistIds((prev) => new Set([...prev, ...prefs.watchlistIds]));
+      }
+      if (prefs.experienceMode === 'simple' || prefs.experienceMode === 'advanced') {
+        setExperienceMode(prefs.experienceMode);
+      }
+      if (prefs.colorMode === 'dark' || prefs.colorMode === 'light') {
+        setColorMode(prefs.colorMode);
+      }
+      if (prefs.visualDensity === 'editorial' || prefs.visualDensity === 'compact') {
+        setDensity(prefs.visualDensity);
+      }
+      if (
+        prefs.themeStyle === 'classic' ||
+        prefs.themeStyle === 'v2_editorial' ||
+        prefs.themeStyle === 'v3_broadcast'
+      ) {
+        setThemeStyle(prefs.themeStyle);
+      }
+      if (prefs.seasonMode) {
+        setSeasonMode(prefs.seasonMode);
+      }
+    };
+    window.addEventListener(USER_CLOUD_PREFS_APPLIED_EVENT, onCloudPrefs);
+    return () => {
+      window.removeEventListener(USER_CLOUD_PREFS_APPLIED_EVENT, onCloudPrefs);
+    };
+  }, [
+    setWatchlistIds,
+    setExperienceMode,
+    setColorMode,
+    setDensity,
+    setThemeStyle,
+    setSeasonMode,
+  ]);
+
+  // Debounced cloud sync whenever signed-in user updates watchlist or UI preferences
+  useEffect(() => {
+    schedulePreferencesSync(currentCloudPreferences);
+  }, [currentCloudPreferences, schedulePreferencesSync]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [temporalSampleOpen, setTemporalSampleOpen] = useState(false);
   const [showThresholdBar, setShowThresholdBar] = useState<boolean>(false);
@@ -2144,6 +2233,53 @@ export default function App() {
     [scoreboard]
   );
 
+  const [browserNotifsModalOpen, setBrowserNotifsModalOpen] = useState(false);
+
+  const handleNavigateBrowserNotificationTarget = useCallback(
+    (target: BrowserNotificationTarget) => {
+      if (target.dateIso && target.section === 'gameday') {
+        handleOpenGamedayDate(target.dateIso);
+        return;
+      }
+      if (target.entityType && target.entityId) {
+        if (target.section) {
+          handleNavigateSection(target.section);
+        }
+        handleInspectEntity(target.entityType, target.entityId);
+        return;
+      }
+      if (target.section) {
+        handleNavigateSection(target.section);
+      }
+    },
+    [handleInspectEntity, handleNavigateSection, handleOpenGamedayDate]
+  );
+
+  const browserNotifs = useBrowserNotifications({
+    players,
+    teams,
+    scoreboard,
+    watchlistIds,
+    gamesEnabled: gamesConfig.enabled,
+    onNavigateTarget: handleNavigateBrowserNotificationTarget,
+  });
+
+  const handleOpenBrowserNotificationsModal = useCallback(() => {
+    browserNotifs.markHistorySeen();
+    setBrowserNotifsModalOpen(true);
+  }, [browserNotifs]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOpen = () => {
+      handleOpenBrowserNotificationsModal();
+    };
+    window.addEventListener(BROWSER_NOTIFS_OPEN_EVENT, onOpen);
+    return () => {
+      window.removeEventListener(BROWSER_NOTIFS_OPEN_EVENT, onOpen);
+    };
+  }, [handleOpenBrowserNotificationsModal]);
+
   return (
     <ExperienceMetricsProvider
       experienceMode={experienceMode}
@@ -2169,10 +2305,12 @@ export default function App() {
         v3NavGroups={v3NavGroups}
         orderedVisibleNavItems={orderedVisibleNavItems}
         recentCompletedScoreboard={recentCompletedScoreboard}
+        recentSections={recentSections}
         mobileMenuOpen={mobileMenuOpen}
         gamesEnabled={gamesConfig.enabled}
         watchlistCount={watchlistIds.size}
         setMobileMenuOpen={setMobileMenuOpen}
+        setCommandPaletteOpen={setCommandPaletteOpen}
         handleToggleV3Sidebar={handleToggleV3Sidebar}
         handleChangeExperienceMode={handleChangeExperienceMode}
         handleNavigateSection={handleNavigateSection}
@@ -2206,6 +2344,11 @@ export default function App() {
           activeGroupLabel={activeGroupLabel}
           gamesEnabled={gamesConfig.enabled}
           watchlistCount={watchlistIds.size}
+          defaultHomeLayout={dailySummaryConfig.defaultHomeLayout}
+          allowUserHomeLayoutSwitch={dailySummaryConfig.allowUserHomeLayoutSwitch}
+          browserNotifsActive={browserNotifs.isActive}
+          browserNotifsUnreadCount={browserNotifs.unreadHistoryCount}
+          onOpenBrowserNotifications={handleOpenBrowserNotificationsModal}
           setMobileMenuOpen={setMobileMenuOpen}
           setCommandPaletteOpen={setCommandPaletteOpen}
           handleChangeExperienceMode={handleChangeExperienceMode}
@@ -2888,6 +3031,7 @@ export default function App() {
       <AppMobileBottomBar
         activeSection={activeSection}
         mobileMenuOpen={mobileMenuOpen}
+        watchlistCount={watchlistIds.size}
         setMobileMenuOpen={setMobileMenuOpen}
         handleNavigateSection={handleNavigateSection}
       />
@@ -3135,6 +3279,28 @@ export default function App() {
       <KeyboardShortcutsModal
         open={shortcutsHelpOpen}
         onClose={() => setShortcutsHelpOpen(false)}
+      />
+      <BrowserNotificationsModal
+        open={browserNotifsModalOpen}
+        onClose={() => setBrowserNotifsModalOpen(false)}
+        supported={browserNotifs.supported}
+        isIOSNonStandalone={browserNotifs.isIOSNonStandalone}
+        permission={browserNotifs.permission}
+        prefs={browserNotifs.prefs}
+        isActive={browserNotifs.isActive}
+        gamesEnabled={gamesConfig.enabled}
+        watchlistCount={watchlistIds.size}
+        history={browserNotifs.history}
+        onUpdatePrefs={browserNotifs.updatePrefs}
+        onRequestPermissionAndEnable={browserNotifs.requestPermissionAndEnable}
+        onSendTest={browserNotifs.sendTestNotification}
+        onCheckNow={browserNotifs.checkNow}
+        onClearHistory={browserNotifs.clearHistory}
+        onNavigateTarget={handleNavigateBrowserNotificationTarget}
+      />
+      <UserAccountModal
+        currentPreferences={currentCloudPreferences}
+        watchlistCount={watchlistIds.size}
       />
       <KeyboardChordToast visible={chordPending} />
       <OfflineIndicator />

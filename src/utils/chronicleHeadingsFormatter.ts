@@ -174,6 +174,82 @@ export function findChronicleMatchupInText(
   };
 }
 
+const GENERIC_FOCUS_TITLE_RX =
+  /^(?:foco\s+principal|segundo\s+foco(?:\s+t[aá]ctico)?|tema\s+de\s+apertura)$/i;
+
+/**
+ * Normalizes a Foco Principal or Segundo Foco heading to the official NBA convention:
+ * "Nombre completo Visitante XXX-YYY Nombre completo Local" (plus " — Subtítulo" when a subtitle exists).
+ * Automatically corrects Home-first, Winner-first, abbreviated, or scoreline-missing titles.
+ */
+export function formatFocusChapterTitle(
+  rawTitle: string,
+  rawBody: string,
+  matchups: ChronicleMatchupRef[],
+  excludeEventIds?: Set<string>
+): string {
+  const cleanTitle = String(rawTitle || '')
+    .replace(/\*\*/g, '')
+    .trim();
+  if (!Array.isArray(matchups) || matchups.length === 0) {
+    return cleanTitle;
+  }
+
+  // Prefer finding the matchup in the title first; fall back to title + body
+  let found =
+    (cleanTitle
+      ? findChronicleMatchupInText(cleanTitle, matchups, excludeEventIds).matched
+      : null) ||
+    findChronicleMatchupInText(`${cleanTitle}\n${rawBody || ''}`, matchups, excludeEventIds)
+      .matched;
+  if (!found && excludeEventIds && excludeEventIds.size > 0) {
+    found =
+      (cleanTitle ? findChronicleMatchupInText(cleanTitle, matchups).matched : null) ||
+      findChronicleMatchupInText(`${cleanTitle}\n${rawBody || ''}`, matchups).matched;
+  }
+  if (!found) {
+    return cleanTitle;
+  }
+
+  const label = formatChronicleMatchupLabel(found);
+  if (!cleanTitle || GENERIC_FOCUS_TITLE_RX.test(cleanTitle)) {
+    return label;
+  }
+
+  // Strip a leading matchup+scoreline prefix (whether Away-first, Home-first, Winner-first, or abbreviated)
+  // so we can rebuild it cleanly in canonical NBA Away-first format while preserving any editorial subtitle.
+  const sepMatch = /^([^\n]{4,120}?)\s*(?:[—–:]|\s-\s)\s*(.+)$/.exec(cleanTitle);
+  if (sepMatch) {
+    const leadingPart = sepMatch[1].trim();
+    const subtitlePart = sepMatch[2].trim();
+    if (
+      SCORELINE_RX.test(leadingPart) &&
+      !NARRATIVE_VERB_RX.test(leadingPart) &&
+      findScorelineIndex(leadingPart, found.away.score, found.home.score) !== -1
+    ) {
+      return subtitlePart ? `${label} — ${subtitlePart}` : label;
+    }
+  }
+
+  // Pure matchup + scoreline title without subtitle (e.g. "Boston Celtics 118-115 Detroit Pistons" or "BOS 118-115 DET")
+  if (
+    SCORELINE_RX.test(cleanTitle) &&
+    !NARRATIVE_VERB_RX.test(cleanTitle) &&
+    findScorelineIndex(cleanTitle, found.away.score, found.home.score) !== -1 &&
+    cleanTitle.length <= 95
+  ) {
+    return label;
+  }
+
+  // Title already begins with canonical label followed by punctuation or whitespace
+  if (stripAccentsLower(cleanTitle).startsWith(stripAccentsLower(label))) {
+    const rest = cleanTitle.slice(label.length).replace(/^[\s—–:.-]+/, '').trim();
+    return rest ? `${label} — ${rest}` : label;
+  }
+
+  return `${label} — ${cleanTitle}`;
+}
+
 export function formatSecondFocusTitle(
   rawTitle: string,
   rawBody: string,
@@ -184,24 +260,7 @@ export function formatSecondFocusTitle(
   if (!Array.isArray(matchups) || matchups.length < 2) {
     return cleanTitle;
   }
-  if (SCORELINE_RX.test(cleanTitle)) {
-    return cleanTitle;
-  }
-
-  const combined = `${cleanTitle}\n${rawBody || ''}`;
-  let found = findChronicleMatchupInText(combined, matchups, excludeEventIds).matched;
-  if (!found && excludeEventIds && excludeEventIds.size > 0) {
-    found = findChronicleMatchupInText(combined, matchups).matched;
-  }
-  if (!found) {
-    return cleanTitle;
-  }
-
-  const label = formatChronicleMatchupLabel(found);
-  if (!cleanTitle || /^segundo foco(\s+t[aá]ctico)?$/i.test(cleanTitle)) {
-    return label;
-  }
-  return `${label} — ${cleanTitle}`;
+  return formatFocusChapterTitle(cleanTitle, rawBody, matchups, excludeEventIds);
 }
 
 export function formatPanoramaParagraph(
@@ -226,8 +285,23 @@ export function formatPanoramaParagraph(
     }
   }
 
-  // Already begins with a bold matchup + scoreline header
+  // Already begins with a bold matchup + scoreline header -> normalize to NBA Away-first if matched cleanly
   if (LEADING_BOLD_SCORELINE_RX.test(para)) {
+    const boldMatch = /^\*\*([^*\n]{3,130})\*\*\s*(.*)$/s.exec(para);
+    if (boldMatch) {
+      const leadRaw = boldMatch[1].replace(/[.:—–-]+$/, '').trim();
+      const rest = boldMatch[2].trim();
+      const { matched, matchedCount } = findChronicleMatchupInText(leadRaw, matchups);
+      if (
+        matched &&
+        matchedCount <= 1 &&
+        !NARRATIVE_VERB_RX.test(leadRaw) &&
+        findScorelineIndex(leadRaw, matched.away.score, matched.home.score) !== -1
+      ) {
+        const label = formatChronicleMatchupLabel(matched);
+        return rest ? `**${label}.** ${rest}` : `**${label}.**`;
+      }
+    }
     return para;
   }
 
@@ -242,7 +316,14 @@ export function formatPanoramaParagraph(
       !NARRATIVE_VERB_RX.test(candidateLead) &&
       candidateRest.length >= 20
     ) {
-      return `**${candidateLead}.** ${candidateRest}`;
+      const { matched, matchedCount } = findChronicleMatchupInText(candidateLead, matchups);
+      const finalLead =
+        matched &&
+        matchedCount <= 1 &&
+        findScorelineIndex(candidateLead, matched.away.score, matched.home.score) !== -1
+          ? formatChronicleMatchupLabel(matched)
+          : candidateLead;
+      return `**${finalLead}.** ${candidateRest}`;
     }
   }
 
@@ -277,10 +358,19 @@ export function formatChronicleDynamicSections<T extends ChronicleDynamicSection
   return sections.map((sec, idx) => {
     const kicker = String(sec.kicker || '');
     const isPanorama = idx >= 2 || /panorama de la cartelera/i.test(kicker);
-    const isSecondFocus = !isPanorama && (idx === 1 || /segundo foco/i.test(kicker));
+    const isFirstFocus = !isPanorama && (idx === 0 || /foco principal/i.test(kicker));
+    const isSecondFocus = !isPanorama && !isFirstFocus && (idx === 1 || /segundo foco/i.test(kicker));
 
     const rawTitle = String(sec.title || '').trim();
     const rawBody = String(sec.body || '').trim();
+
+    if (isFirstFocus) {
+      const nextTitle = formatFocusChapterTitle(rawTitle, rawBody, safeMatchups);
+      return {
+        ...sec,
+        title: nextTitle,
+      };
+    }
 
     if (isSecondFocus) {
       const exclude = focus1EventId ? new Set<string>([focus1EventId]) : undefined;
@@ -321,3 +411,139 @@ export function formatChronicleDynamicSections<T extends ChronicleDynamicSection
     return sec;
   });
 }
+
+export interface FocusSelectionMatchupLike extends ChronicleMatchupRef {
+  margin?: number;
+  totalPoints?: number;
+  away: ChronicleMatchupRef['away'] & { recordAfter?: string };
+  home: ChronicleMatchupRef['home'] & { recordAfter?: string };
+}
+
+export interface FocusSelectionContext {
+  heroicEventIds?: Set<string>;
+  overtimeEventIds?: Set<string>;
+  mvpTeamAbbr?: string;
+  statementTeamAbbr?: string;
+  teamWinPctByAbbr?: Map<string, number>;
+}
+
+/**
+ * Parses a "W-L" record string into a gently Empirical-Bayes-smoothed win% (0..1)
+ * so early-season 1-0 records don't wildly outrank established contenders.
+ */
+export function parseRecordWinPct(recordStr?: string): number | null {
+  const m = /^(\d{1,2})\s*[-–]\s*(\d{1,2})$/.exec(String(recordStr || '').trim());
+  if (!m) return null;
+  const wins = Number(m[1]);
+  const losses = Number(m[2]);
+  const gp = wins + losses;
+  if (!Number.isFinite(gp) || gp <= 0) return null;
+  const priorGames = 3;
+  return (wins + priorGames * 0.5) / (gp + priorGames);
+}
+
+export function scoreChronicleMatchupPriority(
+  m: FocusSelectionMatchupLike,
+  ctx: FocusSelectionContext = {}
+): { totalScore: number; teamLevelScore: number; awayWinPct: number; homeWinPct: number } {
+  const awayFallback = ctx.teamWinPctByAbbr?.get(String(m.away?.abbr || '').toUpperCase());
+  const homeFallback = ctx.teamWinPctByAbbr?.get(String(m.home?.abbr || '').toUpperCase());
+  const awayWinPct = parseRecordWinPct(m.away?.recordAfter) ?? (typeof awayFallback === 'number' ? awayFallback : 0.5);
+  const homeWinPct = parseRecordWinPct(m.home?.recordAfter) ?? (typeof homeFallback === 'number' ? homeFallback : 0.5);
+
+  const avgWinPct = (awayWinPct + homeWinPct) / 2;
+  const minWinPct = Math.min(awayWinPct, homeWinPct);
+  const maxWinPct = Math.max(awayWinPct, homeWinPct);
+
+  // Criterion #1 (dominant weight): Quality & standings level of BOTH teams.
+  // Rewards contender-vs-contender & playoff-vs-playoff duels heavily and penalizes lottery-vs-lottery clashes.
+  let teamLevelScore = avgWinPct * 48 + minWinPct * 42;
+  if (minWinPct >= 0.55) {
+    teamLevelScore += 10; // Direct clash between top contenders
+  } else if (minWinPct >= 0.5) {
+    teamLevelScore += 6; // Direct playoff/play-in caliber matchup
+  } else if (maxWinPct < 0.43) {
+    teamLevelScore -= 14; // Lottery vs lottery matchup
+  }
+
+  // Secondary bounded modifiers (drama, heroic finish, OT, MVP, statement win, upset)
+  let secondaryScore = 0;
+  const margin = Number.isFinite(Number(m.margin))
+    ? Math.abs(Number(m.margin))
+    : Math.abs(Number(m.away?.score || 0) - Number(m.home?.score || 0));
+
+  const eid = String(m.eventId || '');
+  if (eid && ctx.heroicEventIds?.has(eid)) secondaryScore += 11;
+  if (eid && ctx.overtimeEventIds?.has(eid)) secondaryScore += 6;
+
+  if (margin <= 3) secondaryScore += 7;
+  else if (margin <= 6) secondaryScore += 4.5;
+  else if (margin <= 10) secondaryScore += 2;
+  else if (margin >= 20) secondaryScore -= 4;
+
+  const awayAbbr = String(m.away?.abbr || '').toUpperCase();
+  const homeAbbr = String(m.home?.abbr || '').toUpperCase();
+  const mvpAbbr = String(ctx.mvpTeamAbbr || '').toUpperCase();
+  const stmtAbbr = String(ctx.statementTeamAbbr || '').toUpperCase();
+
+  if (mvpAbbr && (awayAbbr === mvpAbbr || homeAbbr === mvpAbbr)) {
+    secondaryScore += 5;
+  }
+  if (stmtAbbr && (awayAbbr === stmtAbbr || homeAbbr === stmtAbbr)) {
+    secondaryScore += 3;
+  }
+
+  // Notable upset bonus: clear underdog defeats a >=.600 contender
+  const awayWon = Boolean(m.away?.isWinner) || Number(m.away?.score || 0) > Number(m.home?.score || 0);
+  const winnerWinPct = awayWon ? awayWinPct : homeWinPct;
+  const loserWinPct = awayWon ? homeWinPct : awayWinPct;
+  if (loserWinPct >= 0.6 && loserWinPct - winnerWinPct >= 0.16) {
+    secondaryScore += 4;
+  }
+
+  return {
+    totalScore: teamLevelScore + secondaryScore,
+    teamLevelScore,
+    awayWinPct,
+    homeWinPct,
+  };
+}
+
+/**
+ * Selects Foco Principal (focus1), Segundo Foco (focus2), and remaining Panorama matchups.
+ * Criterion #1 for BOTH focus1 and focus2 is the competitive level (win% / standings quality)
+ * of the teams involved, refined by bounded drama/heroic/MVP tie-breakers.
+ */
+export function selectChronicleFocusMatchups<T extends FocusSelectionMatchupLike>(
+  matchups: T[],
+  ctx: FocusSelectionContext = {}
+): { focus1: T | null; focus2: T | null; panorama: T[]; ranked: T[] } {
+  const list = Array.isArray(matchups) ? matchups : [];
+  if (list.length === 0) {
+    return { focus1: null, focus2: null, panorama: [], ranked: [] };
+  }
+
+  const scored = list.map((m, idx) => ({
+    m,
+    idx,
+    ...scoreChronicleMatchupPriority(m, ctx),
+  }));
+
+  scored.sort(
+    (a, b) =>
+      b.totalScore - a.totalScore ||
+      b.teamLevelScore - a.teamLevelScore ||
+      (a.m.margin ?? 99) - (b.m.margin ?? 99) ||
+      (b.m.totalPoints ?? 0) - (a.m.totalPoints ?? 0) ||
+      a.idx - b.idx
+  );
+
+  const ranked = scored.map((s) => s.m);
+  const focus1 = ranked[0] ?? null;
+  const focus2 = ranked[1] ?? null;
+  const focusIds = new Set([focus1?.eventId, focus2?.eventId].filter(Boolean));
+  const panorama = list.filter((m) => !focusIds.has(m.eventId));
+
+  return { focus1, focus2, panorama, ranked };
+}
+

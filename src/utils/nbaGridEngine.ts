@@ -35,6 +35,10 @@ export interface GridPlayerProfile extends MysteryPlayerFactProfile {
   current2627: GridHistoryStatSnapshot;
   prev2526: GridHistoryStatSnapshot | null;
   career: GridHistoryStatSnapshot | null;
+  teams2526: string[];
+  careerTeams: string[];
+  effectivePpg: number;
+  isHistoricalOnly: boolean;
   countryCode: string;
   countryFlag: string;
   countryLabelEs: string;
@@ -106,7 +110,8 @@ function buildGridPlayerProfile(
   player: PlayerSummary,
   contractsData: LeagueContractsPayload | null,
   draftData: DraftHistoryPayload | null,
-  historyIndex?: GridHistoryIndexPayload | null
+  historyIndex?: GridHistoryIndexPayload | null,
+  isHistoricalOnly = false
 ): GridPlayerProfile {
   const base = buildMysteryPlayerProfile(player, contractsData, draftData);
   const hist = historyIndex?.players?.[base.id];
@@ -127,16 +132,73 @@ function buildGridPlayerProfile(
     tsPct: base.tsPct,
   };
 
+  const teams2526 = Array.isArray(hist?.teams2526)
+    ? hist.teams2526.map((t) => String(t).toUpperCase())
+    : [];
+  const careerTeams = Array.isArray(hist?.careerTeams)
+    ? hist.careerTeams.map((t) => String(t).toUpperCase())
+    : [];
+  const effectivePpg =
+    base.gp > 0
+      ? base.ppg
+      : hist?.prev2526?.ppg ?? hist?.career?.ppg ?? base.ppg;
+
   return {
     ...base,
     current2627,
     prev2526: hist?.prev2526 ?? null,
     career: hist?.career ?? null,
+    teams2526,
+    careerTeams,
+    effectivePpg,
+    isHistoricalOnly,
     countryCode: countryMeta.code,
     countryFlag: countryMeta.flag,
     countryLabelEs: countryMeta.labelEs,
     isInternational: countryMeta.isInternational,
   };
+}
+
+function buildSyntheticPlayerFromHistory(
+  playerId: string,
+  entry: GridHistoryIndexPayload['players'][string]
+): PlayerSummary | null {
+  const bio = entry?.bio;
+  if (!bio?.name || !bio?.teamAbbr) return null;
+  const abbr = String(bio.teamAbbr).toUpperCase();
+  const teamMeta = NBA_TEAMS_MAP[abbr];
+  if (!teamMeta) return null;
+
+  return {
+    id: String(playerId),
+    name: bio.name,
+    teamId: String(teamMeta.nbaId),
+    teamAbbr: abbr,
+    teamName: teamMeta.name,
+    position: bio.position || 'G',
+    jersey: '',
+    height: bio.height || '',
+    country: bio.country || '',
+    birthYear: bio.birthYear,
+    experienceYears: bio.experienceYears,
+    gamesPlayed: 0,
+    minutesAvg: 0,
+    ptsAvg: 0,
+    rebAvg: 0,
+    astAvg: 0,
+    stlAvg: 0,
+    blkAvg: 0,
+    tovAvg: 0,
+    fgPct: 0,
+    fg3Pct: 0,
+    ftPct: 0,
+    tsPct: 0,
+    efgPct: 0,
+    fg3mAvg: 0,
+    gmScAvg: 0,
+    plusMinusAvg: 0,
+    games: [],
+  } as unknown as PlayerSummary;
 }
 
 function buildStatCriteriaForSeason(
@@ -501,19 +563,31 @@ export function buildGridCriteriaCatalog(
 
   // 1. Teams
   if (cats.team) {
+    const include2526 = cfg.gridSeasons.includes('2025-26');
+    const includeCareer = cfg.gridSeasons.includes('career');
     for (const abbr of Object.keys(NBA_TEAMS_MAP)) {
       const meta = NBA_TEAMS_MAP[abbr];
-      const count = profiles.filter((p) => p.teamAbbr === abbr).length;
+      const matchesTeam = (p: GridPlayerProfile): boolean => {
+        if (p.teamAbbr === abbr) return true;
+        if (include2526 && p.teams2526.includes(abbr)) return true;
+        if (includeCareer && p.careerTeams.includes(abbr)) return true;
+        return false;
+      };
+      const count = profiles.filter(matchesTeam).length;
       if (count >= 4) {
         criteria.push({
           id: `team:${abbr}`,
           group: 'team',
           label: meta.name,
           shortLabel: abbr,
-          hint: `Juega en ${meta.name} en 2026-27`,
+          hint: includeCareer
+            ? `Ha jugado en ${meta.name} (26-27, 25-26 o carrera NBA)`
+            : include2526
+            ? `Jugó en ${meta.name} en 2025-26 o 2026-27`
+            : `Juega en ${meta.name} en 2026-27`,
           teamAbbr: abbr,
           exclusivityTag: 'team',
-          matches: (p) => p.teamAbbr === abbr,
+          matches: matchesTeam,
         });
       }
     }
@@ -922,10 +996,36 @@ export function generateNbaGrid(params: {
   const targetMinCandidates = cfg.gridMinCandidatesPerCell;
 
   const validPlayers = allPlayers.filter((p) => p && p.id && p.name && p.teamAbbr);
-  const profiles = validPlayers.map((p) =>
-    buildGridPlayerProfile(p, contractsData, draftData, historyIndex)
+  const profiles: GridPlayerProfile[] = validPlayers.map((p) =>
+    buildGridPlayerProfile(p, contractsData, draftData, historyIndex, false)
   );
-  const profilesById = new Map(profiles.map((p) => [p.id, p]));
+  const profilesById = new Map<string, GridPlayerProfile>(
+    profiles.map((p) => [p.id, p])
+  );
+
+  // Merge players present in the 25-26 / career history index who haven't logged a 2026-27 game yet (e.g. injured players like DiVincenzo)
+  const needsHistoricalPool =
+    cfg.gridSeasons.includes('2025-26') || cfg.gridSeasons.includes('career');
+  if (needsHistoricalPool && historyIndex?.players) {
+    for (const [pid, entry] of Object.entries(historyIndex.players)) {
+      if (profilesById.has(pid)) continue;
+      const hasRelevantSeason =
+        (cfg.gridSeasons.includes('2025-26') && Boolean(entry?.prev2526 && entry.prev2526.gp > 0)) ||
+        (cfg.gridSeasons.includes('career') && Boolean(entry?.career && entry.career.gp > 0));
+      if (!hasRelevantSeason) continue;
+      const stub = buildSyntheticPlayerFromHistory(pid, entry);
+      if (!stub) continue;
+      const histProfile = buildGridPlayerProfile(
+        stub,
+        contractsData,
+        draftData,
+        historyIndex,
+        true
+      );
+      profiles.push(histProfile);
+      profilesById.set(histProfile.id, histProfile);
+    }
+  }
 
   if (profiles.length < 25) {
     return { grid: null, profilesById };
@@ -970,7 +1070,7 @@ export function generateNbaGrid(params: {
         const key = `${r}-${c}`;
         const matches = profiles
           .filter((p) => rows[r].matches(p) && cols[c].matches(p))
-          .sort((a, b) => b.ppg - a.ppg)
+          .sort((a, b) => b.effectivePpg - a.effectivePpg)
           .map((p) => p.id);
         if (matches.length < minPerCell) return null;
         candidatesByCell[key] = matches;

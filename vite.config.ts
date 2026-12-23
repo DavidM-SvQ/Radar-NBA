@@ -143,6 +143,9 @@ export default defineConfig(() => {
         'react/jsx-dev-runtime',
         'lucide-react',
         'recharts',
+        'firebase/app',
+        'firebase/auth',
+        'firebase/firestore',
       ],
     },
     server: {
@@ -173,6 +176,9 @@ export default defineConfig(() => {
                 id.includes('/victory-vendor/')
               ) {
                 return 'vendor-charts';
+              }
+              if (id.includes('/firebase/') || id.includes('/@firebase/')) {
+                return 'vendor-firebase';
               }
             }
             return undefined;

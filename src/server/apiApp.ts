@@ -28,7 +28,7 @@ app.disable("x-powered-by");
 app.set("trust proxy", 1);
 // Exact SHA-256 digest of the synchronous theme pre-paint <script> in index.html (verified by scripts/verify-radarnba-integrity.ts)
 const THEME_BOOT_SCRIPT_CSP_HASH = "'sha256-p0lmcPtjXuSSkLSbVxtAof4NkxGYcatdORIB9gXQKT0='";
-app.use(helmet({ contentSecurityPolicy: { useDefaults: true, directives: { defaultSrc: ["'self'"], scriptSrc: isProduction ? ["'self'", THEME_BOOT_SCRIPT_CSP_HASH] : ["'self'", "'unsafe-inline'", "'unsafe-eval'"], workerSrc: ["'self'"], manifestSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"], imgSrc: ["'self'", "data:", "blob:", "https://cdn.nba.com", "https://ak-static.cms.nba.com", "https://a.espncdn.com", "https://s.espncdn.com"], connectSrc: isProduction ? ["'self'"] : ["'self'", "ws:", "wss:"], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"], frameAncestors: isVercelDeployment ? ["'self'"] : ["'self'", "https://aistudio.google.com", "https://*.google.com", "https://*.googleusercontent.com", "https://*.run.app"], upgradeInsecureRequests: isProduction ? [] : null } }, frameguard: isVercelDeployment ? { action: "sameorigin" } : false, crossOriginEmbedderPolicy: false, crossOriginOpenerPolicy: isVercelDeployment ? { policy: "same-origin" } : false, crossOriginResourcePolicy: { policy: "cross-origin" }, dnsPrefetchControl: { allow: true }, referrerPolicy: { policy: "same-origin" }, strictTransportSecurity: { maxAge: 31536e3, includeSubDomains: true, preload: false } }));
+app.use(helmet({ contentSecurityPolicy: { useDefaults: true, directives: { defaultSrc: ["'self'"], scriptSrc: isProduction ? ["'self'", THEME_BOOT_SCRIPT_CSP_HASH, "https://apis.google.com", "https://*.firebaseapp.com"] : ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https://apis.google.com", "https://*.firebaseapp.com"], workerSrc: ["'self'"], manifestSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"], fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"], imgSrc: ["'self'", "data:", "blob:", "https://cdn.nba.com", "https://ak-static.cms.nba.com", "https://a.espncdn.com", "https://s.espncdn.com", "https://lh3.googleusercontent.com", "https://*.googleusercontent.com"], connectSrc: isProduction ? ["'self'", "https://firestore.googleapis.com", "https://identitytoolkit.googleapis.com", "https://securetoken.googleapis.com", "https://www.googleapis.com", "https://*.firebaseio.com", "https://*.firebaseapp.com"] : ["'self'", "ws:", "wss:", "https://firestore.googleapis.com", "https://identitytoolkit.googleapis.com", "https://securetoken.googleapis.com", "https://www.googleapis.com", "https://*.firebaseio.com", "https://*.firebaseapp.com"], frameSrc: ["'self'", "https://*.firebaseapp.com", "https://accounts.google.com"], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"], frameAncestors: isVercelDeployment ? ["'self'"] : ["'self'", "https://aistudio.google.com", "https://*.google.com", "https://*.googleusercontent.com", "https://*.run.app"], upgradeInsecureRequests: isProduction ? [] : null } }, frameguard: isVercelDeployment ? { action: "sameorigin" } : false, crossOriginEmbedderPolicy: false, crossOriginOpenerPolicy: isVercelDeployment ? { policy: "same-origin-allow-popups" } : false, crossOriginResourcePolicy: { policy: "cross-origin" }, dnsPrefetchControl: { allow: true }, referrerPolicy: { policy: "same-origin" }, strictTransportSecurity: { maxAge: 31536e3, includeSubDomains: true, preload: false } }));
 app.use((req, _res, next) => {
   const reqAny = req as express.Request & { _body?: boolean };
   const desc = Object.getOwnPropertyDescriptor(req, "body");
@@ -1439,53 +1439,6 @@ app.get("/api/nba/gameday/shotmap", validateRequest({ query: gamedayQuerySchema 
     res.status(500).json({ error: "Error al calcular el mapa de disparos de la jornada." });
   }
 });
-app.get("/api/nba/gameday/shotmap", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
-  try {
-    const { query } = getValidated(req);
-    const forceRefresh = Boolean(query.refresh);
-    let targetDate = (query.date || "").slice(0, 10);
-    if (!targetDate) {
-      const { latestCompletedDate } = await getAvailableGameDayDates(false);
-      targetDate = (latestCompletedDate || "").slice(0, 10);
-    }
-    if (!forceRefresh && targetDate) {
-      const archived = await readArchivedDailyShotMap(targetDate);
-      if (archived?.dailyShotMap && archived.dailyShotMap.totalShots > 0) {
-        res.setHeader(
-          "Cache-Control",
-          archived.archiveMeta.status === "sealed"
-            ? "public, max-age=3600, s-maxage=604800, immutable"
-            : "public, max-age=1800, s-maxage=86400, stale-while-revalidate=604800"
-        );
-        res.json({
-          ...archived.dailyShotMap,
-          archiveMeta: archived.archiveMeta,
-        });
-        return;
-      }
-    }
-    const payload = await scoutingEngine.buildGameDayShotMapPayload(targetDate || undefined, forceRefresh);
-    const todayIso = getEasternTodayIso();
-    const resolvedDate = String(payload?.date || targetDate || "").slice(0, 10);
-    const isPastDate = Boolean(resolvedDate && resolvedDate < todayIso);
-    if (resolvedDate && payload.totalShots > 0 && payload.gamesWithShotMap > 0) {
-      // Persist opportunistically in archive (never touches sealed dailyChronicle/gameday/alerts)
-      await saveOpportunisticDailyShotMap(resolvedDate, payload).catch(() => {});
-    }
-    res.setHeader(
-      "Cache-Control",
-      forceRefresh
-        ? "no-store"
-        : isPastDate && payload.totalShots > 0
-        ? "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
-        : "public, max-age=60, s-maxage=300, stale-while-revalidate=1800"
-    );
-    res.json(payload);
-  } catch (err) {
-    console.error("Error in GET /api/nba/gameday/shotmap:", err);
-    res.status(500).json({ error: "Error al calcular el mapa de disparos de la jornada." });
-  }
-});
 app.get("/api/nba/scoreboard", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
   try {
     const { query } = getValidated(req);
@@ -1543,46 +1496,6 @@ app.get("/api/nba/game/:eventId/boxscore", validateRequest({ params: gameEventPa
   } catch (err) {
     console.error("Error in /api/nba/game/:eventId/boxscore:", err);
     res.status(500).json({ error: "Error al cargar acta oficial del partido." });
-  }
-});
-app.get("/api/nba/game/:eventId/shotmap", validateRequest({ params: gameEventParamsSchema, query: refreshOnlyQuerySchema }), async (req, res) => {
-  try {
-    const { params, query } = getValidated(req);
-    const forceRefresh = Boolean(query.refresh);
-    if (!forceRefresh) {
-      const archived = await readArchivedGameShotMap(params.eventId);
-      if (archived?.shotMap && archived.shotMap.totalShots > 0) {
-        res.setHeader(
-          "Cache-Control",
-          archived.archiveMeta.status === "sealed"
-            ? "public, max-age=3600, s-maxage=604800, immutable"
-            : "public, max-age=1800, s-maxage=86400, stale-while-revalidate=604800"
-        );
-        res.json({
-          ...archived.shotMap,
-          archiveMeta: archived.archiveMeta,
-        });
-        return;
-      }
-    }
-    const payload = await scoutingEngine.buildGameShotMapPayload(params.eventId, forceRefresh);
-    const todayIso = getEasternTodayIso();
-    const isPastGame = Boolean(payload?.gameDate && payload.gameDate < todayIso);
-    if (payload.totalShots > 0 && payload.gameDate && isPastGame) {
-      void saveOpportunisticGameShotMap(params.eventId, payload, payload.gameDate).catch(() => {});
-    }
-    res.setHeader(
-      "Cache-Control",
-      forceRefresh
-        ? "no-store"
-        : isPastGame && payload.totalShots > 0
-        ? "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
-        : "public, max-age=30, s-maxage=120, stale-while-revalidate=600"
-    );
-    res.json(payload);
-  } catch (err) {
-    console.error("Error in GET /api/nba/game/:eventId/shotmap:", err);
-    res.status(500).json({ error: "Error al cargar el mapa de disparos del partido." });
   }
 });
 app.get("/api/nba/game/:eventId/shotmap", validateRequest({ params: gameEventParamsSchema, query: refreshOnlyQuerySchema }), async (req, res) => {

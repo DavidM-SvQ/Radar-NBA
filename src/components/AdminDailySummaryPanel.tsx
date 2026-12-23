@@ -8,6 +8,7 @@ import {
   Check,
   Flame,
   HeartPulse,
+  Layers,
   LayoutDashboard,
   LayoutGrid,
   Loader2,
@@ -48,6 +49,8 @@ const HOME_KPI_BY_ID = new Map(HOME_KPI_CATALOG.map((item) => [item.id, item]));
 
 function toValues(cfg: DailySummaryConfig): DailySummaryConfigValues {
   return {
+    defaultHomeLayout: cfg.defaultHomeLayout === 'tabs' ? 'tabs' : 'stacked',
+    allowUserHomeLayoutSwitch: cfg.allowUserHomeLayoutSwitch !== false,
     defaultDeviationsMode: cfg.defaultDeviationsMode,
     defaultEntityScope: cfg.defaultEntityScope,
     defaultWindowSize: cfg.defaultWindowSize,
@@ -117,6 +120,8 @@ export const AdminDailySummaryPanel: React.FC<AdminDailySummaryPanelProps> = ({
 
   const isDirty = useMemo(() => {
     return (
+      draft.defaultHomeLayout !== savedValues.defaultHomeLayout ||
+      draft.allowUserHomeLayoutSwitch !== savedValues.allowUserHomeLayoutSwitch ||
       draft.defaultDeviationsMode !== savedValues.defaultDeviationsMode ||
       draft.defaultEntityScope !== savedValues.defaultEntityScope ||
       draft.defaultWindowSize !== savedValues.defaultWindowSize ||
@@ -331,6 +336,104 @@ export const AdminDailySummaryPanel: React.FC<AdminDailySummaryPanelProps> = ({
           <span>{feedback.text}</span>
         </div>
       )}
+
+      {/* Card 00: Formato de Portada (Vista Completa vs Por Pestañas) */}
+      <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex items-center gap-2 pb-2 border-b border-[#1E293B]">
+          <span className="font-mono text-xs font-semibold text-orange-400">
+            00.
+          </span>
+          <LayoutDashboard className="w-4 h-4 text-orange-400 shrink-0" />
+          <h4 className="text-sm font-semibold text-slate-100">
+            Tipo de Portada (Resumen del Día) y Preferencia de Usuario
+          </h4>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => updateField('defaultHomeLayout', 'stacked')}
+            className={`p-4 rounded-lg border text-left transition-all space-y-1.5 ${
+              draft.defaultHomeLayout === 'stacked'
+                ? 'bg-orange-500/12 border-orange-500/60 ring-1 ring-orange-500/30'
+                : 'bg-[#0B1120]/70 border-[#1E293B] hover:border-slate-600'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-100">
+                <Layers className="w-4 h-4 text-orange-400 shrink-0" />
+                <span>Vista completa (Clásica)</span>
+              </span>
+              {draft.defaultHomeLayout === 'stacked' && (
+                <span className="px-2 py-0.5 rounded bg-orange-500 text-slate-950 text-[10px] font-bold uppercase tracking-wider">
+                  Preferente
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Portada clásica con los 8 KPIs visibles arriba y todos los bloques seguidos (Noticias, Desviaciones, Rachas, Extremos, Equipos y Lesiones) para lectura continua.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => updateField('defaultHomeLayout', 'tabs')}
+            className={`p-4 rounded-lg border text-left transition-all space-y-1.5 ${
+              draft.defaultHomeLayout === 'tabs'
+                ? 'bg-orange-500/12 border-orange-500/60 ring-1 ring-orange-500/30'
+                : 'bg-[#0B1120]/70 border-[#1E293B] hover:border-slate-600'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-100">
+                <LayoutGrid className="w-4 h-4 text-sky-400 shrink-0" />
+                <span>Por pestañas (Modular)</span>
+              </span>
+              {draft.defaultHomeLayout === 'tabs' && (
+                <span className="px-2 py-0.5 rounded bg-orange-500 text-slate-950 text-[10px] font-bold uppercase tracking-wider">
+                  Preferente
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Portada modular con accesos directos matutinos, KPIs compactos en móvil y pestañas independientes por bloque para evitar scroll largo.
+            </p>
+          </button>
+        </div>
+
+        <div className="p-3.5 bg-[#0B1120]/70 border border-[#1E293B] rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <div className="text-xs font-semibold text-slate-100">
+              Permitir que cada usuario elija su tipo de portada
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Si está activo, cada visitante puede alternar entre Vista completa y Por pestañas desde el menú «Vista» o en la propia portada (guardado en su navegador). Si se desactiva, se aplica siempre la portada preferente elegida arriba.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={draft.allowUserHomeLayoutSwitch}
+            onClick={() =>
+              updateField(
+                'allowUserHomeLayoutSwitch',
+                !draft.allowUserHomeLayoutSwitch
+              )
+            }
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+              draft.allowUserHomeLayoutSwitch
+                ? 'bg-orange-500 border-orange-400'
+                : 'bg-[#131C2E] border-slate-600'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                draft.allowUserHomeLayoutSwitch ? 'translate-x-5' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+      </div>
 
       {/* Card 1: Block 01 Default Selectors */}
       <div className="bg-[#131C2E] border border-[#1E293B] rounded-xl p-4 sm:p-5 space-y-4">

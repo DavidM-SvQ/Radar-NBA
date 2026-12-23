@@ -39,6 +39,7 @@ import {
   generateNbaGrid,
   validateGridCellGuess,
   type GridCriterion,
+  type GridPlayerProfile,
 } from '../../utils/nbaGridEngine';
 import { PlayerAvatar, TeamLogo } from '../NbaVisuals';
 
@@ -205,14 +206,19 @@ export function NbaGridGame({
     [cells]
   );
 
+  const allSearchableProfiles = useMemo(
+    () => Array.from(profilesById.values()),
+    [profilesById]
+  );
+
   const searchResults = useMemo(() => {
     const q = normalizeSearchText(searchQuery.trim());
     if (q.length < 1) return [];
-    return players
+    return allSearchableProfiles
       .filter((p) => !usedPlayerIds.has(p.id) && normalizeSearchText(p.name).includes(q))
-      .sort((a, b) => (b.ptsAvg || 0) - (a.ptsAvg || 0))
-      .slice(0, 8);
-  }, [players, searchQuery, usedPlayerIds]);
+      .sort((a, b) => b.effectivePpg - a.effectivePpg)
+      .slice(0, 10);
+  }, [allSearchableProfiles, searchQuery, usedPlayerIds]);
 
   const commitCellResult = (
     nextCells: Record<string, GridCellAnswer>,
@@ -281,10 +287,8 @@ export function NbaGridGame({
     });
   };
 
-  const handleSelectCandidate = (player: PlayerSummary) => {
+  const handleSelectCandidate = (profile: GridPlayerProfile) => {
     if (!grid || !activeCell || isFinished) return;
-    const profile = profilesById.get(player.id);
-    if (!profile) return;
 
     const cellKey = `${activeCell.r}-${activeCell.c}`;
     if (cells[cellKey]) return;
@@ -303,9 +307,9 @@ export function NbaGridGame({
       const nextCells: Record<string, GridCellAnswer> = {
         ...cells,
         [cellKey]: {
-          playerId: player.id,
-          playerName: player.name,
-          teamAbbr: player.teamAbbr,
+          playerId: profile.id,
+          playerName: profile.name,
+          teamAbbr: profile.teamAbbr,
           rarityPct: validation.rarityPct ?? 25,
         },
       };
@@ -777,7 +781,13 @@ export function NbaGridGame({
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-slate-100 truncate">{p.name}</div>
                     <div className="text-[10px] font-mono tabular-nums text-slate-400">
-                      {p.teamAbbr} · {p.ppg.toFixed(1)}P · {p.rpg.toFixed(1)}R · {p.apg.toFixed(1)}A
+                      {p.gp > 0
+                        ? `${p.teamAbbr} · ${p.ppg.toFixed(1)}P · ${p.rpg.toFixed(1)}R · ${p.apg.toFixed(1)}A`
+                        : p.prev2526
+                        ? `${p.teamAbbr} (25-26) · ${p.prev2526.ppg.toFixed(1)}P · ${p.prev2526.fg3mPg.toFixed(1)} 3PM`
+                        : p.career
+                        ? `${p.teamAbbr} (Carr.) · ${p.career.ppg.toFixed(1)}P · ${p.career.rpg.toFixed(1)}R`
+                        : p.teamAbbr}
                     </div>
                   </div>
                 </div>
@@ -855,7 +865,12 @@ export function NbaGridGame({
                       setActiveCell(null);
                     }
                   }}
-                  placeholder="Busca cualquier jugador NBA 2026-27..."
+                  placeholder={
+                    normalizedConfig.gridSeasons.length > 1 ||
+                    !normalizedConfig.gridSeasons.includes('2026-27')
+                      ? 'Busca cualquier jugador NBA (26-27, 25-26 o carrera)...'
+                      : 'Busca cualquier jugador NBA 2026-27...'
+                  }
                   autoComplete="off"
                   className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-[#080E1B] border border-[#283548] focus:border-orange-500 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
                 />
@@ -864,7 +879,7 @@ export function NbaGridGame({
               <div className="max-h-64 overflow-y-auto divide-y divide-[#1E293B] rounded-lg border border-[#1E293B] bg-[#080E1B]">
                 {searchQuery.trim().length === 0 ? (
                   <div className="p-4 text-center text-xs text-slate-500">
-                    Empieza a escribir un nombre para filtrar la liga 2026-27.
+                    Empieza a escribir un nombre para filtrar jugadores NBA ({activeSeasonsLabel}).
                   </div>
                 ) : searchResults.length === 0 ? (
                   <div className="p-4 text-center text-xs text-slate-500">
@@ -885,7 +900,7 @@ export function NbaGridGame({
                         <PlayerAvatar
                           playerId={p.id}
                           name={p.name}
-                          headshotUrl={p.headshotUrl}
+                          headshotUrl={p.player.headshotUrl}
                           size="xs"
                         />
                         <span className="text-sm font-semibold text-slate-100 truncate">
@@ -893,7 +908,7 @@ export function NbaGridGame({
                         </span>
                       </div>
                       <span className="text-xs font-mono text-slate-400 shrink-0">
-                        {p.position || 'NBA'}
+                        {p.positionRaw || 'NBA'}
                       </span>
                     </button>
                   ))

@@ -292,4 +292,98 @@ describe('3x3 NBA Grid Engine with multi-season criteria, ratios & minimum optio
       expect(res.candidateCount).toBeGreaterThanOrEqual(1);
     }
   });
+
+  it('incluye jugadores 25-26 sin partidos aún en 26-27 (ej. DiVincenzo) y equipos 25-26 en la Rejilla', () => {
+    const { players, historyIndex } = makeMockLeaguePlayers(72);
+
+    // Donte DiVincenzo: NO presente en players (0 PJ en 26-27), sí en historyIndex con MIN y 3.0 3PM en 25-26
+    historyIndex.players['1628978'] = {
+      prev2526: {
+        gp: 82,
+        mpg: 30.5,
+        ppg: 12.2,
+        rpg: 4.1,
+        apg: 3.8,
+        spg: 1.3,
+        bpg: 0.4,
+        fg3mPg: 3.0,
+        fgPct: 40.6,
+        fg3Pct: 37.9,
+        ftPct: 74.3,
+        tsPct: 56.7,
+      },
+      career: {
+        gp: 420,
+        mpg: 25.0,
+        ppg: 11.2,
+        rpg: 4.3,
+        apg: 3.0,
+        spg: 1.2,
+        bpg: 0.3,
+        fg3mPg: 2.3,
+        fgPct: 42.5,
+        fg3Pct: 37.6,
+        ftPct: 76.5,
+        tsPct: 56.8,
+        seasonsCount: 8,
+        totalPts: 4700,
+      },
+      teams2526: ['MIN'],
+      careerTeams: ['MIL', 'SAC', 'GSW', 'NYK', 'MIN'],
+      bio: {
+        name: 'Donte DiVincenzo',
+        teamAbbr: 'MIN',
+        position: 'G',
+        height: '6-4',
+        country: 'USA',
+        birthYear: 1997,
+        draftYear: 2018,
+      },
+    };
+
+    // Jugador activo que jugó en MIN en 25-26 pero cambió de equipo en 26-27
+    const tradedPlayer = players[0];
+    historyIndex.players[tradedPlayer.id] = {
+      ...historyIndex.players[tradedPlayer.id],
+      teams2526: ['MIN'],
+      careerTeams: ['MIN', tradedPlayer.teamAbbr],
+    };
+
+    const cfg = normalizeGamesConfig({
+      gridSeasons: ['2026-27', '2025-26'],
+    });
+
+    const { profilesById } = generateNbaGrid({
+      allPlayers: players,
+      contractsData: null,
+      draftData: null,
+      historyIndex,
+      gamesConfig: cfg,
+      seedKey: 'test:divincenzo:2026-12-21',
+      dateIso: '2026-12-21',
+      isPractice: false,
+    });
+
+    const divProfile = profilesById.get('1628978');
+    expect(divProfile).toBeDefined();
+    expect(divProfile?.name).toBe('Donte DiVincenzo');
+    expect(divProfile?.isHistoricalOnly).toBe(true);
+    expect(divProfile?.effectivePpg).toBe(12.2);
+
+    const catalog = buildGridCriteriaCatalog(
+      Array.from(profilesById.values()),
+      false,
+      false,
+      cfg
+    );
+    const minTeam = catalog.find((c) => c.id === 'team:MIN');
+    const threePm2526 = catalog.find((c) => c.id === 'stat:2025-26:3pm1_5');
+    expect(threePm2526).toBeDefined();
+    expect(threePm2526!.matches(divProfile!)).toBe(true);
+    if (minTeam) {
+      expect(minTeam.matches(divProfile!)).toBe(true);
+      expect(minTeam.matches(profilesById.get(tradedPlayer.id)!)).toBe(true);
+    }
+  });
 });
+

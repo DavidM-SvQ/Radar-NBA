@@ -7,7 +7,7 @@ import type {
 } from '../../types/nba';
 import type { SortPrimitive } from '../../utils/tableSort';
 
-export type ModalTabId = 'scouting' | 'shotmap' | 'headToHead' | 'boxscore';
+export type ModalTabId = 'scouting' | 'shotmap' | 'timeline' | 'headToHead' | 'boxscore';
 
 export interface MatchupColors {
   awayColor: string;

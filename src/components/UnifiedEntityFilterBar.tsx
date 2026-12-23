@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, Filter, RotateCcw } from 'lucide-react';
+import { ChevronDown, Filter, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import type { PlayerSummary, TeamSummary } from '../types/nba';
 import {
   DEFAULT_UNIFIED_FILTERS,
@@ -15,6 +15,8 @@ import {
 } from '../utils/entityFilters';
 import type { NbaConferenceEs, NbaDivisionEs } from '../utils/teamLogos';
 import { useExperienceMetrics } from '../context/ExperienceMetricsContext';
+import { buildActiveUnifiedFilterChips } from '../utils/navigationUxPrefs';
+import { MobileFilterBottomSheet } from './ui/MobileFilterBottomSheet';
 
 export interface UnifiedEntityFilterBarProps {
   filters: UnifiedTableFiltersState;
@@ -45,6 +47,7 @@ export const UnifiedEntityFilterBar: React.FC<UnifiedEntityFilterBarProps> = ({
 }) => {
   const { isMetricAllowed } = useExperienceMetrics();
   const [isExpanded, setIsExpanded] = useState<boolean>(defaultExpanded);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState<boolean>(false);
 
   const options = useMemo(
     () => extractUnifiedFilterOptions(players, teams, filters),
@@ -53,6 +56,11 @@ export const UnifiedEntityFilterBar: React.FC<UnifiedEntityFilterBarProps> = ({
 
   const activeCount = useMemo(
     () => countActiveUnifiedFilters(filters, entityScope),
+    [filters, entityScope]
+  );
+
+  const activeChips = useMemo(
+    () => buildActiveUnifiedFilterChips(filters, entityScope),
     [filters, entityScope]
   );
 
@@ -76,78 +84,9 @@ export const UnifiedEntityFilterBar: React.FC<UnifiedEntityFilterBarProps> = ({
   const disabledSelectCls =
     'w-full h-9 bg-[#0B1120]/50 border border-[#1E293B]/60 rounded-md px-2.5 text-xs text-slate-500 opacity-50 cursor-not-allowed truncate';
 
-  return (
-    <div
-      className={`bg-[#131C2E] border border-[#1E293B] rounded-lg px-3 py-2 sm:px-3.5 sm:py-2.5 ${className}`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setIsExpanded((prev) => !prev)}
-          aria-expanded={isExpanded}
-          title={
-            isExpanded
-              ? 'Plegar bloque de filtros de tabla'
-              : 'Abrir bloque de filtros de tabla'
-          }
-          className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left group py-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <Filter className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 group-hover:text-white transition-colors truncate">
-              Bloque de filtros de tabla
-            </span>
-            {activeCount > 0 && (
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-semibold text-orange-300 shrink-0">
-                {activeCount} {activeCount === 1 ? 'activo' : 'activos'}
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            {typeof shownCount === 'number' && typeof totalCount === 'number' && (
-              <span className="hidden sm:inline text-[11px] font-mono text-slate-400">
-                Mostrando{' '}
-                <strong className="text-slate-200">{shownCount}</strong>
-                {' de '}
-                <strong className="text-slate-300">{totalCount}</strong>{' '}
-                {unitLabel}
-              </span>
-            )}
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 group-hover:text-orange-300 transition-colors">
-              <span>{isExpanded ? 'Ocultar' : 'Abrir'}</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                  isExpanded ? 'rotate-180 text-orange-400' : ''
-                }`}
-              />
-            </span>
-          </div>
-        </button>
-
-        {activeCount > 0 && (
-          <button
-            type="button"
-            onClick={handleReset}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#0B1120] hover:bg-[#1E293B] border border-[#1E293B] text-[11px] font-medium text-slate-300 hover:text-orange-300 transition-colors shrink-0"
-            title="Restablecer todos los filtros de tabla"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Limpiar</span>
-          </button>
-        )}
-      </div>
-
-      {isExpanded && (
-        <div className="mt-2.5 pt-2.5 border-t border-[#1E293B]/80 space-y-2.5">
-          {typeof shownCount === 'number' && typeof totalCount === 'number' && (
-            <div className="sm:hidden text-[11px] font-mono text-slate-400">
-              Mostrando <strong className="text-slate-200">{shownCount}</strong> de{' '}
-              <strong className="text-slate-300">{totalCount}</strong> {unitLabel}
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+  const filterControlsBody = (
+    <>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         {/* 1. Conferencia */}
         <label className="flex flex-col gap-1 min-w-0">
           <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
@@ -631,8 +570,138 @@ export const UnifiedEntityFilterBar: React.FC<UnifiedEntityFilterBarProps> = ({
           </div>
         </div>
       </div>
+    </>
+  );
+
+  return (
+    <div
+      className={`bg-[#131C2E] border border-[#1E293B] rounded-lg px-3 py-2 sm:px-3.5 sm:py-2.5 ${className}`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        {/* Mobile trigger -> opens slide-up Bottom Sheet */}
+        <button
+          type="button"
+          onClick={() => setMobileSheetOpen(true)}
+          aria-expanded={mobileSheetOpen}
+          aria-haspopup="dialog"
+          className="sm:hidden flex-1 min-w-0 flex items-center justify-between gap-2 text-left group py-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <SlidersHorizontal className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+            <span className="text-xs font-semibold text-slate-200 truncate">
+              Filtros
+            </span>
+            {activeCount > 0 ? (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-semibold text-orange-300 shrink-0">
+                {activeCount}
+              </span>
+            ) : typeof shownCount === 'number' && typeof totalCount === 'number' ? (
+              <span className="text-[11px] font-mono text-slate-400 truncate">
+                · {shownCount}/{totalCount}
+              </span>
+            ) : null}
+          </div>
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-orange-400 shrink-0">
+            <span>Ajustar</span>
+          </span>
+        </button>
+
+        {/* Desktop trigger -> inline collapsible panel */}
+        <button
+          type="button"
+          onClick={() => setIsExpanded((prev) => !prev)}
+          aria-expanded={isExpanded}
+          title={
+            isExpanded
+              ? 'Plegar bloque de filtros de tabla'
+              : 'Abrir bloque de filtros de tabla'
+          }
+          className="hidden sm:flex flex-1 min-w-0 items-center justify-between gap-2 text-left group py-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Filter className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 group-hover:text-white transition-colors truncate">
+              Filtros de tabla
+            </span>
+            {activeCount > 0 && (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-semibold text-orange-300 shrink-0">
+                {activeCount} {activeCount === 1 ? 'activo' : 'activos'}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {typeof shownCount === 'number' && typeof totalCount === 'number' && (
+              <span className="text-[11px] font-mono text-slate-400">
+                Mostrando{' '}
+                <strong className="text-slate-200">{shownCount}</strong>
+                {' de '}
+                <strong className="text-slate-300">{totalCount}</strong>{' '}
+                {unitLabel}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 group-hover:text-orange-300 transition-colors">
+              <span>{isExpanded ? 'Ocultar' : 'Abrir'}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                  isExpanded ? 'rotate-180 text-orange-400' : ''
+                }`}
+              />
+            </span>
+          </div>
+        </button>
+
+        {activeCount > 0 && (
+          <button
+            type="button"
+            onClick={handleReset}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#0B1120] hover:bg-[#1E293B] border border-[#1E293B] text-[11px] font-medium text-slate-300 hover:text-orange-300 transition-colors shrink-0"
+            title="Restablecer todos los filtros de tabla"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Limpiar</span>
+          </button>
+        )}
+      </div>
+
+      {/* Removable Active Filter Chips Strip (visible even while collapsed / closed) */}
+      {activeChips.length > 0 && (
+        <div className="mt-2 pt-2 border-t border-[#1E293B]/60 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {activeChips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              onClick={() => onChange(chip.clear(filters))}
+              title={`Quitar filtro: ${chip.label}`}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-500/12 hover:bg-orange-500/20 border border-orange-500/30 text-[11px] font-medium text-orange-300 transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>{chip.label}</span>
+              <X className="w-3 h-3 opacity-80" />
+            </button>
+          ))}
         </div>
       )}
+
+      {/* Desktop Inline Expanded Controls */}
+      {isExpanded && (
+        <div className="hidden sm:block mt-2.5 pt-2.5 border-t border-[#1E293B]/80 space-y-2.5">
+          {filterControlsBody}
+        </div>
+      )}
+
+      {/* Mobile Slide-Up Bottom Sheet */}
+      <MobileFilterBottomSheet
+        open={mobileSheetOpen}
+        onClose={() => setMobileSheetOpen(false)}
+        title="Filtros de tabla"
+        activeCount={activeCount}
+        shownCount={shownCount}
+        totalCount={totalCount}
+        unitLabel={unitLabel}
+        onReset={handleReset}
+      >
+        {filterControlsBody}
+      </MobileFilterBottomSheet>
     </div>
   );
 };

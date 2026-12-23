@@ -5,6 +5,7 @@ import type {
 } from './dailySummaryAnalytics';
 
 export type DailySummaryEntityScope = 'all' | 'player' | 'team';
+export type HomeLayoutPreference = 'stacked' | 'tabs';
 
 export type HomeKpiId =
   | 'top_form_player'
@@ -100,6 +101,8 @@ export function normalizeHomeKpiOrder(raw: unknown): HomeKpiId[] {
 }
 
 export interface DailySummaryConfigValues {
+  defaultHomeLayout: HomeLayoutPreference;
+  allowUserHomeLayoutSwitch: boolean;
   defaultDeviationsMode: DeviationsReferenceMode;
   defaultEntityScope: DailySummaryEntityScope;
   defaultWindowSize: WindowSize;
@@ -128,6 +131,8 @@ export const DAILY_SUMMARY_CONFIG_BOUNDS = {
 } as const;
 
 export const DEFAULT_DAILY_SUMMARY_CONFIG_VALUES: DailySummaryConfigValues = {
+  defaultHomeLayout: 'stacked',
+  allowUserHomeLayoutSwitch: true,
   defaultDeviationsMode: 'form',
   defaultEntityScope: 'all',
   defaultWindowSize: 5,
@@ -182,9 +187,19 @@ export function normalizeDailySummaryConfig(raw: unknown): DailySummaryConfig {
       ? obj.defaultDirection
       : 'balanced';
 
+  const defaultHomeLayout: HomeLayoutPreference =
+    obj.defaultHomeLayout === 'tabs' ? 'tabs' : 'stacked';
+
+  const allowUserHomeLayoutSwitch =
+    typeof obj.allowUserHomeLayoutSwitch === 'boolean'
+      ? obj.allowUserHomeLayoutSwitch
+      : DEFAULT_DAILY_SUMMARY_CONFIG_VALUES.allowUserHomeLayoutSwitch;
+
   const updatedAtRaw = Number(obj.updatedAt);
 
   return {
+    defaultHomeLayout,
+    allowUserHomeLayoutSwitch,
     defaultDeviationsMode,
     defaultEntityScope,
     defaultWindowSize,

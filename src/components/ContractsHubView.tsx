@@ -92,6 +92,14 @@ import {
   useResolvedSubmenus,
   useSectionTitle,
 } from '../context/SidebarMenuConfigContext';
+import {
+  buildVisibleContractsPrimaryBlocks,
+  getContractsPrimaryBlock,
+  isPayrollCbaSubTab,
+  resolveContractsBlockTargetTab,
+  type ContractsPrimaryBlockId,
+  type PayrollCbaSubTabId,
+} from '../utils/contractsNavigation';
 
 import { normalizeSearchText } from '../utils/analytics';
 
@@ -241,12 +249,44 @@ export function ContractsHubView({
   const [activeTab, setActiveTab] = useState<ContractsTab>(
     () => resolvedSubmenus.defaultTabId
   );
+  const [lastPayrollCbaSubTab, setLastPayrollCbaSubTab] =
+    useState<PayrollCbaSubTabId>('sheets');
 
   useEffect(() => {
     if (!resolvedSubmenus.visibleItems.some((tab) => tab.id === activeTab)) {
       setActiveTab(resolvedSubmenus.defaultTabId);
     }
   }, [resolvedSubmenus, activeTab]);
+
+  useEffect(() => {
+    if (isPayrollCbaSubTab(activeTab)) {
+      setLastPayrollCbaSubTab(activeTab);
+    }
+  }, [activeTab]);
+
+  const primaryBlocks = useMemo(
+    () => buildVisibleContractsPrimaryBlocks(resolvedSubmenus.visibleItems),
+    [resolvedSubmenus.visibleItems]
+  );
+
+  const activePrimaryBlockId: ContractsPrimaryBlockId =
+    getContractsPrimaryBlock(activeTab);
+
+  const activeBlockDef = useMemo(
+    () =>
+      primaryBlocks.find((b) => b.id === activePrimaryBlockId) ||
+      primaryBlocks[0] ||
+      null,
+    [primaryBlocks, activePrimaryBlockId]
+  );
+
+  const submenuIconById = useMemo(() => {
+    const map = new Map<ContractsTab, typeof Layers>();
+    for (const item of baseContractsTabs) {
+      map.set(item.id, item.icon);
+    }
+    return map;
+  }, [baseContractsTabs]);
 
   // Tab: Centro de Fichajes (lazy loaded on demand)
   const [transactionsData, setTransactionsData] =
@@ -1277,129 +1317,223 @@ export function ContractsHubView({
     ? estimateLuxuryTaxBill(selectedTeamSheet.activePayroll, th)
     : 0;
 
+  const isHeaderRefreshing =
+    activeTab === 'transactions' ? loading || transactionsLoading : loading;
+
+  const handleUnifiedRefresh = () => {
+    onRefresh();
+    if (activeTab === 'transactions') {
+      void fetchTransactions(true);
+    }
+  };
+
+  const renderPrimaryBlockIcon = (blockId: ContractsPrimaryBlockId) => {
+    if (blockId === 'transactions') return Briefcase;
+    if (blockId === 'trademachine') return ArrowLeftRight;
+    return Layers;
+  };
+
+  const showLeaguePayrollKpis = activeTab === 'sheets' || activeTab === 'guide';
+
   return (
-    <div className="space-y-5">
-      {/* Header Banner */}
+    <div className="space-y-4">
+      {/* Compact Editorial Header & Unified Actions */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-slate-400 flex-wrap">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-xs text-slate-400 flex-wrap font-mono tabular-nums">
             <DollarSign className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>Convenio Colectivo CBA 2023</span>
+            <span className="font-sans">CBA 2023</span>
             <span aria-hidden="true">·</span>
-            <span>Temporada 2026–27</span>
+            <span className="font-sans">2026–27</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums">
-              Cap {formatSalaryShort(th.salaryCap)} / Tax {formatSalaryShort(th.luxuryTax)} / 2º Apron {formatSalaryShort(th.secondApron)}
-            </span>
+            <span>Cap {formatSalaryShort(th.salaryCap)}</span>
+            <span aria-hidden="true">·</span>
+            <span>Tax {formatSalaryShort(th.luxuryTax)}</span>
+            <span aria-hidden="true">·</span>
+            <span>1º Apron {formatSalaryShort(th.firstApron)}</span>
+            <span aria-hidden="true">·</span>
+            <span>2º Apron {formatSalaryShort(th.secondApron)}</span>
           </div>
-          <h2 className="font-display text-xl md:text-2xl font-bold text-slate-100 mt-1">
+          <h2 className="font-display text-xl md:text-2xl font-bold text-slate-100 mt-0.5">
             {sectionTitle}
           </h2>
-          <p className="text-xs text-slate-400 mt-1 max-w-3xl">
-            Nóminas plurianuales oficiales de las 30 franquicias, guía interactiva de Aprons y simulador de traspasos (2 a 4 equipos) con validación real del CBA y exportación PNG.
-          </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <button
             type="button"
-            onClick={onRefresh}
-            disabled={loading}
-            className="h-9 px-3 rounded-lg bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/50 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50"
+            onClick={handleUnifiedRefresh}
+            disabled={isHeaderRefreshing}
+            className="h-10 px-3.5 rounded-lg bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/50 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Actualizar datos
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${isHeaderRefreshing ? 'animate-spin' : ''}`}
+            />
+            <span>Actualizar</span>
           </button>
-          <ExportImageButton onBuildImage={handleExportSnapshot} />
+          <ExportImageButton
+            onBuildImage={handleExportSnapshot}
+            label={activeTab === 'trademachine' ? 'Exportar traspaso' : 'Exportar PNG'}
+            copyLabel="Copiar"
+            showCopyLabel={activeTab === 'trademachine'}
+            disabled={activeTab === 'trademachine' && !tradeEvaluation.hasAnyPlayers}
+            title={
+              activeTab === 'trademachine' && !tradeEvaluation.hasAnyPlayers
+                ? 'Selecciona al menos un jugador o ronda del Draft para exportar el traspaso'
+                : 'Descargar tarjeta PNG con marca de agua de RadarNBA'
+            }
+          />
         </div>
       </div>
 
-      {/* 4-Column KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#1E293B]">
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Nómina media de liga</div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="font-mono tabular-nums text-2xl font-bold text-emerald-400">
-              {formatSalaryShort(summary?.avgTeamPayroll || 0)}
-            </span>
-            <span className="text-xs text-slate-400">por equipo</span>
+      {/* Unified 3-Block Navigation + Clean Segmented Sub-Navigation */}
+      <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden">
+        <div className="px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+          <div
+            role="tablist"
+            aria-label="Bloques principales de Contratos y Trade Machine"
+            className="inline-flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg overflow-x-auto max-w-full"
+          >
+            {primaryBlocks.map((block) => {
+              const active = activePrimaryBlockId === block.id;
+              const Icon = renderPrimaryBlockIcon(block.id);
+              const badgeCount =
+                block.id === 'payroll_cba' && tpeSummary.totalActiveCount > 0
+                  ? null
+                  : block.id === 'transactions' && transactionsData?.summary.totalTransactions
+                  ? transactionsData.summary.totalTransactions
+                  : null;
+              return (
+                <button
+                  key={block.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() =>
+                    setActiveTab(
+                      resolveContractsBlockTargetTab(block, lastPayrollCbaSubTab)
+                    )
+                  }
+                  className={`h-10 px-4 rounded-md text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                    active
+                      ? 'bg-orange-500 text-slate-950 shadow-sm'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{block.label}</span>
+                  {badgeCount !== null && (
+                    <span
+                      className={`font-mono tabular-nums text-[11px] ${
+                        active ? 'text-slate-900/80' : 'text-slate-400'
+                      }`}
+                    >
+                      {badgeCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums">
-            {summary?.officialContractsCount || 0} oficiales · {summary?.totalPlayers || 0} contratos
-          </div>
-        </div>
 
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Equipos sobre el 2º Apron</div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="font-mono tabular-nums text-2xl font-bold text-rose-400">
-              {summary?.tierCounts.second_apron || 0}
-            </span>
-            <span className="text-xs text-slate-400">franquicias</span>
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            Match 100% estricto y sin agregación
-          </div>
-        </div>
-
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Equipos en Impuesto de Lujo</div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="font-mono tabular-nums text-2xl font-bold text-amber-300">
-              {(summary?.tierCounts.luxury_tax || 0) +
-                (summary?.tierCounts.first_apron || 0) +
-                (summary?.tierCounts.second_apron || 0)}
-            </span>
-            <span className="text-xs text-slate-400">pagadores</span>
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums">
-            Por encima de {formatSalaryShort(th.luxuryTax)}
-          </div>
-        </div>
-
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Equipos bajo el Salary Cap</div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="font-mono tabular-nums text-2xl font-bold text-sky-300">
-              {(summary?.tierCounts.under_cap || 0) +
-                (summary?.tierCounts.under_floor || 0)}
-            </span>
-            <span className="text-xs text-slate-400">con Cap Space</span>
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            Capacidad directa para absorber salarios
-          </div>
+          {activeBlockDef && activeBlockDef.subTabs.length > 1 && (
+            <div
+              role="tablist"
+              aria-label={`Subsecciones de ${activeBlockDef.label}`}
+              className="inline-flex items-center gap-1 border-l-0 sm:border-l sm:border-[#1E293B] sm:pl-3 overflow-x-auto max-w-full"
+            >
+              {activeBlockDef.subTabs.map((subTab) => {
+                const subActive = activeTab === subTab.id;
+                const SubIcon = submenuIconById.get(subTab.id) || Layers;
+                const subCount =
+                  subTab.id === 'sheets' && teamsList.length > 0
+                    ? teamsList.length
+                    : subTab.id === 'tpe' && tpeSummary.totalActiveCount > 0
+                    ? tpeSummary.totalActiveCount
+                    : null;
+                return (
+                  <button
+                    key={subTab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={subActive}
+                    onClick={() => setActiveTab(subTab.id)}
+                    className={`h-9 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                      subActive
+                        ? 'bg-[#1E293B] text-orange-300 border border-orange-500/35'
+                        : 'text-slate-400 hover:text-slate-100 hover:bg-[#0B1120]/70 border border-transparent'
+                    }`}
+                  >
+                    <SubIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{subTab.label}</span>
+                    {subCount !== null && (
+                      <span
+                        className={`font-mono tabular-nums text-[11px] ${
+                          subActive ? 'text-orange-200/90' : 'text-slate-500'
+                        }`}
+                      >
+                        {subCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Hub Tabs Navigation */}
-      <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-3">
-        <div className="inline-flex items-center gap-1.5 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg overflow-x-auto max-w-full">
-          {resolvedSubmenus.visibleItems.map((tab) => {
-            const active = activeTab === tab.id;
-            const Icon = tab.icon;
-            const displayLabel =
-              tab.id === 'tpe' && tpeSummary.totalActiveCount > 0
-                ? `${tab.label} (${tpeSummary.totalActiveCount})`
-                : tab.label;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`h-9 px-4 rounded-md text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
-                  active
-                    ? 'bg-orange-500 text-slate-950 shadow-sm'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                <span>{displayLabel}</span>
-              </button>
-            );
-          })}
+      {/* Contextual, Noise-Free League Payroll KPI Strip (only for Cap Sheets & CBA Guide) */}
+      {showLeaguePayrollKpis && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#1E293B]">
+          <div className="px-3.5 py-2.5">
+            <div className="text-[11px] text-slate-400">Nómina media</div>
+            <div className="mt-0.5 flex items-baseline gap-2">
+              <span className="font-mono tabular-nums text-lg font-bold text-emerald-400">
+                {formatSalaryShort(summary?.avgTeamPayroll || 0)}
+              </span>
+              <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                {summary?.officialContractsCount || 0} oficiales
+              </span>
+            </div>
+          </div>
+
+          <div className="px-3.5 py-2.5">
+            <div className="text-[11px] text-slate-400">Sobre 2º Apron</div>
+            <div className="mt-0.5 flex items-baseline gap-2">
+              <span className="font-mono tabular-nums text-lg font-bold text-rose-400">
+                {summary?.tierCounts.second_apron || 0}
+              </span>
+              <span className="text-[11px] text-slate-500">Match 100% · sin agregar</span>
+            </div>
+          </div>
+
+          <div className="px-3.5 py-2.5">
+            <div className="text-[11px] text-slate-400">Impuesto de Lujo</div>
+            <div className="mt-0.5 flex items-baseline gap-2">
+              <span className="font-mono tabular-nums text-lg font-bold text-amber-300">
+                {(summary?.tierCounts.luxury_tax || 0) +
+                  (summary?.tierCounts.first_apron || 0) +
+                  (summary?.tierCounts.second_apron || 0)}
+              </span>
+              <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                &gt; {formatSalaryShort(th.luxuryTax)}
+              </span>
+            </div>
+          </div>
+
+          <div className="px-3.5 py-2.5">
+            <div className="text-[11px] text-slate-400">Bajo Salary Cap</div>
+            <div className="mt-0.5 flex items-baseline gap-2">
+              <span className="font-mono tabular-nums text-lg font-bold text-sky-300">
+                {(summary?.tierCounts.under_cap || 0) +
+                  (summary?.tierCounts.under_floor || 0)}
+              </span>
+              <span className="text-[11px] text-slate-500">Con Cap Space</span>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* ========================================================================= */}
       {/* TAB: INVENTARIO OFICIAL DE TRADE EXCEPTIONS (TPE) — LAZY                  */}
@@ -1619,8 +1753,8 @@ export function ContractsHubView({
                   </div>
                 </div>
 
-                {/* Local Cap Sheet View Switcher: 2026-27 Current vs 2026-2030 Interactive War Room (Zero New Hub Tabs) */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                {/* Local Cap Sheet View Switcher: 2026-27 Current vs 2026-2030 Interactive War Room */}
+                <div className="flex items-center justify-between gap-2.5 flex-wrap">
                   <div
                     className="inline-flex items-center gap-1 p-0.5 bg-[#0B1120] border border-[#1E293B] rounded-lg self-start"
                     role="group"
@@ -1630,34 +1764,28 @@ export function ContractsHubView({
                       type="button"
                       onClick={() => setCapSheetSubMode('current')}
                       aria-pressed={capSheetSubMode === 'current'}
-                      className={`h-8 px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                      className={`h-8 px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                         capSheetSubMode === 'current'
                           ? 'bg-orange-500 text-slate-950 shadow-sm'
                           : 'text-slate-300 hover:text-white'
                       }`}
                     >
-                      Nómina 2026–27
+                      Resumen 26–27
                     </button>
                     <button
                       type="button"
                       onClick={() => setCapSheetSubMode('multiyear')}
                       aria-pressed={capSheetSubMode === 'multiyear'}
-                      className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                         capSheetSubMode === 'multiyear'
                           ? 'bg-orange-500 text-slate-950 shadow-sm'
                           : 'text-slate-300 hover:text-white'
                       }`}
                     >
                       <Calendar className="w-3.5 h-3.5 shrink-0" />
-                      <span>Horizonte 2026–2030 y Rondas</span>
+                      <span>War Room 26–30 y Rondas</span>
                     </button>
                   </div>
-
-                  <span className="text-[11px] text-slate-400">
-                    {capSheetSubMode === 'multiyear'
-                      ? 'Simula aceptar/rechazar PO y TO en vivo · Cruce con Draft 2027–2033'
-                      : 'Termómetro CBA, excepciones activas, TPEs y eficiencia 2026–27'}
-                  </span>
                 </div>
 
                 {capSheetSubMode === 'multiyear' ? (
@@ -1802,33 +1930,33 @@ export function ContractsHubView({
                 </div>
 
                 {/* Active Team Trade Exceptions (TPE) Block */}
-                <div className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-4 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Ticket className="w-4 h-4 text-orange-400 shrink-0" />
-                      <h4 className="text-xs font-bold text-slate-100">
-                        Trade Exceptions activas (TPE)
-                      </h4>
-                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                        · {(selectedTeamSheet.tradeExceptions || []).length} vigente
-                        {(selectedTeamSheet.tradeExceptions || []).length === 1 ? '' : 's'}
-                        {(selectedTeamSheet.totalTradeExceptionAmount || 0) > 0
-                          ? ` · Total ${formatSalaryCompact(selectedTeamSheet.totalTradeExceptionAmount || 0)}`
-                          : ''}
-                      </span>
+                {selectedTeamSheet.tradeExceptions &&
+                selectedTeamSheet.tradeExceptions.length > 0 ? (
+                  <div className="bg-[#0B1120] border border-[#1E293B] rounded-lg p-3.5 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Ticket className="w-4 h-4 text-orange-400 shrink-0" />
+                        <h4 className="text-xs font-bold text-slate-100">
+                          Trade Exceptions activas (TPE)
+                        </h4>
+                        <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                          · {selectedTeamSheet.tradeExceptions.length} vigente
+                          {selectedTeamSheet.tradeExceptions.length === 1 ? '' : 's'}
+                          {(selectedTeamSheet.totalTradeExceptionAmount || 0) > 0
+                            ? ` · Total ${formatSalaryCompact(selectedTeamSheet.totalTradeExceptionAmount || 0)}`
+                            : ''}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('tpe')}
+                        className="text-[11px] font-semibold text-orange-300 hover:text-orange-200 inline-flex items-center gap-1 self-start sm:self-auto whitespace-nowrap"
+                      >
+                        Ver inventario global
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('tpe')}
-                      className="text-[11px] font-semibold text-orange-300 hover:text-orange-200 inline-flex items-center gap-1 self-start sm:self-auto"
-                    >
-                      Ver mapa global de la liga
-                      <ArrowRight className="w-3 h-3" />
-                    </button>
-                  </div>
 
-                  {selectedTeamSheet.tradeExceptions &&
-                  selectedTeamSheet.tradeExceptions.length > 0 ? (
                     <div className="divide-y divide-[#1E293B]/70 border-t border-[#1E293B]">
                       {selectedTeamSheet.tradeExceptions.map((tpe) => {
                         const lifePct = computeTpeLifeRemainingPct(
@@ -1914,12 +2042,23 @@ export function ContractsHubView({
                         );
                       })}
                     </div>
-                  ) : (
-                    <p className="text-xs text-slate-400 pt-1 border-t border-[#1E293B]">
-                      {selectedTeamSheet.teamName} no dispone de Trade Exceptions activas en el registro oficial de esta temporada.
-                    </p>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 py-2 px-3 rounded-lg bg-[#0B1120]/70 border border-[#1E293B]/80 text-xs text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Ticket className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span>Sin Trade Exceptions activas para {selectedTeamSheet.teamAbbr}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('tpe')}
+                      className="text-[11px] font-semibold text-orange-300 hover:text-orange-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      Inventario global
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
 
                 {/* Player Salary Table with Current vs Multi-Year Switch */}
                 <div className="space-y-3">
@@ -1942,26 +2081,26 @@ export function ContractsHubView({
                         type="button"
                         onClick={() => setRosterTableView('current')}
                         aria-pressed={rosterTableView === 'current'}
-                        className={`h-7 px-3 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        className={`h-7 px-3 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                           rosterTableView === 'current'
                             ? 'bg-orange-500 text-slate-950'
                             : 'text-slate-300 hover:text-white'
                         }`}
                       >
-                        Vista 26–27 y Eficiencia
+                        Eficiencia 26–27
                       </button>
                       <button
                         type="button"
                         onClick={() => setRosterTableView('multiyear')}
                         aria-pressed={rosterTableView === 'multiyear'}
-                        className={`h-7 px-3 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+                        className={`h-7 px-3 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
                           rosterTableView === 'multiyear'
                             ? 'bg-orange-500 text-slate-950'
                             : 'text-slate-300 hover:text-white'
                         }`}
                       >
                         <Calendar className="w-3 h-3" />
-                        Plurianual (26–30)
+                        Salarios 26–30
                       </button>
                     </div>
                   </div>
@@ -2314,19 +2453,6 @@ export function ContractsHubView({
                   <RotateCcw className="w-3.5 h-3.5" />
                   Limpiar traspaso
                 </button>
-                <ExportImageButton
-                  onBuildImage={handleExportSnapshot}
-                  label="Exportar imagen"
-                  copyLabel="Copiar imagen"
-                  showCopyLabel
-                  compactOnMobile={false}
-                  disabled={!tradeEvaluation.hasAnyPlayers}
-                  title={
-                    tradeEvaluation.hasAnyPlayers
-                      ? 'Descargar imagen PNG del traspaso con marca de agua de RadarNBA'
-                      : 'Selecciona al menos un jugador o ronda del Draft para exportar el traspaso'
-                  }
-                />
               </div>
             </div>
 
@@ -2433,41 +2559,31 @@ export function ContractsHubView({
               </div>
             </div>
 
-            {tradeEvaluation.hasAnyPlayers && (
+            {tradeEvaluation.hasAnyPlayers && onSimulateTradeInPlayoffs && teams.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {onSimulateTradeInPlayoffs && teams.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={tradeModeStrict && !tradeEvaluation.isOverallValid}
-                    onClick={() => {
-                      const scenario = buildTradePlayoffsScenario({
-                        evaluation: tradeEvaluation,
-                        teams,
-                        players,
-                        seasonLabel: th.seasonLabel || '2026-27',
-                        iterations: 1500,
-                      });
-                      onSimulateTradeInPlayoffs(scenario);
-                    }}
-                    title={
-                      tradeModeStrict && !tradeEvaluation.isOverallValid
-                        ? 'Corrige las infracciones CBA o cambia a Modo Libre (Sandbox) para simular el impacto en Playoffs'
-                        : 'Abrir el Simulador de Playoffs Bo7 con el impacto Pre vs Post de este traspaso'
-                    }
-                    className="h-9 px-3.5 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
-                  >
-                    <GitBranch className="w-3.5 h-3.5 shrink-0" />
-                    <span>Simular Playoffs con este traspaso</span>
-                  </button>
-                )}
-                <ExportImageButton
-                  onBuildImage={handleExportSnapshot}
-                  label="Exportar PNG"
-                  copyLabel="Copiar"
-                  showCopyLabel
-                  compactOnMobile={false}
-                  title="Descargar tarjeta PNG del traspaso con marca de agua de RadarNBA"
-                />
+                <button
+                  type="button"
+                  disabled={tradeModeStrict && !tradeEvaluation.isOverallValid}
+                  onClick={() => {
+                    const scenario = buildTradePlayoffsScenario({
+                      evaluation: tradeEvaluation,
+                      teams,
+                      players,
+                      seasonLabel: th.seasonLabel || '2026-27',
+                      iterations: 1500,
+                    });
+                    onSimulateTradeInPlayoffs(scenario);
+                  }}
+                  title={
+                    tradeModeStrict && !tradeEvaluation.isOverallValid
+                      ? 'Corrige las infracciones CBA o cambia a Modo Libre (Sandbox) para simular el impacto en Playoffs'
+                      : 'Abrir el Simulador de Playoffs Bo7 con el impacto Pre vs Post de este traspaso'
+                  }
+                  className="h-9 px-3.5 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <GitBranch className="w-3.5 h-3.5 shrink-0" />
+                  <span>Simular Playoffs con este traspaso</span>
+                </button>
               </div>
             )}
           </div>

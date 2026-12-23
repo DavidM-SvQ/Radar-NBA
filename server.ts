@@ -31,8 +31,30 @@ async function startServer() {
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
+      const assetsPath = path.resolve(distPath, 'assets');
+      if (fs.existsSync(assetsPath)) {
+        app.use(
+          '/assets',
+          express.static(assetsPath, {
+            maxAge: '365d',
+            immutable: true,
+            etag: true,
+          })
+        );
+      }
+      app.use(
+        express.static(distPath, {
+          maxAge: '5m',
+          etag: true,
+          setHeaders(res, filePath) {
+            if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        })
+      );
       app.get('*', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.resolve(distPath, 'index.html'));
       });
     }
@@ -44,6 +66,17 @@ async function startServer() {
       scoutingEngine.startAutoDailyChronicleScheduler();
     }
   });
+
+  const gracefulShutdown = (signal: string) => {
+    console.log(`[RadarNBA] ${signal} received, closing HTTP server...`);
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 5000).unref();
+  };
+
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 startServer().catch((err) => {

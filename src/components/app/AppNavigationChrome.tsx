@@ -1,12 +1,17 @@
-import { useEffect, useRef, useState, type ComponentType, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type Dispatch, type SetStateAction } from "react";
 import {
   Activity,
+  Bell,
+  BellRing,
   BookOpen,
   CalendarDays,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Clock,
   Compass,
   Gamepad2,
+  Layers,
   LayoutGrid,
   Lock,
   Menu,
@@ -31,9 +36,20 @@ import type {
   ExperienceMode,
   ScoreboardGame,
 } from "../../types/nba";
+import {
+  HOME_LAYOUT_CHANGE_EVENT,
+  filterAvailableRecentSections,
+  persistCollapsedSidebarGroups,
+  persistUserHomeLayoutOverride,
+  readCollapsedSidebarGroups,
+  readUserHomeLayoutOverride,
+  resolveEffectiveHomeLayout,
+  type HomeLayoutMode,
+} from "../../utils/navigationUxPrefs";
 import { TeamLogo } from "../NbaVisuals";
 import { PWAInstallButton } from "../pwa/PWAInstallButton";
 import { SpecialEventBrandEmblem } from "../SpecialEventPixelArt";
+import { UserHeaderButton } from "../auth/UserHeaderButton";
 import {
   GlobalCommandPalette,
   preloadSectionChunk,
@@ -67,10 +83,12 @@ export interface AppSidebarAndMobileDrawerProps {
   v3NavGroups: V3NavGroup[];
   orderedVisibleNavItems: NavItemMeta[];
   recentCompletedScoreboard: RecentCompletedScoreboard;
+  recentSections?: ActiveSection[];
   mobileMenuOpen: boolean;
   gamesEnabled: boolean;
   watchlistCount: number;
   setMobileMenuOpen: Dispatch<SetStateAction<boolean>>;
+  setCommandPaletteOpen?: Dispatch<SetStateAction<boolean>>;
   handleToggleV3Sidebar: () => void;
   handleChangeExperienceMode: (mode: ExperienceMode) => void;
   handleNavigateSection: (section: ActiveSection, opts?: { replace?: boolean }) => void;
@@ -88,10 +106,12 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
     v3NavGroups,
     orderedVisibleNavItems,
     recentCompletedScoreboard,
+    recentSections = [],
     mobileMenuOpen,
     gamesEnabled,
     watchlistCount,
     setMobileMenuOpen,
+    setCommandPaletteOpen,
     handleToggleV3Sidebar,
     handleChangeExperienceMode,
     handleNavigateSection,
@@ -100,6 +120,72 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
   const { density, setDensity } = useVisualDensity();
   const { colorMode, setColorMode } = useColorMode();
   const [mobileScoreboardExpanded, setMobileScoreboardExpanded] = useState(false);
+  const [launcherQuery, setLauncherQuery] = useState('');
+  const [collapsedGroupIds, setCollapsedGroupIds] = useState<string[]>(() =>
+    readCollapsedSidebarGroups()
+  );
+
+  useEffect(() => {
+    if (!mobileMenuOpen) {
+      setLauncherQuery('');
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileMenuOpen, setMobileMenuOpen]);
+
+  const toggleGroupCollapsed = (groupId: string) => {
+    setCollapsedGroupIds((prev) => {
+      const next = prev.includes(groupId)
+        ? prev.filter((id) => id !== groupId)
+        : [...prev, groupId];
+      persistCollapsedSidebarGroups(next);
+      return next;
+    });
+  };
+
+  const navItemById = useMemo(() => {
+    const map = new Map<ActiveSection, NavItemMeta>();
+    for (const item of orderedVisibleNavItems) {
+      map.set(item.id, item);
+    }
+    map.set('my_nba', { id: 'my_nba', label: 'Mi NBA', icon: Star, count: watchlistCount > 0 ? watchlistCount : undefined });
+    if (gamesEnabled) {
+      map.set('games', { id: 'games', label: 'Juegos NBA', icon: Gamepad2 });
+    }
+    return map;
+  }, [orderedVisibleNavItems, watchlistCount, gamesEnabled]);
+
+  const recentNavItems = useMemo(() => {
+    const available = new Set<ActiveSection>(Array.from(navItemById.keys()));
+    const ids = filterAvailableRecentSections(recentSections, available, activeSection, 4);
+    return ids
+      .map((id) => navItemById.get(id))
+      .filter((item): item is NavItemMeta => Boolean(item));
+  }, [recentSections, navItemById, activeSection]);
+
+  const normalizedLauncherQuery = launcherQuery.trim().toLowerCase();
+  const filteredMobileGroups = useMemo(() => {
+    if (!normalizedLauncherQuery) return v3NavGroups;
+    return v3NavGroups
+      .map((group) => ({
+        ...group,
+        items: group.items.filter(
+          (item) =>
+            item.label.toLowerCase().includes(normalizedLauncherQuery) ||
+            group.label.toLowerCase().includes(normalizedLauncherQuery)
+        ),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [v3NavGroups, normalizedLauncherQuery]);
 
   return (
     <>
@@ -219,10 +305,16 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
           <nav
             aria-label="Navegación principal"
             className={`flex-1 overflow-y-auto ${
-              v3SidebarCollapsed ? 'px-2 py-3 space-y-3' : 'px-3 py-3 space-y-4'
+              v3SidebarCollapsed ? 'px-2 py-3 space-y-3' : 'px-3 py-3 space-y-3.5'
             }`}
           >
-            {v3NavGroups.map((group, gIdx) => (
+            {v3NavGroups.map((group, gIdx) => {
+              const hasActiveItem = group.items.some((i) => i.id === activeSection);
+              const isGroupCollapsed =
+                !v3SidebarCollapsed &&
+                !hasActiveItem &&
+                collapsedGroupIds.includes(group.id);
+              return (
               <div
                 key={group.id}
                 className={
@@ -232,12 +324,22 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                 }
               >
                 {!v3SidebarCollapsed && (
-                  <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.11em] text-slate-500">
-                    {group.label}
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => toggleGroupCollapsed(group.id)}
+                    aria-expanded={!isGroupCollapsed}
+                    className="w-full px-2.5 pb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.11em] text-slate-500 hover:text-slate-300 transition-colors"
+                  >
+                    <span>{group.label}</span>
+                    {isGroupCollapsed ? (
+                      <ChevronRight className="w-3 h-3 text-slate-500" />
+                    ) : (
+                      <ChevronDown className="w-3 h-3 text-slate-500/70" />
+                    )}
+                  </button>
                 )}
 
-                {group.items.map((item) => {
+                {!isGroupCollapsed && group.items.map((item) => {
                   const Icon = item.icon;
                   const active = activeSection === item.id;
                   return (
@@ -306,7 +408,8 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                   );
                 })}
               </div>
-            ))}
+              );
+            })}
           </nav>
 
           {/* Clean Discreet Admin Footer */}
@@ -498,17 +601,27 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
         </aside>
       )}
 
-      {/* Mobile Navigation Drawer */}
+      {/* Mobile Visual Launcher Sheet ("Más vistas") */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Explorar secciones de RadarNBA"
+        >
           <div
-            className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-black/70 backdrop-blur-[2px]"
             onClick={() => setMobileMenuOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-72 max-w-[85vw] bg-[#0F172A] border-r border-[#1E293B] h-[100dvh] max-h-[100dvh] flex flex-col pb-safe overflow-hidden">
-            {/* Compact Header */}
-            <div className="h-12 px-3.5 flex items-center justify-between border-b border-[#1E293B] shrink-0">
+          <div className="relative z-10 w-full max-h-[88dvh] bg-[#0F172A] border-t border-[#283548] rounded-t-2xl shadow-2xl flex flex-col pb-safe overflow-hidden">
+            {/* Drag Handle */}
+            <div className="pt-2.5 pb-1 flex justify-center shrink-0">
+              <span className="w-10 h-1 rounded-full bg-slate-600/70" aria-hidden="true" />
+            </div>
+
+            {/* Launcher Header */}
+            <div className="px-4 pb-2.5 flex items-center justify-between gap-2 border-b border-[#1E293B] shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <SpecialEventBrandEmblem />
                 <span className="font-display text-sm font-bold text-slate-100 whitespace-nowrap">
@@ -520,172 +633,173 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                     'RadarNBA'
                   )}
                 </span>
-              </div>
-              <button
-                type="button"
-                aria-label="Cerrar menú"
-                onClick={() => setMobileMenuOpen(false)}
-                className="w-9 h-9 -mr-1.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white active:bg-[#131C2E]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Single-Row Icon-Only Utility Strip: Detalle · Densidad · Color | Mi NBA · Juegos */}
-            <div className="px-2.5 py-2 border-b border-[#1E293B] bg-[#0B1120]/60 flex items-center justify-between gap-1.5 shrink-0">
-              <div className="flex items-center gap-1.5">
-                {/* Nivel de detalle (icono) */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleChangeExperienceMode(
-                      experienceMode === 'simple' ? 'advanced' : 'simple'
-                    )
-                  }
-                  aria-pressed={experienceMode === 'advanced'}
-                  aria-label={
-                    experienceMode === 'advanced'
-                      ? 'Nivel de detalle: Avanzado. Pulsar para cambiar a Sencillo.'
-                      : 'Nivel de detalle: Sencillo. Pulsar para cambiar a Avanzado.'
-                  }
-                  title={
-                    experienceMode === 'advanced'
-                      ? 'Detalle: Avanzado (pulsa para Sencillo)'
-                      : 'Detalle: Sencillo (pulsa para Avanzado)'
-                  }
-                  className={`w-9 h-9 inline-flex items-center justify-center rounded-lg border transition-colors ${
-                    experienceMode === 'advanced'
-                      ? 'bg-orange-500/20 border-orange-400/50 text-orange-300'
-                      : 'bg-[#131C2E] border-[#1E293B] text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {experienceMode === 'advanced' ? (
-                    <SlidersHorizontal className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <BookOpen className="w-4 h-4 shrink-0" />
-                  )}
-                </button>
-
-                {/* Densidad visual (icono) */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDensity(density === 'compact' ? 'editorial' : 'compact')
-                  }
-                  aria-pressed={density === 'compact'}
-                  aria-label={
-                    density === 'compact'
-                      ? 'Densidad: Compacta Pro. Pulsar para Editorial.'
-                      : 'Densidad: Editorial. Pulsar para Compacta Pro.'
-                  }
-                  title={
-                    density === 'compact'
-                      ? 'Densidad: Compacta Pro (pulsa para Editorial)'
-                      : 'Densidad: Editorial (pulsa para Compacta Pro)'
-                  }
-                  className={`w-9 h-9 inline-flex items-center justify-center rounded-lg border transition-colors ${
-                    density === 'compact'
-                      ? 'bg-amber-500/20 border-amber-400/45 text-amber-300'
-                      : 'bg-[#131C2E] border-[#1E293B] text-sky-300 hover:text-white'
-                  }`}
-                >
-                  {density === 'compact' ? (
-                    <Rows4 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <Rows3 className="w-4 h-4 shrink-0" />
-                  )}
-                </button>
-
-                {/* Modo de color (icono) */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setColorMode(colorMode === 'dark' ? 'light' : 'dark')
-                  }
-                  aria-pressed={colorMode === 'light'}
-                  aria-label={
-                    colorMode === 'light'
-                      ? 'Modo Claro activo. Pulsar para Modo Oscuro.'
-                      : 'Modo Oscuro activo. Pulsar para Modo Claro.'
-                  }
-                  title={
-                    colorMode === 'light'
-                      ? 'Color: Claro (pulsa para Oscuro)'
-                      : 'Color: Oscuro (pulsa para Claro)'
-                  }
-                  className={`w-9 h-9 inline-flex items-center justify-center rounded-lg border transition-colors ${
-                    colorMode === 'light'
-                      ? 'bg-amber-500/20 border-amber-400/45 text-amber-300'
-                      : 'bg-[#131C2E] border-[#1E293B] text-sky-300 hover:text-white'
-                  }`}
-                >
-                  {colorMode === 'light' ? (
-                    <Sun className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <Moon className="w-4 h-4 shrink-0" />
-                  )}
-                </button>
+                <span className="text-[11px] text-slate-400 truncate">
+                  · Explorar vistas
+                </span>
               </div>
 
-              <span aria-hidden="true" className="h-5 w-px bg-[#1E293B]" />
-
-              {/* Mi NBA + Juegos (iconos) */}
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onMouseEnter={() => preloadSectionChunk('my_nba')}
-                  onFocus={() => preloadSectionChunk('my_nba')}
-                  onClick={() => handleNavigateSection('my_nba')}
-                  aria-label={`Mi NBA (${watchlistCount} favoritos)`}
-                  title={`Mi NBA (${watchlistCount} favoritos)`}
-                  className={`relative w-9 h-9 inline-flex items-center justify-center rounded-lg border transition-colors ${
-                    activeSection === 'my_nba'
-                      ? 'bg-amber-500 border-amber-400 text-slate-950'
-                      : 'bg-[#131C2E] border-amber-500/30 text-amber-400 hover:bg-[#182338]'
-                  }`}
-                >
-                  <Star
-                    className={`w-4 h-4 shrink-0 ${
-                      activeSection === 'my_nba'
-                        ? 'fill-slate-950 text-slate-950'
-                        : watchlistCount > 0
-                        ? 'fill-amber-400/30 text-amber-400'
-                        : 'text-amber-400'
-                    }`}
-                  />
-                </button>
-                {gamesEnabled && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {setCommandPaletteOpen && (
                   <button
                     type="button"
-                    onMouseEnter={() => preloadSectionChunk('games')}
-                    onFocus={() => preloadSectionChunk('games')}
-                    onClick={() => handleNavigateSection('games')}
-                    aria-label="Juegos NBA (3 retos)"
-                    title="Juegos NBA (3 retos)"
-                    className={`w-9 h-9 inline-flex items-center justify-center rounded-lg border transition-colors ${
-                      activeSection === 'games'
-                        ? 'bg-orange-500 border-orange-400 text-slate-950'
-                        : 'bg-[#131C2E] border-orange-500/30 text-orange-400 hover:bg-[#182338]'
-                    }`}
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      void GlobalCommandPalette.preload();
+                      setCommandPaletteOpen(true);
+                    }}
+                    className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg bg-[#131C2E] border border-[#1E293B] text-[11px] font-medium text-slate-200 active:bg-[#182338]"
                   >
-                    <Gamepad2 className="w-4 h-4 shrink-0" />
+                    <Search className="w-3.5 h-3.5 text-orange-400" />
+                    <span>Jugador / Eq.</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Cerrar menú"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-9 h-9 -mr-1.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-white active:bg-[#131C2E]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Instant Section Filter Bar */}
+            <div className="px-3.5 py-2 border-b border-[#1E293B]/80 bg-[#0B1120]/55 shrink-0">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={launcherQuery}
+                  onChange={(e) => setLauncherQuery(e.target.value)}
+                  placeholder="Filtrar sección (ej. Trade, Duelo, Playoffs, Draft)…"
+                  aria-label="Filtrar secciones del menú"
+                  className="w-full h-9 pl-8 pr-8 rounded-lg bg-[#131C2E] border border-[#1E293B] focus:border-orange-500/70 focus:outline-none text-xs text-slate-100 placeholder:text-slate-500"
+                />
+                {launcherQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setLauncherQuery('')}
+                    aria-label="Limpiar búsqueda"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
             </div>
 
-            {/* Condensed Scrollable Navigation Views */}
+            {/* Visual Grid Launcher Body */}
             <nav
-              aria-label="Navegación móvil"
-              className="flex-1 min-h-0 px-2.5 py-2 space-y-0.5 overflow-y-auto overscroll-contain"
+              aria-label="Navegación móvil en cuadrícula"
+              className="flex-1 min-h-0 px-3.5 py-3 space-y-4 overflow-y-auto overscroll-contain"
             >
-              {isV3 ? (
-                <div className="space-y-2">
-                  {v3NavGroups.map((group) => (
-                    <div key={group.id} className="space-y-0.5">
-                      <p className="px-2 pt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.09em] text-slate-500">
-                        {group.label}
-                      </p>
+              {/* Google Account & Cloud Sync Strip */}
+              {!normalizedLauncherQuery && (
+                <UserHeaderButton
+                  variant="drawer"
+                  onAfterClick={() => setMobileMenuOpen(false)}
+                />
+              )}
+
+              {/* Recientes Strip */}
+              {!normalizedLauncherQuery && recentNavItems.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.09em] text-slate-400">
+                    <Clock className="w-3 h-3 text-amber-400" />
+                    <span>Vistas recientes</span>
+                  </p>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    {recentNavItems.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={`mob-recent-${item.id}`}
+                          type="button"
+                          onClick={() => handleNavigateSection(item.id)}
+                          className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#131C2E] active:bg-[#182338] border border-amber-500/25 text-xs font-medium text-slate-200 whitespace-nowrap shrink-0"
+                        >
+                          <Icon className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Quick Highlights (Mi NBA + Juegos) */}
+              {!normalizedLauncherQuery && (
+                <div className={`grid gap-2 ${gamesEnabled ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigateSection('my_nba')}
+                    className={`min-h-[48px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors ${
+                      activeSection === 'my_nba'
+                        ? 'bg-amber-500/18 border-amber-400/50 text-amber-300'
+                        : 'bg-[#131C2E] border-amber-500/25 text-slate-100 active:bg-[#182338]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="w-7 h-7 rounded-lg bg-amber-500/15 flex items-center justify-center shrink-0">
+                        <Star className="w-4 h-4 text-amber-400 fill-amber-400/25" />
+                      </span>
+                      <span className="text-xs font-semibold truncate">Mi NBA</span>
+                    </span>
+                    {watchlistCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-mono text-[10.5px] font-semibold shrink-0">
+                        {watchlistCount}
+                      </span>
+                    )}
+                  </button>
+                  {gamesEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => handleNavigateSection('games')}
+                      className={`min-h-[48px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors ${
+                        activeSection === 'games'
+                          ? 'bg-orange-500/20 border-orange-400/50 text-orange-300'
+                          : 'bg-[#131C2E] border-orange-500/25 text-slate-100 active:bg-[#182338]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className="w-7 h-7 rounded-lg bg-orange-500/15 flex items-center justify-center shrink-0">
+                          <Gamepad2 className="w-4 h-4 text-orange-400" />
+                        </span>
+                        <span className="text-xs font-semibold truncate">Juegos NBA</span>
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Grouped 2-Column Visual Tiles */}
+              {filteredMobileGroups.length === 0 ? (
+                <div className="py-6 text-center space-y-2">
+                  <p className="text-xs text-slate-400">
+                    No hay secciones que coincidan con «{launcherQuery}».
+                  </p>
+                  {setCommandPaletteOpen && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        void GlobalCommandPalette.preload();
+                        setCommandPaletteOpen(true);
+                      }}
+                      className="text-xs font-semibold text-orange-400"
+                    >
+                      Buscar jugadores o equipos en el buscador global →
+                    </button>
+                  )}
+                </div>
+              ) : (
+                filteredMobileGroups.map((group) => (
+                  <div key={group.id} className="space-y-1.5">
+                    <p className="text-[10.5px] font-semibold uppercase tracking-[0.09em] text-slate-500 px-0.5">
+                      {group.label}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
                       {group.items.map((item) => {
                         const Icon = item.icon;
                         const active = activeSection === item.id;
@@ -696,64 +810,41 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                             onMouseEnter={() => preloadSectionChunk(item.id)}
                             onFocus={() => preloadSectionChunk(item.id)}
                             onClick={() => handleNavigateSection(item.id)}
-                            className={`w-full min-h-[36px] flex items-center justify-between px-2.5 py-1.5 rounded-md text-[12.5px] leading-tight tracking-tight font-medium transition-colors ${
+                            className={`min-h-[48px] px-2.5 py-2 rounded-xl border flex items-center gap-2 text-left transition-colors ${
                               active
-                                ? 'bg-amber-500/15 border border-amber-400/35 text-amber-300 font-semibold'
-                                : 'text-slate-300 hover:bg-[#131C2E] active:bg-[#182338]'
+                                ? 'bg-amber-500/15 border-amber-400/45 text-amber-300 font-semibold'
+                                : 'bg-[#131C2E] border-[#1E293B] text-slate-200 active:bg-[#182338]'
                             }`}
                           >
-                            <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                                active
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : 'bg-[#0B1120] text-slate-400'
+                              }`}
+                            >
                               <Icon className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{item.label}</span>
                             </span>
-                            {typeof item.count === 'number' && !loading && (
-                              <span
-                                className={`font-mono tabular-nums text-[11px] ml-2 shrink-0 ${
-                                  active ? 'text-amber-200' : 'text-slate-400'
-                                }`}
-                              >
-                                {item.count}
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[12px] leading-tight truncate">
+                                {item.label}
                               </span>
-                            )}
+                              {typeof item.count === 'number' && !loading && (
+                                <span
+                                  className={`block font-mono tabular-nums text-[10px] mt-0.5 ${
+                                    active ? 'text-amber-200/90' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {item.count}
+                                </span>
+                              )}
+                            </span>
                           </button>
                         );
                       })}
                     </div>
-                  ))}
-                </div>
-              ) : (
-                orderedVisibleNavItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeSection === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onMouseEnter={() => preloadSectionChunk(item.id)}
-                      onFocus={() => preloadSectionChunk(item.id)}
-                      onClick={() => handleNavigateSection(item.id)}
-                      className={`w-full min-h-[36px] flex items-center justify-between px-2.5 py-1.5 rounded-md text-[12.5px] leading-tight tracking-tight font-medium transition-colors ${
-                        active
-                          ? 'bg-orange-500 text-slate-950 font-semibold'
-                          : 'text-slate-300 hover:bg-[#131C2E] active:bg-[#182338]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <Icon className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {typeof item.count === 'number' && !loading && (
-                        <span
-                          className={`font-mono tabular-nums text-[11px] ml-2 shrink-0 ${
-                            active ? 'text-slate-950/80' : 'text-slate-400'
-                          }`}
-                        >
-                          {item.count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })
+                  </div>
+                ))
               )}
             </nav>
 
@@ -763,7 +854,7 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                 type="button"
                 onClick={() => setMobileScoreboardExpanded((prev) => !prev)}
                 aria-expanded={mobileScoreboardExpanded}
-                className="w-full px-3 py-2 flex items-center justify-between text-[11.5px] text-slate-300 hover:text-white transition-colors"
+                className="w-full px-4 py-2 flex items-center justify-between text-[11.5px] text-slate-300 hover:text-white transition-colors"
               >
                 <span className="font-medium truncate">
                   Marcadores recientes
@@ -785,7 +876,7 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
                 </span>
               </button>
               {mobileScoreboardExpanded && (
-                <div className="px-3 pb-2.5 space-y-1 max-h-36 overflow-y-auto border-t border-[#1E293B]/70 pt-1.5">
+                <div className="px-4 pb-2.5 space-y-1 max-h-36 overflow-y-auto border-t border-[#1E293B]/70 pt-1.5">
                   {recentCompletedScoreboard.games.length === 0 ? (
                     <p className="text-[11px] text-slate-500 py-1">
                       Sin partidos finalizados recientes.
@@ -835,26 +926,78 @@ export function AppSidebarAndMobileDrawer(props: AppSidebarAndMobileDrawerProps)
               )}
             </div>
 
-            {/* PWA Install Action (Mobile Drawer — renders only if installable or iOS Safari) */}
-            <div className="px-3 py-1.5 border-t border-[#1E293B] bg-[#0B1120]/70 empty:hidden shrink-0">
-              <PWAInstallButton
-                variant="menu"
-                onAction={() => setMobileMenuOpen(false)}
-              />
-            </div>
+            {/* Compact Preferences + PWA + Admin Footer */}
+            <div className="px-3.5 py-2 border-t border-[#1E293B] bg-[#0B1120]/90 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleChangeExperienceMode(
+                      experienceMode === 'simple' ? 'advanced' : 'simple'
+                    )
+                  }
+                  className={`h-8 px-2 inline-flex items-center gap-1 rounded-lg border text-[11px] font-medium ${
+                    experienceMode === 'advanced'
+                      ? 'bg-orange-500/15 border-orange-400/40 text-orange-300'
+                      : 'bg-[#131C2E] border-[#1E293B] text-slate-300'
+                  }`}
+                >
+                  {experienceMode === 'advanced' ? (
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                  ) : (
+                    <BookOpen className="w-3.5 h-3.5" />
+                  )}
+                  <span>{experienceMode === 'advanced' ? 'Avanzado' : 'Sencillo'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDensity(density === 'compact' ? 'editorial' : 'compact')
+                  }
+                  aria-label="Cambiar densidad visual"
+                  title={`Densidad: ${density === 'compact' ? 'Compacta' : 'Editorial'}`}
+                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-[#131C2E] border border-[#1E293B] text-slate-300"
+                >
+                  {density === 'compact' ? (
+                    <Rows4 className="w-3.5 h-3.5 text-amber-300" />
+                  ) : (
+                    <Rows3 className="w-3.5 h-3.5 text-sky-300" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setColorMode(colorMode === 'dark' ? 'light' : 'dark')
+                  }
+                  aria-label="Cambiar tema de color"
+                  title={`Tema: ${colorMode === 'light' ? 'Claro' : 'Oscuro'}`}
+                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-[#131C2E] border border-[#1E293B] text-slate-300"
+                >
+                  {colorMode === 'light' ? (
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-sky-400" />
+                  )}
+                </button>
+              </div>
 
-            {/* Discreet Admin Footer Button (Mobile Drawer) */}
-            <div className="px-3 py-1 border-t border-[#1E293B] bg-[#0B1120]/90 flex items-center justify-between text-[11px] text-slate-500 shrink-0">
-              <span>RadarNBA</span>
-              <button
-                type="button"
-                onClick={() => handleNavigateSection('fantasy_espn')}
-                className="h-8 px-2 -mr-1 inline-flex items-center gap-1 text-slate-400 hover:text-orange-400 active:text-orange-300 font-mono transition-colors"
-                title="Zona Admin / Privada"
-              >
-                <Lock className="w-3 h-3" />
-                <span>Admin</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <div className="empty:hidden">
+                  <PWAInstallButton
+                    variant="header"
+                    onAction={() => setMobileMenuOpen(false)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleNavigateSection('fantasy_espn')}
+                  className="h-8 px-2 inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-orange-400 font-mono transition-colors"
+                  title="Zona Admin / Privada"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span>Admin</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -878,6 +1021,11 @@ export interface AppTopHeaderProps {
   experienceMode: ExperienceMode;
   gamesEnabled: boolean;
   watchlistCount: number;
+  defaultHomeLayout?: HomeLayoutMode;
+  allowUserHomeLayoutSwitch?: boolean;
+  browserNotifsActive?: boolean;
+  browserNotifsUnreadCount?: number;
+  onOpenBrowserNotifications?: () => void;
   setMobileMenuOpen: Dispatch<SetStateAction<boolean>>;
   setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>;
   handleChangeExperienceMode: (mode: ExperienceMode) => void;
@@ -901,6 +1049,11 @@ export function AppTopHeader(props: AppTopHeaderProps) {
     experienceMode,
     gamesEnabled,
     watchlistCount,
+    defaultHomeLayout = 'stacked',
+    allowUserHomeLayoutSwitch = true,
+    browserNotifsActive = false,
+    browserNotifsUnreadCount = 0,
+    onOpenBrowserNotifications,
     setMobileMenuOpen,
     setCommandPaletteOpen,
     handleChangeExperienceMode,
@@ -910,7 +1063,31 @@ export function AppTopHeader(props: AppTopHeaderProps) {
   const { density, isCompact, setDensity } = useVisualDensity();
   const { colorMode, isLight, setColorMode } = useColorMode();
   const [prefsOpen, setPrefsOpen] = useState(false);
+  const [userHomeLayoutOverride, setUserHomeLayoutOverride] =
+    useState<HomeLayoutMode | null>(() => readUserHomeLayoutOverride());
   const prefsRef = useRef<HTMLDivElement | null>(null);
+
+  const effectiveHomeLayout = resolveEffectiveHomeLayout(
+    defaultHomeLayout,
+    allowUserHomeLayoutSwitch,
+    userHomeLayoutOverride
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onLayoutChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<HomeLayoutMode | null>).detail;
+      if (detail === 'stacked' || detail === 'tabs' || detail === null) {
+        setUserHomeLayoutOverride(detail);
+      } else {
+        setUserHomeLayoutOverride(readUserHomeLayoutOverride());
+      }
+    };
+    window.addEventListener(HOME_LAYOUT_CHANGE_EVENT, onLayoutChange);
+    return () => {
+      window.removeEventListener(HOME_LAYOUT_CHANGE_EVENT, onLayoutChange);
+    };
+  }, []);
 
   useEffect(() => {
     if (!prefsOpen) return;
@@ -1035,6 +1212,46 @@ export function AppTopHeader(props: AppTopHeaderProps) {
             <div className="hidden sm:flex items-center shrink-0">
               <PWAInstallButton variant="header" />
             </div>
+
+            {/* Browser Web Notifications Preferences Trigger */}
+            {onOpenBrowserNotifications && (
+              <button
+                type="button"
+                onClick={onOpenBrowserNotifications}
+                aria-label={
+                  browserNotifsActive
+                    ? 'Notificaciones del navegador activas (abrir ajustes)'
+                    : 'Configurar notificaciones del navegador'
+                }
+                title={
+                  browserNotifsActive
+                    ? 'Notificaciones del navegador activas · Juegos, Mi NBA, Hitos y Jornadas'
+                    : 'Activar notificaciones del navegador (Juegos diarios, Mi NBA, Hitos)'
+                }
+                className={`relative inline-flex items-center justify-center min-w-[38px] min-h-[38px] sm:w-9 sm:h-9 sm:min-w-0 sm:min-h-0 rounded-lg border transition-colors shrink-0 ${
+                  browserNotifsActive
+                    ? 'bg-emerald-500/12 hover:bg-emerald-500/20 border-emerald-500/35 text-emerald-400'
+                    : 'bg-[#131C2E] hover:bg-[#182338] border-[#1E293B] hover:border-orange-500/40 text-slate-300 hover:text-white'
+                }`}
+              >
+                {browserNotifsActive ? (
+                  <BellRing className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Bell className="w-4 h-4 shrink-0" />
+                )}
+                {browserNotifsUnreadCount > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-orange-400 ring-2 ring-[#0B1120]"
+                  />
+                ) : browserNotifsActive ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400"
+                  />
+                ) : null}
+              </button>
+            )}
 
             {/* Grouped Display Preferences Menu (Tema · Densidad · Nivel de detalle) */}
             <div ref={prefsRef} className="relative shrink-0">
@@ -1194,6 +1411,56 @@ export function AppTopHeader(props: AppTopHeaderProps) {
                     </div>
                   </div>
 
+                  {/* Home Layout Preference (when allowed by Admin) */}
+                  {allowUserHomeLayoutSwitch && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                        <span>Portada</span>
+                        <span className="text-slate-300">
+                          {effectiveHomeLayout === 'stacked'
+                            ? 'Vista completa'
+                            : 'Por pestañas'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0B1120] border border-[#1E293B]">
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={effectiveHomeLayout === 'stacked'}
+                          onClick={() => {
+                            setUserHomeLayoutOverride('stacked');
+                            persistUserHomeLayoutOverride('stacked');
+                          }}
+                          className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                            effectiveHomeLayout === 'stacked'
+                              ? 'bg-orange-500 text-slate-950 font-semibold'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          <Layers className="w-3.5 h-3.5 shrink-0" />
+                          <span>Completa</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={effectiveHomeLayout === 'tabs'}
+                          onClick={() => {
+                            setUserHomeLayoutOverride('tabs');
+                            persistUserHomeLayoutOverride('tabs');
+                          }}
+                          className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                            effectiveHomeLayout === 'tabs'
+                              ? 'bg-orange-500 text-slate-950 font-semibold'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+                          <span>Pestañas</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Mobile Quick Access Links (Mi NBA & Juegos) */}
                   <div className="sm:hidden pt-2 border-t border-[#1E293B] grid grid-cols-2 gap-1.5">
                     <button
@@ -1224,6 +1491,37 @@ export function AppTopHeader(props: AppTopHeaderProps) {
                     )}
                   </div>
 
+                  {/* Browser Notifications Quick Access */}
+                  {onOpenBrowserNotifications && (
+                    <div className="pt-2 border-t border-[#1E293B]">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setPrefsOpen(false);
+                          onOpenBrowserNotifications();
+                        }}
+                        className="w-full flex items-center justify-between gap-2 py-2 px-2.5 rounded-lg bg-[#131C2E] hover:bg-[#182338] border border-[#1E293B] text-xs font-medium text-slate-200 transition-colors"
+                      >
+                        <span className="inline-flex items-center gap-1.5 truncate">
+                          {browserNotifsActive ? (
+                            <BellRing className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          ) : (
+                            <Bell className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                          )}
+                          <span>Avisos navegador</span>
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono font-semibold ${
+                            browserNotifsActive ? 'text-emerald-400' : 'text-slate-400'
+                          }`}
+                        >
+                          {browserNotifsActive ? 'Activos' : 'Configurar'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
                   {/* PWA Install Button inside Vista menu (auto-hides if installed/unsupported) */}
                   <div className="pt-2 border-t border-[#1E293B] empty:hidden">
                     <PWAInstallButton
@@ -1234,6 +1532,9 @@ export function AppTopHeader(props: AppTopHeaderProps) {
                 </div>
               )}
             </div>
+
+            {/* Google Account & Cloud Sync Trigger */}
+            <UserHeaderButton variant="header" />
 
             {(() => {
               const isBusy =
@@ -1283,87 +1584,90 @@ export function AppTopHeader(props: AppTopHeaderProps) {
 export interface AppMobileBottomBarProps {
   activeSection: ActiveSection;
   mobileMenuOpen: boolean;
+  watchlistCount?: number;
   setMobileMenuOpen: Dispatch<SetStateAction<boolean>>;
   handleNavigateSection: (section: ActiveSection, opts?: { replace?: boolean }) => void;
 }
 
 export function AppMobileBottomBar(props: AppMobileBottomBarProps) {
-  const { activeSection, mobileMenuOpen, setMobileMenuOpen, handleNavigateSection } = props;
+  const {
+    activeSection,
+    mobileMenuOpen,
+    watchlistCount = 0,
+    setMobileMenuOpen,
+    handleNavigateSection,
+  } = props;
+
+  const primaryTabs = [
+    { id: 'home', label: 'Inicio', icon: Compass },
+    { id: 'gameday', label: 'Jornadas', icon: CalendarDays },
+    { id: 'players', label: 'Jugadores', icon: Users },
+    { id: 'my_nba', label: 'Mi NBA', icon: Star },
+  ] as const;
+
+  const primaryIds = new Set<string>(primaryTabs.map((t) => t.id));
+  const isSecondaryActive = mobileMenuOpen || !primaryIds.has(activeSection);
 
   return (
     // Thumb-Friendly Mobile Bottom Tab Bar (56px height; total sticky <= 13% mobile viewport)
-      <nav
-        aria-label="Navegación principal móvil"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#0F172A]/95 backdrop-blur-md border-t border-[#1E293B] pb-safe"
-      >
-        <div className="grid grid-cols-5 items-center h-14 px-1">
-          {(
-            [
-              { id: 'home', label: 'Inicio', icon: Compass },
-              { id: 'gameday', label: 'Jornadas', icon: CalendarDays },
-              { id: 'anomalies', label: 'Anomalías', icon: Activity },
-              { id: 'players', label: 'Jugadores', icon: Users },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeSection === tab.id && !mobileMenuOpen;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onMouseEnter={() => preloadSectionChunk(tab.id)}
-                onFocus={() => preloadSectionChunk(tab.id)}
-                onClick={() => handleNavigateSection(tab.id)}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors whitespace-nowrap ${
-                  active
-                    ? 'text-orange-400 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200 active:text-white'
-                }`}
-              >
-                <Icon className="w-5 h-5 shrink-0" />
-                <span className="text-[10px] tracking-tight leading-none">
-                  {tab.label}
-                </span>
-              </button>
-            );
-          })}
+    <nav
+      aria-label="Navegación principal móvil"
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#0F172A]/95 backdrop-blur-md border-t border-[#1E293B] pb-safe"
+    >
+      <div className="grid grid-cols-5 items-center h-14 px-1">
+        {primaryTabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeSection === tab.id && !mobileMenuOpen;
+          const showFavDot = tab.id === 'my_nba' && watchlistCount > 0;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onMouseEnter={() => preloadSectionChunk(tab.id)}
+              onFocus={() => preloadSectionChunk(tab.id)}
+              onClick={() => handleNavigateSection(tab.id)}
+              className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors whitespace-nowrap ${
+                active
+                  ? 'text-orange-400 font-semibold'
+                  : 'text-slate-400 hover:text-slate-200 active:text-white'
+              }`}
+            >
+              <span className="relative">
+                <Icon
+                  className={`w-5 h-5 shrink-0 ${
+                    tab.id === 'my_nba' && active ? 'fill-orange-400/25' : ''
+                  }`}
+                />
+                {showFavDot && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[#0F172A]"
+                  />
+                )}
+              </span>
+              <span className="text-[10px] tracking-tight leading-none">
+                {tab.label}
+              </span>
+            </button>
+          );
+        })}
 
-          {(() => {
-            const isSecondaryActive =
-              mobileMenuOpen ||
-              activeSection === 'standings' ||
-              activeSection === 'injuries' ||
-              activeSection === 'streaks' ||
-              activeSection === 'duel' ||
-              activeSection === 'comparator' ||
-              activeSection === 'awards' ||
-              activeSection === 'milestones' ||
-              activeSection === 'heroic' ||
-              activeSection === 'teams' ||
-              activeSection === 'lineups' ||
-              activeSection === 'scatter' ||
-              activeSection === 'fantasy_espn' ||
-              activeSection === 'games' ||
-              activeSection === 'my_nba' ||
-              activeSection === 'glossary';
-            return (
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen((prev) => !prev)}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors whitespace-nowrap ${
-                  isSecondaryActive
-                    ? 'text-orange-400 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200 active:text-white'
-                }`}
-              >
-                <LayoutGrid className="w-5 h-5 shrink-0" />
-                <span className="text-[10px] tracking-tight leading-none">
-                  Más vistas
-                </span>
-              </button>
-            );
-          })()}
-        </div>
-      </nav>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen((prev) => !prev)}
+          aria-expanded={mobileMenuOpen}
+          className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors whitespace-nowrap ${
+            isSecondaryActive
+              ? 'text-orange-400 font-semibold'
+              : 'text-slate-400 hover:text-slate-200 active:text-white'
+          }`}
+        >
+          <LayoutGrid className="w-5 h-5 shrink-0" />
+          <span className="text-[10px] tracking-tight leading-none">
+            Más vistas
+          </span>
+        </button>
+      </div>
+    </nav>
   );
 }

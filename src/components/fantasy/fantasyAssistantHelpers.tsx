@@ -276,11 +276,17 @@ export type FantasyTab =
   | 'teams'
   | 'matchup'
   | 'waivers'
+  | 'radar'
   | 'trades'
   | 'injuries_rules'
   | 'rules';
 
-export type ManagerModalTab = 'my_team' | 'rivals_manager' | 'bulk_moves' | 'backup';
+export type ManagerModalTab =
+  | 'my_team'
+  | 'rivals_manager'
+  | 'bulk_moves'
+  | 'excluded_games'
+  | 'backup';
 
 export const STORAGE_FANTASY_PERMANENT_KEY = 'radarnba_fantasy_manual_league_permanent';
 export const LEGACY_STORAGE_KEYS = [

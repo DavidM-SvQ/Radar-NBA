@@ -792,7 +792,7 @@ function mapSeasonLineToGridSnapshot(s) {
 export function getGridHistoryIndexResponse(activeDataset2027 = null, biosById = null) {
   const snap = readCareerHistorySnapshotFromDisk();
   const activeCount = activeDataset2027?.playersById?.size || 0;
-  const cacheKey = `${snap?.generatedAt || "none"}:${activeCount}`;
+  const cacheKey = `v2:${snap?.generatedAt || "none"}:${activeCount}`;
   if (cachedGridHistoryIndexPayload && cachedGridHistoryIndexKey === cacheKey) {
     return cachedGridHistoryIndexPayload;
   }
@@ -801,16 +801,34 @@ export function getGridHistoryIndexResponse(activeDataset2027 = null, biosById =
   const targetIds = new Set();
   if (activeDataset2027?.playersById) {
     for (const pid of activeDataset2027.playersById.keys()) targetIds.add(String(pid));
-  } else if (snap?.players) {
+  }
+  if (snap?.players) {
     for (const pid of Object.keys(snap.players)) targetIds.add(String(pid));
   }
+
+  const splitTeamAbbrs = (raw) =>
+    String(raw || "")
+      .toUpperCase()
+      .split(/[\/,\s]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2 && s.length <= 4 && s !== "TOT" && s !== "2TM" && s !== "3TM");
 
   for (const pid of targetIds) {
     const profile = getPlayerCareerProfile(pid, activeDataset2027, biosById);
     if (!profile?.regular) continue;
 
-    const prevSeasonLine = (profile.regular.seasons || []).find((s) => s.season === "2025-26");
+    const regularSeasons = profile.regular.seasons || [];
+    const prevSeasonLine = regularSeasons.find((s) => s.season === "2025-26");
     const prev2526 = mapSeasonLineToGridSnapshot(prevSeasonLine);
+
+    const teams2526 = prevSeasonLine ? Array.from(new Set(splitTeamAbbrs(prevSeasonLine.teamAbbr))) : [];
+    const careerTeamsSet = new Set();
+    for (const s of regularSeasons) {
+      for (const abbr of splitTeamAbbrs(s.teamAbbr)) {
+        careerTeamsSet.add(abbr);
+      }
+    }
+    const careerTeams = Array.from(careerTeamsSet);
 
     const totals = profile.regular.totals;
     const avg = profile.regular.averages;
@@ -829,7 +847,7 @@ export function getGridHistoryIndexResponse(activeDataset2027 = null, biosById =
             fg3Pct: avg.fg3Pct,
             ftPct: avg.ftPct,
             tsPct: avg.tsPct,
-            seasonsCount: totals.seasonsCount || profile.regular.seasons.length,
+            seasonsCount: totals.seasonsCount || regularSeasons.length,
             totalPts: totals.pts || 0,
             totalReb: totals.reb || 0,
             totalAst: totals.ast || 0,
@@ -838,9 +856,48 @@ export function getGridHistoryIndexResponse(activeDataset2027 = null, biosById =
         : null;
 
     if (prev2526 || career) {
+      const activePlayer = activeDataset2027?.playersById?.get?.(pid) || null;
+      const bioRec = biosById?.get?.(pid) || null;
+      const fallbackTeam =
+        activePlayer?.teamAbbr ||
+        bioRec?.teamAbbr ||
+        profile.currentTeamAbbr ||
+        teams2526[teams2526.length - 1] ||
+        careerTeams[careerTeams.length - 1] ||
+        "";
+      const bioName = activePlayer?.name || bioRec?.name || profile.name || "";
+      const bio =
+        bioName && fallbackTeam
+          ? {
+              name: String(bioName),
+              teamAbbr: String(fallbackTeam).toUpperCase(),
+              ...(bioRec?.position || activePlayer?.position || profile.position
+                ? { position: String(activePlayer?.position || bioRec?.position || profile.position) }
+                : {}),
+              ...(bioRec?.height || activePlayer?.height
+                ? { height: String(activePlayer?.height || bioRec?.height) }
+                : {}),
+              ...(bioRec?.country || activePlayer?.country
+                ? { country: String(activePlayer?.country || bioRec?.country) }
+                : {}),
+              ...(Number.isFinite(Number(bioRec?.birthYear ?? activePlayer?.birthYear))
+                ? { birthYear: Number(bioRec?.birthYear ?? activePlayer?.birthYear) }
+                : {}),
+              ...(Number.isFinite(Number(bioRec?.draftYear))
+                ? { draftYear: Number(bioRec?.draftYear) }
+                : {}),
+              ...(Number.isFinite(Number(bioRec?.experienceYears))
+                ? { experienceYears: Number(bioRec?.experienceYears) }
+                : {}),
+            }
+          : undefined;
+
       players[pid] = {
         ...(prev2526 ? { prev2526 } : {}),
         ...(career ? { career } : {}),
+        ...(teams2526.length > 0 ? { teams2526 } : {}),
+        ...(careerTeams.length > 0 ? { careerTeams } : {}),
+        ...(bio ? { bio } : {}),
       };
     }
   }

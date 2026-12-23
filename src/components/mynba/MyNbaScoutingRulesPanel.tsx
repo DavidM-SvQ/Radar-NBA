@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useHoverPreview } from '../../context/HoverPreviewContext';
 import type { PlayerSummary, TeamSummary } from '../../types/nba';
+import { openBrowserNotificationsModal } from '../../utils/browserNotificationsEngine';
 import { buildTableSnapshotBlob } from '../../utils/exportImageCard';
 import {
   SCOUTING_RULE_PRESETS,
@@ -582,6 +583,16 @@ export function MyNbaScoutingRulesPanel({
                   <span>Nueva regla</span>
                 </>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openBrowserNotificationsModal()}
+              title="Activar o configurar notificaciones nativas del navegador para tus reglas de scouting"
+              className="min-h-[34px] px-2.5 py-1.5 rounded-lg border border-[#1E293B] bg-[#0B1120] hover:bg-[#182338] hover:border-orange-500/45 text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <BellRing className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+              <span className="hidden sm:inline">Avisos navegador</span>
             </button>
 
             <button

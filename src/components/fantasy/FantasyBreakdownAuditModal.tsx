@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { Ban, Edit3, Plus, RotateCcw, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Ban, Edit3, Plus, RotateCcw, Search, X } from 'lucide-react';
 import type { FantasyManualLeagueState } from '../../types/nba';
+import { normalizeSearchText } from '../../utils/analytics';
 import {
   computeOfficialGameFptsBreakdown,
   formatFptsExact,
@@ -15,6 +16,8 @@ interface FantasyBreakdownAuditModalProps {
   item: EnrichedFantasyItem;
   activeSeasonLabel: string;
   leagueState: FantasyManualLeagueState;
+  enrichedCatalog?: EnrichedFantasyItem[];
+  onSelectPlayer?: (playerId: string) => void;
   onClose: () => void;
   onSaveGameCorrection: (
     playerId: string,
@@ -34,6 +37,8 @@ export function FantasyBreakdownAuditModal({
   item,
   activeSeasonLabel,
   leagueState,
+  enrichedCatalog = [],
+  onSelectPlayer,
   onClose,
   onSaveGameCorrection,
   onToggleExcludeGame,
@@ -42,6 +47,27 @@ export function FantasyBreakdownAuditModal({
   const [editingLogDelta, setEditingLogDelta] = useState<string>('');
   const [editingLogFinalOverride, setEditingLogFinalOverride] = useState<string | null>(null);
   const [editingLogReason, setEditingLogReason] = useState<string>('');
+  const [playerSwitchQuery, setPlayerSwitchQuery] = useState<string>('');
+
+  useEffect(() => {
+    setEditingLogKey(null);
+    setEditingLogDelta('');
+    setEditingLogFinalOverride(null);
+    setEditingLogReason('');
+  }, [item.player.id]);
+
+  const switchCandidates = useMemo(() => {
+    const q = normalizeSearchText(playerSwitchQuery);
+    if (!q || enrichedCatalog.length === 0) return [];
+    return enrichedCatalog
+      .filter((entry) =>
+        normalizeSearchText(
+          `${entry.player.name} ${entry.player.teamAbbr} ${entry.player.position}`
+        ).includes(q)
+      )
+      .sort((a, b) => b.stats.seasonTotalFpts - a.stats.seasonTotalFpts)
+      .slice(0, 8);
+  }, [playerSwitchQuery, enrichedCatalog]);
 
   const {
     sortKey: modalLogSortKey,
@@ -87,6 +113,61 @@ export function FantasyBreakdownAuditModal({
         aria-hidden="true"
       />
       <div className="relative z-10 w-full max-w-4xl bg-[#0F172A] border border-[#1E293B] rounded-xl p-5 space-y-4 shadow-2xl max-h-[90vh] flex flex-col">
+        {/* Quick Player Switcher (Audit Any NBA Player) */}
+        {onSelectPlayer && enrichedCatalog.length > 0 && (
+          <div className="relative">
+            <div className="relative flex items-center">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
+              <input
+                type="text"
+                value={playerSwitchQuery}
+                onChange={(e) => setPlayerSwitchQuery(e.target.value)}
+                placeholder="Cambiar jugador a auditar (nombre o equipo NBA)..."
+                className="w-full pl-8 pr-8 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 focus:border-orange-500"
+              />
+              {playerSwitchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setPlayerSwitchQuery('')}
+                  aria-label="Limpiar búsqueda de jugador"
+                  className="absolute right-2.5 text-slate-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            {switchCandidates.length > 0 && (
+              <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-[#0B1120] border border-[#1E293B] rounded-lg shadow-xl divide-y divide-[#1E293B] max-h-56 overflow-y-auto">
+                {switchCandidates.map((cand) => (
+                  <button
+                    key={cand.player.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectPlayer(cand.player.id);
+                      setPlayerSwitchQuery('');
+                    }}
+                    className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-[#182338] transition-colors ${
+                      cand.player.id === item.player.id
+                        ? 'bg-[#131C2E] text-orange-300'
+                        : 'text-slate-200'
+                    }`}
+                  >
+                    <span className="truncate font-medium">
+                      {cand.player.name}{' '}
+                      <span className="text-slate-400 font-mono">
+                        ({cand.player.teamAbbr} · {cand.player.position})
+                      </span>
+                    </span>
+                    <span className="font-mono tabular-nums text-emerald-400 shrink-0">
+                      {formatFptsExact(cand.stats.seasonTotalFpts)} FPTS ({cand.stats.seasonAvgFpts.toFixed(1)}/PJ)
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Header */}
         {(() => {
           const excludedCount = g2027.reduce(

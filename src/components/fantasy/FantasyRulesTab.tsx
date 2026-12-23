@@ -31,7 +31,7 @@ export function FantasyRulesTab({
     <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-5 sm:p-6 space-y-6 text-xs text-slate-300">
       <div className="space-y-1 pb-4 border-b border-[#1E293B]">
         <h2 className="text-base sm:text-lg font-bold text-slate-100">
-          5. Reglamento Oficial y Criterios de Puntuación de la Liga
+          Reglamento Oficial y Criterios de Puntuación de la Liga
         </h2>
         <p className="text-slate-400">
           Resumen íntegro de las normas operativas de plantilla, bloqueo semanal de los lunes, gestión manual del mercado y tabla oficial de pesos FPTS aplicada en todos los cálculos de la plataforma.

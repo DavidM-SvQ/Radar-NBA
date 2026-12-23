@@ -17,6 +17,7 @@ import type {
 import type { PlayerSummary, TeamSummary } from '../types/nba';
 import { PlayerAvatar, TeamLogo, getTeamBrandColors } from './NbaVisuals';
 import { PlaytypeMatchupPanel } from './PlaytypeMatchupPanel';
+import { renderPlaytypeTermsInline } from './editorialTextRenderers';
 
 interface MatchupPreviewModalProps {
   preview: MatchupTacticalPreview;
@@ -618,9 +619,11 @@ export function MatchupPreviewModal({
                     )}
                   </div>
                   <p className="text-xs sm:text-[13px] font-semibold text-white leading-snug">
-                    {k.headline}
+                    {renderPlaytypeTermsInline(k.headline, true)}
                   </p>
-                  <p className="text-xs text-slate-400 leading-relaxed">{k.detail}</p>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    {renderPlaytypeTermsInline(k.detail)}
+                  </p>
                 </div>
               ))}
             </div>

@@ -1,0 +1,541 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PHASE 3: HARDENED GLOBAL PRIMITIVES
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'davidmv1985@gmail.com'
+      );
+    }
+
+    function userParentExistsOrCreated(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) ||
+        existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isNonNegNumber(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    // =========================================================================
+    // PHASE 2: VALIDATION BLUEPRINTS (Anti-Update-Gap & Blueprint Sync)
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'favoriteTeamAbbr',
+          'photoURL',
+          'role',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'favoriteTeamAbbr',
+          'photoURL',
+          'role',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 80 &&
+        data.favoriteTeamAbbr is string &&
+        data.favoriteTeamAbbr.size() <= 6 &&
+        data.favoriteTeamAbbr.matches('^(|[A-Z]{2,4})$') &&
+        data.photoURL is string &&
+        data.photoURL.size() <= 512 &&
+        data.photoURL.matches('^(|https://.+)$') &&
+        data.role is string &&
+        data.role in ['user', 'admin'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateAccount(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'providerId',
+          'lastLoginAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'providerId',
+          'lastLoginAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 254 &&
+        data.email == request.auth.token.email &&
+        data.providerId is string &&
+        data.providerId.size() >= 1 &&
+        data.providerId.size() <= 64 &&
+        data.lastLoginAt is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWatchlist(listVal) {
+      return listVal is list &&
+        listVal.size() <= 100 &&
+        (
+          listVal.size() == 0 ||
+          (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 64)
+        );
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'watchlistIds',
+          'experienceMode',
+          'colorMode',
+          'visualDensity',
+          'themeStyle',
+          'seasonMode',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'watchlistIds',
+          'experienceMode',
+          'colorMode',
+          'visualDensity',
+          'themeStyle',
+          'seasonMode',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        isValidWatchlist(data.watchlistIds) &&
+        data.experienceMode is string &&
+        data.experienceMode in ['simple', 'advanced'] &&
+        data.colorMode is string &&
+        data.colorMode in ['dark', 'light'] &&
+        data.visualDensity is string &&
+        data.visualDensity in ['editorial', 'compact'] &&
+        data.themeStyle is string &&
+        data.themeStyle in ['classic', 'v2', 'v3'] &&
+        data.seasonMode is string &&
+        data.seasonMode.size() >= 4 &&
+        data.seasonMode.size() <= 32 &&
+        data.seasonMode.matches('^[0-9,+]+$') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserGamesProgress(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'soundEnabled',
+          'mysteryPlayed',
+          'mysteryWon',
+          'mysteryCurrentStreak',
+          'mysteryMaxStreak',
+          'gridPlayed',
+          'gridPerfectGrids',
+          'gridTotalCellsSolved',
+          'gridCurrentStreak',
+          'gridMaxStreak',
+          'quinielaSlipsSettled',
+          'quinielaCorrectPicks',
+          'quinielaTotalPoints',
+          'quinielaCurrentStreak',
+          'contractDraftPlayed',
+          'contractDraftTotalCorrect',
+          'contractDraftPerfectRuns',
+          'contractDraftCurrentStreak',
+          'blindShotPlayed',
+          'blindShotWon',
+          'blindShotCurrentStreak',
+          'blindShotMaxStreak',
+          'higherLowerPlayed',
+          'higherLowerBestStreak',
+          'higherLowerTotalCorrect',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'soundEnabled',
+          'mysteryPlayed',
+          'mysteryWon',
+          'mysteryCurrentStreak',
+          'mysteryMaxStreak',
+          'gridPlayed',
+          'gridPerfectGrids',
+          'gridTotalCellsSolved',
+          'gridCurrentStreak',
+          'gridMaxStreak',
+          'quinielaSlipsSettled',
+          'quinielaCorrectPicks',
+          'quinielaTotalPoints',
+          'quinielaCurrentStreak',
+          'contractDraftPlayed',
+          'contractDraftTotalCorrect',
+          'contractDraftPerfectRuns',
+          'contractDraftCurrentStreak',
+          'blindShotPlayed',
+          'blindShotWon',
+          'blindShotCurrentStreak',
+          'blindShotMaxStreak',
+          'higherLowerPlayed',
+          'higherLowerBestStreak',
+          'higherLowerTotalCorrect',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.soundEnabled is bool &&
+        isNonNegNumber(data.mysteryPlayed, 100000) &&
+        isNonNegNumber(data.mysteryWon, 100000) &&
+        isNonNegNumber(data.mysteryCurrentStreak, 10000) &&
+        isNonNegNumber(data.mysteryMaxStreak, 10000) &&
+        isNonNegNumber(data.gridPlayed, 100000) &&
+        isNonNegNumber(data.gridPerfectGrids, 100000) &&
+        isNonNegNumber(data.gridTotalCellsSolved, 900000) &&
+        isNonNegNumber(data.gridCurrentStreak, 10000) &&
+        isNonNegNumber(data.gridMaxStreak, 10000) &&
+        isNonNegNumber(data.quinielaSlipsSettled, 100000) &&
+        isNonNegNumber(data.quinielaCorrectPicks, 1000000) &&
+        isNonNegNumber(data.quinielaTotalPoints, 10000000) &&
+        isNonNegNumber(data.quinielaCurrentStreak, 10000) &&
+        isNonNegNumber(data.contractDraftPlayed, 100000) &&
+        isNonNegNumber(data.contractDraftTotalCorrect, 1000000) &&
+        isNonNegNumber(data.contractDraftPerfectRuns, 100000) &&
+        isNonNegNumber(data.contractDraftCurrentStreak, 10000) &&
+        isNonNegNumber(data.blindShotPlayed, 100000) &&
+        isNonNegNumber(data.blindShotWon, 100000) &&
+        isNonNegNumber(data.blindShotCurrentStreak, 10000) &&
+        isNonNegNumber(data.blindShotMaxStreak, 10000) &&
+        isNonNegNumber(data.higherLowerPlayed, 100000) &&
+        isNonNegNumber(data.higherLowerBestStreak, 10000) &&
+        isNonNegNumber(data.higherLowerTotalCorrect, 1000000) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidScoutingRule(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'name',
+          'enabled',
+          'scope',
+          'metric',
+          'operator',
+          'threshold',
+          'window',
+          'minGames',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'name',
+          'enabled',
+          'scope',
+          'metric',
+          'operator',
+          'threshold',
+          'window',
+          'minGames',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 80 &&
+        data.enabled is bool &&
+        data.scope is string &&
+        data.scope in ['player', 'team'] &&
+        data.metric is string &&
+        data.metric.size() >= 1 &&
+        data.metric.size() <= 40 &&
+        data.metric.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.operator is string &&
+        data.operator in ['gte', 'lte'] &&
+        (data.threshold is int || data.threshold is float) &&
+        data.threshold >= -500 &&
+        data.threshold <= 5000 &&
+        data.window is string &&
+        data.window.size() >= 1 &&
+        data.window.size() <= 24 &&
+        data.window.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isNonNegNumber(data.minGames, 82) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // PHASE 4: FORTRESS COLLECTION RULES
+    // =========================================================================
+
+    // 1. Admins registry (read own admin record only; managed via Firebase Console / Admin)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+      allow create, update, delete: if false;
+    }
+
+    // 2. User profiles (non-PII; owner or admin read; strict self-role lock)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().role == 'user' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Owner edits non-privileged profile attributes
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'favoriteTeamAbbr',
+              'photoURL',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 2: Admin updates profile or role
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'favoriteTeamAbbr',
+              'photoURL',
+              'role',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      // 3. Strictly Owner-Only Private PII Subcollection (Pillar 6)
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'account' && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          docId == 'account' &&
+          isOwner(userId) &&
+          isValidUserPrivateAccount(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          incoming().lastLoginAt == request.time &&
+          userParentExistsOrCreated(userId);
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          docId == 'account' &&
+          isOwner(userId) &&
+          isValidUserPrivateAccount(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().lastLoginAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'providerId',
+            'lastLoginAt',
+            'updatedAt'
+          ]) &&
+          userParentExistsOrCreated(userId);
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && docId == 'account' && isOwner(userId);
+      }
+
+      // 4. Synced Watchlist & UI Preferences Subcollection
+      match /preferences/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'settings' && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          docId == 'settings' &&
+          isOwner(userId) &&
+          isValidUserPreferences(incoming(), userId) &&
+          incoming().updatedAt == request.time &&
+          userParentExistsOrCreated(userId);
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          docId == 'settings' &&
+          isOwner(userId) &&
+          isValidUserPreferences(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'watchlistIds',
+            'experienceMode',
+            'colorMode',
+            'visualDensity',
+            'themeStyle',
+            'seasonMode',
+            'updatedAt'
+          ]) &&
+          userParentExistsOrCreated(userId);
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && docId == 'settings' && isOwner(userId);
+      }
+
+      // 5. Synced NBA Games Progress Subcollection
+      match /gamesProgress/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'summary' && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          docId == 'summary' &&
+          isOwner(userId) &&
+          isValidUserGamesProgress(incoming(), userId) &&
+          incoming().updatedAt == request.time &&
+          userParentExistsOrCreated(userId);
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          docId == 'summary' &&
+          isOwner(userId) &&
+          isValidUserGamesProgress(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'soundEnabled',
+            'mysteryPlayed',
+            'mysteryWon',
+            'mysteryCurrentStreak',
+            'mysteryMaxStreak',
+            'gridPlayed',
+            'gridPerfectGrids',
+            'gridTotalCellsSolved',
+            'gridCurrentStreak',
+            'gridMaxStreak',
+            'quinielaSlipsSettled',
+            'quinielaCorrectPicks',
+            'quinielaTotalPoints',
+            'quinielaCurrentStreak',
+            'contractDraftPlayed',
+            'contractDraftTotalCorrect',
+            'contractDraftPerfectRuns',
+            'contractDraftCurrentStreak',
+            'blindShotPlayed',
+            'blindShotWon',
+            'blindShotCurrentStreak',
+            'blindShotMaxStreak',
+            'higherLowerPlayed',
+            'higherLowerBestStreak',
+            'higherLowerTotalCorrect',
+            'updatedAt'
+          ]) &&
+          userParentExistsOrCreated(userId);
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && docId == 'summary' && isOwner(userId);
+      }
+
+      // 6. Custom Scouting Rules Subcollection (Scalable per-rule docs)
+      match /scoutingRules/{ruleId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(ruleId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(ruleId) &&
+          isOwner(userId) &&
+          isValidScoutingRule(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          userParentExistsOrCreated(userId);
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(ruleId) &&
+          isOwner(userId) &&
+          isValidScoutingRule(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'enabled',
+            'scope',
+            'metric',
+            'operator',
+            'threshold',
+            'window',
+            'minGames',
+            'updatedAt'
+          ]) &&
+          userParentExistsOrCreated(userId);
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(ruleId) && isOwner(userId);
+      }
+    }
+  }
+}

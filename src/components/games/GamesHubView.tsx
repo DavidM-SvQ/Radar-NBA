@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   ArrowUpDown,
   Award,
+  Bell,
   Briefcase,
   CalendarCheck2,
   CheckCircle2,
@@ -38,14 +39,29 @@ import {
   saveGamesStorageState,
   type GamesStorageState,
 } from '../../utils/gamesStorage';
+import { openBrowserNotificationsModal } from '../../utils/browserNotificationsEngine';
 import { settlePendingQuinielaSlips } from '../../utils/quinielaEngine';
-import { BlindShotChartGame } from './BlindShotChartGame';
-import { ContractDraftQuizGame } from './ContractDraftQuizGame';
-import { HigherLowerGame } from './HigherLowerGame';
+import { useUserAuth } from '../../context/UserAuthContext';
 import { LocalBadgesShelf } from './LocalBadgesShelf';
-import { MysteryPlayerGame } from './MysteryPlayerGame';
-import { NbaGridGame } from './NbaGridGame';
-import { QuinielaGame } from './QuinielaGame';
+
+const BlindShotChartGame = lazy(() =>
+  import('./BlindShotChartGame').then((m) => ({ default: m.BlindShotChartGame }))
+);
+const ContractDraftQuizGame = lazy(() =>
+  import('./ContractDraftQuizGame').then((m) => ({ default: m.ContractDraftQuizGame }))
+);
+const HigherLowerGame = lazy(() =>
+  import('./HigherLowerGame').then((m) => ({ default: m.HigherLowerGame }))
+);
+const MysteryPlayerGame = lazy(() =>
+  import('./MysteryPlayerGame').then((m) => ({ default: m.MysteryPlayerGame }))
+);
+const NbaGridGame = lazy(() =>
+  import('./NbaGridGame').then((m) => ({ default: m.NbaGridGame }))
+);
+const QuinielaGame = lazy(() =>
+  import('./QuinielaGame').then((m) => ({ default: m.QuinielaGame }))
+);
 
 export type ActiveGameSubView =
   | 'hub'
@@ -73,6 +89,7 @@ export function GamesHubView({
   gamesConfig,
   onInspectPlayer,
 }: GamesHubViewProps) {
+  const { user, scheduleGamesProgressSync } = useUserAuth();
   const [subView, setSubView] = useState<ActiveGameSubView>('hub');
   const [storageState, setStorageState] = useState<GamesStorageState>(() =>
     loadGamesStorageState()
@@ -138,11 +155,12 @@ export function GamesHubView({
       const { nextState, settledNow } = settlePendingQuinielaSlips(prev, teams, scoreboard);
       if (settledNow > 0) {
         saveGamesStorageState(nextState);
+        scheduleGamesProgressSync();
         return nextState;
       }
       return prev;
     });
-  }, [teams, scoreboard]);
+  }, [teams, scoreboard, scheduleGamesProgressSync]);
 
   // If Admin disables a currently open game, safely return to Hub
   useEffect(() => {
@@ -157,6 +175,7 @@ export function GamesHubView({
     setStorageState((prev) => {
       const next = updater(prev);
       saveGamesStorageState(next);
+      scheduleGamesProgressSync();
       return next;
     });
   };
@@ -282,24 +301,36 @@ export function GamesHubView({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={handleToggleSound}
-          aria-pressed={storageState.soundEnabled}
-          className="self-start sm:self-auto min-h-[36px] px-3 rounded-lg bg-[#131C2E] border border-[#1E293B] hover:border-slate-600 text-xs font-medium text-slate-300 hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-        >
-          {storageState.soundEnabled ? (
-            <>
-              <Volume2 className="w-3.5 h-3.5 text-amber-400" />
-              <span>Sonido activo</span>
-            </>
-          ) : (
-            <>
-              <VolumeX className="w-3.5 h-3.5 text-slate-500" />
-              <span>Silenciado</span>
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => openBrowserNotificationsModal()}
+            title="Activar o configurar el recordatorio diario de Juegos NBA en tu navegador"
+            className="min-h-[36px] px-3 rounded-lg bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/45 text-xs font-medium text-slate-300 hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Bell className="w-3.5 h-3.5 text-orange-400" />
+            <span>Recordatorio</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            aria-pressed={storageState.soundEnabled}
+            className="min-h-[36px] px-3 rounded-lg bg-[#131C2E] border border-[#1E293B] hover:border-slate-600 text-xs font-medium text-slate-300 hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+          >
+            {storageState.soundEnabled ? (
+              <>
+                <Volume2 className="w-3.5 h-3.5 text-amber-400" />
+                <span>Sonido activo</span>
+              </>
+            ) : (
+              <>
+                <VolumeX className="w-3.5 h-3.5 text-slate-500" />
+                <span>Silenciado</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {subView === 'hub' && (
@@ -315,7 +346,10 @@ export function GamesHubView({
                   Juegos y Scouting NBA
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-400 max-w-2xl">
-                  Pon a prueba tu lectura de la temporada 2026-27 con 6 retos interactivos sobre estadísticas reales, cartas de tiro, salarios CBA y Draft. Todo tu progreso e insignias se guardan localmente.
+                  Pon a prueba tu lectura de la temporada 2026-27 con 6 retos interactivos sobre estadísticas reales, cartas de tiro, salarios CBA y Draft.{' '}
+                  {user
+                    ? 'Tu progreso e insignias se sincronizan automáticamente con tu cuenta de Google.'
+                    : 'Todo tu progreso e insignias se guardan localmente (inicia sesión con Google para sincronizarlos en la nube).'}
                 </p>
               </div>
               <div className="text-xs text-slate-400 font-mono tabular-nums shrink-0">
@@ -591,83 +625,96 @@ export function GamesHubView({
         </div>
       )}
 
-      {subView === 'mystery' && gamesConfig.mysteryEnabled && (
-        <MysteryPlayerGame
-          players={players}
-          teams={teams}
-          contractsData={contractsData}
-          draftData={draftData}
-          gamesConfig={gamesConfig}
-          todayIso={todayIso}
-          storageState={storageState}
-          onUpdateStorage={handleUpdateStorage}
-          onInspectPlayer={onInspectPlayer}
-        />
-      )}
+      {subView !== 'hub' && (
+        <Suspense
+          fallback={
+            <div className="bg-[#131C2E] border border-[#1E293B] rounded-2xl p-8 flex flex-col items-center justify-center gap-3 min-h-[280px]">
+              <div className="w-8 h-8 rounded-full border-2 border-orange-500 border-t-transparent animate-spin" />
+              <div className="text-xs font-medium text-slate-400">
+                Cargando tablero del juego...
+              </div>
+            </div>
+          }
+        >
+          {subView === 'mystery' && gamesConfig.mysteryEnabled && (
+            <MysteryPlayerGame
+              players={players}
+              teams={teams}
+              contractsData={contractsData}
+              draftData={draftData}
+              gamesConfig={gamesConfig}
+              todayIso={todayIso}
+              storageState={storageState}
+              onUpdateStorage={handleUpdateStorage}
+              onInspectPlayer={onInspectPlayer}
+            />
+          )}
 
-      {subView === 'grid' && gamesConfig.gridEnabled && (
-        <NbaGridGame
-          players={players}
-          contractsData={contractsData}
-          draftData={draftData}
-          historyIndex={gridHistoryIndex}
-          historyLoading={gridHistoryLoading}
-          gamesConfig={gamesConfig}
-          todayIso={todayIso}
-          storageState={storageState}
-          onUpdateStorage={handleUpdateStorage}
-          onInspectPlayer={onInspectPlayer}
-        />
-      )}
+          {subView === 'grid' && gamesConfig.gridEnabled && (
+            <NbaGridGame
+              players={players}
+              contractsData={contractsData}
+              draftData={draftData}
+              historyIndex={gridHistoryIndex}
+              historyLoading={gridHistoryLoading}
+              gamesConfig={gamesConfig}
+              todayIso={todayIso}
+              storageState={storageState}
+              onUpdateStorage={handleUpdateStorage}
+              onInspectPlayer={onInspectPlayer}
+            />
+          )}
 
-      {subView === 'quiniela' && gamesConfig.quinielaEnabled && (
-        <QuinielaGame
-          teams={teams}
-          players={players}
-          scoreboard={scoreboard}
-          injuriesData={injuriesData}
-          gamesConfig={gamesConfig}
-          storageState={storageState}
-          onUpdateStorage={handleUpdateStorage}
-        />
-      )}
+          {subView === 'quiniela' && gamesConfig.quinielaEnabled && (
+            <QuinielaGame
+              teams={teams}
+              players={players}
+              scoreboard={scoreboard}
+              injuriesData={injuriesData}
+              gamesConfig={gamesConfig}
+              storageState={storageState}
+              onUpdateStorage={handleUpdateStorage}
+            />
+          )}
 
-      {subView === 'contract_draft' && (
-        <ContractDraftQuizGame
-          players={players}
-          contractsData={contractsData}
-          draftData={draftData}
-          gamesConfig={gamesConfig}
-          todayIso={todayIso}
-          storageState={storageState}
-          onUpdateStorage={handleUpdateStorage}
-          onInspectPlayer={onInspectPlayer}
-        />
-      )}
+          {subView === 'contract_draft' && (
+            <ContractDraftQuizGame
+              players={players}
+              contractsData={contractsData}
+              draftData={draftData}
+              gamesConfig={gamesConfig}
+              todayIso={todayIso}
+              storageState={storageState}
+              onUpdateStorage={handleUpdateStorage}
+              onInspectPlayer={onInspectPlayer}
+            />
+          )}
 
-      {subView === 'blind_shot' && (
-        <BlindShotChartGame
-          players={players}
-          teams={teams}
-          contractsData={contractsData}
-          draftData={draftData}
-          gamesConfig={gamesConfig}
-          todayIso={todayIso}
-          storageState={storageState}
-          onUpdateStorage={handleUpdateStorage}
-          onInspectPlayer={onInspectPlayer}
-        />
-      )}
+          {subView === 'blind_shot' && (
+            <BlindShotChartGame
+              players={players}
+              teams={teams}
+              contractsData={contractsData}
+              draftData={draftData}
+              gamesConfig={gamesConfig}
+              todayIso={todayIso}
+              storageState={storageState}
+              onUpdateStorage={handleUpdateStorage}
+              onInspectPlayer={onInspectPlayer}
+            />
+          )}
 
-      {subView === 'higher_lower' && (
-        <HigherLowerGame
-          players={players}
-          contractsData={contractsData}
-          draftData={draftData}
-          todayIso={todayIso}
-          storageState={storageState}
-          onUpdateStorage={handleUpdateStorage}
-        />
+          {subView === 'higher_lower' && (
+            <HigherLowerGame
+              players={players}
+              contractsData={contractsData}
+              draftData={draftData}
+              todayIso={todayIso}
+              storageState={storageState}
+              onUpdateStorage={handleUpdateStorage}
+            />
+          )}
+        </Suspense>
       )}
     </div>
   );

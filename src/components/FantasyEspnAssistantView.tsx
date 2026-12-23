@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
-  Ban,
+  BookOpen,
   Calendar,
   Check,
-  ClipboardPaste,
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   Info,
-  Layers,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  Sparkles,
+  SlidersHorizontal,
   Swords,
   TrendingUp,
   Users,
@@ -80,14 +80,19 @@ import {
   type WaiverQuickSortMode,
   type WaiverSortKey,
 } from './fantasy/fantasyAssistantHelpers';
+import {
+  resolveFantasyNavigationState,
+  type FantasyLeagueSubTab,
+  type FantasyMarketSubTab,
+  type FantasyPrimarySection,
+} from '../utils/urlRouting';
 import { FantasyLineupTab } from './fantasy/FantasyLineupTab';
 import { FantasyWaiversTab } from './fantasy/FantasyWaiversTab';
+import { FantasyMarketRadarTab } from './fantasy/FantasyMarketRadarTab';
 import { FantasyTradesTab } from './fantasy/FantasyTradesTab';
-import { FantasyInjuriesAuditTab } from './fantasy/FantasyInjuriesAuditTab';
 import { FantasyRulesTab } from './fantasy/FantasyRulesTab';
 import { FantasyLeagueManagerModal } from './fantasy/FantasyLeagueManagerModal';
 import { FantasyBreakdownAuditModal } from './fantasy/FantasyBreakdownAuditModal';
-import { FantasyExcludedGamesModal } from './fantasy/FantasyExcludedGamesModal';
 
 export type { FantasyTab };
 
@@ -111,19 +116,60 @@ export function FantasyEspnAssistantView({
   onTabChange,
   injuriesData = null,
 }: FantasyEspnAssistantViewProps) {
-  const [activeTab, setActiveTab] = useState<FantasyTab>(() => initialTab);
+  const initialResolvedNav = resolveFantasyNavigationState(initialTab);
+  const [activeTab, setActiveTab] = useState<FantasyTab>(
+    () => initialResolvedNav.canonicalTab
+  );
+  const [lastLeagueSubTab, setLastLeagueSubTab] =
+    useState<FantasyLeagueSubTab>(() => initialResolvedNav.leagueSubTab);
+  const [lastMarketSubTab, setLastMarketSubTab] =
+    useState<FantasyMarketSubTab>(() => initialResolvedNav.marketSubTab);
   const [nbaContext, setNbaContext] = useState<FantasyEspnSyncPayload | null>(null);
 
   useEffect(() => {
-    setActiveTab((prev) => (prev === initialTab ? prev : initialTab));
+    const resolved = resolveFantasyNavigationState(initialTab);
+    setActiveTab((prev) =>
+      prev === resolved.canonicalTab ? prev : resolved.canonicalTab
+    );
+    if (resolved.primary === 'league') {
+      setLastLeagueSubTab(resolved.leagueSubTab);
+    } else if (resolved.primary === 'market') {
+      setLastMarketSubTab(resolved.marketSubTab);
+    }
   }, [initialTab]);
 
   const handleSelectFantasyTab = useCallback(
     (nextTab: FantasyTab) => {
-      setActiveTab(nextTab);
-      onTabChange?.(nextTab);
+      const resolved = resolveFantasyNavigationState(nextTab);
+      if (resolved.primary === 'league') {
+        setLastLeagueSubTab(resolved.leagueSubTab);
+      } else if (resolved.primary === 'market') {
+        setLastMarketSubTab(resolved.marketSubTab);
+      }
+      setActiveTab(resolved.canonicalTab);
+      onTabChange?.(resolved.canonicalTab);
     },
     [onTabChange]
+  );
+
+  const currentNav = useMemo(
+    () => resolveFantasyNavigationState(activeTab),
+    [activeTab]
+  );
+
+  const handleSelectPrimarySection = useCallback(
+    (section: FantasyPrimarySection) => {
+      if (section === 'lineup') {
+        handleSelectFantasyTab('lineup');
+      } else if (section === 'league') {
+        handleSelectFantasyTab(lastLeagueSubTab);
+      } else if (section === 'market') {
+        handleSelectFantasyTab(lastMarketSubTab);
+      } else {
+        handleSelectFantasyTab('rules');
+      }
+    },
+    [handleSelectFantasyTab, lastLeagueSubTab, lastMarketSubTab]
   );
   const [contextLoading, setContextLoading] = useState<boolean>(true);
   const [contextRefreshing, setContextRefreshing] = useState<boolean>(false);
@@ -251,7 +297,6 @@ export function FantasyEspnAssistantView({
 
   // Modal & Manual Manager State
   const [rosterModalOpen, setRosterModalOpen] = useState<boolean>(false);
-  const [excludedGamesModalOpen, setExcludedGamesModalOpen] = useState<boolean>(false);
   const [managerTab, setManagerTab] = useState<ManagerModalTab>('my_team');
   const [selectedRivalTeamId, setSelectedRivalTeamId] = useState<string>('team_1');
   const [extraRivalSlotsCount, setExtraRivalSlotsCount] = useState<number>(DEFAULT_RIVAL_COUNT);
@@ -350,10 +395,6 @@ export function FantasyEspnAssistantView({
   const [tradeReceiveIds, setTradeReceiveIds] = useState<string[]>([]);
   const [includeWaiverStreamSlotInTrade, setIncludeWaiverStreamSlotInTrade] =
     useState<boolean>(true);
-
-  // Scoring Audit Player Selector (Tab 6)
-  const [auditPlayerId, setAuditPlayerId] = useState<string>('');
-  const [auditSearch, setAuditSearch] = useState<string>('');
 
   const reconcileIncomingServerState = useCallback(
     (serverState: FantasyManualLeagueState | null | undefined, allowInitialLocalUpload: boolean) => {
@@ -1850,16 +1891,8 @@ export function FantasyEspnAssistantView({
     setBulkUndoSnapshot(null);
     setActionBannerMsg('Último lote de cambios masivos deshecho correctamente.');
   };
-  // Audited Player for Tab 4 (Scoring Breakdown)
-  const auditedPlayerItem = useMemo(() => {
-    if (auditPlayerId && enrichedById.has(auditPlayerId)) {
-      return enrichedById.get(auditPlayerId)!;
-    }
-    if (myRosterEnriched.length > 0) return myRosterEnriched[0];
-    return enrichedCatalog[0] || null;
-  }, [auditPlayerId, enrichedById, myRosterEnriched, enrichedCatalog]);
 
-  // Reference players for Tab 5 live rule verification (Shai + Jamal Murray + user stars)
+  // Reference players for Rules live verification (Shai + Jamal Murray + user stars)
   const referenceValidationPlayers = useMemo(() => {
     const targets = ['shai gilgeous alexander', 'jamal murray'];
     const found: Array<(typeof enrichedCatalog)[number]> = [];
@@ -2002,107 +2035,73 @@ export function FantasyEspnAssistantView({
     return <span className="text-emerald-400 font-medium">Libre en Waivers</span>;
   };
 
+  const activeWeekIndex = effectiveWeeks.findIndex(
+    (w) => w.id === (activeWeek?.id || selectedWeekId)
+  );
+  const canPrevWeek = activeWeekIndex > 0;
+  const canNextWeek =
+    activeWeekIndex >= 0 && activeWeekIndex < effectiveWeeks.length - 1;
+  const managerPendingCount = bulkQueue.length + excludedGamesCount;
+  const radarOpportunitiesCount =
+    streamingRadarAlerts.length + injuryWaiverOpportunities.length;
+
   return (
-    <div className="space-y-5 min-w-0 max-w-full">
-      {/* Top Command Header: Manual League Control + NBA Schedule & Medical Context */}
-      <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-4 sm:p-5 space-y-4 min-w-0 max-w-full">
-        <div className="flex flex-col gap-3.5 min-w-0">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400 min-w-0">
+    <div className="space-y-4 min-w-0 max-w-full">
+      {/* Compact Command Header: Franchise Metadata + Single League Manager Action + Global Week Selector */}
+      <section className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-4 space-y-3.5 min-w-0 max-w-full">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 min-w-0">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 min-w-0">
               <span className="font-semibold text-orange-400">
                 {leagueState.myTeamName}
               </span>
               <span aria-hidden="true">·</span>
               <span>Temporada NBA {activeSeasonLabel}</span>
               <span aria-hidden="true">·</span>
-              <span>
-                {activeRivalTeamsCount} equipos rivales registrados ({totalRivalPlayersCount} jug. ocupados)
+              <span className="font-mono tabular-nums">
+                {activeRivalTeamsCount} rivales ({totalRivalPlayersCount} jug.)
               </span>
               <span aria-hidden="true">·</span>
               {diskSaveStatus === 'saving' ? (
-                <span className="text-amber-300 font-medium">Sincronizando cambios...</span>
+                <span className="text-amber-300 font-medium">
+                  Sincronizando...
+                </span>
               ) : storageMode === 'upstash-redis' ? (
                 <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
                   <Cloud className="w-3.5 h-3.5 shrink-0" />
-                  <span>Nube Upstash activa · Sincronizado en todos tus dispositivos</span>
+                  <span>Nube sincronizada</span>
                 </span>
               ) : diskSaveStatus === 'saved' ? (
                 <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
                   <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Guardado en servidor y navegador (Sincronizado)</span>
+                  <span>Guardado</span>
                 </span>
               ) : (
                 <span className="text-slate-300 font-medium">
-                  Guardado en navegador (Copia local protegida)
+                  Copia local activa
                 </span>
               )}
             </div>
 
-            <h1 className="text-lg sm:text-2xl font-bold text-slate-100 tracking-tight leading-snug">
-              Asistente Fantasy NBA · Gestión Manual de Liga Privada
+            <h1 className="text-lg sm:text-xl font-bold text-slate-100 tracking-tight leading-snug">
+              Asistente Fantasy NBA
             </h1>
-            <p className="text-xs sm:text-sm text-slate-400 max-w-4xl leading-relaxed">
-              Puntuación oficial exacta partido a partido, control permanente de tu plantilla (10 titulares + 2 reservas) y de los equipos rivales para filtrar Agentes Libres reales y cierres semanales del lunes.
-            </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 min-w-0 w-full">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 setManagerTab('my_team');
                 setRosterModalOpen(true);
               }}
-              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 text-xs font-semibold bg-orange-500 hover:bg-orange-400 text-slate-950 rounded-lg transition-colors text-center"
+              className="min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold bg-orange-500 hover:bg-orange-400 text-slate-950 rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
-              <Users className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Mi Equipo ({myRosterEnriched.length}/12)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setManagerTab('rivals_manager');
-                setRosterModalOpen(true);
-              }}
-              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-semibold bg-[#0B1120] border border-[#1E293B] hover:border-orange-500/60 text-slate-100 rounded-lg transition-colors text-center"
-            >
-              <ClipboardPaste className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-              <span className="truncate">Equipos Rivales ({activeRivalTeamsCount})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setManagerTab('bulk_moves');
-                setRosterModalOpen(true);
-              }}
-              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-semibold bg-[#0B1120] border border-[#1E293B] hover:border-orange-500/60 text-slate-100 rounded-lg transition-colors text-center"
-            >
-              <Layers className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-              <span className="truncate">Movimientos Masivos</span>
-              {bulkQueue.length > 0 && (
-                <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded bg-orange-500 text-slate-950 shrink-0">
-                  {bulkQueue.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setExcludedGamesModalOpen(true)}
-              className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors text-center border ${
-                excludedGamesCount > 0
-                  ? 'bg-rose-500/15 border-rose-500/45 hover:bg-rose-500/25 text-rose-200'
-                  : 'bg-[#0B1120] border-[#1E293B] hover:border-rose-500/50 text-slate-100'
-              }`}
-              title="Excluir partidos exactos que no cuentan en el Fantasy (ej. Final NBA Cup)"
-            >
-              <Ban className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-              <span className="truncate">Partidos excluidos</span>
-              {excludedGamesCount > 0 && (
-                <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded bg-rose-500 text-slate-950 shrink-0 tabular-nums">
-                  {excludedGamesCount}
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>Gestionar Liga</span>
+              {managerPendingCount > 0 && (
+                <span className="px-1.5 py-0.5 text-[10px] font-mono tabular-nums font-bold rounded bg-slate-950 text-orange-400 shrink-0">
+                  {managerPendingCount}
                 </span>
               )}
             </button>
@@ -2111,58 +2110,85 @@ export function FantasyEspnAssistantView({
               type="button"
               disabled={contextRefreshing || contextLoading}
               onClick={() => void fetchNbaFantasyContext(true)}
-              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#0B1120] border border-[#1E293B] hover:border-slate-600 text-slate-300 hover:text-white rounded-lg transition-colors disabled:opacity-60 text-center"
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#0B1120] border border-[#1E293B] hover:border-slate-600 text-slate-300 hover:text-white rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
+              title="Actualizar partes médicos y calendario NBA"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 text-orange-400 shrink-0 ${
                   contextRefreshing ? 'animate-spin' : ''
                 }`}
               />
-              <span className="truncate">Actualizar Partes NBA</span>
+              <span>Actualizar Partes</span>
             </button>
           </div>
         </div>
 
-        {/* Week Selector Bar (Monday Lock Horizon) */}
+        {/* Single Global Week Selector Bar (Monday Lock Horizon) + Injury Projection Mode */}
         {effectiveWeeks.length > 0 && (
-          <div className="pt-3 border-t border-[#1E293B] flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0 max-w-full w-full sm:w-auto">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 shrink-0">
+          <div className="pt-3 border-t border-[#1E293B] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 min-w-0">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0 w-full lg:w-auto">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 whitespace-nowrap shrink-0">
                 <Calendar className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                <span>Semana de bloqueo (Lun–Dom):</span>
+                <span>Semana (Lun–Dom):</span>
               </span>
-              <select
-                value={activeWeek?.id || selectedWeekId}
-                onChange={(e) => setSelectedWeekId(e.target.value)}
-                className="w-full sm:w-72 px-3 py-2 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 dark:focus-visible:ring-amber-400/75 focus:border-orange-500"
-              >
-                {effectiveWeeks.map((wk) => (
-                  <option key={wk.id} value={wk.id}>
-                    {wk.label} ({wk.rangeLabel}) {wk.isLocked ? '[Bloqueada]' : '[Abierta]'}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-1.5 flex-1 sm:flex-initial min-w-0">
+                <button
+                  type="button"
+                  disabled={!canPrevWeek}
+                  onClick={() =>
+                    canPrevWeek &&
+                    setSelectedWeekId(effectiveWeeks[activeWeekIndex - 1].id)
+                  }
+                  aria-label="Semana anterior"
+                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-[#0B1120] border border-[#1E293B] text-slate-300 hover:text-white hover:border-orange-500/50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors shrink-0"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <select
+                  value={activeWeek?.id || selectedWeekId}
+                  onChange={(e) => setSelectedWeekId(e.target.value)}
+                  className="flex-1 sm:w-72 min-h-[36px] px-3 py-1.5 text-xs bg-[#0B1120] border border-[#1E293B] rounded-lg text-slate-100 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/75 focus:border-orange-500"
+                >
+                  {effectiveWeeks.map((wk) => (
+                    <option key={wk.id} value={wk.id}>
+                      {wk.label} ({wk.rangeLabel}) {wk.isLocked ? '[Bloqueada]' : '[Abierta]'}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!canNextWeek}
+                  onClick={() =>
+                    canNextWeek &&
+                    setSelectedWeekId(effectiveWeeks[activeWeekIndex + 1].id)
+                  }
+                  aria-label="Semana siguiente"
+                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-[#0B1120] border border-[#1E293B] text-slate-300 hover:text-white hover:border-orange-500/50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors shrink-0"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-0.5 bg-[#0B1120] border border-[#1E293B] rounded-lg text-xs w-full sm:w-auto max-w-full min-w-0">
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-0.5 bg-[#0B1120] border border-[#1E293B] rounded-lg text-xs w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => setProjectionMode('smart')}
                   title="Distingue bajas puntuales (DTD/Duda), descansos en Back-to-Back y bajas de larga duración (Out/IR)"
-                  className={`px-2.5 py-1.5 sm:py-1 rounded-md font-medium transition-colors text-center leading-tight ${
+                  className={`min-h-[32px] px-3 py-1 rounded-md font-medium transition-colors text-center whitespace-nowrap ${
                     projectionMode === 'smart'
                       ? 'bg-[#1E293B] text-orange-400 font-semibold'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  Bajas: Inteligente (DTD/B2B vs IR)
+                  Bajas: Inteligente
                 </button>
                 <button
                   type="button"
                   onClick={() => setProjectionMode('conservative')}
                   title="Aplica recortes más estrictos ante dudas médicas o semanas con Back-to-Back"
-                  className={`px-2.5 py-1.5 sm:py-1 rounded-md font-medium transition-colors text-center leading-tight ${
+                  className={`min-h-[32px] px-3 py-1 rounded-md font-medium transition-colors text-center whitespace-nowrap ${
                     projectionMode === 'conservative'
                       ? 'bg-[#1E293B] text-amber-300 font-semibold'
                       : 'text-slate-400 hover:text-slate-200'
@@ -2188,7 +2214,7 @@ export function FantasyEspnAssistantView({
               <button
                 type="button"
                 onClick={handleUndoLastBulkBatch}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/20 border border-amber-500/40 hover:bg-amber-500/30 text-amber-200 font-semibold transition-colors"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/20 border border-amber-500/40 hover:bg-amber-500/30 text-amber-200 font-semibold transition-colors whitespace-nowrap"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Deshacer último lote</span>
@@ -2197,6 +2223,7 @@ export function FantasyEspnAssistantView({
             <button
               type="button"
               onClick={() => setActionBannerMsg(null)}
+              aria-label="Cerrar aviso"
               className="text-slate-400 hover:text-white shrink-0"
             >
               <X className="w-4 h-4" />
@@ -2205,149 +2232,211 @@ export function FantasyEspnAssistantView({
         </div>
       )}
 
-      {/* 3-Column Summary Strip */}
+      {/* Compact 3-Column KPI Strip */}
       <div className="grid grid-cols-1 md:grid-cols-3 bg-[#131C2E] border border-[#1E293B] rounded-lg divide-y md:divide-y-0 md:divide-x divide-[#1E293B]">
-        <div className="p-4">
-          <p className="text-xs text-slate-400">Contratos en {leagueState.myTeamName}</p>
-          <p className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-slate-100">
-            {myRosterEnriched.length}/{OFFICIAL_LEAGUE_RULES.maxContracts}
+        <div className="px-4 py-3">
+          <p className="text-xs text-slate-400">
+            Contratos · {leagueState.myTeamName}
           </p>
-          <p className="mt-1 text-xs text-slate-400">
-            {myStarters.length}/10 titulares · {myBench.length}/3 reservas
-          </p>
+          <div className="mt-0.5 flex items-baseline justify-between gap-2">
+            <p className="text-xl font-bold font-mono tabular-nums text-slate-100">
+              {myRosterEnriched.length}/{OFFICIAL_LEAGUE_RULES.maxContracts}
+            </p>
+            <p className="text-xs text-slate-400 font-mono tabular-nums">
+              {myStarters.length}/10 tit. · {myBench.length}/2 res.
+            </p>
+          </div>
         </div>
 
-        <div className="p-4">
+        <div className="px-4 py-3">
           <p className="text-xs text-slate-400 flex items-center gap-1.5">
             <span>Fórmula semana ({lineupTotals.totalGames} PJ × Media)</span>
             <span
-              className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-orange-500/20 text-orange-400 cursor-help hover:bg-orange-500/30 transition-colors"
-              title="¿Qué muestra este KPI? Es la proyección teórica previa al arranque de la semana (34 PJ en calendario de tus 10 titulares × su media de temporada). No refleja los puntos reales acumulados hasta hoy (llevas 511,75 FPTS en ESPN), sino el volumen teórico total de la semana si todos jugaran sus partidos previstos sin imprevistos."
+              className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-orange-500/15 text-orange-400 cursor-help hover:bg-orange-500/25 transition-colors"
+              title="Proyección teórica semanal sumando los partidos programados de tus 10 titulares multiplicados por su media de temporada sin descontar bajas."
             >
               <Info className="w-2.5 h-2.5" />
             </span>
           </p>
-          <p className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-orange-400">
-            {lineupTotals.rawFormulaSum.toFixed(1)} FPTS
-          </p>
-          <p className="mt-1 text-xs text-slate-400 font-mono tabular-nums">
-            Volumen teórico a priori ({lineupTotals.totalGames} PJ programados sin bajas)
-          </p>
+          <div className="mt-0.5 flex items-baseline justify-between gap-2">
+            <p className="text-xl font-bold font-mono tabular-nums text-orange-400">
+              {lineupTotals.rawFormulaSum.toFixed(1)} FPTS
+            </p>
+            <p className="text-xs text-slate-400 font-mono tabular-nums">
+              {lineupTotals.totalGames} PJ sin bajas
+            </p>
+          </div>
         </div>
 
-        <div className="p-4">
+        <div className="px-4 py-3">
           <p className="text-xs text-slate-400">Proyección ajustada de cierre</p>
-          <p className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-cyan-400">
-            {lineupTotals.adjustedLockSum.toFixed(1)} FPTS
-          </p>
-          <p className="mt-1 text-xs text-slate-400">
-            {lineupTotals.playableGamesSum.toFixed(1)} de {lineupTotals.totalGames} PJ est. tras bajas (Chet 0 PJ) y B2B
-          </p>
+          <div className="mt-0.5 flex items-baseline justify-between gap-2">
+            <p className="text-xl font-bold font-mono tabular-nums text-cyan-400">
+              {lineupTotals.adjustedLockSum.toFixed(1)} FPTS
+            </p>
+            <p className="text-xs text-slate-400 font-mono tabular-nums truncate">
+              {lineupTotals.playableGamesSum.toFixed(1)}/{lineupTotals.totalGames} PJ est.
+              {lineupTotals.injuredStartersCount > 0
+                ? ` · ${lineupTotals.injuredStartersCount} alerta${
+                    lineupTotals.injuredStartersCount === 1 ? '' : 's'
+                  }`
+                : ' · sin bajas'}
+            </p>
+          </div>
         </div>
       </div>
 
-      {/* Main 7-Tab Navigation */}
-      <div className="flex flex-wrap items-center gap-1.5 bg-[#131C2E] border border-[#1E293B] p-1.5 rounded-lg w-full min-w-0 max-w-full">
+      {/* Main 4-Block Navigation */}
+      <nav
+        aria-label="Secciones principales de Fantasy NBA"
+        className="flex items-center gap-1.5 bg-[#131C2E] border border-[#1E293B] p-1.5 rounded-lg w-full overflow-x-auto"
+      >
         <button
           type="button"
-          onClick={() => handleSelectFantasyTab('lineup')}
-          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold rounded-md transition-colors max-w-full text-left ${
-            activeTab === 'lineup'
+          onClick={() => handleSelectPrimarySection('lineup')}
+          className={`min-h-[40px] flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            currentNav.primary === 'lineup'
               ? 'bg-orange-500 text-slate-950'
               : 'text-slate-300 hover:text-white hover:bg-[#182338]'
           }`}
         >
           <Zap className="w-3.5 h-3.5 shrink-0" />
-          <span>1. Mi Equipo</span>
+          <span>Mi Equipo</span>
         </button>
 
         <button
           type="button"
-          onClick={() => handleSelectFantasyTab('teams')}
-          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold rounded-md transition-colors max-w-full text-left ${
-            activeTab === 'teams'
-              ? 'bg-orange-500 text-slate-950'
-              : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5 shrink-0" />
-          <span>2. Equipos de la Liga</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleSelectFantasyTab('matchup')}
-          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold rounded-md transition-colors max-w-full text-left ${
-            activeTab === 'matchup'
+          onClick={() => handleSelectPrimarySection('league')}
+          className={`min-h-[40px] flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            currentNav.primary === 'league'
               ? 'bg-orange-500 text-slate-950'
               : 'text-slate-300 hover:text-white hover:bg-[#182338]'
           }`}
         >
           <Swords className="w-3.5 h-3.5 shrink-0" />
-          <span>3. Comparativa 10v10</span>
+          <span>Liga y Duelos</span>
         </button>
 
         <button
           type="button"
-          onClick={() => handleSelectFantasyTab('waivers')}
-          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold rounded-md transition-colors max-w-full text-left ${
-            activeTab === 'waivers'
+          onClick={() => handleSelectPrimarySection('market')}
+          className={`min-h-[40px] flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            currentNav.primary === 'market'
               ? 'bg-orange-500 text-slate-950'
               : 'text-slate-300 hover:text-white hover:bg-[#182338]'
           }`}
         >
           <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-          <span>4. Agentes Libres ({availableWaiverPool.length})</span>
+          <span>Mercado</span>
+          <span
+            className={`font-mono tabular-nums text-[11px] ${
+              currentNav.primary === 'market'
+                ? 'text-slate-900/80'
+                : 'text-slate-400'
+            }`}
+          >
+            ({availableWaiverPool.length})
+          </span>
         </button>
 
         <button
           type="button"
-          onClick={() => handleSelectFantasyTab('trades')}
-          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold rounded-md transition-colors max-w-full text-left ${
-            activeTab === 'trades'
+          onClick={() => handleSelectPrimarySection('rules')}
+          className={`min-h-[40px] flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            currentNav.primary === 'rules'
               ? 'bg-orange-500 text-slate-950'
               : 'text-slate-300 hover:text-white hover:bg-[#182338]'
           }`}
         >
-          <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
-          <span>5. Traspasos</span>
+          <BookOpen className="w-3.5 h-3.5 shrink-0" />
+          <span>Reglas</span>
         </button>
+      </nav>
 
-        <button
-          type="button"
-          onClick={() => handleSelectFantasyTab('injuries_rules')}
-          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold rounded-md transition-colors max-w-full text-left ${
-            activeTab === 'injuries_rules'
-              ? 'bg-orange-500 text-slate-950'
-              : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-          }`}
-        >
-          <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-          <span>6. Bajas y Auditoría</span>
-        </button>
+      {/* Sub-Navigation for LIGA Y DUELOS */}
+      {currentNav.primary === 'league' && (
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto max-w-full">
+            <button
+              type="button"
+              onClick={() => handleSelectFantasyTab('teams')}
+              className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                currentNav.leagueSubTab === 'teams'
+                  ? 'bg-[#1E293B] text-orange-400'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span>Equipos de la Liga ({activeRivalTeamsCount + 1})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectFantasyTab('matchup')}
+              className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                currentNav.leagueSubTab === 'matchup'
+                  ? 'bg-[#1E293B] text-orange-400'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Swords className="w-3.5 h-3.5 shrink-0" />
+              <span>Comparativa 10v10</span>
+            </button>
+          </div>
+        </div>
+      )}
 
-        <button
-          type="button"
-          onClick={() => handleSelectFantasyTab('rules')}
-          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold rounded-md transition-colors max-w-full text-left ${
-            activeTab === 'rules'
-              ? 'bg-orange-500 text-slate-950'
-              : 'text-slate-300 hover:text-white hover:bg-[#182338]'
-          }`}
-        >
-          <Sparkles className="w-3.5 h-3.5 shrink-0" />
-          <span>7. Reglas</span>
-        </button>
-      </div>
+      {/* Sub-Navigation for MERCADO */}
+      {currentNav.primary === 'market' && (
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="inline-flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-x-auto max-w-full">
+            <button
+              type="button"
+              onClick={() => handleSelectFantasyTab('waivers')}
+              className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                currentNav.marketSubTab === 'waivers'
+                  ? 'bg-[#1E293B] text-orange-400'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+              <span>Agentes Libres ({availableWaiverPool.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectFantasyTab('radar')}
+              className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                currentNav.marketSubTab === 'radar'
+                  ? 'bg-[#1E293B] text-orange-400'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Radar de Bajas y Chollos
+                {radarOpportunitiesCount > 0 ? ` (${radarOpportunitiesCount})` : ''}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectFantasyTab('trades')}
+              className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                currentNav.marketSubTab === 'trades'
+                  ? 'bg-[#1E293B] text-orange-400'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+              <span>Traspasos</span>
+            </button>
+          </div>
+        </div>
+      )}
 
-      {/* TAB 1: WEEKLY LINEUP LOCK OPTIMIZER (10 STARTERS + 2 BENCH) */}
-      {activeTab === 'lineup' && (
+      {/* BLOCK 1: MI EQUIPO */}
+      {currentNav.primary === 'lineup' && (
         <FantasyLineupTab
           leagueState={leagueState}
           activeWeek={activeWeek}
-          effectiveWeeks={effectiveWeeks}
-          selectedWeekId={selectedWeekId}
-          setSelectedWeekId={setSelectedWeekId}
           effectivePlayers={effectivePlayers}
           teams={teams}
           myRosterEnriched={myRosterEnriched}
@@ -2381,8 +2470,9 @@ export function FantasyEspnAssistantView({
           renderSeverityText={renderSeverityText}
         />
       )}
-      {/* TAB 2: LEAGUE TEAMS ROSTERS, POINTS & RECTIFICATION */}
-      {activeTab === 'teams' && (
+
+      {/* BLOCK 2: LIGA Y DUELOS -> EQUIPOS DE LA LIGA */}
+      {currentNav.primary === 'league' && currentNav.leagueSubTab === 'teams' && (
         <FantasyLeagueTeamsTab
           leagueState={leagueState}
           rivalSlotKeys={rivalSlotKeys}
@@ -2411,8 +2501,8 @@ export function FantasyEspnAssistantView({
         />
       )}
 
-      {/* TAB 3: TWO-TEAM 10v10 MATCHUP COMPARATOR */}
-      {activeTab === 'matchup' && (
+      {/* BLOCK 2: LIGA Y DUELOS -> COMPARATIVA 10v10 */}
+      {currentNav.primary === 'league' && currentNav.leagueSubTab === 'matchup' && (
         <FantasyMatchupComparatorTab
           leagueState={leagueState}
           rivalSlotKeys={rivalSlotKeys}
@@ -2430,8 +2520,8 @@ export function FantasyEspnAssistantView({
         />
       )}
 
-      {/* TAB 4: WAIVER WIRE, FREE AGENTS & MANDATORY DROP SIMULATOR */}
-      {activeTab === 'waivers' && (
+      {/* BLOCK 3: MERCADO -> AGENTES LIBRES */}
+      {currentNav.primary === 'market' && currentNav.marketSubTab === 'waivers' && (
         <FantasyWaiversTab
           activeSeasonLabel={activeSeasonLabel}
           latestActiveSeasonDateIso={latestActiveSeasonDateIso}
@@ -2475,12 +2565,40 @@ export function FantasyEspnAssistantView({
           }}
           onInspectEntity={onInspectEntity}
           onInspectPlayerLogs={(pid) => setInspectedPlayerForLogsId(pid)}
-          onOpenRadarMinutesUsage={onOpenRadarMinutesUsage}
+          onOpenMarketRadar={() => handleSelectFantasyTab('radar')}
         />
       )}
 
-      {/* TAB 5: OFFICIAL RULES TRADE ANALYZER */}
-      {activeTab === 'trades' && (
+      {/* BLOCK 3: MERCADO -> RADAR DE BAJAS Y CHOLLOS */}
+      {currentNav.primary === 'market' && currentNav.marketSubTab === 'radar' && (
+        <FantasyMarketRadarTab
+          leagueState={leagueState}
+          activeWeek={activeWeek}
+          myRosterEnriched={myRosterEnriched}
+          effectiveDropMember={effectiveDropMember}
+          setSelectedDropPlayerId={setSelectedDropPlayerId}
+          weeklyLineupCoverage={weeklyLineupCoverage}
+          streamingRadarAlerts={streamingRadarAlerts}
+          injuryWaiverOpportunities={injuryWaiverOpportunities}
+          injuryTierFilter={injuryTierFilter}
+          setInjuryTierFilter={setInjuryTierFilter}
+          injuryRotationCards={injuryRotationCards}
+          roleBreakoutByPlayerId={roleBreakoutByPlayerId}
+          onExecuteWaiverSwap={handleExecuteWaiverSwap}
+          onFilterWaiversByBreakouts={() => {
+            setWaiverOnlyRoleBreakouts(true);
+            setWaiverSortBy('streamingRole');
+            handleSelectFantasyTab('waivers');
+          }}
+          onInspectEntity={onInspectEntity}
+          onOpenRadarMinutesUsage={onOpenRadarMinutesUsage}
+          renderSeverityText={renderSeverityText}
+          renderAvailabilityLabel={renderAvailabilityLabel}
+        />
+      )}
+
+      {/* BLOCK 3: MERCADO -> TRASPASOS */}
+      {currentNav.primary === 'market' && currentNav.marketSubTab === 'trades' && (
         <FantasyTradesTab
           leagueState={leagueState}
           activeWeek={activeWeek}
@@ -2495,39 +2613,16 @@ export function FantasyEspnAssistantView({
         />
       )}
 
-      {/* TAB 6: INJURIES (0-FPTS LOCK RISK) & OFFICIAL SCORING AUDIT */}
-      {activeTab === 'injuries_rules' && (
-        <FantasyInjuriesAuditTab
-          activeSeasonLabel={activeSeasonLabel}
-          leagueState={leagueState}
-          injuryTierFilter={injuryTierFilter}
-          setInjuryTierFilter={setInjuryTierFilter}
-          injuryRotationCards={injuryRotationCards}
-          roleBreakoutByPlayerId={roleBreakoutByPlayerId}
-          enrichedCatalog={enrichedCatalog}
-          auditSearch={auditSearch}
-          setAuditSearch={setAuditSearch}
-          auditedPlayerItem={auditedPlayerItem}
-          setAuditPlayerId={setAuditPlayerId}
-          onInspectEntity={onInspectEntity}
-          renderSeverityText={renderSeverityText}
-          renderAvailabilityLabel={renderAvailabilityLabel}
-        />
-      )}
-
-      {/* TAB 7: REGLAS Y NORMATIVA OFICIAL */}
-      {activeTab === 'rules' && (
+      {/* BLOCK 4: REGLAS Y NORMATIVA OFICIAL */}
+      {currentNav.primary === 'rules' && (
         <FantasyRulesTab
           activeSeasonLabel={activeSeasonLabel}
           referenceValidationPlayers={referenceValidationPlayers}
-          onInspectAuditPlayer={(pid) => {
-            setAuditPlayerId(pid);
-            handleSelectFantasyTab('injuries_rules');
-          }}
+          onInspectAuditPlayer={(pid) => setInspectedPlayerForLogsId(pid)}
         />
       )}
 
-      {/* MODAL 1: MANUAL LEAGUE & RIVAL ROSTERS MANAGER (PERMANENT STORAGE) */}
+      {/* MODAL 1: UNIFIED LEAGUE MANAGER (MI EQUIPO, RIVALES, LOTES, EXCLUIDOS, NUBE/COPIA) */}
       {rosterModalOpen && (
         <FantasyLeagueManagerModal
           managerTab={managerTab}
@@ -2565,26 +2660,20 @@ export function FantasyEspnAssistantView({
           onRemovePlayerFromRival={handleRemovePlayerFromRival}
           onInspectPlayerLogs={(pid) => setInspectedPlayerForLogsId(pid)}
           onActionBanner={(msg) => setActionBannerMsg(msg)}
-        />
-      )}
-
-      {/* MODAL 2: EXCLUDED FANTASY GAMES (0 PTS — E.G. NBA CUP FINAL) */}
-      {excludedGamesModalOpen && (
-        <FantasyExcludedGamesModal
           teams={teams}
           activeSeasonLabel={activeSeasonLabel}
-          leagueState={leagueState}
-          onClose={() => setExcludedGamesModalOpen(false)}
           onToggleExcludeGame={handleToggleExcludeGame}
         />
       )}
 
-      {/* MODAL 3: PLAYER GAME-BY-GAME FPTS AUDIT BREAKDOWN */}
+      {/* MODAL 2: UNIFIED PLAYER GAME-BY-GAME FPTS AUDIT BREAKDOWN (WITH PLAYER SWITCHER) */}
       {inspectedPlayerForLogsId && enrichedById.get(inspectedPlayerForLogsId) && (
         <FantasyBreakdownAuditModal
           item={enrichedById.get(inspectedPlayerForLogsId)!}
           activeSeasonLabel={activeSeasonLabel}
           leagueState={leagueState}
+          enrichedCatalog={enrichedCatalog}
+          onSelectPlayer={setInspectedPlayerForLogsId}
           onClose={() => setInspectedPlayerForLogsId(null)}
           onSaveGameCorrection={handleSaveGameCorrection}
           onToggleExcludeGame={handleToggleExcludeGame}

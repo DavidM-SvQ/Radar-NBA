@@ -197,64 +197,56 @@ export function TradeExceptionsTab({
 
   return (
     <div className="space-y-4">
-      {/* 4-Column TPE KPI Strip */}
+      {/* Compact 4-Column TPE KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#131C2E] border border-[#1E293B] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#1E293B]">
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Trade Exceptions activas</div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="font-mono tabular-nums text-2xl font-bold text-slate-100">
+        <div className="px-3.5 py-2.5">
+          <div className="text-[11px] text-slate-400">TPE activas</div>
+          <div className="mt-0.5 flex items-baseline gap-2">
+            <span className="font-mono tabular-nums text-lg font-bold text-slate-100">
               {summary.totalActiveCount}
             </span>
-            <span className="text-xs text-slate-400">
-              en {summary.teamsWithExceptionsCount} equipos
+            <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+              {summary.usableCount} usables · {summary.blockedByApronCount} blq.
             </span>
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums">
-            {summary.usableCount} utilizables · {summary.blockedByApronCount} bloqueadas Apron
           </div>
         </div>
 
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Capital total en TPEs</div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="font-mono tabular-nums text-2xl font-bold text-emerald-400">
+        <div className="px-3.5 py-2.5">
+          <div className="text-[11px] text-slate-400">Capital en TPEs</div>
+          <div className="mt-0.5 flex items-baseline gap-2">
+            <span className="font-mono tabular-nums text-lg font-bold text-emerald-400">
               {formatSalaryCompact(summary.totalActiveAmount)}
             </span>
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums">
-            Utilizable hoy: {formatSalaryCompact(summary.usableAmount)}
+            <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+              {formatSalaryCompact(summary.usableAmount)} usable
+            </span>
           </div>
         </div>
 
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Mayor TPE vigente</div>
+        <div className="px-3.5 py-2.5 min-w-0">
+          <div className="text-[11px] text-slate-400">Mayor TPE vigente</div>
           {summary.largestException ? (
-            <>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="font-mono tabular-nums text-2xl font-bold text-orange-400">
-                  {formatSalaryShort(summary.largestException.amount)}
-                </span>
-                <span className="text-xs font-bold text-slate-200 font-mono">
-                  {summary.largestException.teamAbbr}
-                </span>
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1 truncate">
+            <div className="mt-0.5 flex items-baseline gap-2 min-w-0">
+              <span className="font-mono tabular-nums text-lg font-bold text-orange-400 shrink-0">
+                {formatSalaryShort(summary.largestException.amount)}
+              </span>
+              <span className="text-[11px] text-slate-400 truncate font-mono">
+                {summary.largestException.teamAbbr}
                 {summary.largestException.originPlayerName
-                  ? `${summary.largestException.originPlayerName} · `
+                  ? ` · ${summary.largestException.originPlayerName}`
                   : ''}
-                Caduca {formatTpeDateEs(summary.largestException.expirationDate)}
-              </div>
-            </>
+              </span>
+            </div>
           ) : (
-            <div className="mt-1 text-sm font-mono text-slate-500">—</div>
+            <div className="mt-0.5 text-sm font-mono text-slate-500">—</div>
           )}
         </div>
 
-        <div className="p-4">
-          <div className="text-xs text-slate-400">Próximas a caducar (≤30d)</div>
-          <div className="mt-1 flex items-baseline gap-2">
+        <div className="px-3.5 py-2.5">
+          <div className="text-[11px] text-slate-400">Caducan en ≤30d</div>
+          <div className="mt-0.5 flex items-baseline gap-2">
             <span
-              className={`font-mono tabular-nums text-2xl font-bold ${
+              className={`font-mono tabular-nums text-lg font-bold ${
                 summary.expiringCritical7dCount > 0
                   ? 'text-rose-400'
                   : summary.expiringSoon30dCount > 0
@@ -264,16 +256,13 @@ export function TradeExceptionsTab({
             >
               {summary.expiringSoon30dCount}
             </span>
-            <span className="text-xs text-slate-400">
-              {summary.alertCandidatesCount > 0
-                ? `(${summary.alertCandidatesCount} ≥$5M)`
-                : 'vigentes'}
+            <span className="text-[11px] text-slate-500">
+              {summary.expiringCritical7dCount > 0
+                ? `${summary.expiringCritical7dCount} críticas (≤7d)`
+                : summary.alertCandidatesCount > 0
+                ? `${summary.alertCandidatesCount} ≥$5M`
+                : 'Sin urgencia'}
             </span>
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            {summary.expiringCritical7dCount > 0
-              ? `${summary.expiringCritical7dCount} en ventana crítica (≤7 días)`
-              : 'Alertas automáticas activas (<30d y ≥$5M)'}
           </div>
         </div>
       </div>
@@ -417,7 +406,7 @@ export function TradeExceptionsTab({
             </p>
             <p className="text-xs text-slate-400 max-w-md mx-auto">
               {allExceptions.length === 0
-                ? 'Pulsa «Actualizar datos» en la cabecera para sincronizar el inventario oficial de las 30 franquicias.'
+                ? 'Pulsa «Actualizar» en la cabecera para sincronizar el inventario oficial de las 30 franquicias.'
                 : 'Ajusta el importe mínimo, la disponibilidad CBA o limpia la búsqueda para ver todas las excepciones activas.'}
             </p>
             {hasActiveFilters && (

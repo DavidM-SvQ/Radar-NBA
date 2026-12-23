@@ -150,6 +150,8 @@ export async function purgeSharedPersistedNarrativeCache(opts: {
   const targetKeys: string[] = [];
   if (scope === "date" && opts.date) {
     targetKeys.push(
+      `gameday_chronicle_v31:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
+      `gameday_chronicle_v30:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v29:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v28:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
       `gameday_chronicle_v27:v2_tactical:e${currentCfg.cacheEpoch}:${opts.date}`,
@@ -186,8 +188,10 @@ export async function purgeSharedPersistedNarrativeCache(opts: {
     }
   } else if (scope === "game" && opts.eventId) {
     targetKeys.push(
+      `game_narrative_v23:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v22:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v21:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,
+      `game_narrative_v21:v1_classic:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v20:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v20:v1_classic:e${currentCfg.cacheEpoch}:${opts.eventId}`,
       `game_narrative_v19:v2_tactical:e${currentCfg.cacheEpoch}:${opts.eventId}`,

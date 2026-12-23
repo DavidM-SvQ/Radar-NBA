@@ -645,15 +645,21 @@ export default function GameDayChronicleBody({
                                 Radar Táctico de la Noche
                               </h5>
                             </div>
-                            <span className="text-[11px] font-mono text-slate-400">
-                              Four Factors · Cartelera completa
+                            <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                              4 Four Factors · Cartelera completa
                             </span>
                           </div>
 
-                          {/* 3 Concise Causal Tactical Keys */}
+                          {/* 4 Dedicated Four Factors Tactical Cards (2x2 balanced grid; graceful 3-col fallback for older archived chronicles) */}
                           {ch.tacticalRadar.keys.length > 0 && (
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                              {ch.tacticalRadar.keys.slice(0, 3).map((k, kIdx) => (
+                            <div
+                              className={`grid grid-cols-1 ${
+                                ch.tacticalRadar.keys.length >= 4
+                                  ? 'md:grid-cols-2'
+                                  : 'md:grid-cols-3'
+                              } gap-3.5`}
+                            >
+                              {ch.tacticalRadar.keys.slice(0, 4).map((k, kIdx) => (
                                 <div
                                   key={kIdx}
                                   className="bg-[#131C2E] border border-[#1E293B] rounded-lg p-3.5 space-y-1.5"

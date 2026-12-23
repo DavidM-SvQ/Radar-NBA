@@ -180,6 +180,8 @@ const sidebarMenuConfigBodySchema = z.strictObject({
   submenus: z.record(z.string().trim().min(1).max(32), sidebarSubmenuEntrySchema).optional(),
 });
 const dailySummaryConfigBodySchema = z.strictObject({
+  defaultHomeLayout: z.enum(["stacked", "tabs"]).optional(),
+  allowUserHomeLayoutSwitch: z.boolean().optional(),
   defaultDeviationsMode: z.enum(["form", "vs_self", "vs_nba"]),
   defaultEntityScope: z.enum(["all", "player", "team"]),
   defaultWindowSize: z.coerce

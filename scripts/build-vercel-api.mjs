@@ -16,6 +16,7 @@ await build({
   target: 'node20',
   format: 'esm',
   packages: 'external',
+  minify: true,
   sourcemap: false,
   legalComments: 'none',
   banner: {

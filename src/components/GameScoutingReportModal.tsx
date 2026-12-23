@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import {
+  Activity,
   Check,
   Copy,
   FileSpreadsheet,
@@ -60,6 +61,9 @@ export { renderEditorialParagraphs, renderHighlightedInline };
 // Pestañas secundarias con carga diferida (Fase 26D — code-splitting bajo demanda)
 const GameShotMapTab = lazy(() =>
   import('./shotmap/GameShotMapTab').then((m) => ({ default: m.GameShotMapTab }))
+);
+const ScoutingTimelineTab = lazy(
+  () => import('./scouting/ScoutingTimelineTab')
 );
 const ScoutingHeadToHeadTab = lazy(
   () => import('./scouting/ScoutingHeadToHeadTab')
@@ -327,8 +331,11 @@ export function GameScoutingReportModal({
         setActiveTab('shotmap');
       } else if (e.key === '3') {
         e.preventDefault();
-        setActiveTab('headToHead');
+        setActiveTab('timeline');
       } else if (e.key === '4') {
+        e.preventDefault();
+        setActiveTab('headToHead');
+      } else if (e.key === '5') {
         e.preventDefault();
         setActiveTab('boxscore');
       }
@@ -745,7 +752,7 @@ export function GameScoutingReportModal({
                 </div>
               </section>
 
-              {/* 4-TAB INTERACTIVE SWITCHER */}
+              {/* 5-TAB INTERACTIVE SWITCHER */}
               <div className="flex items-center gap-1 p-1 bg-[#131C2E] border border-[#1E293B] rounded-xl overflow-x-auto no-scrollbar">
                 {(
                   [
@@ -760,13 +767,18 @@ export function GameScoutingReportModal({
                       icon: Target,
                     },
                     {
+                      id: 'timeline',
+                      label: '3. Línea de Tiempo',
+                      icon: Activity,
+                    },
+                    {
                       id: 'headToHead',
-                      label: '3. Estadísticas',
+                      label: '4. Estadísticas',
                       icon: Scale,
                     },
                     {
                       id: 'boxscore',
-                      label: '4. Acta Oficial (Box Score)',
+                      label: '5. Acta Oficial (Box Score)',
                       icon: FileSpreadsheet,
                     },
                   ] as const
@@ -831,7 +843,27 @@ export function GameScoutingReportModal({
                 </Suspense>
               )}
 
-              {/* TAB 3: ESTADÍSTICAS (Lazy code-split) */}
+              {/* TAB 3: LÍNEA DE TIEMPO INTERACTIVA & PARCIALES (Lazy code-split) */}
+              {activeTab === 'timeline' && (
+                <Suspense
+                  fallback={
+                    <ScoutingTabSuspenseFallback label="Construyendo línea de tiempo, Win Probability y parciales decisivos..." />
+                  }
+                >
+                  <ScoutingTimelineTab
+                    report={report}
+                    shotMap={shotMap}
+                    loadingShotMap={loadingShotMap}
+                    shotMapError={shotMapError}
+                    matchupColors={matchupColors}
+                    onRetryShotMap={handleRetryShotMap}
+                    onClose={onClose}
+                    onInspectEntity={onInspectEntity}
+                  />
+                </Suspense>
+              )}
+
+              {/* TAB 4: ESTADÍSTICAS (Lazy code-split) */}
               {activeTab === 'headToHead' && (
                 <Suspense
                   fallback={

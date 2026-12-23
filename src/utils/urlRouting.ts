@@ -5,9 +5,81 @@ export type FantasyUrlTab =
   | 'teams'
   | 'matchup'
   | 'waivers'
+  | 'radar'
   | 'trades'
   | 'injuries_rules'
   | 'rules';
+
+export type FantasyPrimarySection = 'lineup' | 'league' | 'market' | 'rules';
+export type FantasyLeagueSubTab = 'teams' | 'matchup';
+export type FantasyMarketSubTab = 'waivers' | 'radar' | 'trades';
+
+export interface ResolvedFantasyNavigation {
+  primary: FantasyPrimarySection;
+  leagueSubTab: FantasyLeagueSubTab;
+  marketSubTab: FantasyMarketSubTab;
+  canonicalTab: Exclude<FantasyUrlTab, 'injuries_rules'>;
+}
+
+export function resolveFantasyNavigationState(
+  tab?: string | null
+): ResolvedFantasyNavigation {
+  switch (tab) {
+    case 'league':
+    case 'teams':
+      return {
+        primary: 'league',
+        leagueSubTab: 'teams',
+        marketSubTab: 'waivers',
+        canonicalTab: 'teams',
+      };
+    case 'matchup':
+      return {
+        primary: 'league',
+        leagueSubTab: 'matchup',
+        marketSubTab: 'waivers',
+        canonicalTab: 'matchup',
+      };
+    case 'market':
+    case 'waivers':
+      return {
+        primary: 'market',
+        leagueSubTab: 'teams',
+        marketSubTab: 'waivers',
+        canonicalTab: 'waivers',
+      };
+    case 'radar':
+    case 'injuries_rules':
+      return {
+        primary: 'market',
+        leagueSubTab: 'teams',
+        marketSubTab: 'radar',
+        canonicalTab: 'radar',
+      };
+    case 'trades':
+      return {
+        primary: 'market',
+        leagueSubTab: 'teams',
+        marketSubTab: 'trades',
+        canonicalTab: 'trades',
+      };
+    case 'rules':
+      return {
+        primary: 'rules',
+        leagueSubTab: 'teams',
+        marketSubTab: 'waivers',
+        canonicalTab: 'rules',
+      };
+    case 'lineup':
+    default:
+      return {
+        primary: 'lineup',
+        leagueSubTab: 'teams',
+        marketSubTab: 'waivers',
+        canonicalTab: 'lineup',
+      };
+  }
+}
 
 export interface AppRouteState {
   section: ActiveSection;
@@ -54,11 +126,14 @@ const VALID_SECTIONS = new Set<ActiveSection>([
   'glossary',
 ]);
 
-const VALID_FANTASY_TABS = new Set<FantasyUrlTab>([
+const VALID_FANTASY_TABS = new Set<string>([
   'lineup',
+  'league',
   'teams',
   'matchup',
+  'market',
   'waivers',
+  'radar',
   'trades',
   'injuries_rules',
   'rules',
@@ -101,9 +176,9 @@ export function parseRouteFromSearch(
     rawCType === 'team' ? 'team' : 'player';
   const comparatorId = (params.get('cId') || '').trim() || null;
 
-  const rawFTab = (params.get('fTab') || '').trim() as FantasyUrlTab;
+  const rawFTab = (params.get('fTab') || '').trim();
   const fantasyTab: FantasyUrlTab = VALID_FANTASY_TABS.has(rawFTab)
-    ? rawFTab
+    ? resolveFantasyNavigationState(rawFTab).canonicalTab
     : 'lineup';
 
   const rawAward = (params.get('award') || '').trim() as AwardCategoryId;

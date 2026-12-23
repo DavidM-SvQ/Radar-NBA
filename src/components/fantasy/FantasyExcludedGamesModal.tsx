@@ -25,7 +25,7 @@ export interface SeasonUniqueGameRow {
   gamesOnDateCount: number;
 }
 
-export interface FantasyExcludedGamesModalProps {
+export interface FantasyExcludedGamesContentProps {
   activeSeasonLabel: string;
   teams: TeamSummary[];
   leagueState: FantasyManualLeagueState;
@@ -39,6 +39,9 @@ export interface FantasyExcludedGamesModalProps {
     exclude: boolean,
     reason?: string
   ) => void;
+}
+
+export interface FantasyExcludedGamesModalProps extends FantasyExcludedGamesContentProps {
   onClose: () => void;
 }
 
@@ -48,13 +51,12 @@ const REASON_PRESETS = [
   'Ajuste reglamentario de liga',
 ] as const;
 
-export function FantasyExcludedGamesModal({
+export function FantasyExcludedGamesContent({
   activeSeasonLabel,
   teams,
   leagueState,
   onToggleExcludeGame,
-  onClose,
-}: FantasyExcludedGamesModalProps) {
+}: FantasyExcludedGamesContentProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [defaultReason, setDefaultReason] = useState<string>(REASON_PRESETS[0]);
@@ -151,41 +153,8 @@ export function FantasyExcludedGamesModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Gestor de partidos excluidos del Fantasy"
-    >
-      <div
-        className="fixed inset-0 bg-slate-950/75 backdrop-blur-[2px]"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-      <div className="relative z-10 w-full max-w-4xl max-h-[90vh] flex flex-col bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-[#1E293B] rounded-xl shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-[#1E293B] flex items-start justify-between gap-4 shrink-0">
-          <div className="space-y-1">
-            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <Ban className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0" />
-              <span>Partidos Excluidos del Fantasy (0 pts)</span>
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Marca encuentros concretos (como la Final de la NBA Cup) para que no sumen puntos ni distorsionen medias Fantasy. Seguirán visibles en los desgloses con etiqueta Excluido · 0 pts.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar gestor de partidos excluidos"
-            className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#182338] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 transition-colors shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="p-5 overflow-y-auto space-y-5 flex-1">
-          {/* Active Exclusions Summary */}
+    <div className="space-y-5">
+      {/* Active Exclusions Summary */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <h4 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -461,9 +430,59 @@ export function FantasyExcludedGamesModal({
               </button>
             </div>
           </form>
+    </div>
+  );
+}
+
+export function FantasyExcludedGamesModal({
+  activeSeasonLabel,
+  teams,
+  leagueState,
+  onToggleExcludeGame,
+  onClose,
+}: FantasyExcludedGamesModalProps) {
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Gestor de partidos excluidos del Fantasy"
+    >
+      <div
+        className="fixed inset-0 bg-slate-950/75 backdrop-blur-[2px]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div className="relative z-10 w-full max-w-4xl max-h-[90vh] flex flex-col bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-[#1E293B] rounded-xl shadow-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-[#1E293B] flex items-start justify-between gap-4 shrink-0">
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Ban className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0" />
+              <span>Partidos Excluidos del Fantasy (0 pts)</span>
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Marca encuentros concretos (como la Final de la NBA Cup) para que no sumen puntos ni distorsionen medias Fantasy. Seguirán visibles en los desgloses con etiqueta Excluido · 0 pts.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar gestor de partidos excluidos"
+            className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#182338] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 transition-colors shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
-        {/* Footer */}
+        <div className="p-5 overflow-y-auto flex-1">
+          <FantasyExcludedGamesContent
+            activeSeasonLabel={activeSeasonLabel}
+            teams={teams}
+            leagueState={leagueState}
+            onToggleExcludeGame={onToggleExcludeGame}
+          />
+        </div>
+
         <div className="px-5 py-3 border-t border-slate-200 dark:border-[#1E293B] flex items-center justify-between gap-3 shrink-0 bg-slate-50/70 dark:bg-[#0B1120]/70">
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Los cambios se sincronizan automáticamente con tu liga privada Fantasy.

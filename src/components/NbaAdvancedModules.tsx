@@ -33,6 +33,8 @@ import { evaluateReferenceComparison } from '../utils/playerInspectorAnalytics';
 import { sortRows, useTableSort } from '../utils/tableSort';
 import { MetricInfoTooltip, SortableTh } from './MetricUiHelpers';
 import { LayerColumnCustomizer } from './LayerColumnCustomizer';
+import { getPlaytypeGlossaryByKey } from '../utils/playtypeGlossary';
+import { PlaytypeTermTooltip } from './PlaytypeTermTooltip';
 
 function getZoneBenchmark(zoneName: string): number {
   if (zoneName === 'restrictedArea') return 66.0;
@@ -754,7 +756,16 @@ export function PlaytypesPanel({ playtypes, entityName }: PlaytypesPanelProps) {
                   <tr key={row.playType} className="hover:bg-[#182338] transition-colors">
                     <td className="py-2.5 px-3 font-sans font-medium text-slate-200 flex items-center gap-2">
                       <span className="w-2 h-2 rounded-full bg-orange-500/80 shrink-0" />
-                      <span>{row.playTypeLabelEs}</span>
+                      {(() => {
+                        const glossaryEntry = getPlaytypeGlossaryByKey(row.playType);
+                        return glossaryEntry ? (
+                          <PlaytypeTermTooltip entry={glossaryEntry} className="font-medium text-slate-200">
+                            {row.playTypeLabelEs}
+                          </PlaytypeTermTooltip>
+                        ) : (
+                          <span>{row.playTypeLabelEs}</span>
+                        );
+                      })()}
                       <span className="text-[10px] text-slate-500 font-mono">({row.playType})</span>
                     </td>
                     <td className="py-2.5 px-3 text-right text-slate-300 font-semibold">

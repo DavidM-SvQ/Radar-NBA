@@ -44,9 +44,23 @@ export interface GridHistoryStatSnapshot {
   total3pm?: number;
 }
 
+export interface GridPlayerHistoryBio {
+  name: string;
+  teamAbbr: string;
+  position?: string;
+  height?: string;
+  country?: string;
+  birthYear?: number;
+  draftYear?: number;
+  experienceYears?: number;
+}
+
 export interface GridPlayerHistoryEntry {
   prev2526?: GridHistoryStatSnapshot;
   career?: GridHistoryStatSnapshot;
+  teams2526?: string[];
+  careerTeams?: string[];
+  bio?: GridPlayerHistoryBio;
 }
 
 export interface GridHistoryIndexPayload {

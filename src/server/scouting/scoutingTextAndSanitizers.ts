@@ -740,22 +740,26 @@ export function stripHtmlToPlainText(rawHtml: string, maxChars = 3200): string {
   const lastPeriod = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("\n"));
   return (lastPeriod > maxChars * 0.7 ? cut.slice(0, lastPeriod + 1) : cut).trim();
 }
-export function parseTacticalKeys(raw: string, fallback: Array<{ title: string; summary: string }>) {
+export function parseTacticalKeys(
+  raw: string,
+  fallback: Array<{ title: string; summary: string }>,
+  maxItems = 3
+) {
   if (!raw || raw.trim().length < 25) return fallback;
   const lines = raw
     .split(/\n+/)
-    .map((l) => l.trim())
+    .map((l) => l.replace(/^(?:[-•*]|\d{1,2}[.)])\s+/, "").trim())
     .filter((l) => l.length > 16);
   const items: Array<{ title: string; summary: string }> = [];
-  for (const line of lines.slice(0, 4)) {
+  for (const line of lines.slice(0, maxItems + 2)) {
     let title = "";
     let summary = "";
     const pipeIdx = line.indexOf("||");
     const colonDoubleIdx = line.indexOf("::");
     const sepIdx =
-      pipeIdx > 2 && pipeIdx < 90
+      pipeIdx > 2 && pipeIdx < 95
         ? pipeIdx
-        : colonDoubleIdx > 2 && colonDoubleIdx < 90
+        : colonDoubleIdx > 2 && colonDoubleIdx < 95
         ? colonDoubleIdx
         : -1;
     if (sepIdx !== -1) {
@@ -777,9 +781,29 @@ export function parseTacticalKeys(raw: string, fallback: Array<{ title: string; 
         summary: sanitizeEditorialSpanishGrammar(summary),
       });
     }
-    if (items.length >= 3) break;
+    if (items.length >= maxItems) break;
   }
-  return items.length >= 2 ? items : fallback;
+  if (items.length < 2) return fallback;
+  // When requesting all 4 Four Factors and the LLM only returned 2 or 3, fill missing factor(s) from deterministic fallback
+  if (maxItems === 4 && items.length < 4 && fallback.length >= 4) {
+    const factorDetectors: Array<{ idx: number; rx: RegExp }> = [
+      { idx: 0, rx: /\b(?:efg|tiro efectivo|eficiencia(?:\s+en\s+el)?\s+tiro)\b/i },
+      { idx: 1, rx: /\b(?:tov|p[eé]rdidas|cuidado\s+del\s+bal[oó]n|posesi[oó]n)\b/i },
+      { idx: 2, rx: /\b(?:oreb|rebote\s+ofensivo|segunda\s+oportunidad|tableros)\b/i },
+      { idx: 3, rx: /\b(?:ftr|tiros?\s+libres?|l[ií]nea\s+de\s+personal|visitas?\s+a\s+la\s+l[ií]nea)\b/i },
+    ];
+    const combinedText = items.map((it) => `${it.title} ${it.summary}`).join(" ");
+    for (const det of factorDetectors) {
+      if (items.length >= 4) break;
+      if (!det.rx.test(combinedText) && fallback[det.idx]) {
+        items.push(fallback[det.idx]);
+      }
+    }
+    while (items.length < 4 && fallback[items.length]) {
+      items.push(fallback[items.length]);
+    }
+  }
+  return items.slice(0, maxItems);
 }
 export function parsePostgameQuotes(raw: string): Array<{ speaker: string; teamAbbr?: string; quoteEs: string; sourceTitle?: string }> {
   if (!raw) return [];
@@ -1002,7 +1026,7 @@ export function computeSlateTacticalRadar(gd: any, matchEnrichments: Map<string,
     const decisive = factorScores[0]?.label || "Eficiencia de tiro (eFG%)";
     perGameTacticalLines.set(
       m.eventId,
-      `Four Factors (${winRow.teamAbbr} vs ${loseRow.teamAbbr}): eFG ${winRow.efgPct.toFixed(1)}% vs ${loseRow.efgPct.toFixed(1)}% | TOV% ${winRow.tovPct.toFixed(1)}% vs ${loseRow.tovPct.toFixed(1)}% | OREB% ${winRow.orebPct.toFixed(1)}% vs ${loseRow.orebPct.toFixed(1)}% | ROB+TAP ${winRow.stocks} vs ${loseRow.stocks} | Factor decisivo: ${decisive}`
+      `Four Factors (${winRow.teamAbbr} vs ${loseRow.teamAbbr}): eFG ${winRow.efgPct.toFixed(1)}% vs ${loseRow.efgPct.toFixed(1)}% | TOV% ${winRow.tovPct.toFixed(1)}% vs ${loseRow.tovPct.toFixed(1)}% | OREB% ${winRow.orebPct.toFixed(1)}% vs ${loseRow.orebPct.toFixed(1)}% | FTr ${winRow.ftRate.toFixed(1)}% vs ${loseRow.ftRate.toFixed(1)}% | ROB+TAP ${winRow.stocks} vs ${loseRow.stocks} | Factor decisivo: ${decisive}`
     );
 
     if (Array.isArray(enr?.pbp?.defensiveDuels)) {
@@ -1030,7 +1054,7 @@ export function computeSlateTacticalRadar(gd: any, matchEnrichments: Map<string,
     const bestEfg = [...rows].sort((a, b) => b.efgPct - a.efgPct)[0];
     const bestTov = [...rows].sort((a, b) => a.tovPct - b.tovPct)[0];
     const bestOreb = [...rows].sort((a, b) => b.orebPct - a.orebPct)[0];
-    const bestStocks = [...rows].sort((a, b) => b.stocks - a.stocks)[0];
+    const bestFtr = [...rows].sort((a, b) => b.ftRate - a.ftRate)[0];
 
     if (bestEfg) {
       extremes.push({
@@ -1059,13 +1083,13 @@ export function computeSlateTacticalRadar(gd: any, matchEnrichments: Map<string,
         eventId: bestOreb.eventId,
       });
     }
-    if (bestStocks && bestStocks.stocks > 0) {
+    if (bestFtr && bestFtr.ftRate > 0) {
       extremes.push({
-        label: "Cerrojo ROB+TAP",
-        teamAbbr: bestStocks.teamAbbr,
-        valueDisplay: `${bestStocks.stocks} STK`,
-        matchupLabel: bestStocks.matchupLabel,
-        eventId: bestStocks.eventId,
+        label: "Máximo FTr",
+        teamAbbr: bestFtr.teamAbbr,
+        valueDisplay: `${bestFtr.ftRate.toFixed(1)}%`,
+        matchupLabel: bestFtr.matchupLabel,
+        eventId: bestFtr.eventId,
       });
     }
   }
@@ -1076,39 +1100,47 @@ export function computeSlateTacticalRadar(gd: any, matchEnrichments: Map<string,
   const avgLoseEfg = loseRows.length ? loseRows.reduce((s, r) => s + r.efgPct, 0) / loseRows.length : 0;
   const avgWinTov = winRows.length ? winRows.reduce((s, r) => s + r.tovPct, 0) / winRows.length : 0;
   const avgLoseTov = loseRows.length ? loseRows.reduce((s, r) => s + r.tovPct, 0) / loseRows.length : 0;
+  const avgWinOreb = winRows.length ? winRows.reduce((s, r) => s + r.orebPct, 0) / winRows.length : 0;
+  const avgLoseOreb = loseRows.length ? loseRows.reduce((s, r) => s + r.orebPct, 0) / loseRows.length : 0;
+  const avgWinFtr = winRows.length ? winRows.reduce((s, r) => s + r.ftRate, 0) / winRows.length : 0;
+  const avgLoseFtr = loseRows.length ? loseRows.reduce((s, r) => s + r.ftRate, 0) / loseRows.length : 0;
 
   const bestEfgRow = [...rows].sort((a, b) => b.efgPct - a.efgPct)[0];
-  const bestStocksRow = [...rows].sort((a, b) => b.stocks - a.stocks)[0];
+  const bestTovRow = [...rows].sort((a, b) => a.tovPct - b.tovPct)[0];
   const bestOrebRow = [...rows].sort((a, b) => b.orebPct - a.orebPct)[0];
+  const bestFtrRow = [...rows].sort((a, b) => b.ftRate - a.ftRate)[0];
 
   const fallbackKeys: Array<{ title: string; summary: string }> = [
     {
-      title: "Brecha de eficacia en el tiro",
+      title: "Eficiencia en el tiro (eFG%)",
       summary: bestEfgRow
-        ? `Los ganadores promediaron ${avgWinEfg.toFixed(1)}% eFG frente al ${avgLoseEfg.toFixed(1)}% de los perdedores, con **${bestEfgRow.teamName}** marcando el techo de la noche (${bestEfgRow.efgPct.toFixed(1)}% eFG en ${bestEfgRow.matchupLabel}).`
-        : `La eficacia efectiva en el tiro marcó la principal diferencia entre vencedores (${avgWinEfg.toFixed(1)}%) y derrotados (${avgLoseEfg.toFixed(1)}%).`,
+        ? `Los ganadores promediaron ${avgWinEfg.toFixed(1)}% eFG frente al ${avgLoseEfg.toFixed(1)}% de los perdedores, con **${bestEfgRow.teamName}** fijando el techo de la noche (${bestEfgRow.efgPct.toFixed(1)}% eFG en ${bestEfgRow.matchupLabel}).`
+        : `La eficacia efectiva en el tiro marcó la primera brecha entre vencedores (${avgWinEfg.toFixed(1)}%) y derrotados (${avgLoseEfg.toFixed(1)}%).`,
     },
     {
-      title: "Actividad defensiva y cuidado de posesión",
-      summary: bestStocksRow && bestStocksRow.stocks > 0
-        ? `Los vencedores protegieron mejor el balón (${avgWinTov.toFixed(1)}% TOV frente al ${avgLoseTov.toFixed(1)}% rival), mientras **${bestStocksRow.teamName}** lideró la disrupción con ${bestStocksRow.stocks} acciones entre robos y tapones.`
+      title: "Cuidado del balón (TOV%)",
+      summary: bestTovRow
+        ? `Los vencedores protegieron mejor cada posesión (${avgWinTov.toFixed(1)}% TOV frente al ${avgLoseTov.toFixed(1)}% rival), liderados en pulcritud por **${bestTovRow.teamName}** con solo un ${bestTovRow.tovPct.toFixed(1)}% de pérdidas (${bestTovRow.matchupLabel}).`
         : `La economía de posesiones inclinó la balanza: ${avgWinTov.toFixed(1)}% de pérdidas en ganadores frente al ${avgLoseTov.toFixed(1)}% en los derrotados.`,
     },
     {
-      title: defensiveDuels.length > 0 ? "Duelos directos y dominio en los tableros" : "Control del rebote ofensivo y ritmo",
-      summary:
-        defensiveDuels.length > 0
-          ? `El Play-by-Play registró duelos defensivos clave como ${defensiveDuels[0]}, complementados por el dominio en rebote ofensivo de **${bestOrebRow?.teamName || "los vencedores"}** (${bestOrebRow ? `${bestOrebRow.orebPct.toFixed(1)}% OREB` : `${gd.pulse.avgPace.toFixed(1)} Pace`}).`
-          : bestOrebRow && bestOrebRow.orebPct > 0
-          ? `En un ritmo medio de ${gd.pulse.avgPace.toFixed(1)} posesiones, **${bestOrebRow.teamName}** lideró el castigo en segunda oportunidad con un ${bestOrebRow.orebPct.toFixed(1)}% de rebote ofensivo (${bestOrebRow.matchupLabel}).`
-          : `La cartelera se movió a un ritmo medio de ${gd.pulse.avgPace.toFixed(1)} posesiones con ${gd.pulse.closeGamesCount} finales apretados (≤5 pts).`,
+      title: "Rebote ofensivo (OREB%)",
+      summary: bestOrebRow && bestOrebRow.orebPct > 0
+        ? `En el pulso bajo el aro rival (${avgWinOreb.toFixed(1)}% OREB en ganadores frente al ${avgLoseOreb.toFixed(1)}% en perdedores), **${bestOrebRow.teamName}** marcó el techo de segundas opciones con un ${bestOrebRow.orebPct.toFixed(1)}% de rebote ofensivo (${bestOrebRow.matchupLabel}).`
+        : `La lucha por el rebote ofensivo dejó un balance global de ${avgWinOreb.toFixed(1)}% para los ganadores frente al ${avgLoseOreb.toFixed(1)}% de sus rivales.`,
+    },
+    {
+      title: "Visitas a la línea (FTr)",
+      summary: bestFtrRow && bestFtrRow.ftRate > 0
+        ? `La agresividad para forzar tiros libres separó el rendimiento (${avgWinFtr.toFixed(1)}% FTr en ganadores por ${avgLoseFtr.toFixed(1)}% en perdedores), con **${bestFtrRow.teamName}** liderando la noche en visitas a la personal (${bestFtrRow.ftRate.toFixed(1)}% FTr en ${bestFtrRow.matchupLabel}).`
+        : `El ratio de tiros libres convertidos por lanzamiento de campo cerró en ${avgWinFtr.toFixed(1)}% para los vencedores frente al ${avgLoseFtr.toFixed(1)}% rival.`,
     },
   ];
 
   const dossierText = [
-    `PROMEDIO FOUR FACTORS GANADORES VS PERDEDORES: eFG ${avgWinEfg.toFixed(1)}% vs ${avgLoseEfg.toFixed(1)}% | TOV% ${avgWinTov.toFixed(1)}% vs ${avgLoseTov.toFixed(1)}%`,
+    `PROMEDIO 4 FOUR FACTORS GANADORES VS PERDEDORES: eFG% ${avgWinEfg.toFixed(1)}% vs ${avgLoseEfg.toFixed(1)}% | TOV% ${avgWinTov.toFixed(1)}% vs ${avgLoseTov.toFixed(1)}% | OREB% ${avgWinOreb.toFixed(1)}% vs ${avgLoseOreb.toFixed(1)}% | FTr ${avgWinFtr.toFixed(1)}% vs ${avgLoseFtr.toFixed(1)}%`,
     extremes.length > 0
-      ? `EXTREMOS TÁCTICOS DE LA NOCHE: ${extremes.map((e) => `${e.label}: ${e.teamAbbr} (${e.valueDisplay}, ${e.matchupLabel})`).join(" | ")}`
+      ? `EXTREMOS DE LOS 4 FOUR FACTORS DE LA NOCHE: ${extremes.map((e) => `${e.label}: ${e.teamAbbr} (${e.valueDisplay}, ${e.matchupLabel})`).join(" | ")}`
       : "",
     defensiveDuels.length > 0
       ? `DUELOS DEFENSIVOS DIRECTOS VERIFICADOS EN PLAY-BY-PLAY: ${defensiveDuels.join(" | ")}`

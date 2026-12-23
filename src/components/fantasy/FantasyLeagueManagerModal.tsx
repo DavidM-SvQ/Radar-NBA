@@ -18,6 +18,7 @@ import type {
   FantasyRosterContract,
   FantasyStorageMode,
   PlayerSummary,
+  TeamSummary,
 } from '../../types/nba';
 import { normalizeSearchText } from '../../utils/analytics';
 import {
@@ -27,6 +28,7 @@ import {
 } from '../../utils/fantasyScoring';
 import { TeamLogo } from '../NbaVisuals';
 import { FantasyBulkMovesSubTab } from './FantasyBulkMovesSubTab';
+import { FantasyExcludedGamesContent } from './FantasyExcludedGamesModal';
 import {
   normalizeRosterSlots,
   parseStoredFantasyState,
@@ -75,6 +77,18 @@ interface FantasyLeagueManagerModalProps {
   onRemovePlayerFromRival: (playerId: string, rivalKey: string) => void;
   onInspectPlayerLogs: (playerId: string) => void;
   onActionBanner: (msg: string) => void;
+  teams: TeamSummary[];
+  activeSeasonLabel: string;
+  onToggleExcludeGame: (
+    game: {
+      eventId: string;
+      date: string;
+      awayAbbr?: string;
+      homeAbbr?: string;
+    },
+    exclude: boolean,
+    reason?: string
+  ) => void;
 }
 
 export function FantasyLeagueManagerModal({
@@ -113,7 +127,11 @@ export function FantasyLeagueManagerModal({
   onRemovePlayerFromRival,
   onInspectPlayerLogs,
   onActionBanner,
+  teams,
+  activeSeasonLabel,
+  onToggleExcludeGame,
 }: FantasyLeagueManagerModalProps) {
+  const excludedGamesCount = Object.keys(leagueState.excludedGames || {}).length;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [rosterSearchQuery, setRosterSearchQuery] = useState<string>('');
   const [myTeamPasteOpen, setMyTeamPasteOpen] = useState<boolean>(false);
@@ -301,28 +319,28 @@ export function FantasyLeagueManagerModal({
         </div>
 
         {/* Modal Sub-Tabs */}
-        <div className="px-5 pt-3 pb-3 border-b border-[#1E293B] flex flex-wrap items-center gap-1.5">
+        <div className="px-5 pt-3 pb-3 border-b border-[#1E293B] flex items-center gap-1.5 overflow-x-auto">
           <button
             type="button"
             onClick={() => setManagerTab('my_team')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               managerTab === 'my_team'
                 ? 'bg-orange-500 text-slate-950'
                 : 'bg-[#0B1120] text-slate-300 hover:text-white'
             }`}
           >
-            1. Mi Equipo ({myRosterEnriched.length}/12)
+            Mi Equipo ({myRosterEnriched.length}/12)
           </button>
           <button
             type="button"
             onClick={() => setManagerTab('rivals_manager')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               managerTab === 'rivals_manager'
                 ? 'bg-orange-500 text-slate-950'
                 : 'bg-[#0B1120] text-slate-300 hover:text-white'
             }`}
           >
-            2. Equipos Rivales ({activeRivalTeamsCount} eq. · {totalRivalPlayersCount} jug.)
+            Equipos Rivales ({activeRivalTeamsCount})
           </button>
           <button
             type="button"
@@ -330,16 +348,16 @@ export function FantasyLeagueManagerModal({
               setManagerTab('bulk_moves');
               setBulkFeedback(null);
             }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               managerTab === 'bulk_moves'
                 ? 'bg-orange-500 text-slate-950'
                 : 'bg-[#0B1120] text-slate-300 hover:text-white'
             }`}
           >
-            <span>3. Movimientos Masivos / Trades</span>
+            <span>Movimientos Masivos</span>
             {bulkQueue.length > 0 && (
               <span
-                className={`px-1.5 py-0.5 text-[10px] font-mono rounded ${
+                className={`px-1.5 py-0.5 text-[10px] font-mono tabular-nums rounded ${
                   managerTab === 'bulk_moves'
                     ? 'bg-slate-950 text-orange-400'
                     : 'bg-orange-500 text-slate-950'
@@ -351,17 +369,39 @@ export function FantasyLeagueManagerModal({
           </button>
           <button
             type="button"
+            onClick={() => setManagerTab('excluded_games')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+              managerTab === 'excluded_games'
+                ? 'bg-orange-500 text-slate-950'
+                : 'bg-[#0B1120] text-slate-300 hover:text-white'
+            }`}
+          >
+            <span>Partidos Excluidos</span>
+            {excludedGamesCount > 0 && (
+              <span
+                className={`px-1.5 py-0.5 text-[10px] font-mono tabular-nums rounded ${
+                  managerTab === 'excluded_games'
+                    ? 'bg-slate-950 text-rose-300'
+                    : 'bg-rose-500/20 text-rose-300'
+                }`}
+              >
+                {excludedGamesCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setManagerTab('backup');
               setCloudSyncFeedback(null);
             }}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               managerTab === 'backup'
                 ? 'bg-orange-500 text-slate-950'
                 : 'bg-[#0B1120] text-slate-300 hover:text-white'
             }`}
           >
-            4. Sincronización Nube y Copia (.json)
+            Copia y Nube
           </button>
         </div>
 
@@ -1065,6 +1105,24 @@ export function FantasyLeagueManagerModal({
                 )}
               </div>
             </div>
+          )}
+          {/* SUB-TAB 4: EXCLUDED FANTASY GAMES */}
+          {managerTab === 'excluded_games' && (
+            <FantasyExcludedGamesContent
+              activeSeasonLabel={activeSeasonLabel}
+              teams={teams}
+              leagueState={leagueState}
+              onToggleExcludeGame={onToggleExcludeGame}
+            />
+          )}
+          {/* SUB-TAB 4: EXCLUDED FANTASY GAMES */}
+          {managerTab === 'excluded_games' && (
+            <FantasyExcludedGamesContent
+              activeSeasonLabel={activeSeasonLabel}
+              teams={teams}
+              leagueState={leagueState}
+              onToggleExcludeGame={onToggleExcludeGame}
+            />
           )}
         </div>
       </div>

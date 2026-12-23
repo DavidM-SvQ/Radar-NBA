@@ -1,0 +1,322 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted server-managed administrator allowlist record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "RadarNBA user profile containing non-PII display preferences and immutable role.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "favoriteTeamAbbr": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 6,
+          "pattern": "^(|[A-Z]{2,4})$"
+        },
+        "photoURL": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512,
+          "pattern": "^(|https://.+)$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "favoriteTeamAbbr", "photoURL", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateAccount": {
+      "title": "UserPrivateAccount",
+      "description": "Strictly owner-only PII account metadata isolated from the main user profile document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "providerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "providerId", "lastLoginAt", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Synced RadarNBA user watchlist and UI/UX preferences across devices.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "watchlistIds": {
+          "type": "array",
+          "description": "Bounded list (max 100) of followed player/team keys such as player:203999 or team:DEN."
+        },
+        "experienceMode": {
+          "type": "string",
+          "enum": ["simple", "advanced"]
+        },
+        "colorMode": {
+          "type": "string",
+          "enum": ["dark", "light"]
+        },
+        "visualDensity": {
+          "type": "string",
+          "enum": ["editorial", "compact"]
+        },
+        "themeStyle": {
+          "type": "string",
+          "enum": ["classic", "v2", "v3"]
+        },
+        "seasonMode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[0-9,+]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "watchlistIds",
+        "experienceMode",
+        "colorMode",
+        "visualDensity",
+        "themeStyle",
+        "seasonMode",
+        "updatedAt"
+      ]
+    },
+    "UserGamesProgress": {
+      "title": "UserGamesProgress",
+      "description": "Compact synced statistics and streaks for RadarNBA daily games.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "soundEnabled": {
+          "type": "boolean"
+        },
+        "mysteryPlayed": { "type": "number" },
+        "mysteryWon": { "type": "number" },
+        "mysteryCurrentStreak": { "type": "number" },
+        "mysteryMaxStreak": { "type": "number" },
+        "gridPlayed": { "type": "number" },
+        "gridPerfectGrids": { "type": "number" },
+        "gridTotalCellsSolved": { "type": "number" },
+        "gridCurrentStreak": { "type": "number" },
+        "gridMaxStreak": { "type": "number" },
+        "quinielaSlipsSettled": { "type": "number" },
+        "quinielaCorrectPicks": { "type": "number" },
+        "quinielaTotalPoints": { "type": "number" },
+        "quinielaCurrentStreak": { "type": "number" },
+        "contractDraftPlayed": { "type": "number" },
+        "contractDraftTotalCorrect": { "type": "number" },
+        "contractDraftPerfectRuns": { "type": "number" },
+        "contractDraftCurrentStreak": { "type": "number" },
+        "blindShotPlayed": { "type": "number" },
+        "blindShotWon": { "type": "number" },
+        "blindShotCurrentStreak": { "type": "number" },
+        "blindShotMaxStreak": { "type": "number" },
+        "higherLowerPlayed": { "type": "number" },
+        "higherLowerBestStreak": { "type": "number" },
+        "higherLowerTotalCorrect": { "type": "number" },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "soundEnabled",
+        "mysteryPlayed",
+        "mysteryWon",
+        "mysteryCurrentStreak",
+        "mysteryMaxStreak",
+        "gridPlayed",
+        "gridPerfectGrids",
+        "gridTotalCellsSolved",
+        "gridCurrentStreak",
+        "gridMaxStreak",
+        "quinielaSlipsSettled",
+        "quinielaCorrectPicks",
+        "quinielaTotalPoints",
+        "quinielaCurrentStreak",
+        "contractDraftPlayed",
+        "contractDraftTotalCorrect",
+        "contractDraftPerfectRuns",
+        "contractDraftCurrentStreak",
+        "blindShotPlayed",
+        "blindShotWon",
+        "blindShotCurrentStreak",
+        "blindShotMaxStreak",
+        "higherLowerPlayed",
+        "higherLowerBestStreak",
+        "higherLowerTotalCorrect",
+        "updatedAt"
+      ]
+    },
+    "UserScoutingRule": {
+      "title": "UserScoutingRule",
+      "description": "Custom Mi NBA scouting alert rule owned by a user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["player", "team"]
+        },
+        "metric": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operator": {
+          "type": "string",
+          "enum": ["gte", "lte"]
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "window": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "minGames": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "enabled",
+        "scope",
+        "metric",
+        "operator",
+        "threshold",
+        "window",
+        "minGames",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator UIDs (console/backend managed only)."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Non-PII RadarNBA user profile keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateAccount" },
+      "description": "Strictly owner-only PII account document (docId = account)."
+    },
+    "/users/{userId}/preferences/{docId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Owner-only synced watchlist and UX preferences (docId = settings)."
+    },
+    "/users/{userId}/gamesProgress/{docId}": {
+      "schema": { "$ref": "#/entities/UserGamesProgress" },
+      "description": "Owner-only synced RadarNBA Games statistics and streaks (docId = summary)."
+    },
+    "/users/{userId}/scoutingRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/UserScoutingRule" },
+      "description": "Owner-only subcollection of custom Mi NBA scouting rules."
+    }
+  }
+}

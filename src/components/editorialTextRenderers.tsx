@@ -1,5 +1,7 @@
 import { useHoverPreview } from '../context/HoverPreviewContext';
 import { appLogger } from '../utils/logger';
+import { splitTextWithPlaytypeTerms } from '../utils/playtypeGlossary';
+import { PlaytypeTermTooltip } from './PlaytypeTermTooltip';
 
 const DEFAULT_NBA_TEAM_ENTITIES = [
   'Atlanta Hawks',
@@ -114,6 +116,23 @@ function buildInlineEntityRegex(extraEntities?: string[]): RegExp | null {
   }
 }
 
+export function renderPlaytypeTermsInline(text: string, bold = false) {
+  if (!text) return null;
+  const parts = splitTextWithPlaytypeTerms(text);
+  if (parts.length === 1 && !parts[0].entry) {
+    return text;
+  }
+  return parts.map((part, idx) =>
+    part.entry ? (
+      <PlaytypeTermTooltip key={idx} entry={part.entry} bold={bold}>
+        {part.text}
+      </PlaytypeTermTooltip>
+    ) : (
+      <span key={idx}>{part.text}</span>
+    )
+  );
+}
+
 /**
  * Interactive mention inside editorial chronicles.
  * Resolves against live RadarNBA players/teams to show the Hover Preview Card on desktop
@@ -134,7 +153,7 @@ function EditorialEntityMention({
   if (!resolved) {
     return (
       <strong className={bold ? 'font-bold text-white' : 'font-semibold text-white'}>
-        {label}
+        {renderPlaytypeTermsInline(label, bold)}
       </strong>
     );
   }
@@ -185,18 +204,18 @@ export function renderHighlightedInline(
     if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
       return (
         <em key={idx} className="italic text-slate-200">
-          {part.slice(1, -1)}
+          {renderPlaytypeTermsInline(part.slice(1, -1))}
         </em>
       );
     }
 
     if (!entityRegex) {
-      return <span key={idx}>{part}</span>;
+      return <span key={idx}>{renderPlaytypeTermsInline(part)}</span>;
     }
 
     const segments = part.split(entityRegex);
     if (segments.length <= 1) {
-      return <span key={idx}>{part}</span>;
+      return <span key={idx}>{renderPlaytypeTermsInline(part)}</span>;
     }
 
     return (
@@ -206,7 +225,7 @@ export function renderHighlightedInline(
           if (sIdx % 2 === 1) {
             return <EditorialEntityMention key={sIdx} label={seg} />;
           }
-          return <span key={sIdx}>{seg}</span>;
+          return <span key={sIdx}>{renderPlaytypeTermsInline(seg)}</span>;
         })}
       </span>
     );

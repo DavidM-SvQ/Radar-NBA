@@ -25,6 +25,8 @@ import {
 } from '../utils/exportImageCard';
 import { ExportImageButton } from './ExportImageButton';
 import { TeamLogo } from './NbaVisuals';
+import { getPlaytypeGlossaryByKey } from '../utils/playtypeGlossary';
+import { PlaytypeTermTooltip } from './PlaytypeTermTooltip';
 
 interface PlaytypeMatchupPanelProps {
   awayTeam: TeamSummary;
@@ -645,7 +647,16 @@ export function PlaytypeMatchupPanel({
                       >
                         <td className="py-2.5 px-3">
                           <div className="font-semibold text-slate-100">
-                            {row.labelEs}
+                            {(() => {
+                              const glossaryEntry = getPlaytypeGlossaryByKey(row.playType);
+                              return glossaryEntry ? (
+                                <PlaytypeTermTooltip entry={glossaryEntry} bold className="font-semibold text-slate-100">
+                                  {row.labelEs}
+                                </PlaytypeTermTooltip>
+                              ) : (
+                                row.labelEs
+                              );
+                            })()}
                           </div>
                           <div className="text-[11px] text-slate-500 truncate max-w-[230px]">
                             {row.descriptionEs}

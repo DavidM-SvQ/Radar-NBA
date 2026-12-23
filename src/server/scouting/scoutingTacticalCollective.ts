@@ -119,6 +119,135 @@ function buildAdvancedSeasonDnaLookup() {
   };
 }
 
+function summarizeTeamPlaytypesForDossier(pt: any, maxOff = 3): string {
+  if (!pt) return "";
+  const parts: string[] = [];
+  if (Array.isArray(pt.offensive) && pt.offensive.length > 0) {
+    const topOff = [...pt.offensive]
+      .filter((x: any) => x?.playType && x.playType !== "Misc" && Number(x.possPct || 0) > 0)
+      .sort((a: any, b: any) => Number(b.possPct || 0) - Number(a.possPct || 0))
+      .slice(0, maxOff);
+    if (topOff.length > 0) {
+      parts.push(
+        `Playtypes Of. (temporada): ${topOff
+          .map(
+            (x: any) =>
+              `${x.playTypeLabelEs || x.playType} (${Number(x.possPct || 0).toFixed(1)}% pos, ${Number(x.ppp || 0).toFixed(2)} PPP)`
+          )
+          .join(" / ")}`
+      );
+    }
+  }
+  if (Array.isArray(pt.defensive) && pt.defensive.length > 0) {
+    const validDef = [...pt.defensive].filter(
+      (x: any) => x?.playType && x.playType !== "Misc" && Number(x.possPct || 0) >= 4
+    );
+    if (validDef.length >= 2) {
+      const sortedByPpp = [...validDef].sort((a: any, b: any) => Number(a.ppp || 0) - Number(b.ppp || 0));
+      const bestDef = sortedByPpp[0];
+      const worstDef = sortedByPpp[sortedByPpp.length - 1];
+      const defBits: string[] = [];
+      if (bestDef) {
+        defBits.push(
+          `frena mejor ${bestDef.playTypeLabelEs || bestDef.playType} (${Number(bestDef.ppp || 0).toFixed(2)} PPP permitidos)`
+        );
+      }
+      if (worstDef && worstDef.playType !== bestDef?.playType) {
+        defBits.push(
+          `sufre más ante ${worstDef.playTypeLabelEs || worstDef.playType} (${Number(worstDef.ppp || 0).toFixed(2)} PPP permitidos)`
+        );
+      }
+      if (defBits.length > 0) {
+        parts.push(`Defensa Playtypes (temporada): ${defBits.join("; ")}`);
+      }
+    }
+  }
+  return parts.join(" | ");
+}
+
+/**
+ * Builds a concise, closed-world season DNA block (Synergy Playtypes offensive & defensive,
+ * Shot Zones, and Tracking/Hustle) for an individual game matchup so single-game narratives
+ * can honestly contrast season tactical identity against tonight's official scoring breakdown.
+ */
+export function buildTeamPlaytypesAndZonesDossierBlock(
+  awayAbbr: string,
+  awayName: string,
+  homeAbbr: string,
+  homeName: string
+): { dossierBlock: string; awaySummary: string; homeSummary: string } {
+  const advDna = buildAdvancedSeasonDnaLookup();
+  if (!advDna.hasAny) {
+    return { dossierBlock: "", awaySummary: "", homeSummary: "" };
+  }
+
+  const formatSide = (abbrRaw: string, teamName: string, roleLabel: string) => {
+    const abbr = String(abbrRaw || "").toUpperCase();
+    const z = advDna.zonesMap.get(abbr);
+    const pt = advDna.playtypesMap.get(abbr);
+    const tr = advDna.trackingMap.get(abbr);
+    const hu = advDna.hustleMap.get(abbr);
+    const bits: string[] = [];
+    const ptStr = summarizeTeamPlaytypesForDossier(pt, 3);
+    if (ptStr) bits.push(ptStr);
+    if (z) {
+      bits.push(
+        `Zonas de tiro (temporada): Aro ${z.rimFgPct?.toFixed?.(1) ?? z.rimFgPct}% (${z.totalRimFga} FGA/p), Corner 3 ${z.corner3?.fgPct?.toFixed?.(1) ?? 0}%, Media distancia ${z.midRange?.fgPct?.toFixed?.(1) ?? 0}%`
+      );
+    }
+    if (tr) {
+      bits.push(
+        `Tracking (temporada): ${tr.drives} drives/p (${tr.drivePts} PTS), C&S ${tr.catchShootFg3Pct}% T3, Pull-Up ${tr.pullUpEfgPct}% eFG`
+      );
+    }
+    if (hu) {
+      bits.push(
+        `Hustle (temporada): ${hu.deflections} deflections/p, ${hu.screenAssists} screen ast (${hu.screenAstPts} PTS), ${hu.boxOuts} box outs`
+      );
+    }
+    if (bits.length === 0) return "";
+    return `- ${roleLabel} ${teamName} (${abbr}): ${bits.join(" | ")}`;
+  };
+
+  const awayLine = formatSide(awayAbbr, awayName, "VISITANTE");
+  const homeLine = formatSide(homeAbbr, homeName, "LOCAL");
+  const lines = [awayLine, homeLine].filter(Boolean);
+  if (lines.length === 0) {
+    return { dossierBlock: "", awaySummary: "", homeSummary: "" };
+  }
+
+  const buildShortProseHint = (abbrRaw: string, teamName: string) => {
+    const abbr = String(abbrRaw || "").toUpperCase();
+    const pt = advDna.playtypesMap.get(abbr);
+    const topOff = Array.isArray(pt?.offensive)
+      ? [...pt.offensive]
+          .filter((x: any) => x?.playType && x.playType !== "Misc" && Number(x.possPct || 0) > 0)
+          .sort((a: any, b: any) => Number(b.possPct || 0) - Number(a.possPct || 0))
+          .slice(0, 2)
+      : [];
+    if (topOff.length === 0) return "";
+    return `**${teamName}** suele basar su ataque esta temporada en ${topOff
+      .map(
+        (x: any) =>
+          `${x.playTypeLabelEs || x.playType} (${Number(x.possPct || 0).toFixed(1)}% pos, ${Number(x.ppp || 0).toFixed(2)} PPP)`
+      )
+      .join(" y ")}`;
+  };
+
+  const dossierBlock = [
+    `<adn_playtypes_y_zonas_temporada>`,
+    `IMPORTANTE (RIGOR ANALÍTICO): Estos registros de Playtypes (Synergy), Zonas de Tiro, Tracking y Hustle son PROMEDIOS DE TEMPORADA de cada equipo, NO conteos aislados de este único partido. Úsalos para contrastar el guion habitual de cada franquicia (p. ej. si un equipo dependiente del Pick & Roll, Spot-Up o Transición logró imponer su identidad o fue frenado) frente al desglose real de anotación del partido (Pintura, Contraataque, Tras Pérdida, 2ª Oportunidad, 3PAr y AST%), dejando siempre claro cuándo hablas de tendencia de temporada y cuándo de cifras de hoy.`,
+    ...lines,
+    `</adn_playtypes_y_zonas_temporada>`,
+  ].join("\n");
+
+  return {
+    dossierBlock,
+    awaySummary: buildShortProseHint(awayAbbr, awayName),
+    homeSummary: buildShortProseHint(homeAbbr, homeName),
+  };
+}
+
 export function computeSlateTacticalCollective(
   gd: any,
   matchEnrichments: Map<string, any>,
@@ -158,6 +287,12 @@ export function computeSlateTacticalCollective(
       const fta = Number(sideLog?.fta ?? side.fta ?? 0);
       const ast = Number(sideLog?.ast ?? side.ast ?? 0);
 
+      const tov = Number(sideLog?.tov ?? side.tov ?? 0);
+      const oreb = Number(sideLog?.oreb ?? 0);
+      const oppReb = Number(oppLog?.reb ?? opp.reb ?? 0);
+      const oppOreb = Number(oppLog?.oreb ?? 0);
+      const oppDreb = Math.max(0, oppReb - oppOreb);
+
       const fg2m = Math.max(0, fgm - fg3m);
       const fg2a = Math.max(0, fga - fg3a);
       const fg2Pct = fg2a > 0 ? round1((fg2m / fg2a) * 100) : 0;
@@ -166,6 +301,9 @@ export function computeSlateTacticalCollective(
       const threePointRate = fga > 0 ? round1((fg3a / fga) * 100) : 0;
       const ftRate = fga > 0 ? round1((ftm / fga) * 100) : 0;
       const astPct = fgm > 0 ? round1((ast / fgm) * 100) : 0;
+      const estPoss = fga > 0 ? fga + 0.44 * fta + tov : Math.max(80, Number(m.pace || 98));
+      const tovPct = round1((tov / Math.max(1, estPoss)) * 100);
+      const orebPct = oreb + oppDreb > 0 ? round1((oreb / (oreb + oppDreb)) * 100) : 0;
 
       const offRtg = round1(Number(sideLog?.offRtg ?? side.offRtg ?? 0));
       const defRtg = round1(Number(sideLog?.defRtg ?? side.defRtg ?? 0));
@@ -207,6 +345,8 @@ export function computeSlateTacticalCollective(
         threePointRate,
         ftRate,
         astPct,
+        tovPct,
+        orebPct,
         offRtg,
         defRtg,
         netRtg,
@@ -265,11 +405,14 @@ export function computeSlateTacticalCollective(
     });
   };
 
+  pushPairMetric("efgPct", "Tiro efectivo eFG%", (r) => (r.efgPct > 0 ? r.efgPct : null), "%", true);
+  pushPairMetric("tovPct", "Pérdidas TOV%", (r) => (r.tovPct > 0 ? r.tovPct : null), "%", false);
+  pushPairMetric("orebPct", "Rebote ofensivo OREB%", (r) => (r.orebPct > 0 ? r.orebPct : null), "%", true);
+  pushPairMetric("ftRate", "Ratio T. Libre FTr", (r) => (r.ftRate >= 0 ? r.ftRate : null), "%", true);
   pushPairMetric("fg2Pct", "Acierto 2P%", (r) => (r.fg2Pct > 0 ? r.fg2Pct : null), "%", true);
   pushPairMetric("fg3Pct", "Acierto 3P%", (r) => (r.fg3Pct > 0 ? r.fg3Pct : null), "%", true);
   pushPairMetric("threePointRate", "Volumen 3PAr", (r) => (r.threePointRate > 0 ? r.threePointRate : null), "%", true);
   pushPairMetric("astPct", "Creación AST%", (r) => (r.astPct > 0 ? r.astPct : null), "%", true);
-  pushPairMetric("ftRate", "Ratio T. Libre FTr", (r) => (r.ftRate >= 0 ? r.ftRate : null), "%", true);
   pushPairMetric("netRtg", "Net Rating", (r) => r.netRtg, "rtg", true);
   pushPairMetric("paintPts", "Pintura", (r) => r.paintPts, "pts", true);
   pushPairMetric("fastBreakPts", "Contraataque", (r) => r.fastBreakPts, "pts", true);
@@ -374,7 +517,7 @@ export function computeSlateTacticalCollective(
   // Build concise, grounded tactical dossier lines for Gemini & deterministic fallback
   const dossierLines: string[] = [
     `<lectura_tactica_colectiva_profunda>`,
-    `OBJETIVO DEL BLOQUE 04 (PIZARRAS): Análisis transversal profundo en 3 o 4 párrafos temáticos sin repetir las crónicas de Capítulos 1-2 ni duplicar los extremos de Radar Táctico (Techo eFG%, Menor TOV%, Dominio OREB%, Cerrojo ROB+TAP).`,
+    `OBJETIVO DEL BLOQUE 04 (PIZARRAS — EXACTAMENTE 3 PÁRRAFOS EDITORIALES COMPLEMENTARIOS Y NO REDUNDANTES): El lector YA tiene arriba las 4 tarjetas del Radar Táctico (extremos eFG%, TOV%, OREB%, FTr) y a la derecha el panel "Líderes de Pizarra Oficial" (máximos de Pintura, Contraataque, Tras Pérdida, 2ª Oportunidad y Banquillo). PROHIBIDO recitar esos 5 líderes como inventario o repetir los 4 extremos aislados; tu misión es EXPLICAR el PORQUÉ colectivo de la jornada combinando: (1) qué factores de los 4 Four Factors y del perfil de tiro/pase (2P%, 3P%, AST%) separaron de verdad a ganadores de perdedores; (2) el choque de estilos entre los Playtypes Synergy (ofensivos y defensivos de temporada) + Zonas de Tiro y el mapa real de anotación de esta noche; y (3) la brecha de profundidad entre titulares y banquillos, las mayores desviaciones frente a las medias de temporada y el desgaste back-to-back.`,
   ];
 
   if (winnersVsLosers.length > 0) {
@@ -390,7 +533,7 @@ export function computeSlateTacticalCollective(
 
   if (chalkboardLeaders.length > 0) {
     dossierLines.push(
-      `LÍDERES DE PIZARRA OFICIAL: ${chalkboardLeaders
+      `REFERENCIA LATERAL (YA VISIBLE EN EL PANEL "LÍDERES DE PIZARRA OFICIAL" — NO REPETIR COMO LISTADO, SOLO INTERPRETAR ESTILOS SI APORTA CONTEXTO): ${chalkboardLeaders
         .map((c) => `${c.label}: ${c.teamAbbr} ${c.value} PTS (${c.detailText}, ${c.matchupLabel})`)
         .join(" | ")}`
     );
@@ -442,12 +585,12 @@ export function computeSlateTacticalCollective(
   }
 
   if (advDna.hasAny) {
-    // Select up to 8 standout teams across today's axes (to keep prompt tight and focused on relevant teams)
+    // Select up to 8 standout teams across today's axes (prioritizing distinct styles and winners)
     const featuredAbbrs = new Set<string>();
-    for (const c of chalkboardLeaders) featuredAbbrs.add(c.teamAbbr);
-    for (const r of [top2Pt, top3Par, topAstPct, topNet, topBenchTeam]) {
+    for (const r of [top3Par, top2Pt, topAstPct, topNet, topBenchTeam]) {
       if (r?.abbr) featuredAbbrs.add(r.abbr);
     }
+    for (const c of chalkboardLeaders) featuredAbbrs.add(c.teamAbbr);
     for (const r of winRows.slice(0, 4)) featuredAbbrs.add(r.abbr);
 
     const dnaLines: string[] = [];
@@ -459,41 +602,39 @@ export function computeSlateTacticalCollective(
       const hu = r.hustleProfile;
       const tr = r.trackingProfile;
       const parts: string[] = [];
+      const tonightOriginBits = [
+        r.paintPts !== null ? `Pintura ${r.paintPts}` : "",
+        r.fastBreakPts !== null ? `Contraat. ${r.fastBreakPts}` : "",
+        r.ptsOffTov !== null ? `Tras PER ${r.ptsOffTov}` : "",
+        r.secondChancePts !== null ? `2ª Op. ${r.secondChancePts}` : "",
+        `3PAr ${r.threePointRate.toFixed(0)}%`,
+        `AST% ${r.astPct.toFixed(0)}%`,
+      ].filter(Boolean);
+      parts.push(`HOY (${r.isWinner ? "W" : "L"} vs ${r.oppAbbr}): ${tonightOriginBits.join(", ")}`);
+      const ptStr = summarizeTeamPlaytypesForDossier(pt, 2);
+      if (ptStr) parts.push(ptStr);
       if (z) {
         parts.push(
-          `Zonas: Aro ${z.rimFgPct?.toFixed?.(1) ?? z.rimFgPct}% (${z.totalRimFga} FGA/p), Corner3 ${z.corner3?.fgPct?.toFixed?.(1) ?? 0}%, Mid ${z.midRange?.fgPct?.toFixed?.(1) ?? 0}%`
+          `Zonas (temp.): Aro ${z.rimFgPct?.toFixed?.(1) ?? z.rimFgPct}% (${z.totalRimFga} FGA/p), Corner3 ${z.corner3?.fgPct?.toFixed?.(1) ?? 0}%, Mid ${z.midRange?.fgPct?.toFixed?.(1) ?? 0}%`
         );
-      }
-      if (pt?.offensive?.length) {
-        const topOffPt = [...pt.offensive]
-          .filter((x: any) => x.playType !== "Misc")
-          .sort((a: any, b: any) => b.possPct - a.possPct)
-          .slice(0, 2);
-        if (topOffPt.length) {
-          parts.push(
-            `Playtypes Of.: ${topOffPt
-              .map((x: any) => `${x.playTypeLabelEs || x.playType} (${x.possPct.toFixed(1)}% pos, ${x.ppp.toFixed(2)} PPP)`)
-              .join(" / ")}`
-          );
-        }
       }
       if (tr) {
         parts.push(
-          `Tracking: ${tr.drives} drives/p (${tr.drivePts} PTS), C&S ${tr.catchShootFg3Pct}% 3P, PullUp ${tr.pullUpEfgPct}% eFG, ${tr.potentialAst} ast.pot`
+          `Tracking (temp.): ${tr.drives} drives/p, C&S ${tr.catchShootFg3Pct}% T3, PullUp ${tr.pullUpEfgPct}% eFG`
         );
       }
       if (hu) {
         parts.push(
-          `Hustle: ${hu.deflections} deflections/p, ${hu.screenAssists} screen ast (${hu.screenAstPts} PTS), ${hu.boxOuts} box outs, ${hu.contestedShots} tiros punteados`
+          `Hustle (temp.): ${hu.deflections} deflections/p, ${hu.screenAssists} screen ast, ${hu.boxOuts} box outs`
         );
       }
-      if (parts.length > 0) {
-        dnaLines.push(`  · ${abbr}: ${parts.join(" | ")}`);
+      if (parts.length > 1) {
+        dnaLines.push(`  · ${r.name} (${abbr}): ${parts.join(" | ")}`);
       }
     }
     if (dnaLines.length > 0) {
       dossierLines.push(
-        `IDENTIDAD AVANZADA DE TEMPORADA (NBA Advanced Stats — promedios de temporada, NO confundir con conteos de hoy; úsalos como contexto estilístico de cada franquicia):`,
+        `CRUCE PLAYTYPES SYNERGY + ZONAS DE TEMPORADA VS ANOTACIÓN REAL DE HOY (deja SIEMPRE claro cuándo citas identidad de temporada y cuándo ejecución de hoy):`,
         ...dnaLines
       );
     }
@@ -524,158 +665,120 @@ export function buildRichDeterministicPizarrasSection(gd: any, computed: any): s
   const findMetric = (k: string) =>
     (tc?.winnersVsLosers || []).find((m: any) => m.key === k);
 
+  const mEfg = findMetric("efgPct");
+  const mTov = findMetric("tovPct");
+  const mOreb = findMetric("orebPct");
+  const mFtr = findMetric("ftRate");
   const m2p = findMetric("fg2Pct");
   const m3p = findMetric("fg3Pct");
-  const m3par = findMetric("threePointRate");
   const mast = findMetric("astPct");
-  const mftr = findMetric("ftRate");
   const mNet = findMetric("netRtg");
-
-  const top3Par = [...rows].sort((a, b) => b.threePointRate - a.threePointRate)[0];
-  const top2Pt = [...rows].sort((a, b) => b.fg2Pct - a.fg2Pct)[0];
-  const topAst = [...rows].sort((a, b) => b.astPct - a.astPct)[0];
-
-  // Paragraph 1: Shooting Profile, Creation, Shot Zones & Playtypes
-  const p1Parts: string[] = [];
-  if (m2p && m3p && mast) {
-    p1Parts.push(
-      `En la arquitectura del tiro y la creación colectiva, la brecha entre ganadores y perdedores quedó fijada tanto en el acierto interior de dos puntos (${m2p.winnersAvg.toFixed(1)}% frente al ${m2p.losersAvg.toFixed(1)}%) como desde el perímetro (${m3p.winnersAvg.toFixed(1)}% por ${m3p.losersAvg.toFixed(1)}%), acompañada por una **mayor fluidez de balón (${mast.winnersAvg.toFixed(1)}% de canastas asistidas frente al ${mast.losersAvg.toFixed(1)}% rival)**.`
-    );
-  }
-  if (top3Par || top2Pt) {
-    const extParts: string[] = [];
-    if (top3Par) {
-      const topPt = top3Par.playtypeProfile?.offensive
-        ?.filter((x: any) => x.playType !== "Misc")
-        .sort((a: any, b: any) => b.possPct - a.possPct)[0];
-      const tr = top3Par.trackingProfile;
-      extParts.push(
-        `**${top3Par.name}** llevó el volumen exterior al ${top3Par.threePointRate.toFixed(1)}% de sus lanzamientos (${top3Par.fg3Pct.toFixed(1)}% T3)${
-          topPt || tr
-            ? `, coherente con una identidad de temporada que apoya ${
-                topPt ? `el ${topPt.possPct.toFixed(1)}% de sus posesiones en ${topPt.playTypeLabelEs || topPt.playType} (${topPt.ppp.toFixed(2)} PPP)` : ""
-              }${tr ? `${topPt ? " y " : ""}alcanza el ${tr.catchShootFg3Pct}% en Catch & Shoot exterior` : ""}`
-            : ""
-        }`
-      );
-    }
-    if (top2Pt && (!top3Par || top2Pt.abbr !== top3Par.abbr)) {
-      const z = top2Pt.zoneProfile;
-      extParts.push(
-        `**${top2Pt.name}** marcó la cima dentro del arco con un ${top2Pt.fg2Pct.toFixed(1)}% en tiros de dos${
-          z ? ` (respaldado por un ${z.rimFgPct}% de temporada en el aro restringido)` : ""
-        }`
-      );
-    }
-    if (extParts.length > 0) {
-      p1Parts.push(
-        `${extParts.join(", mientras ")}${
-          mftr ? `, con un ratio de tiros libres (FTr) medio de ${mftr.winnersAvg.toFixed(1)}% para los vencedores` : ""
-        }${topAst ? ` y **${topAst.shortName}** elevando su circulación hasta el ${topAst.astPct.toFixed(1)}% de canastas asistidas` : ""}.`
-      );
-    }
-  }
-
-  // Paragraph 2: Chalkboard Scoring Sources & Hustle / Tracking Identity
-  const leaders = tc?.chalkboardLeaders || [];
-  const paintLeader = leaders.find((l: any) => l.key === "paint");
-  const fbLeader = leaders.find((l: any) => l.key === "fastBreak");
-  const tovLeader = leaders.find((l: any) => l.key === "ptsOffTov");
-  const secLeader = leaders.find((l: any) => l.key === "secondChance");
   const mPaint = findMetric("paintPts");
   const mFb = findMetric("fastBreakPts");
+  const mTovPts = findMetric("ptsOffTov");
+  const mSec = findMetric("secondChancePts");
 
+  // Paragraph 1: Collective Four Factors (Winners vs Losers) + Shooting & Passing Architecture
+  const p1Parts: string[] = [];
+  if (mEfg && mTov && mOreb && mFtr) {
+    p1Parts.push(
+      `Al cruzar los cuatro factores en toda la cartelera, **la frontera entre ganar y perder se trazó desde la eficacia y el control de posesiones**: los vencedores combinaron ${mEfg.winnersAvg.toFixed(1)}% de eFG% (frente al ${mEfg.losersAvg.toFixed(1)}% rival) y ${mTov.winnersAvg.toFixed(1)}% de pérdidas (TOV%, por ${mTov.losersAvg.toFixed(1)}% de los derrotados), respaldados por un ${mOreb.winnersAvg.toFixed(1)}% en rebote ofensivo (OREB%, ${mOreb.losersAvg.toFixed(1)}% en perdedores) y un ${mFtr.winnersAvg.toFixed(1)}% en ratio de tiros libres (FTr, ${mFtr.losersAvg.toFixed(1)}% rival).`
+    );
+  }
+  if (m2p && m3p && mast) {
+    const topAst = [...rows].sort((a, b) => b.astPct - a.astPct)[0];
+    p1Parts.push(
+      `Esa brecha se sostuvo tanto en la finalización de dos puntos (${m2p.winnersAvg.toFixed(1)}% vs ${m2p.losersAvg.toFixed(1)}%) como desde el arco exterior (${m3p.winnersAvg.toFixed(1)}% vs ${m3p.losersAvg.toFixed(1)}%), con una circulación colectiva que elevó las canastas asistidas al ${mast.winnersAvg.toFixed(1)}% frente al ${mast.losersAvg.toFixed(1)}% de los derrotados${
+        topAst ? ` y con **${topAst.name}** llevando su creación al ${topAst.astPct.toFixed(1)}% AST%` : ""
+      }.`
+    );
+  }
+
+  // Paragraph 2: Clash of Playtypes (Synergy Season DNA) & Shot Zones vs Tonight's Scoring Map (non-redundant with sidebar leaders)
+  const top3Par = [...rows].sort((a, b) => b.threePointRate - a.threePointRate)[0];
+  const top2Pt = [...rows].sort((a, b) => b.fg2Pct - a.fg2Pct)[0];
   const p2Parts: string[] = [];
-  if (paintLeader || fbLeader || tovLeader) {
-    const chParts: string[] = [];
-    if (paintLeader) {
-      const rPaint = rows.find((r: any) => r.abbr === paintLeader.teamAbbr && r.eventId === paintLeader.eventId);
-      const trDrives = rPaint?.trackingProfile?.drives;
-      chParts.push(
-        `**${paintLeader.teamName}** dominó la zona pintada con ${paintLeader.value} puntos${
-          trDrives ? ` (en línea con sus ${trDrives} penetraciones por encuentro en la temporada)` : ""
-        }`
-      );
-    }
-    if (fbLeader) {
-      chParts.push(`**${fbLeader.teamName}** lideró la carrera a campo abierto con ${fbLeader.value} tantos al contraataque`);
-    }
-    if (tovLeader) {
-      const rTov = rows.find((r: any) => r.abbr === tovLeader.teamAbbr && r.eventId === tovLeader.eventId);
-      const defl = rTov?.hustleProfile?.deflections;
-      chParts.push(
-        `**${tovLeader.teamName}** castigó cada error ajeno sumando ${tovLeader.value} puntos tras pérdida${
-          defl ? ` (fiel a sus ${defl} desvíos de balón por partido)` : ""
-        }`
-      );
-    }
+  if (mPaint || mFb || mTovPts || mSec) {
+    const originSummaryBits = [
+      mPaint ? `${mPaint.winnersAvg.toFixed(1)} vs ${mPaint.losersAvg.toFixed(1)} en la pintura` : "",
+      mFb ? `${mFb.winnersAvg.toFixed(1)} vs ${mFb.losersAvg.toFixed(1)} al contraataque` : "",
+      mTovPts ? `${mTovPts.winnersAvg.toFixed(1)} vs ${mTovPts.losersAvg.toFixed(1)} tras pérdida` : "",
+      mSec ? `${mSec.winnersAvg.toFixed(1)} vs ${mSec.losersAvg.toFixed(1)} en segunda oportunidad` : "",
+    ].filter(Boolean);
     p2Parts.push(
-      `En el origen real de la anotación según el desglose oficial de la liga, ${chParts.join(", y ")}.`
+      `En el mapa real de anotación de la noche, **los ganadores impusieron su guion físico y de transición** promediando ${originSummaryBits.join(", ")}.`
     );
   }
-  if (mPaint || mFb || secLeader) {
-    const secRow = secLeader ? rows.find((r: any) => r.abbr === secLeader.teamAbbr && r.eventId === secLeader.eventId) : null;
-    const hustleNote = secRow?.hustleProfile
-      ? ` —sustentado en el trabajo sin balón de ${secRow.hustleProfile.boxOuts} bloqueos de rebote y ${secRow.hustleProfile.screenAssists} asistencias de pantalla de promedio anual`
-      : "";
-    p2Parts.push(
-      `En términos globales, **los vencedores marcaron diferencias físicas tanto en la pintura como en la transición**${
-        mPaint && mFb
-          ? ` (${mPaint.winnersAvg.toFixed(1)} frente a ${mPaint.losersAvg.toFixed(1)} puntos interiores y ${mFb.winnersAvg.toFixed(1)} vs ${mFb.losersAvg.toFixed(1)} al contraataque)`
-          : ""
-      }${secLeader ? `, con **${secLeader.teamName}** encabezando las segundas oportunidades con ${secLeader.value} puntos${hustleNote}` : ""}.`
-    );
-  }
-
-  // Paragraph 3: Starters vs Bench Gap & Collective Net Rating
-  const sb = tc?.startersVsBenchSummary;
-  const benchLeader = leaders.find((l: any) => l.key === "bench");
-  const topNetRow = [...rows].sort((a, b) => b.netRtg - a.netRtg)[0];
-  const p3Parts: string[] = [];
-  if (sb) {
-    p3Parts.push(
-      `La gestión de rotaciones y el pulso entre quintetos titulares y segundas unidades dejaron una diferencia nítida: los suplentes de los equipos ganadores promediaron ${sb.winnersBenchPtsAvg.toFixed(1)} puntos (junto a ${sb.winnersStarterPtsAvg.toFixed(1)} de sus titulares), por encima de los ${sb.losersBenchPtsAvg.toFixed(1)} tantos de los banquillos derrotados (${sb.losersStarterPtsAvg.toFixed(1)} en titulares).`
-    );
-  }
-  if (benchLeader || topNetRow) {
-    p3Parts.push(
-      `${benchLeader ? `**${benchLeader.teamName}** marcó la cota de profundidad con ${benchLeader.value} puntos de su segunda unidad (${benchLeader.sharePct ? `${benchLeader.sharePct.toFixed(0)}% de su marcador` : benchLeader.detailText}), ` : ""}${
-        topNetRow
-          ? `mientras **${topNetRow.name}** firmó el **mejor diferencial neto de la jornada con ${topNetRow.netRtg >= 0 ? "+" : ""}${topNetRow.netRtg.toFixed(1)} puntos por cada cien posesiones** (${topNetRow.offRtg.toFixed(1)} OffRtg y ${topNetRow.defRtg.toFixed(1)} DefRtg)${
-              mNet ? ` dentro de un diferencial medio de +${mNet.winnersAvg.toFixed(1)} NetRtg para los ganadores` : ""
-            }.`
+  const styleComparisons: string[] = [];
+  if (top3Par) {
+    const topPt = top3Par.playtypeProfile?.offensive
+      ?.filter((x: any) => x.playType !== "Misc")
+      .sort((a: any, b: any) => b.possPct - a.possPct)[0];
+    const tr = top3Par.trackingProfile;
+    styleComparisons.push(
+      `**${top3Par.name}** estiró el campo llevando el ${top3Par.threePointRate.toFixed(1)}% de sus tiros al triple (${top3Par.fg3Pct.toFixed(1)}% T3)${
+        topPt
+          ? `, fiel a una identidad de temporada que destina el ${topPt.possPct.toFixed(1)}% de sus posesiones a ${topPt.playTypeLabelEs || topPt.playType} (${topPt.ppp.toFixed(2)} PPP)${
+              tr ? ` con un ${tr.catchShootFg3Pct}% en Catch & Shoot exterior` : ""
+            }`
           : ""
       }`
     );
   }
+  if (top2Pt && (!top3Par || top2Pt.abbr !== top3Par.abbr)) {
+    const topPt2 = top2Pt.playtypeProfile?.offensive
+      ?.filter((x: any) => x.playType !== "Misc")
+      .sort((a: any, b: any) => b.possPct - a.possPct)[0];
+    const z = top2Pt.zoneProfile;
+    styleComparisons.push(
+      `**${top2Pt.name}** castigó dentro del arco con un ${top2Pt.fg2Pct.toFixed(1)}% en tiros de dos${
+        z || topPt2
+          ? ` (${[
+              z ? `${z.rimFgPct}% de temporada en el aro restringido` : "",
+              topPt2 ? `${topPt2.possPct.toFixed(1)}% de posesiones en ${topPt2.playTypeLabelEs || topPt2.playType}` : "",
+            ]
+              .filter(Boolean)
+              .join(" y ")})`
+          : ""
+      }`
+    );
+  }
+  if (styleComparisons.length > 0) {
+    p2Parts.push(`El contraste de pizarras quedó patente cuando ${styleComparisons.join(", mientras que ")}.`);
+  }
 
-  // Paragraph 4: Season Baseline Deviations & Back-to-Back Context
+  // Paragraph 3: Rotations (Starters vs Bench), Season Deviations & Back-to-Back Impact
+  const sb = tc?.startersVsBenchSummary;
+  const topNetRow = [...rows].sort((a, b) => b.netRtg - a.netRtg)[0];
   const seasonWithDelta = rows.filter((r: any) => r.seasonAvgPtsFor > 0);
   const topOver = [...seasonWithDelta].sort((a, b) => b.ptsDeltaVsSeason - a.ptsDeltaVsSeason)[0];
   const topUnder = [...seasonWithDelta].sort((a, b) => a.ptsDeltaVsSeason - b.ptsDeltaVsSeason)[0];
   const b2b = tc?.b2bSplit;
-  const p4Parts: string[] = [];
+  const p3Parts: string[] = [];
 
-  if (topOver || topUnder) {
-    p4Parts.push(
-      `Frente a sus promedios de la temporada, ${
-        topOver
-          ? `**${topOver.name}** protagonizó el mayor salto ofensivo de la fecha al anotar ${topOver.score} puntos (${topOver.ptsDeltaVsSeason >= 0 ? "+" : ""}${topOver.ptsDeltaVsSeason.toFixed(1)} sobre su media anual de ${topOver.seasonAvgPtsFor.toFixed(1)})`
-          : ""
-      }${
-        topOver && topUnder
-          ? `, en contraste con **${topUnder.name}**, que se quedó en ${topUnder.score} tantos (${topUnder.ptsDeltaVsSeason.toFixed(1)} por debajo de su promedio de ${topUnder.seasonAvgPtsFor.toFixed(1)})`
+  if (sb) {
+    p3Parts.push(
+      `En la gestión de rotaciones, **la segunda unidad inclinó el pulso colectivo** con ${sb.winnersBenchPtsAvg.toFixed(1)} puntos medios de banquillo en los ganadores (${sb.winnersStarterPtsAvg.toFixed(1)} de titulares) frente a los ${sb.losersBenchPtsAvg.toFixed(1)} de los suplentes derrotados (${sb.losersStarterPtsAvg.toFixed(1)} titulares)${
+        topNetRow
+          ? `, dentro de una noche donde **${topNetRow.name}** firmó el techo de eficiencia neta (${topNetRow.netRtg >= 0 ? "+" : ""}${topNetRow.netRtg.toFixed(1)} NetRtg${
+              mNet ? ` frente al +${mNet.winnersAvg.toFixed(1)} medio de los vencedores` : ""
+            })`
           : ""
       }.`
     );
   }
+  if (topOver && topUnder) {
+    p3Parts.push(
+      `Respecto a sus registros de la campaña, **${topOver.name}** protagonizó el mayor estirón ofensivo (${topOver.score} PTS, ${topOver.ptsDeltaVsSeason >= 0 ? "+" : ""}${topOver.ptsDeltaVsSeason.toFixed(1)} sobre su media de ${topOver.seasonAvgPtsFor.toFixed(1)}), en contraste con **${topUnder.name}** (${topUnder.score} tantos, ${topUnder.ptsDeltaVsSeason.toFixed(1)} bajo su promedio de ${topUnder.seasonAvgPtsFor.toFixed(1)}).`
+    );
+  }
   if (b2b) {
-    p4Parts.push(
-      `En el capítulo físico del calendario, los ${b2b.b2bGamesCount} conjuntos que jugaron en back-to-back cerraron con un balance de ${b2b.b2bWins}-${b2b.b2bLosses} y **un diferencial neto de ${b2b.b2bNetRtg >= 0 ? "+" : ""}${b2b.b2bNetRtg.toFixed(1)} NetRtg frente al ${b2b.restedNetRtg >= 0 ? "+" : ""}${b2b.restedNetRtg.toFixed(1)} de los equipos descansados** (${b2b.b2bFgPct.toFixed(1)}% TC por ${b2b.restedFgPct.toFixed(1)}%, y ${b2b.b2bPtsDeltaVsSeason >= 0 ? "+" : ""}${b2b.b2bPtsDeltaVsSeason.toFixed(1)} puntos respecto a su media de temporada).`
+    p3Parts.push(
+      `En el capítulo físico, los ${b2b.b2bGamesCount} equipos en back-to-back cerraron ${b2b.b2bWins}-${b2b.b2bLosses} con un NetRtg de ${b2b.b2bNetRtg >= 0 ? "+" : ""}${b2b.b2bNetRtg.toFixed(1)} frente al ${b2b.restedNetRtg >= 0 ? "+" : ""}${b2b.restedNetRtg.toFixed(1)} de los conjuntos descansados (${b2b.b2bFgPct.toFixed(1)}% vs ${b2b.restedFgPct.toFixed(1)}% TC).`
     );
   } else {
-    p4Parts.push(
-      `Sin equipos sometidos a partidos consecutivos en back-to-back en esta fecha, la fatiga acumulada no alteró el pulso de un calendario que mantuvo su ritmo medio en ${Number(gd?.pulse?.avgPace || 0).toFixed(1)} posesiones.`
+    p3Parts.push(
+      `Sin equipos en back-to-back en esta cartelera, la frescura física sostuvo un ritmo medio de ${Number(gd?.pulse?.avgPace || 0).toFixed(1)} posesiones.`
     );
   }
 
@@ -683,7 +786,6 @@ export function buildRichDeterministicPizarrasSection(gd: any, computed: any): s
     p1Parts.filter(Boolean).join(" "),
     p2Parts.filter(Boolean).join(" "),
     p3Parts.filter(Boolean).join(" "),
-    p4Parts.filter(Boolean).join(" "),
   ]
     .filter(Boolean)
     .join("\n\n");

@@ -1,8 +1,5 @@
 import type { ReactNode } from 'react';
 import {
-  Calendar,
-  ChevronLeft,
-  ChevronRight,
   Edit3,
   Info,
   Sparkles,
@@ -36,9 +33,6 @@ import {
 interface FantasyLineupTabProps {
   leagueState: FantasyManualLeagueState;
   activeWeek: FantasyWeekWindow | null;
-  effectiveWeeks: FantasyWeekWindow[];
-  selectedWeekId: string;
-  setSelectedWeekId: (id: string) => void;
   effectivePlayers: PlayerSummary[];
   teams: TeamSummary[];
   myRosterEnriched: MyRosterEnrichedItem[];
@@ -77,9 +71,6 @@ interface FantasyLineupTabProps {
 export function FantasyLineupTab({
   leagueState,
   activeWeek,
-  effectiveWeeks,
-  selectedWeekId,
-  setSelectedWeekId,
   effectivePlayers,
   teams,
   myRosterEnriched,
@@ -146,114 +137,34 @@ export function FantasyLineupTab({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={() => {
-                  const ajayOrFirst =
-                    myStarters.find((s) => s.player.name.includes('Ajay'))?.player.id ||
-                    myStarters[0]?.player.id ||
-                    effectivePlayers[0]?.id ||
-                    null;
-                  onInspectPlayerLogs(ajayOrFirst);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-amber-500/25 hover:bg-amber-500/35 border-2 border-amber-500/60 text-amber-200 rounded-lg transition-all shadow-sm max-w-full text-left"
-                title="Abre el panel de corrección manual de puntos por partido (± FPTS), explicación y desglose oficial"
-              >
-                <Edit3 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span>✏️ Auditar / Corregir Puntos de Partido (±)</span>
-              </button>
+            <div className="flex flex-wrap items-center gap-2 min-w-0 shrink-0">
               <button
                 type="button"
                 onClick={onAutoOptimizeStarters}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg transition-colors"
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span>Auto-Optimizar 10 Titulares</span>
               </button>
               <button
                 type="button"
-                onClick={() => onOpenManagerModal('my_team')}
-                className="px-3 py-1.5 text-xs font-medium bg-[#0B1120] border border-[#1E293B] hover:border-slate-600 text-slate-300 hover:text-white rounded-lg transition-colors"
+                onClick={() => {
+                  const firstId =
+                    myStarters[0]?.player.id ||
+                    myRosterEnriched[0]?.player.id ||
+                    effectivePlayers[0]?.id ||
+                    null;
+                  onInspectPlayerLogs(firstId);
+                }}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#0B1120] border border-[#1E293B] hover:border-amber-500/50 text-slate-200 hover:text-amber-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                title="Abre el modal de auditoría y corrección manual de puntos partido a partido (± FPTS)"
               >
-                Editar plantilla
+                <Edit3 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>Auditar puntos (±)</span>
               </button>
             </div>
           </div>
 
-          {/* Inline Week Selector directly inside Mi Equipo */}
-          {effectiveWeeks.length > 0 &&
-            (() => {
-              const activeIdx = effectiveWeeks.findIndex(
-                (w) => w.id === (activeWeek?.id || selectedWeekId)
-              );
-              const canPrev = activeIdx > 0;
-              const canNext = activeIdx >= 0 && activeIdx < effectiveWeeks.length - 1;
-              return (
-                <div className="px-4 py-2.5 bg-[#0B1120]/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Calendar className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">
-                      Semana activa:
-                    </span>
-                    <div className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={!canPrev}
-                        onClick={() =>
-                          canPrev && setSelectedWeekId(effectiveWeeks[activeIdx - 1].id)
-                        }
-                        aria-label="Semana anterior"
-                        className="p-1 rounded-md bg-[#131C2E] border border-[#1E293B] text-slate-300 hover:text-white hover:border-orange-500/50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!canNext}
-                        onClick={() =>
-                          canNext && setSelectedWeekId(effectiveWeeks[activeIdx + 1].id)
-                        }
-                        aria-label="Semana siguiente"
-                        className="p-1 rounded-md bg-[#131C2E] border border-[#1E293B] text-slate-300 hover:text-white hover:border-orange-500/50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-                      >
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
-                    {effectiveWeeks.map((wk) => {
-                      const isSelected = wk.id === (activeWeek?.id || selectedWeekId);
-                      return (
-                        <button
-                          key={wk.id}
-                          type="button"
-                          onClick={() => setSelectedWeekId(wk.id)}
-                          className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] border transition-colors text-left leading-tight ${
-                            isSelected
-                              ? 'bg-orange-500/15 border-orange-500/60 text-orange-200 font-semibold'
-                              : 'bg-[#131C2E]/80 border-[#1E293B] text-slate-400 hover:text-slate-200 hover:border-slate-600'
-                          }`}
-                        >
-                          <span className="block whitespace-nowrap">
-                            {wk.label}
-                            {wk.isLocked ? ' · Bloq.' : ''}
-                          </span>
-                          <span
-                            className={`block text-[10px] font-mono whitespace-nowrap ${
-                              isSelected ? 'text-orange-300/90' : 'text-slate-500'
-                            }`}
-                          >
-                            {wk.rangeLabel}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })()}
           {activeWeek?.hasPendingCupGames && (
             <div className="px-4 py-2 bg-amber-500/10 border-t border-amber-500/20 flex items-center gap-2 text-[11px] text-amber-200">
               <Info className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -274,7 +185,7 @@ export function FantasyLineupTab({
                   <span aria-hidden="true">·</span>
                   <span className="text-slate-400">
                     Días con huecos o riesgo médico:{' '}
-                    <strong className="text-amber-300 font-mono">
+                    <strong className="text-amber-300 font-mono tabular-nums">
                       {weeklyLineupCoverage.gapDaysSummaryLabel}
                     </strong>
                   </span>
@@ -284,13 +195,13 @@ export function FantasyLineupTab({
                   <button
                     type="button"
                     onClick={() =>
-                      onJumpToStreamingWaivers(true, 'streamingRole', 'waivers')
+                      onJumpToStreamingWaivers(false, 'streamingRole', 'radar')
                     }
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-400 hover:text-orange-300 transition-colors whitespace-nowrap shrink-0"
                   >
-                    <TrendingUp className="w-3.5 h-3.5" />
+                    <TrendingUp className="w-3.5 h-3.5 shrink-0" />
                     <span>
-                      Ver {streamingRadarAlerts.length} alertas Streaming Min/Uso libres →
+                      Ver {streamingRadarAlerts.length} oportunidades en Radar →
                     </span>
                   </button>
                 )}
