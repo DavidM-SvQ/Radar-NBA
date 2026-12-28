@@ -212,6 +212,8 @@ export default function ScatterCorrelationTab({
     }).then((output) => {
       if (cancelled) return;
       setCorrelationWorkerResult({ meta: snapshotMeta, output });
+    }).catch(() => {
+      // Ignore transient correlation worker errors and keep current UI responsive
     });
 
     return () => {

@@ -2036,6 +2036,9 @@ export default function App() {
             prev.hasComputedAnomalies || Boolean(result.anomalies),
         }));
       })
+      .catch(() => {
+        // Keep last valid computed analytics state on transient worker/computation errors
+      })
       .finally(() => {
         if (!cancelled && analyticsReqSeqRef.current === seq) {
           setIsWorkerUpdating(false);

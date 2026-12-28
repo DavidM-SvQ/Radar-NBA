@@ -8,12 +8,14 @@ import {
   type ChronicleMatchupRef,
 } from '../src/utils/chronicleHeadingsFormatter';
 import {
+  assessFocusChapterDepth,
   computeSeasonFourFactorsBenchmarks,
   computeSlateTacticalRadar,
   extractDirectQuotesFromRecap,
   formatOfficialPositionEs,
   hydrateTacticalRadarBenchmarks,
   isValidDirectQuoteEs,
+  parseDynamicChapters,
   parseNightQuotes,
   parseTacticalKeys,
   sanitizeEditorialSpanishGrammar,
@@ -21,6 +23,7 @@ import {
   sanitizeImperialCourtDistancesEs,
   sanitizeInconsistentParentheticalMarginScores,
   sanitizeNarrativePayloadCourtDistances,
+  sanitizeOutdatedNbaArenaNamesEs,
   sanitizePlayerPositionClaimsEs,
   sanitizeUnjustifiedHyperboleEs,
   sanitizeUnverifiedDefendingChampionClaims,
@@ -710,6 +713,19 @@ describe('sanitizeFalseDoubleTripleDoubleClaims (verificación aritmética de do
       )
     ).toBe('Luka Dončić firmó un registro (24 puntos, 9 rebotes y 8 asistencias).');
   });
+
+  it('replaces nonsensical single-category "doble-doble en robos" while preserving valid two-category forms', () => {
+    expect(
+      sanitizeFalseDoubleTripleDoubleClaims(
+        "apenas encontraron resistencia en los 16 puntos y 11 rebotes de Kel'el Ware y el doble-doble en robos de Kasparas Jakučionis."
+      )
+    ).toBe(
+      "apenas encontraron resistencia en los 16 puntos y 11 rebotes de Kel'el Ware y el registro en robos de Kasparas Jakučionis."
+    );
+
+    const validTwoCat = 'Domantas Sabonis firmó un doble-doble en puntos y rebotes ante Utah.';
+    expect(sanitizeFalseDoubleTripleDoubleClaims(validTwoCat)).toBe(validTwoCat);
+  });
 });
 
 describe('sanitizeUnjustifiedHyperboleEs (tono analítico sobrio y contención de hipérboles)', () => {
@@ -1096,6 +1112,68 @@ describe('sanitizePlayerPositionClaimsEs (verificación de posiciones oficiales 
     expect(cleaned.dynamicSections[0].body).not.toContain('El pívot **Cooper Flagg**');
   });
 });
+
+describe('assessFocusChapterDepth, parseDynamicChapters y sanitizeOutdatedNbaArenaNamesEs', () => {
+  it('flags stunted 1-paragraph Segundo Foco blurbs as underdeveloped and passes full 3-paragraph chapters', () => {
+    const stuntedSpurs = {
+      title: 'Atlanta Hawks 96-132 San Antonio Spurs — San Antonio arrasa desde el perímetro',
+      body: "Los San Antonio Spurs firmaron una exhibición coral para arrollar a los Atlanta Hawks por 132-96 en el Frost Bank Center, ratificando el mejor balance de la liga con 28 victorias y 6 derrotas. Los locales compitieron sin Victor Wembanyama, ausente por un esguince de tobillo izquierdo, además de las bajas de De'Aaron Fox y Keldon Johnson. Pese a estas ausencias, el despliegue ofensivo propició un Net Rating de +37.7 y un OffRtg de 138.2 puntos por cada cien posesiones.",
+    };
+    const stuntedCheck = assessFocusChapterDepth(stuntedSpurs);
+    expect(stuntedCheck.paragraphCount).toBe(1);
+    expect(stuntedCheck.isUnderdeveloped).toBe(true);
+
+    const developedChapter = {
+      title: 'Atlanta Hawks 96-132 San Antonio Spurs — Dominio coral desde el perímetro',
+      body: [
+        'Los **San Antonio Spurs** impusieron su ritmo desde el salto inicial en el Frost Bank Center con un primer cuarto de 36-21 que desarmó el planteamiento defensivo visitante. La circulación rápida de balón castigó cada rotación tardía de los **Atlanta Hawks**, que no lograron frenar la sangría exterior ni ajustar sus ayudas en el lado débil durante toda la primera mitad del partido disputado en Texas.',
+        'Desde el punto de vista colectivo, el conjunto local cerró el duelo con un 59.8% de tiro efectivo (eFG%), 19 triples convertidos en 41 intentos y 58 puntos procedentes de su segunda unidad frente a los 26 del banquillo rival. Además, controló el rebote defensivo con solvencia y limitó sus pérdidas a solo 9 posesiones desperdiciadas, traduciendo ese orden en un OffRtg de 138.2 y un Net Rating final de +37.7.',
+        'Incluso con las ausencias verificadas de **Victor Wembanyama**, **De\'Aaron Fox** y **Keldon Johnson**, el grupo encontró respuestas constantes en **Devin Vassell** y **Stephon Castle** para administrar una renta superior a los treinta puntos en la segunda mitad, dejando sin margen de reacción a una defensa de Atlanta que cedió en ambos lados de la pista.',
+      ].join('\n\n'),
+    };
+    const developedCheck = assessFocusChapterDepth(developedChapter);
+    expect(developedCheck.paragraphCount).toBe(3);
+    expect(developedCheck.wordCount).toBeGreaterThanOrEqual(185);
+    expect(developedCheck.isUnderdeveloped).toBe(false);
+  });
+
+  it('normalizes single-newline separated focus paragraphs into double-newline paragraphs inside parseDynamicChapters', () => {
+    const rawChapters = [
+      [
+        'Los Angeles Lakers 112-108 Boston Celtics — Pulso táctico en el Garden :: Primer párrafo extenso sobre el guion del partido, el intercambio de golpes en la primera mitad y el quiebre en el tercer cuarto con cifras reales de ambos equipos.',
+        'Segundo párrafo extenso detallando los Four Factors oficiales, el control del rebote ofensivo, la producción en la pintura y el impacto decisivo de la segunda unidad visitante.',
+        'Tercer párrafo extenso analizando el duelo individual entre los referentes de ambos conjuntos y la ejecución final en las últimas posesiones del encuentro.',
+      ].join('\n'),
+      '---',
+      [
+        'Atlanta Hawks 96-132 San Antonio Spurs — Exhibición exterior en el AT&T Center :: Primer párrafo extenso sobre el arranque arrollador de San Antonio en el primer periodo con un parcial contundente.',
+        'Segundo párrafo extenso explicando los 58 puntos de banquillo, el 59.8% eFG y la superioridad en el tiro exterior durante todo el choque.',
+        'Tercer párrafo extenso detallando cómo el equipo respondió sin sus lesionados y cerró el partido con autoridad en la segunda mitad.',
+      ].join('\n'),
+    ].join('\n');
+
+    const parsed = parseDynamicChapters(rawChapters, []);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].body.split('\n\n')).toHaveLength(3);
+    expect(parsed[1].body.split('\n\n')).toHaveLength(3);
+    expect(parsed[1].title).toContain('Frost Bank Center');
+    expect(parsed[1].title).not.toContain('AT&T Center');
+  });
+
+  it('updates outdated NBA arena names like AT&T Center and Staples Center while sparing historical pre-2023 mentions', () => {
+    expect(
+      sanitizeOutdatedNbaArenaNamesEs('Los San Antonio Spurs arrollaron 132-96 en el AT&T Center.')
+    ).toBe('Los San Antonio Spurs arrollaron 132-96 en el Frost Bank Center.');
+
+    expect(
+      sanitizeEditorialSpanishGrammar('Victoria sólida de los Lakers en el Staples Center ante Memphis.')
+    ).toBe('Victoria sólida de los Lakers en el Crypto.com Arena ante Memphis.');
+
+    const historical = 'Recordó las Finales de 2010 disputadas en el Staples Center ante Boston.';
+    expect(sanitizeOutdatedNbaArenaNamesEs(historical)).toBe(historical);
+  });
+});
+
 
 
 

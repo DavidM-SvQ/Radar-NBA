@@ -5,10 +5,17 @@ import type {
   ThresholdSettings,
 } from '../types/nba';
 import type { StreakSeasonReferenceSlices } from '../utils/autoStreaksEngine';
-import type {
-  CorrelationEntityStatsRow,
-  CorrelationMatrixOutput,
-  CorrelationMetricDescriptor,
+import {
+  computeConsistencyTable,
+  detectActiveStreaks,
+  detectAnomalies,
+  detectTrendBreakouts,
+} from '../utils/analytics';
+import {
+  computeCorrelationMatrixPayload,
+  type CorrelationEntityStatsRow,
+  type CorrelationMatrixOutput,
+  type CorrelationMetricDescriptor,
 } from '../utils/correlationMatrixEngine';
 import type {
   AnalyticsBundleResponsePayload,
@@ -119,12 +126,6 @@ function getOrCreateWorker(): Worker | null {
 async function runAnalyticsBundleFallback(
   params: RunAnalyticsBundleParams,
 ): Promise<AnalyticsBundleResponsePayload> {
-  const {
-    computeConsistencyTable,
-    detectActiveStreaks,
-    detectAnomalies,
-    detectTrendBreakouts,
-  } = await import('../utils/analytics');
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const out: AnalyticsBundleResponsePayload = { durationMs: 0 };
 
@@ -176,9 +177,6 @@ async function runAnalyticsBundleFallback(
 async function runCorrelationMatrixFallback(
   params: RunCorrelationMatrixParams,
 ): Promise<CorrelationMatrixOutput> {
-  const { computeCorrelationMatrixPayload } = await import(
-    '../utils/correlationMatrixEngine'
-  );
   return computeCorrelationMatrixPayload(params);
 }
 

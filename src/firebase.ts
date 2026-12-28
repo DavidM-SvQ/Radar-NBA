@@ -4,6 +4,7 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -11,10 +12,26 @@ import firebaseConfig from '../firebase-applet-config.json';
 const app: FirebaseApp =
   getApps().length > 0 ? getApps()[0]! : initializeApp(firebaseConfig);
 
-export const db: Firestore = getFirestore(
-  app,
-  firebaseConfig.firestoreDatabaseId
-);
+function createFirestoreInstance(firebaseApp: FirebaseApp): Firestore {
+  const databaseId = firebaseConfig.firestoreDatabaseId;
+  if (typeof window === 'undefined') {
+    return getFirestore(firebaseApp, databaseId);
+  }
+  try {
+    return initializeFirestore(
+      firebaseApp,
+      {
+        experimentalForceLongPolling: true,
+        ignoreUndefinedProperties: true,
+      },
+      databaseId
+    );
+  } catch {
+    return getFirestore(firebaseApp, databaseId);
+  }
+}
+
+export const db: Firestore = createFirestoreInstance(app);
 
 export const auth: Auth = getAuth(app);
 

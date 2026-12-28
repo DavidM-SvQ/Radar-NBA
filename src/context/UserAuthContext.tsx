@@ -101,6 +101,13 @@ function translateFirebaseAuthErrorEs(error: unknown): string {
   if (msg.includes('Quota exceeded')) {
     return 'Se ha alcanzado el límite diario de cuota de Firestore. El límite se reinicia mañana (medianoche hora del Pacífico).';
   }
+  if (
+    msg.includes('client is offline') ||
+    msg.includes('Could not reach Cloud Firestore') ||
+    code === 'unavailable'
+  ) {
+    return 'No se pudo conectar con la nube de Firebase en este momento. Se reintentará automáticamente al recuperar la conexión.';
+  }
   return 'No se pudo completar la operación con tu cuenta de Google. Inténtalo de nuevo.';
 }
 
@@ -124,20 +131,7 @@ export function UserAuthProvider({ children }: { children: ReactNode }) {
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-
-      if (!firebaseUser) {
-        hydratedUidRef.current = null;
-        lastUploadedPrefsSigRef.current = '';
-        setProfile(null);
-        setCloudGamesSummary(null);
-        setSyncStatus('idle');
-        setLastSyncedAt(null);
-        return;
-      }
-
+    const hydrateSignedInUser = (firebaseUser: User) => {
       if (hydratedUidRef.current === firebaseUser.uid) return;
       hydratedUidRef.current = firebaseUser.uid;
       setSyncStatus('syncing');
@@ -163,17 +157,57 @@ export function UserAuthProvider({ children }: { children: ReactNode }) {
             );
           }
 
+          setAuthError(null);
           setSyncStatus('synced');
           setLastSyncedAt(Date.now());
         } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err || '');
+          if (
+            msg.includes('client is offline') ||
+            msg.includes('Could not reach Cloud Firestore') ||
+            msg.includes('unavailable')
+          ) {
+            hydratedUidRef.current = null;
+          }
           setSyncStatus('error');
           setAuthError(translateFirebaseAuthErrorEs(err));
         }
       })();
+    };
+
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+
+      if (!firebaseUser) {
+        hydratedUidRef.current = null;
+        lastUploadedPrefsSigRef.current = '';
+        setProfile(null);
+        setCloudGamesSummary(null);
+        setSyncStatus('idle');
+        setLastSyncedAt(null);
+        return;
+      }
+
+      hydrateSignedInUser(firebaseUser);
     });
+
+    const handleOnline = () => {
+      const currentUser = auth.currentUser;
+      if (currentUser && hydratedUidRef.current !== currentUser.uid) {
+        hydrateSignedInUser(currentUser);
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline);
+    }
 
     return () => {
       unsubscribe();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnline);
+      }
       if (syncTimerRef.current !== null) {
         window.clearTimeout(syncTimerRef.current);
       }

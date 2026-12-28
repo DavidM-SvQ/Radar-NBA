@@ -483,6 +483,9 @@ export function sanitizeNarrativePayloadCourtDistances<T>(payload: T): T {
       if (/\b(?:ala-p[ií]vot|p[ií]vot|alero|escolta|base|interior|exterior)\b/i.test(next)) {
         next = sanitizePlayerPositionClaimsEs(next);
       }
+      if (/\b(?:AT&T\s+Center|Staples\s+Center|FTX\s+Arena|American\s?Airlines\s+Arena|Amway\s+Center|Pepsi\s+Center|Chesapeake\s+Energy\s+Arena|Vivint(?:\s+Smart\s+Home)?\s+Arena|Rocket\s+Mortgage\s+FieldHouse|Quicken\s+Loans\s+Arena|Bankers\s+Life\s+Fieldhouse|Air\s+Canada\s+Centre|Verizon\s+Center|Oracle\s+Arena|Philips\s+Arena|Talking\s+Stick\s+Resort\s+Arena)\b/i.test(next)) {
+        next = sanitizeOutdatedNbaArenaNamesEs(next);
+      }
       return next;
     }
     if (Array.isArray(node)) {
@@ -783,6 +786,13 @@ export function sanitizeFalseDoubleTripleDoubleClaims(text: string): string {
     "giu"
   );
 
+  const singleStatCategory =
+    "(?:puntos?|tantos?|rebotes?|rechaces?|asistencias?|robos?|recuperaciones?|tapones?|gorros?|triples?)";
+  const singleCategoryPhraseRx = new RegExp(
+    `^\\s+en\\s+${singleStatCategory}\\b(?!\\s*(?:,|\\s+y\\s+|\\s+e\\s+)\\s*${singleStatCategory}\\b)`,
+    "i"
+  );
+
   return String(text).replace(claimRx, (full, s1, _hypeAdj, kind, s2, offset, fullStr) => {
     const before = fullStr.slice(Math.max(0, offset - 52), offset);
     if (nearMissPrefixRx.test(before)) {
@@ -791,6 +801,18 @@ export function sanitizeFalseDoubleTripleDoubleClaims(text: string): string {
 
     const afterStart = offset + full.length;
     const afterClause = fullStr.slice(afterStart, afterStart + 115).split(/[\n.;]/)[0] || "";
+    const preserveLead = (replacement: string) => {
+      const lead = full.replace(/^\*\*+/, "");
+      return /^[A-ZÁÉÍÓÚÑ]/.test(lead)
+        ? replacement.charAt(0).toUpperCase() + replacement.slice(1)
+        : replacement;
+    };
+
+    // Impossible single-category phrasing (e.g. "doble-doble en robos de Kasparas Jakučionis")
+    // Valid two-category forms like "doble-doble en puntos y rebotes" are preserved.
+    if (singleCategoryPhraseRx.test(afterClause)) {
+      return `${s1 || ""}${preserveLead("registro")}${s2 || ""}`;
+    }
 
     let snippet = "";
     const parenMatch = /\(([^()]{4,95})\)/.exec(afterClause);
@@ -805,15 +827,9 @@ export function sanitizeFalseDoubleTripleDoubleClaims(text: string): string {
     const statValues = extractStatValues(snippet);
     const doubleDigitCount = statValues.filter((v) => v >= 10).length;
     const isTriple = /^triple/i.test(kind);
-    const preserveLead = (replacement: string) => {
-      const lead = full.replace(/^\*\*+/, "");
-      return /^[A-ZÁÉÍÓÚÑ]/.test(lead)
-        ? replacement.charAt(0).toUpperCase() + replacement.slice(1)
-        : replacement;
-    };
 
     if (!isTriple) {
-      if (statValues.length >= 2 && doubleDigitCount < 2) {
+      if ((statValues.length >= 2 && doubleDigitCount < 2) || (statValues.length === 1 && statValues[0] < 10)) {
         return `${s1 || ""}${preserveLead("registro")}${s2 || ""}`;
       }
       return full;
@@ -823,7 +839,7 @@ export function sanitizeFalseDoubleTripleDoubleClaims(text: string): string {
       const rep = doubleDigitCount === 2 ? "doble-doble" : "registro";
       return `${s1 || ""}${preserveLead(rep)}${s2 || ""}`;
     }
-    if (statValues.length === 2 && doubleDigitCount < 2) {
+    if ((statValues.length === 2 && doubleDigitCount < 2) || (statValues.length === 1 && statValues[0] < 10)) {
       return `${s1 || ""}${preserveLead("registro")}${s2 || ""}`;
     }
     return full;
@@ -1123,6 +1139,66 @@ export function sanitizePlayerPositionClaimsEs(
   return out;
 }
 
+const OUTDATED_NBA_ARENA_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/\bAT&T\s+Center\b/gi, "Frost Bank Center"],
+  [/\bStaples\s+Center\b/gi, "Crypto.com Arena"],
+  [/\bFTX\s+Arena\b/gi, "Kaseya Center"],
+  [/\bAmerican\s?Airlines\s+Arena\b/gi, "Kaseya Center"],
+  [/\bAmway\s+Center\b/gi, "Kia Center"],
+  [/\bPepsi\s+Center\b/gi, "Ball Arena"],
+  [/\bChesapeake\s+Energy\s+Arena\b/gi, "Paycom Center"],
+  [/\bVivint(?:\s+Smart\s+Home)?\s+Arena\b/gi, "Delta Center"],
+  [/\bRocket\s+Mortgage\s+FieldHouse\b/gi, "Rocket Arena"],
+  [/\bQuicken\s+Loans\s+Arena\b/gi, "Rocket Arena"],
+  [/\bBankers\s+Life\s+Fieldhouse\b/gi, "Gainbridge Fieldhouse"],
+  [/\bAir\s+Canada\s+Centre\b/gi, "Scotiabank Arena"],
+  [/\bVerizon\s+Center\b/gi, "Capital One Arena"],
+  [/\bOracle\s+Arena\b/gi, "Chase Center"],
+  [/\bPhilips\s+Arena\b/gi, "State Farm Arena"],
+  [/\bTalking\s+Stick\s+Resort\s+Arena\b/gi, "Footprint Center"],
+];
+
+const OUTDATED_NBA_ARENA_FAST_RX =
+  /\b(?:AT&T\s+Center|Staples\s+Center|FTX\s+Arena|American\s?Airlines\s+Arena|Amway\s+Center|Pepsi\s+Center|Chesapeake\s+Energy\s+Arena|Vivint(?:\s+Smart\s+Home)?\s+Arena|Rocket\s+Mortgage\s+FieldHouse|Quicken\s+Loans\s+Arena|Bankers\s+Life\s+Fieldhouse|Air\s+Canada\s+Centre|Verizon\s+Center|Oracle\s+Arena|Philips\s+Arena|Talking\s+Stick\s+Resort\s+Arena)\b/i;
+
+export function sanitizeOutdatedNbaArenaNamesEs(text: string): string {
+  if (!text || typeof text !== "string" || !OUTDATED_NBA_ARENA_FAST_RX.test(text)) {
+    return text;
+  }
+  const historicalYearRx = /\b(?:19\d{2}|20[01]\d|202[0-2])\b/;
+  let out = text;
+  for (const [rx, officialName] of OUTDATED_NBA_ARENA_REPLACEMENTS) {
+    out = out.replace(rx, (match, offset, fullStr) => {
+      const ctx = fullStr.slice(Math.max(0, offset - 45), Math.min(fullStr.length, offset + match.length + 45));
+      if (historicalYearRx.test(ctx)) return match;
+      return officialName;
+    });
+  }
+  return out;
+}
+
+export function assessFocusChapterDepth(chapter?: { title?: string; body?: string } | null): {
+  paragraphCount: number;
+  wordCount: number;
+  isUnderdeveloped: boolean;
+} {
+  const rawBody = String(chapter?.body || "").trim();
+  if (!rawBody) {
+    return { paragraphCount: 0, wordCount: 0, isUnderdeveloped: true };
+  }
+  const paragraphs = rawBody
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  const wordCount = rawBody.split(/\s+/).filter(Boolean).length;
+  const isUnderdeveloped = paragraphs.length < 3 || wordCount < 185;
+  return {
+    paragraphCount: paragraphs.length,
+    wordCount,
+    isUnderdeveloped,
+  };
+}
+
 export function sanitizeEditorialSpanishGrammar(
   text,
   championCtx?: DefendingChampionSanitizerContext
@@ -1135,17 +1211,19 @@ export function sanitizeEditorialSpanishGrammar(
     }
     return phrase;
   };
-  const cleaned = sanitizePlayerPositionClaimsEs(
-    sanitizeUnjustifiedHyperboleEs(
-      sanitizeFalseDoubleTripleDoubleClaims(
-        sanitizeUnverifiedDefendingChampionClaims(
-          sanitizeInconsistentParentheticalMarginScores(
-            sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
-          ),
-          championCtx
-        )
-      ),
-      championCtx?.sectionContext
+  const cleaned = sanitizeOutdatedNbaArenaNamesEs(
+    sanitizePlayerPositionClaimsEs(
+      sanitizeUnjustifiedHyperboleEs(
+        sanitizeFalseDoubleTripleDoubleClaims(
+          sanitizeUnverifiedDefendingChampionClaims(
+            sanitizeInconsistentParentheticalMarginScores(
+              sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
+            ),
+            championCtx
+          )
+        ),
+        championCtx?.sectionContext
+      )
     )
   );
   return cleaned
@@ -1279,16 +1357,30 @@ export function parseDynamicChapters(
       }
     }
     if (title && body.length >= 45) {
+      let normalizedBody = body;
+      if (!isPanorama && !normalizedBody.includes("\n\n") && normalizedBody.includes("\n")) {
+        const singleLines = normalizedBody
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const avgLineLen =
+          singleLines.length > 0
+            ? singleLines.reduce((acc, l) => acc + l.length, 0) / singleLines.length
+            : 0;
+        if (singleLines.length >= 2 && avgLineLen >= 80) {
+          normalizedBody = singleLines.join("\n\n");
+        }
+      }
       const chapterCtx = championCtx
         ? {
             ...championCtx,
-            sectionContext: isPanorama ? undefined : `${title} ${body}`,
+            sectionContext: isPanorama ? undefined : `${title} ${normalizedBody}`,
           }
         : undefined;
       chapters.push({
         kicker: chapterKickers[chapterIdx] || "Panorama de la Cartelera",
         title: sanitizeEditorialSpanishGrammar(title, chapterCtx),
-        body: sanitizeEditorialSpanishGrammar(body, chapterCtx),
+        body: sanitizeEditorialSpanishGrammar(normalizedBody, chapterCtx),
       });
     }
   }
