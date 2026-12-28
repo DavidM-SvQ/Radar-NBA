@@ -1545,7 +1545,10 @@ const SPANISH_QUOTE_MARKERS_RE =
   /\b(?:el|la|los|las|de|del|que|en|con|por|para|un|una|nos|me|mi|mis|nuestro|nuestra|hemos|estamos|sabíamos|pudimos|pude|jugamos|creo|cuando|pero|muy|más|todo|esta|este|partido|equipo|balón|victoria|defensa|ataque|cuarto|canasta|tiro|rebote|pista|vestuario|rival|compañeros|noche|siempre|nunca|así|también|porque|aunque|desde|hasta|sobre|entre|fuimos|hicimos|salimos|queríamos|tenemos|estoy|estaban|siento|intentamos)\b/gi;
 
 const THIRD_PERSON_BOXSCORE_RECAP_RE =
-  /\b(?:anot[oó]|sum[oó]|aport[oó]|firm[oó]|registr[oó]|acab[oó]\s+con|encest[oó]|captur[oó]|reparti[oó]|lider[oó]|comand[oó]|scored|had|added|tallied|posted|finished\s+with|poured\s+in)\s+(?:otros\s+)?\d{1,2}\s+(?:puntos|pts|rebotes|reb|asistencias|ast|triples|points|rebounds|assists)\b/i;
+  /\b(?:anot[oó]|sum[oó]|aport[oó]|a[ñn]adi[oó]|agreg[oó]|firm[oó]|registr[oó]|totaliz[oó]|complet[oó]|coloc[oó]|alcanz[oó]|acab[oó]\s+con|termin[oó]\s+con|encest[oó]|captur[oó]|reparti[oó]|lider[oó]|comand[oó]|scored|had|added|tallied|posted|finished\s+with|poured\s+in)\s+(?:otros\s+|otras\s+)?\d{1,2}\s+(?:puntos|tantos|pts|rebotes|reb|asistencias|ast|robos|tapones|triples|points|rebounds|assists|steals|blocks)\b/i;
+
+const THIRD_PERSON_INDIRECT_REPORT_RE =
+  /(?:\b(?:que\s+)?el\s+(?:t[eé]cnico|entrenador|base|escolta|alero|ala-p[ií]vot|p[ií]vot|jugador|pívot)\s+[A-ZÁÉÍÓÚÑ][A-Za-zÀ-ÿ'’.-]+(?:\s+[A-ZÁÉÍÓÚÑ][A-Za-zÀ-ÿ'’.-]+)?\s+(?:calific[oó]|describi[oó]|defini[oó]|se[ñn]al[oó]|asegur[oó]|afirm[oó]|dijo|reconoci[oó]|explic[oó]|coment[oó]|admiti[oó])\b|\ben\s+la\s+(?:impresionante|trabajada|ajustada|contundente|c[oó]moda|sufrida|ag[oó]nica|hist[oó]rica|aplastante)?\s*(?:victoria|derrota|recuperaci[oó]n|remontada)\s+de\s+los\s+[A-ZÁÉÍÓÚÑ0-9]|\b(?:tras\s+sus|de\s+nuestras)\s+(?:[uú]nicas\s+|dos\s+|tres\s+)?derrotas\s+consecutivas\s+de\s+la\s+temporada\b|^Los\s+[A-ZÁÉÍÓÚÑ][A-Za-zÀ-ÿ0-9]+\s+nos\s+(?:repusimos|recuperamos|impusimos)\s+de\s+forma\s+impresionante\b)/i;
 
 const WIRE_SCORELINE_RESULT_RE =
   /(?:\b(?:en la victoria|al vencer|para vencer|para imponerse|doblegando|superando|derrotando|para llevarse el triunfo|beating|defeating|topping|for a)\b[^.]{0,80}\b\d{2,3}\s*[-–—]\s*\d{2,3}\b|\b\d{2,3}\s*[-–—]\s*\d{2,3}\s+(?:victory|win|sobre|ante)\b)/i;
@@ -1569,8 +1572,9 @@ export function isValidDirectQuoteEs(quote: string, speaker?: string): boolean {
   if (enMatches.length >= 3 && enMatches.length >= esMatches.length) return false;
   if (enMatches.length >= 2 && esMatches.length === 0) return false;
 
-  // Reject third-person box-score recap narration in English or Spanish
+  // Reject third-person box-score recap narration and indirect reporter speech
   if (THIRD_PERSON_BOXSCORE_RECAP_RE.test(clean)) return false;
+  if (THIRD_PERSON_INDIRECT_REPORT_RE.test(clean)) return false;
   if (WIRE_SCORELINE_RESULT_RE.test(clean)) return false;
 
   // Reject quotes that start by narrating the speaker themselves in 3rd person ("Wembanyama had...", "Tatum anotó...")
@@ -1582,7 +1586,7 @@ export function isValidDirectQuoteEs(quote: string, speaker?: string): boolean {
     const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     if (
       new RegExp(
-        `^${escaped}\\b[^,.]{0,28}\\b(?:scored|had|added|led|finished|tallied|posted|anot[oó]|sum[oó]|aport[oó]|firm[oó]|lider[oó]|comand[oó]|encest[oó]|captur[oó])\\b`,
+        `^${escaped}\\b[^,.]{0,28}\\b(?:scored|had|added|led|finished|tallied|posted|anot[oó]|sum[oó]|aport[oó]|a[ñn]adi[oó]|agreg[oó]|firm[oó]|lider[oó]|comand[oó]|encest[oó]|captur[oó]|calific[oó]|describi[oó]|se[ñn]al[oó]|asegur[oó]|afirm[oó]|dijo|reconoci[oó]|explic[oó])\\b`,
         "i"
       ).test(clean)
     ) {
@@ -1602,19 +1606,35 @@ export function extractDirectQuotesFromRecap(storyText: string, maxQuotes = 3): 
     .filter((s) => s.length >= 24);
   const picked: string[] = [];
   const seen = new Set<string>();
-  const attributionRe = /\b(?:said|told|added|noted|explained|asked|continued|laughed|smiled|recalled|admitted)\b/i;
+  // Avoid matching boxscore "added 23 points" as speech attribution
+  const attributionRe =
+    /\b(?:said|told|noted|explained|asked|continued|laughed|smiled|recalled|admitted|remarked|acknowledged|emphasized)\b|\badded\b(?=\s*(?:that\b|,|:))/i;
 
   for (let i = 0; i < sentences.length; i++) {
     const cur = sentences[i];
-    const hasQuotedSpeech = /["“][^"”]{20,260}["”]/.test(cur);
-    if (!hasQuotedSpeech) continue;
+    const quoteMatches = Array.from(cur.matchAll(/["“]([^"”]{20,260})["”]/g));
+    if (quoteMatches.length === 0) continue;
+    // Require at least one genuine full spoken quote (>=38 chars and >=7 words),
+    // rejecting short 3-4 word scare-quotes like "a really deplorable performance" embedded in AP narration
+    const substantiveQuote = quoteMatches.find((m) => {
+      const inner = String(m[1] || "").trim();
+      const wordCount = inner.split(/\s+/).filter(Boolean).length;
+      return inner.length >= 38 && wordCount >= 7;
+    });
+    if (!substantiveQuote) continue;
+
+    // Reject sentences whose unquoted text is third-person boxscore recap narration
+    const outsideQuotes = cur.replace(/["“][^"”]*["”]/g, " ");
+    if (THIRD_PERSON_BOXSCORE_RECAP_RE.test(outsideQuotes)) continue;
+
     let snippet = cur;
-    if (!attributionRe.test(cur) && i + 1 < sentences.length && attributionRe.test(sentences[i + 1])) {
+    if (!attributionRe.test(outsideQuotes) && i + 1 < sentences.length && attributionRe.test(sentences[i + 1])) {
       snippet = `${cur} ${sentences[i + 1]}`;
-    } else if (!attributionRe.test(cur) && i > 0 && attributionRe.test(sentences[i - 1])) {
+    } else if (!attributionRe.test(outsideQuotes) && i > 0 && attributionRe.test(sentences[i - 1])) {
       snippet = `${sentences[i - 1]} ${cur}`;
     }
-    if (!attributionRe.test(snippet)) continue;
+    const snippetOutside = snippet.replace(/["“][^"”]*["”]/g, " ");
+    if (!attributionRe.test(snippetOutside)) continue;
     const norm = snippet.slice(0, 80).toLowerCase();
     if (seen.has(norm)) continue;
     seen.add(norm);

@@ -1,7 +1,7 @@
 import {
   getActiveAdvancedCoreSnapshot,
 } from "../nbaAdvancedStatsService.ts";
-import { round1 } from "./scoutingConstants.ts";
+import { normalizeEspnTeamAbbr, round1 } from "./scoutingConstants.ts";
 
 function avgNums(vals: number[]): number {
   if (!vals.length) return 0;
@@ -976,6 +976,188 @@ export function buildRichDeterministicPizarrasSection(gd: any, computed: any): s
     .join("\n\n");
 }
 
+export function parseEspnSummaryScoringBreakdown(
+  summary: any,
+  eventId: string,
+  awayAbbrHint?: string,
+  homeAbbrHint?: string
+): any | null {
+  const teams = Array.isArray(summary?.boxscore?.teams) ? summary.boxscore.teams : [];
+  if (teams.length < 2) return null;
+
+  const parseStatNum = (stats: any[], names: string[]): number => {
+    for (const n of names) {
+      const item = stats.find(
+        (s: any) => String(s?.name || "").toLowerCase() === n.toLowerCase()
+      );
+      if (item && item.displayValue !== undefined) {
+        const val = Number(String(item.displayValue).replace(/[^0-9.-]/g, ""));
+        if (Number.isFinite(val)) return val;
+      }
+    }
+    return 0;
+  };
+
+  // Compute exact 2nd-chance points per ESPN teamId from play-by-play
+  const secondChanceByTeamId = new Map<string, number>();
+  const plays = Array.isArray(summary?.plays) ? summary.plays : [];
+  let activeOrebTeamId: string | null = null;
+  let scoredOnOrebClock: string | null = null;
+  let lastPeriod: number | null = null;
+
+  for (const p of plays) {
+    const per = Number(p?.period?.number || 0);
+    if (per !== lastPeriod) {
+      activeOrebTeamId = null;
+      scoredOnOrebClock = null;
+      lastPeriod = per;
+    }
+    const tid = p?.team?.id ? String(p.team.id) : null;
+    const txt = String(p?.text || "").toLowerCase();
+    const typeTxt = String(p?.type?.text || "").toLowerCase();
+    const clock = String(p?.clock?.displayValue || "");
+
+    if (typeTxt.includes("offensive rebound") || txt.includes("offensive rebound")) {
+      activeOrebTeamId = tid;
+      scoredOnOrebClock = null;
+      continue;
+    }
+    if (
+      typeTxt.includes("defensive rebound") ||
+      txt.includes("defensive rebound") ||
+      typeTxt.includes("turnover") ||
+      txt.includes("turnover")
+    ) {
+      activeOrebTeamId = null;
+      scoredOnOrebClock = null;
+      continue;
+    }
+
+    if (p?.scoringPlay && tid && activeOrebTeamId === tid) {
+      const isFt = typeTxt.includes("free throw") || txt.includes("free throw");
+      if (scoredOnOrebClock !== null && clock !== scoredOnOrebClock) {
+        activeOrebTeamId = null;
+        scoredOnOrebClock = null;
+        continue;
+      }
+      const pts = Number(p?.scoreValue || 0);
+      if (pts > 0) {
+        secondChanceByTeamId.set(tid, (secondChanceByTeamId.get(tid) || 0) + pts);
+      }
+      if (!isFt) {
+        scoredOnOrebClock = clock;
+      } else if (/\b(?:1 of 1|2 of 2|3 of 3)\b/.test(txt)) {
+        activeOrebTeamId = null;
+        scoredOnOrebClock = null;
+      }
+    } else if (
+      tid &&
+      activeOrebTeamId &&
+      tid !== activeOrebTeamId &&
+      (p?.scoringPlay || p?.shootingPlay)
+    ) {
+      activeOrebTeamId = null;
+      scoredOnOrebClock = null;
+    }
+  }
+
+  // Compute bench points per ESPN teamId from boxscore.players
+  const benchPtsByTeamId = new Map<string, number>();
+  const playerGroups = Array.isArray(summary?.boxscore?.players)
+    ? summary.boxscore.players
+    : [];
+  for (const grp of playerGroups) {
+    const tid = grp?.team?.id ? String(grp.team.id) : "";
+    if (!tid) continue;
+    const statBlock = Array.isArray(grp?.statistics) ? grp.statistics[0] : null;
+    const keys: string[] = Array.isArray(statBlock?.keys)
+      ? statBlock.keys
+      : Array.isArray(statBlock?.names)
+        ? statBlock.names
+        : [];
+    const ptsIdx = keys.findIndex((k) => /^(?:pts|points)$/i.test(String(k || "")));
+    const athletes = Array.isArray(statBlock?.athletes) ? statBlock.athletes : [];
+    if (ptsIdx >= 0 && athletes.length > 0) {
+      let benchSum = 0;
+      for (const a of athletes) {
+        if (a?.starter || a?.didNotPlay) continue;
+        const rawPts = Array.isArray(a?.stats) ? a.stats[ptsIdx] : undefined;
+        const ptsVal = Number(rawPts);
+        if (Number.isFinite(ptsVal) && ptsVal > 0) benchSum += ptsVal;
+      }
+      benchPtsByTeamId.set(tid, benchSum);
+    }
+  }
+
+  // Quarter linescores from header.competitions[0].competitors
+  const periodsByTeamId = new Map<string, Array<{ period: number; score: number }>>();
+  const headerComps = Array.isArray(summary?.header?.competitions?.[0]?.competitors)
+    ? summary.header.competitions[0].competitors
+    : [];
+  for (const hc of headerComps) {
+    const tid = hc?.id ? String(hc.id) : hc?.team?.id ? String(hc.team.id) : "";
+    if (!tid || !Array.isArray(hc?.linescores)) continue;
+    const periods = hc.linescores
+      .map((ls: any, idx: number) => ({
+        period: idx + 1,
+        score: Number(ls?.displayValue ?? ls?.value ?? 0),
+      }))
+      .filter((p: any) => Number.isFinite(p.score));
+    if (periods.length > 0) periodsByTeamId.set(tid, periods);
+  }
+
+  const buildSide = (teamEntry: any, abbrFallback?: string) => {
+    const tid = teamEntry?.team?.id ? String(teamEntry.team.id) : "";
+    const stats = Array.isArray(teamEntry?.statistics) ? teamEntry.statistics : [];
+    const rawAbbr = normalizeEspnTeamAbbr(String(teamEntry?.team?.abbreviation || ""));
+    const abbr = String(abbrFallback || rawAbbr || "").toUpperCase();
+    const paintPts = parseStatNum(stats, ["pointsInPaint"]);
+    const fastBreakPts = parseStatNum(stats, ["fastBreakPoints"]);
+    const ptsOffTov = parseStatNum(stats, ["turnoverPoints"]);
+    const secondChancePts = tid ? secondChanceByTeamId.get(tid) ?? 0 : 0;
+    const benchPts = tid ? benchPtsByTeamId.get(tid) ?? 0 : 0;
+    const biggestLead = parseStatNum(stats, ["largestLead"]);
+    const leadChanges = parseStatNum(stats, ["leadChanges"]);
+    return {
+      abbr,
+      paintPts,
+      paintMade: 0,
+      paintAtt: 0,
+      fastBreakPts,
+      ptsOffTov,
+      secondChancePts,
+      benchPts,
+      biggestLead,
+      biggestRun: 0,
+      leadChanges,
+      timesTied: 0,
+      periods: tid ? periodsByTeamId.get(tid) ?? [] : [],
+      cdnPlayers: [],
+    };
+  };
+
+  const awayEntry =
+    teams.find((t: any) => String(t?.homeAway || "").toLowerCase() === "away") || teams[0];
+  const homeEntry =
+    teams.find((t: any) => String(t?.homeAway || "").toLowerCase() === "home") || teams[1];
+  if (!awayEntry || !homeEntry) return null;
+
+  const away = buildSide(awayEntry, awayAbbrHint);
+  const home = buildSide(homeEntry, homeAbbrHint);
+  const hasRealBreakdown =
+    away.paintPts + home.paintPts + away.fastBreakPts + home.fastBreakPts + away.ptsOffTov + home.ptsOffTov > 0;
+  if (!hasRealBreakdown) return null;
+
+  return {
+    eventId: String(eventId || "").trim(),
+    away,
+    home,
+    leadChanges: Math.max(away.leadChanges, home.leadChanges),
+    timesTied: 0,
+    source: "espn_summary",
+  };
+}
+
 export function hydrateChalkboardLeaderBenchmarks<T>(
   payload: T,
   gd: any,
@@ -984,15 +1166,36 @@ export function hydrateChalkboardLeaderBenchmarks<T>(
 ): T {
   if (!payload || typeof payload !== "object") return payload;
   const p: any = payload;
-  const rawLeaders = p?.tacticalCollective?.chalkboardLeaders;
-  if (!Array.isArray(rawLeaders) || rawLeaders.length === 0) return payload;
+  const rawLeaders = Array.isArray(p?.tacticalCollective?.chalkboardLeaders)
+    ? p.tacticalCollective.chalkboardLeaders
+    : [];
+  if (rawLeaders.length === 0 && (!breakdownByEventId || breakdownByEventId.size === 0)) {
+    return payload;
+  }
 
-  const needsHydration = rawLeaders.some(
-    (l: any) =>
-      typeof l?.teamSeasonAvg !== "number" ||
-      typeof l?.nbaSeasonAvg !== "number" ||
-      typeof l?.slateAvg !== "number"
-  );
+  const canonicalOrder: ChalkboardStatKey[] = [
+    "paint",
+    "fastBreak",
+    "ptsOffTov",
+    "secondChance",
+    "bench",
+  ];
+  const existingByKey = new Map<string, any>();
+  for (const l of rawLeaders) {
+    if (l?.key) existingByKey.set(String(l.key), l);
+  }
+  const hasMissingOfficialLeaders = (
+    ["paint", "fastBreak", "ptsOffTov", "secondChance"] as ChalkboardStatKey[]
+  ).some((k) => !existingByKey.has(k));
+
+  const needsHydration =
+    hasMissingOfficialLeaders ||
+    rawLeaders.some(
+      (l: any) =>
+        typeof l?.teamSeasonAvg !== "number" ||
+        typeof l?.nbaSeasonAvg !== "number" ||
+        typeof l?.slateAvg !== "number"
+    );
   if (!needsHydration) return payload;
 
   const seasonLabel = String(gd?.seasonLabel || p?.seasonLabel || "2026-27");
@@ -1004,37 +1207,69 @@ export function hydrateChalkboardLeaderBenchmarks<T>(
   const tovVals: number[] = [];
   const secVals: number[] = [];
   const benchVals: number[] = [];
+  const rowsWithBreakdown: any[] = [];
 
   for (const m of gd?.matchups || []) {
     const ob = breakdownByEventId?.get(String(m?.eventId || ""));
+    const matchupLabel = `${m?.away?.abbr || ""} ${m?.away?.score ?? 0}-${m?.home?.score ?? 0} ${m?.home?.abbr || ""}`;
     for (const [side, isAway] of [
       [m?.away, true],
       [m?.home, false],
     ] as const) {
       if (!side?.abbr) continue;
       const abbr = String(side.abbr).toUpperCase();
+      const score = Number(side.score || 0);
+      const oppScore = Number((isAway ? m?.home?.score : m?.away?.score) || 0);
       let bd: any = null;
       if (ob?.away && ob?.home) {
         if (String(ob.away.abbr || "").toUpperCase() === abbr) bd = ob.away;
         else if (String(ob.home.abbr || "").toUpperCase() === abbr) bd = ob.home;
         else bd = isAway ? ob.away : ob.home;
       }
-      if (bd) {
-        paintVals.push(Number(bd.paintPts || 0));
-        fbVals.push(Number(bd.fastBreakPts || 0));
-        tovVals.push(Number(bd.ptsOffTov || 0));
-        secVals.push(Number(bd.secondChancePts || 0));
-      }
       const rotSplit = resolveStartersVsBenchForSide(
         allPlayers,
         String(m.eventId || ""),
         String(gd?.selectedDate || p?.date || ""),
         abbr,
-        Number(side.score || 0),
+        score,
         bd ? Number(bd.benchPts) : null
       );
       if (rotSplit.hasData) {
         benchVals.push(rotSplit.benchPts);
+      }
+      if (bd) {
+        const paintPts = Number(bd.paintPts || 0);
+        const fastBreakPts = Number(bd.fastBreakPts || 0);
+        const ptsOffTov = Number(bd.ptsOffTov || 0);
+        const secondChancePts = Number(bd.secondChancePts || 0);
+        paintVals.push(paintPts);
+        fbVals.push(fastBreakPts);
+        tovVals.push(ptsOffTov);
+        secVals.push(secondChancePts);
+        const estPace = Number(m?.pace || side?.pace || 98);
+        rowsWithBreakdown.push({
+          abbr,
+          shortName: String(side.shortName || side.name || abbr),
+          score,
+          isWinner: score > oppScore,
+          pace: Number.isFinite(estPace) && estPace > 0 ? estPace : 98,
+          paintPts,
+          paintMade: Number(bd.paintMade || 0),
+          paintAtt: Number(bd.paintAtt || 0),
+          fastBreakPts,
+          ptsOffTov,
+          secondChancePts,
+          benchPts: rotSplit.hasData ? rotSplit.benchPts : Number(bd.benchPts || 0),
+          starterPts: rotSplit.hasData ? rotSplit.starterPts : Math.max(0, score - Number(bd.benchPts || 0)),
+          benchSharePct:
+            rotSplit.hasData
+              ? rotSplit.benchSharePct
+              : score > 0
+                ? round1((Number(bd.benchPts || 0) / score) * 100)
+                : 0,
+          matchupLabel,
+          eventId: String(m.eventId || ""),
+        });
       }
     }
   }
@@ -1047,7 +1282,66 @@ export function hydrateChalkboardLeaderBenchmarks<T>(
     bench: benchVals.length > 0 ? round1(avgNums(benchVals)) : undefined,
   };
 
-  const hydratedLeaders = rawLeaders.map((leader: any) => {
+  // Backfill any missing official breakdown leaders (e.g., cached Vercel chronicle that only had "bench")
+  if (hasMissingOfficialLeaders && rowsWithBreakdown.length > 0) {
+    const pickMissing = (
+      key: ChalkboardStatKey,
+      label: string,
+      field: string,
+      detailFn: (r: any) => string
+    ) => {
+      if (existingByKey.has(key)) return;
+      const top = [...rowsWithBreakdown].sort(
+        (a, b) => Number(b[field] || 0) - Number(a[field] || 0) || b.score - a.score
+      )[0];
+      if (!top) return;
+      const val = Number(top[field] || 0);
+      if (val <= 0) return;
+      const sharePct = top.score > 0 ? round1((val / top.score) * 100) : undefined;
+      existingByKey.set(key, {
+        key,
+        label,
+        teamAbbr: top.abbr,
+        teamName: top.shortName,
+        value: val,
+        sharePct,
+        detailText: detailFn(top),
+        matchupLabel: top.matchupLabel,
+        eventId: top.eventId,
+      });
+    };
+
+    pickMissing("paint", "Puntos en la Pintura", "paintPts", (r) =>
+      r.paintAtt > 0
+        ? `${r.paintMade}/${r.paintAtt} en pintura (${r.score > 0 ? Math.round((r.paintPts / r.score) * 100) : 0}% de sus pts)`
+        : `${r.score > 0 ? Math.round((r.paintPts / r.score) * 100) : 0}% del total del equipo`
+    );
+    pickMissing("fastBreak", "Contraataque", "fastBreakPts", (r) =>
+      `Pace ${r.pace.toFixed(1)} · ${r.isWinner ? "Victoria" : "Derrota"}`
+    );
+    pickMissing("ptsOffTov", "Tras Pérdida", "ptsOffTov", (r) =>
+      `${r.score > 0 ? Math.round((r.ptsOffTov / r.score) * 100) : 0}% de su anotación`
+    );
+    pickMissing("secondChance", "2ª Oportunidad", "secondChancePts", (r) =>
+      `${r.score > 0 ? Math.round((r.secondChancePts / r.score) * 100) : 0}% de su anotación`
+    );
+    pickMissing("bench", "Banquillo", "benchPts", (r) =>
+      `${r.benchSharePct.toFixed(0)}% del marcador (${r.starterPts} titulares)`
+    );
+  }
+
+  const orderedLeaders: any[] = [];
+  for (const key of canonicalOrder) {
+    const found = existingByKey.get(key);
+    if (found) orderedLeaders.push(found);
+  }
+  for (const l of rawLeaders) {
+    if (l?.key && !canonicalOrder.includes(l.key)) {
+      orderedLeaders.push(l);
+    }
+  }
+
+  const hydratedLeaders = orderedLeaders.map((leader: any) => {
     const key = leader?.key as ChalkboardStatKey | undefined;
     if (!key || !(key in slateAvgByKey)) return leader;
     const abbr = String(leader?.teamAbbr || "").toUpperCase();
@@ -1082,7 +1376,7 @@ export function hydrateChalkboardLeaderBenchmarks<T>(
   return {
     ...p,
     tacticalCollective: {
-      ...p.tacticalCollective,
+      ...(p.tacticalCollective || {}),
       chalkboardLeaders: hydratedLeaders,
     },
   } as T;

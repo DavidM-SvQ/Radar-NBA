@@ -50,6 +50,7 @@ import {
   buildRichDeterministicPizarrasSection,
   computeSlateTacticalCollective,
   hydrateChalkboardLeaderBenchmarks,
+  parseEspnSummaryScoringBreakdown,
 } from "./scoutingTacticalCollective.ts";
 
 export function createScoutingDailyChronicle(
@@ -759,45 +760,88 @@ export function createScoutingDailyChronicle(
     return top.length > 0 ? `${teamAbbr}: ${top.map((it) => it.label).join("; ")}` : "";
   }
 
-  async function fetchGameOfficialScoringBreakdown(eventId) {
+  async function fetchGameOfficialScoringBreakdown(
+    eventId: string,
+    espnCtx?: { espnEventId?: string; awayAbbr?: string; homeAbbr?: string }
+  ) {
     const cleanId = String(eventId || "").trim();
     if (!/^00\d{8}$/.test(cleanId)) return null;
     const cached = officialScoringBreakdownCache.get(cleanId);
     if (cached && cached.expiresAt > Date.now()) {
-      return cached.data;
+      if (cached.data || !espnCtx?.espnEventId) {
+        return cached.data;
+      }
     }
+
+    // 1. Try NBA live CDN boxscore first (includes paintMade/paintAtt & full breakdown)
     try {
       const resp = await fetch(
         `https://cdn.nba.com/static/json/liveData/boxscore/boxscore_${cleanId}.json`,
-        { headers: NBA_LIVE_HEADERS, signal: AbortSignal.timeout(2200) }
+        { headers: NBA_LIVE_HEADERS, signal: AbortSignal.timeout(2600) }
       );
-      if (!resp.ok) {
-        officialScoringBreakdownCache.set(cleanId, { expiresAt: Date.now() + 10 * 60 * 1000, data: null });
-        return null;
+      if (resp.ok) {
+        const json = await resp.json();
+        const g = json?.game;
+        if (g) {
+          const away = parseTeamBreakdownStats(g.awayTeam);
+          const home = parseTeamBreakdownStats(g.homeTeam);
+          if (away && home) {
+            const isFinal =
+              Number(g.gameStatus || 0) === 3 ||
+              /^final/i.test(String(g.gameStatusText || "").trim());
+            const data = {
+              eventId: cleanId,
+              away,
+              home,
+              leadChanges: Math.max(away.leadChanges, home.leadChanges),
+              timesTied: Math.max(away.timesTied, home.timesTied),
+            };
+            officialScoringBreakdownCache.set(cleanId, {
+              expiresAt: Date.now() + (isFinal ? 30 * 24 * 60 * 60 * 1000 : 2 * 60 * 1000),
+              data,
+            });
+            return data;
+          }
+        }
       }
-      const json = await resp.json();
-      const g = json?.game;
-      if (!g) return null;
-      const away = parseTeamBreakdownStats(g.awayTeam);
-      const home = parseTeamBreakdownStats(g.homeTeam);
-      if (!away || !home) return null;
-      const isFinal = Number(g.gameStatus || 0) === 3 || /^final/i.test(String(g.gameStatusText || "").trim());
-      const data = {
-        eventId: cleanId,
-        away,
-        home,
-        leadChanges: Math.max(away.leadChanges, home.leadChanges),
-        timesTied: Math.max(away.timesTied, home.timesTied),
-      };
-      officialScoringBreakdownCache.set(cleanId, {
-        expiresAt: Date.now() + (isFinal ? 30 * 24 * 60 * 60 * 1000 : 2 * 60 * 1000),
-        data,
-      });
-      return data;
     } catch {
-      officialScoringBreakdownCache.set(cleanId, { expiresAt: Date.now() + 2 * 60 * 1000, data: null });
-      return null;
+      // Fall through to ESPN summary fallback
     }
+
+    // 2. Resilient fallback via ESPN summary (works on Vercel/Cloud Run even when cdn.nba.com returns 403)
+    const espnId = String(espnCtx?.espnEventId || "").trim();
+    if (/^\d{6,14}$/.test(espnId)) {
+      try {
+        const summary = await deps.cachedFetchJson(
+          `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${espnId}`,
+          20 * 60 * 1000,
+          {},
+          4200,
+          false
+        );
+        const espnData = parseEspnSummaryScoringBreakdown(
+          summary,
+          cleanId,
+          espnCtx?.awayAbbr,
+          espnCtx?.homeAbbr
+        );
+        if (espnData) {
+          officialScoringBreakdownCache.set(cleanId, {
+            expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+            data: espnData,
+          });
+          return espnData;
+        }
+      } catch {
+        // Ignore ESPN fallback failure
+      }
+    }
+
+    officialScoringBreakdownCache.set(cleanId, {
+      expiresAt: Date.now() + 2 * 60 * 1000,
+      data: null,
+    });
+    return null;
   }
 
   async function fetchGameEndTimingFromNbaCdn(gameId, scheduledTipUtcIso) {
@@ -1155,36 +1199,54 @@ export function createScoutingDailyChronicle(
         typeof e?.nbaSeasonAvg !== "number" ||
         typeof e?.teamSeasonAvg !== "number"
     );
-    const needsChalkboard = leaders.some(
-      (l: any) =>
-        typeof l?.teamSeasonAvg !== "number" ||
-        typeof l?.nbaSeasonAvg !== "number" ||
-        typeof l?.slateAvg !== "number"
-    );
+    const missingOfficialLeaders = (
+      ["paint", "fastBreak", "ptsOffTov", "secondChance"] as const
+    ).some((key) => !leaders.some((l: any) => l?.key === key));
+    const needsChalkboard =
+      missingOfficialLeaders ||
+      leaders.some(
+        (l: any) =>
+          typeof l?.teamSeasonAvg !== "number" ||
+          typeof l?.nbaSeasonAvg !== "number" ||
+          typeof l?.slateAvg !== "number"
+      );
     if (!needsRadar && !needsChalkboard) return payload;
 
     const targetDate = String(requestedDate || payload?.date || "").slice(0, 10);
-    const [gd, fullMem] = await Promise.all([
+    const needsBreakdowns =
+      missingOfficialLeaders ||
+      leaders.some((l: any) => l?.key !== "bench" && typeof l?.slateAvg !== "number");
+    const [gd, fullMem, pressCtx] = await Promise.all([
       deps.getGameDayPayload(targetDate || undefined, false).catch(() => null),
       deps.getFullLeagueMemory().catch(() => null),
+      needsBreakdowns && targetDate
+        ? fetchLivePressContext(targetDate, false).catch(() => ({
+            byMatchup: new Map(),
+            dayNotes: [],
+            daySources: [],
+          }))
+        : Promise.resolve(null),
     ]);
     if (!gd && !fullMem) return payload;
 
     const radarHydrated = hydrateTacticalRadarBenchmarks(payload, gd, fullMem?.teams);
-    const needsBreakdownSlateAvg = leaders.some(
-      (l: any) => l?.key !== "bench" && typeof l?.slateAvg !== "number"
-    );
     let breakdownByEventId: Map<string, any> | null = null;
-    if (needsBreakdownSlateAvg && Array.isArray(gd?.matchups) && gd.matchups.length > 0) {
+    if (needsBreakdowns && Array.isArray(gd?.matchups) && gd.matchups.length > 0) {
       breakdownByEventId = new Map<string, any>();
       await Promise.race([
         Promise.allSettled(
           gd.matchups.map(async (m) => {
-            const bd = await fetchGameOfficialScoringBreakdown(m.eventId).catch(() => null);
+            const espnEventId =
+              pressCtx?.byMatchup?.get(`${m.away.abbr}@${m.home.abbr}`)?.espnEventId || "";
+            const bd = await fetchGameOfficialScoringBreakdown(m.eventId, {
+              espnEventId,
+              awayAbbr: m.away.abbr,
+              homeAbbr: m.home.abbr,
+            }).catch(() => null);
             if (bd) breakdownByEventId!.set(String(m.eventId), bd);
           })
         ),
-        new Promise((resolve) => setTimeout(() => resolve(null), 2200)),
+        new Promise((resolve) => setTimeout(() => resolve(null), 5500)),
       ]);
     }
     return hydrateChalkboardLeaderBenchmarks(radarHydrated, gd, fullMem, breakdownByEventId);
@@ -1398,14 +1460,20 @@ export function createScoutingDailyChronicle(
           await Promise.race([
             Promise.allSettled(
               gd.matchups.map(async (m) => {
-                const breakdown = await fetchGameOfficialScoringBreakdown(m.eventId).catch(() => null);
+                const espnEventId =
+                  pressCtx?.byMatchup?.get(`${m.away.abbr}@${m.home.abbr}`)?.espnEventId || "";
+                const breakdown = await fetchGameOfficialScoringBreakdown(m.eventId, {
+                  espnEventId,
+                  awayAbbr: m.away.abbr,
+                  homeAbbr: m.home.abbr,
+                }).catch(() => null);
                 if (breakdown) {
                   const enr = matchEnrichments.get(m.eventId);
                   if (enr) enr.officialBreakdown = breakdown;
                 }
               })
             ),
-            new Promise((resolve) => setTimeout(() => resolve(null), 3600)),
+            new Promise((resolve) => setTimeout(() => resolve(null), 6500)),
           ]);
         } catch {
           // Non-blocking official boxscore scoring breakdown enrichment
@@ -1960,7 +2028,7 @@ export function createScoutingDailyChronicle(
             : "",
           slateDirectQuoteBlocks.length > 0
             ? `<citas_directas_verificadas_postpartido>\n${slateDirectQuoteBlocks.slice(0, 12).join("\n")}\n</citas_directas_verificadas_postpartido>`
-            : `<citas_directas_verificadas_postpartido>NINGUNA extraída en las crónicas AP/ESPN; usa solo citas textuales entrecomilladas reales halladas en búsqueda web o escribe NINGUNA.</citas_directas_verificadas_postpartido>`,
+            : `<citas_directas_verificadas_postpartido>NINGUNA extraída en las crónicas AP/ESPN; PROHIBIDO inventar citas o reescribir párrafos narrativos en primera persona. Escribe únicamente NINGUNA salvo que tu búsqueda web encuentre una cita textual completa entrecomillada real.</citas_directas_verificadas_postpartido>`,
           ``,
           `EXPLOSIONES FRENTE A SU MEDIA: ${gd.explosions.length > 0 ? gd.explosions.slice(0, 6).map((e) => `${e.playerName}${getPlayerPosTag(e.playerId, e.playerName)} (${e.teamAbbr} ${e.isHome ? "vs" : "@"} ${e.opponentAbbr}, ${e.result}): ${e.points} PTS (+${e.ptsDelta.toFixed(1)} vs media ${e.ptsAvg.toFixed(1)}), ${e.fgm}/${e.fga} TC, ${e.fg3m}/${e.fg3a} T3, ${e.tsPct.toFixed(1)}% TS, ${e.rebounds} REB, ${e.assists} AST, ${e.stocks} STK en ${Math.round(e.minutes)} MIN [${e.driverTag}]`).join(" | ") : "Ninguna extrema"}`,
           `BATACAZOS DE TITULARES: ${gd.slumps.length > 0 ? gd.slumps.slice(0, 5).map((s) => `${s.playerName}${getPlayerPosTag(s.playerId, s.playerName)} (${s.teamAbbr} vs ${s.opponentAbbr}, ${s.result}): ${s.points} PTS (${s.ptsDelta.toFixed(1)} vs media ${s.ptsAvg.toFixed(1)}), ${s.fgm}/${s.fga} TC, ${s.fg3m}/${s.fg3a} T3, ${s.tsPct.toFixed(1)}% TS, ${s.turnovers} PER en ${Math.round(s.minutes)} MIN [${s.driverTag}]`).join(" | ") : "Ninguno acusado"}`,
@@ -2004,7 +2072,7 @@ export function createScoutingDailyChronicle(
           "===ESPANOLES===",
           "(Epígrafe fijo Españoles: 1 párrafo conciso si jugaron españoles con minutos, serie de tiro y contexto; o 1 frase sobria y directa si ninguno sumó minutos).",
           "===VOCES_NOCHE===",
-          '(EXCLUSIVAMENTE declaraciones REALES en PRIMERA PERSONA pronunciadas por jugadores o entrenadores tras el partido, extraídas de `<citas_directas_verificadas_postpartido>` o de comillas textuales `"..."` verificadas en tu búsqueda web de esta fecha exacta. Entre 1 y 3 líneas con formato exacto "Nombre completo | ABBR | Cruce ej. POR vs BOS | Cita textual traducida fielmente al español natural en primera persona, sin comillas externas | Medio ej. AP/ESPN". REGLA DE ORO ABSOLUTA: TERMINANTEMENTE PROHIBIDO dejar citas en inglés y TERMINANTEMENTE PROHIBIDO copiar titulares, resúmenes o frases en tercera persona de las crónicas AP/ESPN (como "Jayson scored 26 points...", "Wembanyama had 25 points..." o "Anotó 24 puntos en la victoria..."). Si NO existen declaraciones textuales reales pronunciadas por protagonistas de esta fecha, escribe ÚNICAMENTE la palabra NINGUNA).',
+          '(EXCLUSIVAMENTE declaraciones REALES en PRIMERA PERSONA pronunciadas por jugadores o entrenadores tras el partido, extraídas de `<citas_directas_verificadas_postpartido>` o de comillas textuales `"..."` de frases completas verificadas en tu búsqueda web de esta fecha exacta. Entre 1 y 3 líneas con formato exacto "Nombre completo | ABBR | Cruce ej. POR vs BOS | Cita textual traducida fielmente al español natural en primera persona, sin comillas externas | Medio ej. AP/ESPN". REGLA DE ORO ABSOLUTA: TERMINANTEMENTE PROHIBIDO dejar citas en inglés y TERMINANTEMENTE PROHIBIDO copiar titulares, resúmenes, frases en tercera persona o estilo indirecto de las crónicas AP/ESPN (como "Quentin Grimes añadió 23 puntos...", "Jayson scored 26 points...", "que el técnico calificó como..." o fragmentos sueltos de 3-4 palabras sacados de un párrafo narrativo). Si NO existen declaraciones textuales completas en primera persona pronunciadas por protagonistas de esta fecha, escribe ÚNICAMENTE la palabra NINGUNA).',
           "===CLAVES===",
           '(Epígrafe fijo Claves: exactamente 4 aprendizajes de scouting breves y distintos entre sí, una por línea con formato "Título corto sin ** :: Explicación causal de 1-2 frases con datos concretos": [1] tendencia macro de la cartelera con cifras globales de la fecha; [2] factor silencioso de posesiones, banquillo o rebote en un cruce distinto al Foco 1; [3] alerta de forma, cambio de rol o racha rota/extendida; [4] lección táctica de cierre apretado o control defensivo en otro cruce. PROHIBIDO repetir el mismo partido en más de una clave o copiar datos ya dichos en RADAR_TACTICO).',
           dailyEditorialBlock,
@@ -2152,7 +2220,14 @@ export function createScoutingDailyChronicle(
           );
           const dayChampionCtx = { seasonLabel: gd.seasonLabel, dateIso: gd.selectedDate };
           const radarKeys = parseTacticalKeys(parsed.RADAR_TACTICO, slateRadar.keys, 4);
-          const nightQuotes = parseNightQuotes(parsed.VOCES_NOCHE);
+          const rawNightQuotes = parseNightQuotes(parsed.VOCES_NOCHE);
+          const verifiedQuotesBlob = normalizePlain(slateDirectQuoteBlocks.join(" "));
+          const nightQuotes = rawNightQuotes.filter((q) => {
+            if (genRes.groundingUsed) return true;
+            if (!verifiedQuotesBlob) return false;
+            const surname = normalizePlain(String(q.speaker || "").split(/\s+/).pop() || "");
+            return surname.length >= 3 && verifiedQuotesBlob.includes(surname);
+          });
           let parsedChapters = parseDynamicChapters(parsed.CAPITULOS_DINAMICOS, fallback.dynamicSections, dayChampionCtx);
 
           // Automatic depth guard for Foco Principal (idx 0) & Segundo Foco (idx 1):

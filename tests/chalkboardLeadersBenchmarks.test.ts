@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeSlateTacticalCollective,
   hydrateChalkboardLeaderBenchmarks,
+  parseEspnSummaryScoringBreakdown,
 } from '../src/server/scouting/scoutingTacticalCollective';
 
 function buildFixtureData() {
@@ -203,16 +204,151 @@ describe('chalkboardLeaders benchmarks & hydration', () => {
     );
 
     expect(hydrated.headline).toBe('Titular cacheado intacto');
-    const tov = hydrated.tacticalCollective.chalkboardLeaders[0] as any;
+    const keys = hydrated.tacticalCollective.chalkboardLeaders.map((l: any) => l.key);
+    expect(keys).toEqual(['paint', 'fastBreak', 'ptsOffTov', 'secondChance', 'bench']);
+
+    const tov = hydrated.tacticalCollective.chalkboardLeaders.find((l: any) => l.key === 'ptsOffTov') as any;
     expect(tov.teamSeasonAvg).toBe(20.0);
     expect(tov.deltaVsTeamSeason).toBe(6.0);
     expect(tov.slateAvg).toBe(17.0); // (12+16+14+26)/4
     expect(tov.nbaSeasonAvg).toBe(17.0); // (16+15+17+20)/4
 
-    const bench = hydrated.tacticalCollective.chalkboardLeaders[1] as any;
+    const bench = hydrated.tacticalCollective.chalkboardLeaders.find((l: any) => l.key === 'bench') as any;
     expect(bench.teamSeasonAvg).toBe(40.0);
     expect(bench.deltaVsTeamSeason).toBe(8.0);
     expect(bench.slateAvg).toBe(33.3);
     expect(bench.nbaSeasonAvg).toBe(31.3);
+  });
+
+  it('self-heals a cached Vercel chronicle that only had "Banquillo" by backfilling all 4 official scoring leaders', () => {
+    const { gd, full, breakdownByEventId } = buildFixtureData();
+    const benchOnlyCached = {
+      date: '2026-12-25',
+      seasonLabel: '2026-27',
+      headline: 'Crónica Vercel sin CDN',
+      tacticalCollective: {
+        winnersVsLosers: [],
+        chalkboardLeaders: [
+          {
+            key: 'bench' as const,
+            label: 'Banquillo',
+            teamAbbr: 'PHI',
+            teamName: 'Sixers',
+            value: 48,
+            detailText: '41% del marcador (70 titulares)',
+            matchupLabel: 'PHI 118-110 NYK',
+            eventId: '0022600401',
+            teamSeasonAvg: 40.0,
+            deltaVsTeamSeason: 8.0,
+            slateAvg: 33.3,
+            nbaSeasonAvg: 31.3,
+          },
+        ],
+      },
+    };
+
+    const hydrated = hydrateChalkboardLeaderBenchmarks(
+      benchOnlyCached,
+      gd,
+      full,
+      breakdownByEventId
+    );
+    const leaders = hydrated.tacticalCollective.chalkboardLeaders;
+    expect(leaders.map((l: any) => l.key)).toEqual([
+      'paint',
+      'fastBreak',
+      'ptsOffTov',
+      'secondChance',
+      'bench',
+    ]);
+    expect(leaders[0]).toMatchObject({ key: 'paint', teamAbbr: 'PHI', value: 64, teamSeasonAvg: 50.0, slateAvg: 52.0 });
+    expect(leaders[1]).toMatchObject({ key: 'fastBreak', teamAbbr: 'OKC', value: 24 });
+    expect(leaders[2]).toMatchObject({ key: 'ptsOffTov', teamAbbr: 'OKC', value: 26 });
+    expect(leaders[3]).toMatchObject({ key: 'secondChance', teamAbbr: 'NYK', value: 20 });
+  });
+
+  it('parses ESPN summary paint/fastBreak/turnover/secondChance/bench breakdown when cdn.nba.com is unavailable', () => {
+    const espnSummary = {
+      boxscore: {
+        teams: [
+          {
+            homeAway: 'away',
+            team: { id: '28', abbreviation: 'TOR' },
+            statistics: [
+              { name: 'pointsInPaint', displayValue: '58' },
+              { name: 'fastBreakPoints', displayValue: '25' },
+              { name: 'turnoverPoints', displayValue: '18' },
+              { name: 'largestLead', displayValue: '13' },
+              { name: 'leadChanges', displayValue: '4' },
+            ],
+          },
+          {
+            homeAway: 'home',
+            team: { id: '19', abbreviation: 'ORL' },
+            statistics: [
+              { name: 'pointsInPaint', displayValue: '28' },
+              { name: 'fastBreakPoints', displayValue: '5' },
+              { name: 'turnoverPoints', displayValue: '27' },
+              { name: 'largestLead', displayValue: '12' },
+              { name: 'leadChanges', displayValue: '4' },
+            ],
+          },
+        ],
+        players: [
+          {
+            team: { id: '28' },
+            statistics: [
+              {
+                keys: ['MIN', 'PTS'],
+                athletes: [
+                  { starter: true, didNotPlay: false, stats: ['35', '28'] },
+                  { starter: false, didNotPlay: false, stats: ['18', '14'] },
+                  { starter: false, didNotPlay: false, stats: ['12', '7'] },
+                ],
+              },
+            ],
+          },
+          {
+            team: { id: '19' },
+            statistics: [
+              {
+                keys: ['MIN', 'PTS'],
+                athletes: [
+                  { starter: true, didNotPlay: false, stats: ['34', '29'] },
+                  { starter: false, didNotPlay: false, stats: ['20', '16'] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      plays: [
+        { period: { number: 1 }, clock: { displayValue: '10:00' }, team: { id: '28' }, type: { text: 'Offensive Rebound' }, text: 'TOR offensive rebound' },
+        { period: { number: 1 }, clock: { displayValue: '9:55' }, team: { id: '28' }, scoringPlay: true, scoreValue: 2, type: { text: 'Layup Shot' }, text: 'Layup made' },
+        { period: { number: 1 }, clock: { displayValue: '9:55' }, team: { id: '28' }, scoringPlay: true, scoreValue: 1, type: { text: 'Free Throw - 1 of 1' }, text: 'Free throw 1 of 1 made' },
+        { period: { number: 1 }, clock: { displayValue: '9:20' }, team: { id: '19' }, type: { text: 'Defensive Rebound' }, text: 'ORL defensive rebound' },
+        { period: { number: 1 }, clock: { displayValue: '8:50' }, team: { id: '19' }, type: { text: 'Offensive Rebound' }, text: 'ORL offensive rebound' },
+        { period: { number: 1 }, clock: { displayValue: '8:45' }, team: { id: '19' }, scoringPlay: true, scoreValue: 3, type: { text: 'Jump Shot' }, text: '3pt made' },
+      ],
+    };
+
+    const parsed = parseEspnSummaryScoringBreakdown(espnSummary, '0022600450', 'TOR', 'ORL');
+    expect(parsed).not.toBeNull();
+    expect(parsed.away).toMatchObject({
+      abbr: 'TOR',
+      paintPts: 58,
+      fastBreakPts: 25,
+      ptsOffTov: 18,
+      secondChancePts: 3,
+      benchPts: 21,
+    });
+    expect(parsed.home).toMatchObject({
+      abbr: 'ORL',
+      paintPts: 28,
+      fastBreakPts: 5,
+      ptsOffTov: 27,
+      secondChancePts: 3,
+      benchPts: 16,
+    });
   });
 });

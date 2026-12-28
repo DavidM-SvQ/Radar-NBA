@@ -822,6 +822,19 @@ describe('Voces de la Noche (filtrado de resúmenes en inglés/tercera persona y
     expect(cleaned.nightQuotes).toHaveLength(1);
     expect(cleaned.nightQuotes[0].speaker).toBe('Julius Randle');
   });
+
+  it('rejects Spanish third-person AP sentences with añadió + indirect coach reporting and short scare-quotes', () => {
+    const badSpanishProse =
+      'Quentin Grimes añadió 23 puntos en la impresionante recuperación de los Lakers tras sus únicas derrotas consecutivas de la temporada —incluyendo el revés navideño ante LeBron James y los 76ers que el técnico JJ Redick calificó como una actuación verdaderamente deplorable';
+    expect(isValidDirectQuoteEs(badSpanishProse, 'JJ Redick')).toBe(false);
+    expect(
+      parseNightQuotes(`JJ Redick | LAL | MEM vs LAL | ${badSpanishProse} | AP/ESPN`)
+    ).toEqual([]);
+
+    const espnStoryWithScareQuote =
+      'Quentin Grimes added 23 points as the Lakers rebounded impressively from their only back-to-back losses of the season — including a Christmas defeat that coach JJ Redick described as “a really deplorable performance” against LeBron James and the 76ers.';
+    expect(extractDirectQuotesFromRecap(espnStoryWithScareQuote, 3)).toEqual([]);
+  });
 });
 
 describe('Rachas — prioridad baloncestística para Doble-Doble y selección dinámica Pareto', () => {
