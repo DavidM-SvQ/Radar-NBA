@@ -1038,6 +1038,13 @@ export interface GameDayTacticalExtreme {
   valueDisplay: string;
   matchupLabel: string;
   eventId: string;
+  factorKey?: 'efg' | 'tov' | 'oreb' | 'ftr';
+  value?: number;
+  lowerIsBetter?: boolean;
+  slateAvg?: number;
+  nbaSeasonAvg?: number;
+  teamSeasonAvg?: number;
+  deltaVsTeamSeason?: number;
 }
 
 export interface GameDayTacticalRadar {
@@ -1088,6 +1095,10 @@ export interface GameDayChalkboardLeader {
   detailText: string;
   matchupLabel: string;
   eventId: string;
+  slateAvg?: number;
+  nbaSeasonAvg?: number;
+  teamSeasonAvg?: number;
+  deltaVsTeamSeason?: number;
 }
 
 export interface GameDayTacticalCollective {
@@ -1226,6 +1237,179 @@ export interface GameDayRoleShift {
   [key: string]: any;
 }
 
+export type LinealTitleKind = 'king' | 'potato';
+
+export interface LinealTitleReignGame {
+  eventId: string;
+  date: string;
+  awayAbbr: string;
+  homeAbbr: string;
+  awayScore: number;
+  homeScore: number;
+  holderAbbr: string;
+  opponentAbbr: string;
+  opponentName: string;
+  opponentTeamId: string;
+  isHome: boolean;
+  role: 'captured' | 'defense' | 'inherited' | 'retained';
+}
+
+export interface LinealTitleSlateGame {
+  eventId: string;
+  date: string;
+  awayAbbr: string;
+  homeAbbr: string;
+  awayScore: number;
+  homeScore: number;
+  outcome: 'captured' | 'defended' | 'passed' | 'retained';
+  opponentAbbr: string;
+  opponentName: string;
+  opponentTeamId: string;
+  previousHolderAbbr?: string;
+  previousHolderName?: string;
+  previousHolderTeamId?: string;
+}
+
+export interface LinealTitleTransfer {
+  transferNumber: number;
+  date: string;
+  eventId: string;
+  fromAbbr: string;
+  fromName: string;
+  fromTeamId: string;
+  toAbbr: string;
+  toName: string;
+  toTeamId: string;
+  awayAbbr: string;
+  homeAbbr: string;
+  awayScore: number;
+  homeScore: number;
+  outgoingReignDays: number;
+  outgoingReignGames: number;
+}
+
+export interface LinealTitleDaysLeader {
+  teamId: string;
+  abbr: string;
+  name: string;
+  totalDays: number;
+  reignsCount: number;
+  totalReignGames: number;
+  longestReignDays: number;
+  longestReignGames: number;
+  isCurrentHolder: boolean;
+  record: string;
+}
+
+export interface LinealTitleReignSummary {
+  reignNumber: number;
+  teamId: string;
+  abbr: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  isActive: boolean;
+  days: number;
+  reignGames: number;
+  acquiredFromAbbr?: string;
+  lostToAbbr?: string;
+  games: LinealTitleReignGame[];
+  lostGame: LinealTitleReignGame | null;
+}
+
+export interface LinealTitleReignRecord {
+  reignNumber: number;
+  teamId: string;
+  abbr: string;
+  name: string;
+  days: number;
+  reignGames: number;
+  startDate: string;
+  endDate: string;
+  isActive: boolean;
+}
+
+export interface LinealTitleTrackRecords {
+  longestReignByDays: LinealTitleReignRecord | null;
+  longestReignByGames: LinealTitleReignRecord | null;
+  mostTotalDays: LinealTitleDaysLeader | null;
+  mostReigns: LinealTitleDaysLeader | null;
+  mostTotalGames: LinealTitleDaysLeader | null;
+  uniqueTeamsCount: number;
+}
+
+export interface LinealTitleDualHolderEntry {
+  teamId: string;
+  abbr: string;
+  name: string;
+  record: string;
+  kingDays: number;
+  kingReigns: number;
+  kingDefenses: number;
+  kingLongestDays: number;
+  firstKingDate: string;
+  isCurrentKing: boolean;
+  potatoDays: number;
+  potatoReigns: number;
+  potatoLosses: number;
+  potatoLongestDays: number;
+  firstPotatoDate: string;
+  isCurrentPotato: boolean;
+  netDays: number;
+  journey: 'king_to_potato' | 'potato_to_king' | 'both_directions';
+}
+
+export interface LinealTitleNextGame {
+  gameId: string;
+  date: string;
+  opponentAbbr: string;
+  opponentName: string;
+  opponentTeamId: string;
+  opponentRecord: string;
+  isHome: boolean;
+}
+
+export interface LinealTitleTrackState {
+  kind: LinealTitleKind;
+  titleLabel: string;
+  initialSeed: {
+    teamId: string;
+    abbr: string;
+    name: string;
+    reason: string;
+  };
+  currentHolder: {
+    teamId: string;
+    abbr: string;
+    name: string;
+    record: string;
+    reignStartDate: string;
+    reignDays: number;
+    reignGames: number;
+    reignNumber: number;
+    totalDaysSeason: number;
+  };
+  slateGame: LinealTitleSlateGame | null;
+  lastTitleGame: LinealTitleReignGame | null;
+  currentReignGames: LinealTitleReignGame[];
+  reigns: LinealTitleReignSummary[];
+  records: LinealTitleTrackRecords;
+  transfers: LinealTitleTransfer[];
+  daysLeaderboard: LinealTitleDaysLeader[];
+  nextGame: LinealTitleNextGame | null;
+  totalTransfers: number;
+}
+
+export interface GameDayLinealTitlesPayload {
+  seasonLabel: string;
+  seasonStartDate: string;
+  asOfDate: string;
+  totalSeasonDays: number;
+  kingOfTheCourt: LinealTitleTrackState;
+  hotPotato: LinealTitleTrackState;
+  dualTitleTeams: LinealTitleDualHolderEntry[];
+}
+
 export interface GameDayPayload {
   selectedDate: string;
   seasonLabel: string;
@@ -1257,6 +1441,7 @@ export interface GameDayPayload {
   roleShifts: GameDayRoleShift[];
   streakShifts: any[];
   liveOrScheduledToday: ScoreboardGame[];
+  linealTitles?: GameDayLinealTitlesPayload | null;
   archiveMeta?: GameDayArchiveMeta;
   [key: string]: any;
 }
@@ -1637,6 +1822,7 @@ export interface FantasyEspnSyncPayload {
   weeks: FantasyWeekWindow[];
   seasonWeeks?: FantasyWeekWindow[];
   defaultWeekId: string;
+  rosterPlayers?: PlayerSummary[];
   savedState: FantasyManualLeagueState | null;
   storageMode?: FantasyStorageMode;
   cloudConfigured?: boolean;
@@ -3033,6 +3219,7 @@ export interface PlayerContractRecord {
   position: string;
   age: number | null;
   experienceYears: number | null;
+  country?: string;
   headshotUrl?: string;
   salary: number;
   capPct: number;
@@ -3889,12 +4076,14 @@ export interface GameDayShotMapTeamEntry extends GameShotMapTeamBucket {
   opponentAbbr: string;
   matchupLabel: string;
   scoreDisplay?: string;
+  gamePts?: number;
 }
 
 export interface GameDayShotMapPlayerEntry extends GameShotMapPlayerBucket {
   eventId: string;
   opponentAbbr: string;
   matchupLabel: string;
+  gamePts?: number;
 }
 
 export interface GameDayShotMapPayload {

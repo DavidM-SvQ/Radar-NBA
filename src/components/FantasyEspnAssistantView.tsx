@@ -71,6 +71,8 @@ import {
   computePlayerRecentWindowStats,
   hasAnyUserLeagueData,
   loadInitialFantasyLeagueState,
+  matchesFantasySearchQuery,
+  mergeFantasyRosterDirectory,
   normalizeRosterSlots,
   stripPlayerFromAllRivals,
   type BulkOperation,
@@ -200,10 +202,22 @@ export function FantasyEspnAssistantView({
     }
   }, [players, has2027GamesInProp, fallbackPlayers2027]);
 
+  const activeRosterIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const rp of nbaContext?.rosterPlayers || []) {
+      if (rp?.id) set.add(rp.id);
+    }
+    return set;
+  }, [nbaContext?.rosterPlayers]);
+
   const effectivePlayers = useMemo(() => {
-    if (has2027GamesInProp) return players;
-    return fallbackPlayers2027 && fallbackPlayers2027.length > 0 ? fallbackPlayers2027 : players;
-  }, [has2027GamesInProp, fallbackPlayers2027, players]);
+    const base = has2027GamesInProp
+      ? players
+      : fallbackPlayers2027 && fallbackPlayers2027.length > 0
+      ? fallbackPlayers2027
+      : players;
+    return mergeFantasyRosterDirectory(base, nbaContext?.rosterPlayers);
+  }, [has2027GamesInProp, fallbackPlayers2027, players, nbaContext?.rosterPlayers]);
 
   const latestActiveSeasonDateIso = useMemo(() => {
     let maxDate = '';
@@ -1279,7 +1293,13 @@ export function FantasyEspnAssistantView({
 
     const filtered = enrichedCatalog.filter((item) => {
       if (unavailableIds.has(item.player.id)) return false;
-      if (item.stats.gamesPlayed === 0) return false;
+      if (
+        item.stats.gamesPlayed === 0 &&
+        activeRosterIdSet.size > 0 &&
+        !activeRosterIdSet.has(item.player.id)
+      ) {
+        return false;
+      }
       if (waiverOnlyRoleBreakouts && !roleBreakoutByPlayerId.has(item.player.id)) {
         return false;
       }
@@ -1300,7 +1320,7 @@ export function FantasyEspnAssistantView({
         const hay = normalizeSearchText(
           `${item.player.name} ${item.player.teamAbbr} ${item.player.teamName} ${item.player.position}`
         );
-        if (!hay.includes(q)) return false;
+        if (!matchesFantasySearchQuery(hay, q)) return false;
       }
       return true;
     });
@@ -1392,6 +1412,7 @@ export function FantasyEspnAssistantView({
   }, [
     enrichedCatalog,
     unavailableIds,
+    activeRosterIdSet,
     waiverOnlyRoleBreakouts,
     roleBreakoutByPlayerId,
     waiverQuery,

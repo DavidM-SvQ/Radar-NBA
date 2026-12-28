@@ -685,40 +685,96 @@ export default function GameDayChronicleBody({
 
                           {/* 4 Clickable Four Factors & Defensive Extremes */}
                           {ch.tacticalRadar.extremes.length > 0 && (
-                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                               {ch.tacticalRadar.extremes.map((ext, eIdx) => {
                                 const extClincher = (clinchersByEvent.get(ext.eventId) || [])[0];
+                                const lowerIsBetter =
+                                  typeof ext.lowerIsBetter === 'boolean'
+                                    ? ext.lowerIsBetter
+                                    : /tov/i.test(ext.label);
+                                const hasDelta =
+                                  typeof ext.deltaVsTeamSeason === 'number' &&
+                                  Number.isFinite(ext.deltaVsTeamSeason);
+                                const deltaVal = hasDelta ? ext.deltaVsTeamSeason! : 0;
+                                const isFavorableDelta = lowerIsBetter
+                                  ? deltaVal < 0
+                                  : deltaVal > 0;
+                                const deltaToneClass =
+                                  !hasDelta || Math.abs(deltaVal) < 0.05
+                                    ? 'text-slate-300'
+                                    : isFavorableDelta
+                                    ? 'text-emerald-400'
+                                    : 'text-rose-400';
+                                const hasBenchmarks =
+                                  typeof ext.slateAvg === 'number' ||
+                                  typeof ext.nbaSeasonAvg === 'number' ||
+                                  typeof ext.teamSeasonAvg === 'number';
+
                                 return (
                                   <button
                                     key={`${ext.eventId}-${eIdx}`}
                                     type="button"
                                     onClick={() => onOpenReport(ext.eventId)}
-                                    className="text-left bg-[#0B1120] hover:bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 rounded-lg p-3 transition-colors group"
+                                    className="text-left bg-[#0B1120] hover:bg-[#131C2E] border border-[#1E293B] hover:border-orange-500/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 rounded-lg p-3 transition-colors group flex flex-col justify-between"
                                   >
-                                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                                      <span className="truncate inline-flex items-center gap-1">
-                                        {extClincher && (
-                                          extClincher.shotType === 'buzzer_beater' ? (
-                                            <Zap className="w-3 h-3 text-orange-400 shrink-0" />
-                                          ) : (
-                                            <Target className="w-3 h-3 text-emerald-400 shrink-0" />
-                                          )
+                                    <div>
+                                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                                        <span className="truncate inline-flex items-center gap-1">
+                                          {extClincher && (
+                                            extClincher.shotType === 'buzzer_beater' ? (
+                                              <Zap className="w-3 h-3 text-orange-400 shrink-0" />
+                                            ) : (
+                                              <Target className="w-3 h-3 text-emerald-400 shrink-0" />
+                                            )
+                                          )}
+                                          <span className="truncate">{ext.label}</span>
+                                        </span>
+                                        <span className="inline-flex items-center gap-1.5 font-mono font-bold text-orange-400 group-hover:text-orange-300 shrink-0">
+                                          <TeamLogo abbr={ext.teamAbbr} size="xs" />
+                                          <span>{ext.teamAbbr}</span>
+                                        </span>
+                                      </div>
+                                      <div className="mt-1 flex items-baseline justify-between gap-2">
+                                        <span className="font-mono tabular-nums text-base sm:text-lg font-bold text-slate-100">
+                                          {ext.valueDisplay}
+                                        </span>
+                                        <span className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
+                                          {ext.matchupLabel}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    {hasBenchmarks && (
+                                      <div className="mt-2.5 pt-2 border-t border-[#1E293B]/80 space-y-1 text-[11px] font-mono tabular-nums">
+                                        {typeof ext.teamSeasonAvg === 'number' && hasDelta && (
+                                          <div className="flex items-center justify-between gap-2">
+                                            <span className="text-slate-400 truncate">
+                                              vs media {ext.teamAbbr} ({ext.teamSeasonAvg.toFixed(1)}%)
+                                            </span>
+                                            <span className={`font-semibold shrink-0 ${deltaToneClass}`}>
+                                              {deltaVal > 0 ? '+' : ''}
+                                              {deltaVal.toFixed(1)} pp
+                                            </span>
+                                          </div>
                                         )}
-                                        <span className="truncate">{ext.label}</span>
-                                      </span>
-                                      <span className="inline-flex items-center gap-1.5 font-mono font-bold text-orange-400 group-hover:text-orange-300">
-                                        <TeamLogo abbr={ext.teamAbbr} size="xs" />
-                                        <span>{ext.teamAbbr}</span>
-                                      </span>
-                                    </div>
-                                    <div className="mt-1 flex items-baseline justify-between gap-2">
-                                      <span className="font-mono tabular-nums text-base sm:text-lg font-bold text-slate-100">
-                                        {ext.valueDisplay}
-                                      </span>
-                                      <span className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
-                                        {ext.matchupLabel}
-                                      </span>
-                                    </div>
+                                        {typeof ext.slateAvg === 'number' && (
+                                          <div className="flex items-center justify-between gap-2 text-slate-400">
+                                            <span>Media jornada</span>
+                                            <span className="text-slate-200">
+                                              {ext.slateAvg.toFixed(1)}%
+                                            </span>
+                                          </div>
+                                        )}
+                                        {typeof ext.nbaSeasonAvg === 'number' && (
+                                          <div className="flex items-center justify-between gap-2 text-slate-400">
+                                            <span>Media NBA</span>
+                                            <span className="text-slate-200">
+                                              {ext.nbaSeasonAvg.toFixed(1)}%
+                                            </span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
                                   </button>
                                 );
                               })}
@@ -755,40 +811,92 @@ export default function GameDayChronicleBody({
                               </div>
 
                               <div className="divide-y divide-[#1E293B]/80 text-xs">
-                                {effectiveTacticalCollective.chalkboardLeaders.map((leader) => (
-                                  <button
-                                    key={`${leader.key}-${leader.eventId}-${leader.teamAbbr}`}
-                                    type="button"
-                                    onClick={() => onOpenReport(leader.eventId)}
-                                    className="w-full py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2.5 text-left hover:text-orange-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 rounded transition-colors group"
-                                  >
-                                    <div className="flex items-center gap-2.5 min-w-0">
-                                      <TeamLogo abbr={leader.teamAbbr} size="sm" />
-                                      <div className="min-w-0">
-                                        <p className="text-[11px] text-slate-400 truncate">
-                                          {leader.label}
-                                        </p>
-                                        <p className="font-semibold text-slate-100 group-hover:text-orange-300 truncate transition-colors">
-                                          {leader.teamAbbr}{' '}
-                                          <span className="font-mono font-normal text-[11px] text-slate-400">
-                                            · {leader.matchupLabel}
-                                          </span>
-                                        </p>
-                                        <p className="text-[11px] text-slate-400 truncate">
-                                          {leader.detailText}
-                                        </p>
+                                {effectiveTacticalCollective.chalkboardLeaders.map((leader) => {
+                                  const hasBenchmarks =
+                                    typeof leader.teamSeasonAvg === 'number' ||
+                                    typeof leader.slateAvg === 'number' ||
+                                    typeof leader.nbaSeasonAvg === 'number';
+                                  const hasDelta =
+                                    typeof leader.deltaVsTeamSeason === 'number' &&
+                                    Number.isFinite(leader.deltaVsTeamSeason);
+                                  const deltaVal = leader.deltaVsTeamSeason ?? 0;
+                                  const deltaToneClass = !hasDelta
+                                    ? 'text-slate-400'
+                                    : Math.abs(deltaVal) < 0.05
+                                    ? 'text-slate-300'
+                                    : deltaVal > 0
+                                    ? 'text-emerald-400'
+                                    : 'text-rose-400';
+
+                                  return (
+                                    <button
+                                      key={`${leader.key}-${leader.eventId}-${leader.teamAbbr}`}
+                                      type="button"
+                                      onClick={() => onOpenReport(leader.eventId)}
+                                      className="w-full py-2.5 first:pt-0 last:pb-0 text-left hover:text-orange-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 rounded transition-colors group"
+                                    >
+                                      <div className="flex items-center justify-between gap-2.5">
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                          <TeamLogo abbr={leader.teamAbbr} size="sm" />
+                                          <div className="min-w-0">
+                                            <p className="text-[11px] text-slate-400 truncate">
+                                              {leader.label}
+                                            </p>
+                                            <p className="font-semibold text-slate-100 group-hover:text-orange-300 truncate transition-colors">
+                                              {leader.teamAbbr}{' '}
+                                              <span className="font-mono font-normal text-[11px] text-slate-400">
+                                                · {leader.matchupLabel}
+                                              </span>
+                                            </p>
+                                            <p className="text-[11px] text-slate-400 truncate">
+                                              {leader.detailText}
+                                            </p>
+                                          </div>
+                                        </div>
+                                        <div className="text-right shrink-0 space-y-0.5">
+                                          <p className="font-mono tabular-nums text-xs font-semibold text-orange-300">
+                                            {leader.value} PTS
+                                          </p>
+                                          <p className="text-[10px] text-slate-500 group-hover:text-orange-400 font-medium transition-colors">
+                                            Acta →
+                                          </p>
+                                        </div>
                                       </div>
-                                    </div>
-                                    <div className="text-right shrink-0 space-y-0.5">
-                                      <p className="font-mono tabular-nums text-xs font-semibold text-orange-300">
-                                        {leader.value} PTS
-                                      </p>
-                                      <p className="text-[10px] text-slate-500 group-hover:text-orange-400 font-medium transition-colors">
-                                        Acta →
-                                      </p>
-                                    </div>
-                                  </button>
-                                ))}
+
+                                      {hasBenchmarks && (
+                                        <div className="mt-2 pt-1.5 border-t border-[#1E293B]/60 space-y-0.5 text-[11px] font-mono tabular-nums">
+                                          {typeof leader.teamSeasonAvg === 'number' && hasDelta && (
+                                            <div className="flex items-center justify-between gap-2">
+                                              <span className="text-slate-400 truncate">
+                                                vs media {leader.teamAbbr} ({leader.teamSeasonAvg.toFixed(1)} PTS)
+                                              </span>
+                                              <span className={`font-semibold shrink-0 ${deltaToneClass}`}>
+                                                {deltaVal > 0 ? '+' : ''}
+                                                {deltaVal.toFixed(1)} pts
+                                              </span>
+                                            </div>
+                                          )}
+                                          {typeof leader.slateAvg === 'number' && (
+                                            <div className="flex items-center justify-between gap-2 text-slate-400">
+                                              <span>Media jornada</span>
+                                              <span className="text-slate-200">
+                                                {leader.slateAvg.toFixed(1)} PTS
+                                              </span>
+                                            </div>
+                                          )}
+                                          {typeof leader.nbaSeasonAvg === 'number' && (
+                                            <div className="flex items-center justify-between gap-2 text-slate-400">
+                                              <span>Media NBA</span>
+                                              <span className="text-slate-200">
+                                                {leader.nbaSeasonAvg.toFixed(1)} PTS
+                                              </span>
+                                            </div>
+                                          )}
+                                        </div>
+                                      )}
+                                    </button>
+                                  );
+                                })}
                               </div>
                             </aside>
                           )}

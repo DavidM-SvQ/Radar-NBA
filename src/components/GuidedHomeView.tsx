@@ -50,6 +50,7 @@ import {
   VS_NBA_METRIC_OPTIONS,
   classifyStreakCategory,
   computeAbsoluteWindowExtremes,
+  computeStreakEntryPrestigeScore,
   computeVsNbaPerformances,
   selectBalancedRows,
   type AbsoluteMetricKey,
@@ -724,12 +725,21 @@ export function GuidedHomeView({
   }, [scopedStreaks, unifiedActive, unifiedFilters, entityLookup]);
 
   const activeStreakRows = useMemo(() => {
-    const byCat =
+    const byCat = (
       streakCategory === 'all'
         ? playerStreaksPool
         : playerStreaksPool.filter(
             (st) => classifyStreakCategory(st) === streakCategory
-          );
+          )
+    )
+      .slice()
+      .sort((a, b) => {
+        const scoreDiff =
+          computeStreakEntryPrestigeScore(b) -
+          computeStreakEntryPrestigeScore(a);
+        if (Math.abs(scoreDiff) > 1e-6) return scoreDiff;
+        return b.count - a.count;
+      });
 
     const seenPos = new Set<string>();
     const seenNeg = new Set<string>();

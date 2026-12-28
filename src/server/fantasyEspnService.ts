@@ -384,7 +384,10 @@ async function buildFantasyEspnSyncPayload(params) {
     : null;
   const parsedLockMs = currentMondayFirstGame ? Date.parse(currentMondayFirstGame.dateTimeUtc) : NaN;
   const nextLockTransitionMs = Number.isFinite(parsedLockMs) && parsedLockMs > Date.now() ? parsedLockMs : null;
-  const payloadBase = { generatedAt: (new Date()).toISOString(), injuriesByNormName, injuriesByPlayerId, weeks, seasonWeeks, defaultWeekId: "current" };
+  const rosterPlayers = (allPlayers || []).filter(
+    (p) => p && p.id && p.name && p.teamAbbr && p.teamAbbr !== "NBA" && String(p.teamAbbr).length === 3
+  );
+  const payloadBase = { generatedAt: (new Date()).toISOString(), injuriesByNormName, injuriesByPlayerId, weeks, seasonWeeks, defaultWeekId: "current", rosterPlayers };
   cachedNbaContext = { expiresAt: Date.now() + 5 * 60 * 1e3, todayIso, nextLockTransitionMs, payloadBase };
   return { ...payloadBase, savedState, ...backendInfo };
 }

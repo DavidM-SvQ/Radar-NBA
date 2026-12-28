@@ -65,6 +65,7 @@ const SUBVIEW_PARENT_SECTION: Record<
   | 'whatif_lineups'
   | 'trade_exceptions'
   | 'sos_fatigue'
+  | 'lineal_titles'
   | 'myths_reality',
   PublicSidebarSectionId
 > = {
@@ -75,6 +76,7 @@ const SUBVIEW_PARENT_SECTION: Record<
   lineup_lab: 'lineups',
   whatif_lineups: 'lineups',
   sos_fatigue: 'standings',
+  lineal_titles: 'standings',
   myths_reality: 'scatter',
 };
 
@@ -100,6 +102,7 @@ interface GlobalCommandPaletteProps {
   onNavigateWhatIfLineups?: () => void;
   onNavigateTradeExceptions?: () => void;
   onNavigateSosFatigue?: () => void;
+  onNavigateLinealTitles?: () => void;
   onNavigateMyths?: () => void;
   onToggleExperienceMode: () => void;
   onInspectEntity: (entityType: 'player' | 'team', entityId: string) => void;
@@ -157,6 +160,7 @@ type PaletteEntry =
         | 'whatif_lineups'
         | 'trade_exceptions'
         | 'sos_fatigue'
+        | 'lineal_titles'
         | 'myths_reality';
       label: string;
       subtitle: string;
@@ -393,6 +397,7 @@ const SUBVIEW_SHORTCUTS: Array<{
     | 'whatif_lineups'
     | 'trade_exceptions'
     | 'sos_fatigue'
+    | 'lineal_titles'
     | 'myths_reality';
   label: string;
   subtitle: string;
@@ -400,6 +405,14 @@ const SUBVIEW_SHORTCUTS: Array<{
   keywords: string;
   icon: typeof Compass;
 }> = [
+  {
+    subviewId: 'lineal_titles',
+    label: 'Rey de la Pista y Patata Caliente — Evolución, Récords y Club Doble Título',
+    subtitle: 'Clasificación · Línea temporal 2026-27, récords de reinado, equipos con ambos títulos e historial',
+    badgeLabel: 'Clasificación →',
+    keywords: 'rey pista patata caliente lineal titulo club doble historial evolucion racha reinado defensas',
+    icon: Crown,
+  },
   {
     subviewId: 'myths_reality',
     label: 'Mitos vs Realidad — Verificador Automático de Narrativas NBA',
@@ -502,6 +515,7 @@ export function GlobalCommandPalette({
   onNavigateWhatIfLineups,
   onNavigateTradeExceptions,
   onNavigateSosFatigue,
+  onNavigateLinealTitles,
   onNavigateMyths,
   onToggleExperienceMode,
   onInspectEntity,
@@ -1117,6 +1131,9 @@ export function GlobalCommandPalette({
           else onNavigateSection('scatter');
         } else if (entry.subviewId === 'sos_fatigue') {
           if (onNavigateSosFatigue) onNavigateSosFatigue();
+          else onNavigateSection('standings');
+        } else if (entry.subviewId === 'lineal_titles') {
+          if (onNavigateLinealTitles) onNavigateLinealTitles();
           else onNavigateSection('standings');
         } else if (entry.subviewId === 'trade_exceptions') {
           if (onNavigateTradeExceptions) onNavigateTradeExceptions();

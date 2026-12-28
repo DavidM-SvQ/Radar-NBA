@@ -67,7 +67,8 @@ export function mapAlertIdToTriggerKey(notifId: string | null | undefined): stri
   if (
     id.startsWith('tstreak:') ||
     id.startsWith('tstreakbrk:') ||
-    id.startsWith('tlossstreak:')
+    id.startsWith('tlossstreak:') ||
+    id.startsWith('tstatstk:')
   ) {
     return 'teamWinStreakEnabled';
   }

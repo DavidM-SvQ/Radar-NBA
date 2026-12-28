@@ -2,12 +2,13 @@ import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
   CalendarRange,
+  Crown,
   GitBranch,
   Globe2,
   ListOrdered,
   RotateCcw,
 } from 'lucide-react';
-import type { ExperienceMode, TeamSummary } from '../../types/nba';
+import type { ExperienceMode, PlayerSummary, TeamSummary } from '../../types/nba';
 import {
   STANDINGS_SPLIT_OPTIONS,
   buildStandingsReport,
@@ -27,12 +28,24 @@ const StandingsSosFatigueTab = lazy(() =>
   }))
 );
 
-export type StandingsSubTab = 'standings' | 'interconf' | 'playoffs' | 'sos_fatigue';
+const StandingsLinealTitlesTab = lazy(() =>
+  import('./StandingsLinealTitlesTab').then((m) => ({
+    default: m.StandingsLinealTitlesTab,
+  }))
+);
+
+export type StandingsSubTab =
+  | 'standings'
+  | 'interconf'
+  | 'playoffs'
+  | 'sos_fatigue'
+  | 'lineal_titles';
 
 const LAST_N_PRESETS = [5, 10, 15, 20] as const;
 
 interface StandingsPlayoffsHubViewProps {
   teams: TeamSummary[];
+  players?: PlayerSummary[];
   seasonLabel: string;
   experienceMode: ExperienceMode;
   watchlistIds: Set<string>;
@@ -59,6 +72,7 @@ function shiftIsoDateDays(iso: string, deltaDays: number): string {
 
 export function StandingsPlayoffsHubView({
   teams,
+  players = [],
   seasonLabel,
   experienceMode,
   watchlistIds,
@@ -76,6 +90,7 @@ export function StandingsPlayoffsHubView({
       { id: 'interconf' as const, label: 'Este vs Oeste y Divisiones', icon: Globe2 },
       { id: 'playoffs' as const, label: 'Play-In y Simulador Playoffs', icon: GitBranch },
       { id: 'sos_fatigue' as const, label: 'SOS y Fatiga', icon: CalendarDays },
+      { id: 'lineal_titles' as const, label: 'Rey y Patata', icon: Crown },
     ],
     []
   );
@@ -645,6 +660,22 @@ export function StandingsPlayoffsHubView({
           onReturnToTradeMachine={onReturnToTradeMachine}
           onClearTradeScenario={onClearTradeScenario}
         />
+      ) : activeTab === 'lineal_titles' ? (
+        <Suspense
+          fallback={
+            <div className="bg-white dark:bg-[#131C2E] border border-[#D5E0EC] dark:border-[#1E293B] rounded-xl p-8 text-center text-xs text-slate-600 dark:text-slate-400">
+              Cargando evolución de Rey de la Pista y Patata Caliente…
+            </div>
+          }
+        >
+          <StandingsLinealTitlesTab
+            teams={teams}
+            players={players}
+            experienceMode={experienceMode}
+            onInspectTeam={(id) => onInspectEntity('team', id)}
+            onInspectEntity={onInspectEntity}
+          />
+        </Suspense>
       ) : (
         <Suspense
           fallback={

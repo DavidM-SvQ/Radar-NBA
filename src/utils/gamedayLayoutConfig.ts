@@ -5,6 +5,7 @@ export type GamedaySectionId =
   | 'alerts_table'
   | 'matchups'
   | 'performance_table'
+  | 'king_and_potato'
   | 'next_day_previews';
 
 export const DEFAULT_GAMEDAY_SECTION_ORDER: GamedaySectionId[] = [
@@ -14,6 +15,7 @@ export const DEFAULT_GAMEDAY_SECTION_ORDER: GamedaySectionId[] = [
   'alerts_table',
   'matchups',
   'performance_table',
+  'king_and_potato',
   'next_day_previews',
 ];
 
@@ -60,6 +62,12 @@ export const GAMEDAY_SECTION_CATALOG: ReadonlyArray<{
     supportsNumbering: true,
   },
   {
+    id: 'king_and_potato',
+    label: 'Rey de la Pista y Patata Caliente',
+    shortDesc: 'Seguimiento lineal del mejor y peor equipo de la temporada, días en posesión, historial y próximo duelo.',
+    supportsNumbering: true,
+  },
+  {
     id: 'next_day_previews',
     label: 'Próxima jornada - Previas tácticas',
     shortDesc: 'Cruces programados del próximo día NBA con Four Factors, bajas y Termómetro de Favorito.',
@@ -97,6 +105,13 @@ export function normalizeGamedaySectionOrder(raw: unknown): GamedaySectionId[] {
   for (const fallbackId of DEFAULT_GAMEDAY_SECTION_ORDER) {
     if (!seen.has(fallbackId)) {
       seen.add(fallbackId);
+      if (fallbackId === 'king_and_potato') {
+        const previewsIdx = out.indexOf('next_day_previews');
+        if (previewsIdx !== -1) {
+          out.splice(previewsIdx, 0, fallbackId);
+          continue;
+        }
+      }
       out.push(fallbackId);
     }
   }

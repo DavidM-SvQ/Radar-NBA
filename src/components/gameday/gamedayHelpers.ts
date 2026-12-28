@@ -44,7 +44,8 @@ export type AlertsCategoryFilter =
   | 'game'
   | 'heroic'
   | 'cumulative_imminent'
-  | 'streak';
+  | 'streak_team'
+  | 'streak_player';
 
 export type PerformanceTypeFilter = 'all' | 'explosion' | 'slump' | 'role';
 
@@ -120,11 +121,16 @@ export function extractAlertCoveredMetrics(item: MilestoneNotificationItem): Set
   return covered;
 }
 
-export function mapAlertCategoryToGroup(cat: MilestoneNotificationCategory): Exclude<AlertsCategoryFilter, 'all'> {
+export function mapAlertCategoryToGroup(
+  cat: MilestoneNotificationCategory,
+  entityType?: 'player' | 'team'
+): Exclude<AlertsCategoryFilter, 'all'> {
   if (cat === 'record') return 'records';
   if (cat === 'heroic') return 'heroic';
   if (cat === 'cumulative' || cat === 'imminent') return 'cumulative_imminent';
-  if (cat === 'streak') return 'streak';
+  if (cat === 'streak') {
+    return entityType === 'team' ? 'streak_team' : 'streak_player';
+  }
   return 'game';
 }
 
@@ -167,6 +173,58 @@ export function getAlertSeverityRank(item: MilestoneNotificationItem): number {
   if (item.severity === 'high') return 3;
   if (item.isImminent || item.category === 'imminent') return 2;
   return 1;
+}
+
+function extractStreakRunNumber(
+  item: Pick<MilestoneNotificationItem, 'badgeText' | 'title'>
+): number {
+  const badgeMatch = String(item.badgeText || '').match(/(\d+)/);
+  if (badgeMatch) return Number(badgeMatch[1]) || 0;
+  const titleMatch = String(item.title || '').match(/(\d+)/);
+  return titleMatch ? Number(titleMatch[1]) || 0 : 0;
+}
+
+/**
+ * Orden editorial dedicado para la pestaña "Rachas":
+ * 1) Equipos arriba (son menos y tienen mayor peso narrativo de liga):
+ *    - Rachas activas de victorias (tstreak:)
+ *    - Rachas cortadas de victorias (tstreakbrk:, p. ej. Fin 5V de Lakers o Suns)
+ *    - Rachas activas de derrotas (tlossstreak:)
+ *    - Rachas colectivas estadísticas (tstatstk:)
+ * 2) Jugadores debajo, ordenados por vigencia (activas > cortadas), severidad
+ *    y prestigio baloncestístico (Triple-Doble > Doble-Doble > PTS/AST/3PM > resto).
+ */
+export function computeStreakTabSortScore(
+  item: Pick<
+    MilestoneNotificationItem,
+    'id' | 'category' | 'entityType' | 'severity' | 'isImminent' | 'badgeText' | 'title' | 'detail'
+  >
+): number {
+  const id = String(item.id || '');
+  const run = extractStreakRunNumber(item);
+  const sevRank = getAlertSeverityRank(item as MilestoneNotificationItem);
+
+  if (item.entityType === 'team') {
+    if (id.startsWith('tstreak:')) return 30000 + run * 20 + sevRank * 5;
+    if (id.startsWith('tstreakbrk:')) return 28000 + run * 20 + sevRank * 5;
+    if (id.startsWith('tlossstreak:')) return 26000 + run * 20 + sevRank * 5;
+    return 24000 + run * 20 + sevRank * 5;
+  }
+
+  const broken = isBrokenStreakAlert(item);
+  const base = broken ? 5000 : 10000;
+  const text = `${item.title || ''} ${item.detail || ''}`;
+  const prestigeMult = /triple-doble/i.test(text)
+    ? 4.5
+    : /doble-doble/i.test(text)
+    ? 2.1
+    : /\bPTS\b/i.test(text)
+    ? 1.25
+    : /\b(AST|3PM)\b/i.test(text)
+    ? 1.15
+    : 1.0;
+
+  return base + sevRank * 300 + Math.round(run * prestigeMult * 10);
 }
 
 const SHORT_WEEKDAYS_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];

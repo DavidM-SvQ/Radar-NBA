@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
-import { Bell, ChevronDown, ChevronRight, Search, Star } from 'lucide-react';
+import { Bell, ChevronDown, ChevronRight, Flame, Search, Star } from 'lucide-react';
 import type {
   GameDayAlertsPayload,
   GameDayMatchupCard,
@@ -16,6 +16,7 @@ import { PlayerAvatar, TeamLogo } from '../NbaVisuals';
 import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
 import { useHoverPreview } from '../../context/HoverPreviewContext';
 import {
+  computeStreakTabSortScore,
   formatAlertCategoryLabelEs,
   getAlertSeverityRank,
   isBrokenStreakAlert,
@@ -115,10 +116,11 @@ export function GameDayAlertsSection({
       game: 0,
       heroic: 0,
       cumulative_imminent: 0,
-      streak: 0,
+      streak_team: 0,
+      streak_player: 0,
     };
     for (const item of displayAlerts) {
-      counts[mapAlertCategoryToGroup(item.category)] += 1;
+      counts[mapAlertCategoryToGroup(item.category, item.entityType)] += 1;
     }
     return counts;
   }, [displayAlerts]);
@@ -128,7 +130,7 @@ export function GameDayAlertsSection({
     return displayAlerts.filter((item) => {
       if (
         alertsCategoryFilter !== 'all' &&
-        mapAlertCategoryToGroup(item.category) !== alertsCategoryFilter
+        mapAlertCategoryToGroup(item.category, item.entityType) !== alertsCategoryFilter
       ) {
         return false;
       }
@@ -216,12 +218,21 @@ export function GameDayAlertsSection({
             return `${row.item.title || ''} ${row.item.badgeText || ''}`.trim();
           case 'categorySort':
           default:
-            return row.severityRank * 100 + (row.item.mergedCount ?? 1);
+            if (
+              alertsCategoryFilter === 'streak_team' ||
+              alertsCategoryFilter === 'streak_player'
+            ) {
+              return computeStreakTabSortScore(row.item);
+            }
+            return (
+              row.severityRank * 100 +
+              (row.item.category === 'streak' ? 1 : (row.item.mergedCount ?? 1))
+            );
         }
       },
       alertsSortAsc
     );
-  }, [enrichedAlertsRows, alertsSortKey, alertsSortAsc]);
+  }, [enrichedAlertsRows, alertsSortKey, alertsSortAsc, alertsCategoryFilter]);
 
   return (
             <section
@@ -290,11 +301,18 @@ export function GameDayAlertsSection({
                             'Triples-dobles, dobles-dobles destacados, exhibiciones combinadas (20-15 / 20-20), explosiones anotadoras, lluvias de triples, muros defensivos y exhibiciones colectivas.',
                         },
                         {
-                          id: 'streak',
-                          label: `Rachas (${alertsCategoryCounts.streak})`,
-                          helpTitle: 'Rachas activas y rachas rotas',
+                          id: 'streak_team',
+                          label: `Rachas equipos (${alertsCategoryCounts.streak_team})`,
+                          helpTitle: 'Rachas activas y rotas de equipos',
                           helpDescription:
-                            'Series estadísticas prolongadas que siguen vigentes y rachas destacadas que se cortaron en la jornada tanto de jugadores como de equipos.',
+                            'Rachas de victorias o derrotas consecutivas, rachas de victorias cortadas en la jornada y series colectivas con botón desplegable para ver todas sus rachas activas.',
+                        },
+                        {
+                          id: 'streak_player',
+                          label: `Rachas jugador (${alertsCategoryCounts.streak_player})`,
+                          helpTitle: 'Rachas activas y rotas de jugadores',
+                          helpDescription:
+                            'Un registro por jugador destacando su racha más valiosa vigente o cortada, con botón desplegable cuando acumula más rachas activas en paralelo.',
                         },
                         {
                           id: 'cumulative_imminent',
@@ -310,7 +328,14 @@ export function GameDayAlertsSection({
                         label={tab.label}
                         helpTitle={tab.helpTitle}
                         helpDescription={tab.helpDescription}
-                        onClick={() => setAlertsCategoryFilter(tab.id)}
+                        onClick={() => {
+                          setAlertsCategoryFilter(tab.id);
+                          if (tab.id === 'streak_team' && alertsEntityFilter === 'player') {
+                            setAlertsEntityFilter('all');
+                          } else if (tab.id === 'streak_player' && alertsEntityFilter === 'team') {
+                            setAlertsEntityFilter('all');
+                          }
+                        }}
                         className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
                           alertsCategoryFilter === tab.id
                             ? 'bg-orange-500 text-slate-950 font-semibold'
@@ -322,28 +347,31 @@ export function GameDayAlertsSection({
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <div className="flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
-                        {(
-                          [
-                            { id: 'all', label: 'Todos' },
-                            { id: 'player', label: 'Jugadores' },
-                            { id: 'team', label: 'Equipos' },
-                          ] as const
-                        ).map((ent) => (
-                          <button
-                            key={ent.id}
-                            type="button"
-                            onClick={() => setAlertsEntityFilter(ent.id)}
-                            className={`min-h-[28px] px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                              alertsEntityFilter === ent.id
-                                ? 'bg-orange-500 text-slate-950 font-semibold'
-                                : 'text-slate-300 hover:text-white'
-                            }`}
-                          >
-                            {ent.label}
-                          </button>
-                        ))}
-                      </div>
+                      {alertsCategoryFilter !== 'streak_team' &&
+                        alertsCategoryFilter !== 'streak_player' && (
+                          <div className="flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
+                            {(
+                              [
+                                { id: 'all', label: 'Todos' },
+                                { id: 'player', label: 'Jugadores' },
+                                { id: 'team', label: 'Equipos' },
+                              ] as const
+                            ).map((ent) => (
+                              <button
+                                key={ent.id}
+                                type="button"
+                                onClick={() => setAlertsEntityFilter(ent.id)}
+                                className={`min-h-[28px] px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                                  alertsEntityFilter === ent.id
+                                    ? 'bg-orange-500 text-slate-950 font-semibold'
+                                    : 'text-slate-300 hover:text-white'
+                                }`}
+                              >
+                                {ent.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
                       <div className="flex items-center gap-1 p-1 bg-[#0B1120] border border-[#1E293B] rounded-lg">
                         {(
@@ -565,37 +593,60 @@ export function GameDayAlertsSection({
                                 <p className="text-xs text-slate-300 tabular-nums leading-relaxed">
                                   {item.detail}
                                 </p>
-                                {hasMerged && (
-                                  <div className="pt-0.5">
-                                    <button
-                                      type="button"
-                                      aria-expanded={isExpanded}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        toggleExpandedAlert(item.id);
-                                      }}
-                                      className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium transition-colors whitespace-nowrap ${
-                                        isExpanded
-                                          ? 'bg-orange-500/20 border-orange-500/45 text-orange-200'
-                                          : 'bg-[#0B1120] border-[#283548] text-orange-300 hover:border-orange-500/40'
-                                      }`}
-                                    >
-                                      {isExpanded ? (
-                                        <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                                      ) : (
-                                        <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-                                      )}
-                                      <span className="tabular-nums">
-                                        {mergedList.length === 1
-                                          ? '+1 alerta agrupada'
-                                          : `+${mergedList.length} alertas agrupadas`}
-                                      </span>
-                                      <span className="text-slate-400">
-                                        {isExpanded ? '· Ocultar' : '· Desplegar'}
-                                      </span>
-                                    </button>
-                                  </div>
-                                )}
+                                {hasMerged && (() => {
+                                  const isStreakRow = item.category === 'streak';
+                                  const allSubBroken =
+                                    isStreakRow && mergedList.every((s) => isBrokenStreakAlert(s));
+                                  const allSubActive =
+                                    isStreakRow && mergedList.every((s) => !isBrokenStreakAlert(s));
+                                  const countLabel = isStreakRow
+                                    ? allSubActive
+                                      ? mergedList.length === 1
+                                        ? '+1 racha activa más'
+                                        : `+${mergedList.length} rachas activas más`
+                                      : allSubBroken
+                                      ? mergedList.length === 1
+                                        ? '+1 racha cortada más'
+                                        : `+${mergedList.length} rachas cortadas más`
+                                      : `+${mergedList.length} rachas adicionales`
+                                    : mergedList.length === 1
+                                    ? '+1 alerta agrupada'
+                                    : `+${mergedList.length} alertas agrupadas`;
+                                  const toggleActionLabel = isExpanded
+                                    ? '· Ocultar'
+                                    : isStreakRow
+                                    ? '· Ver todas'
+                                    : '· Desplegar';
+                                  const btnTone = isStreakRow
+                                    ? isExpanded
+                                      ? 'bg-emerald-500/20 border-emerald-500/45 text-emerald-200'
+                                      : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 hover:border-emerald-400/60'
+                                    : isExpanded
+                                    ? 'bg-orange-500/20 border-orange-500/45 text-orange-200'
+                                    : 'bg-[#0B1120] border-[#283548] text-orange-300 hover:border-orange-500/40';
+                                  return (
+                                    <div className="pt-0.5">
+                                      <button
+                                        type="button"
+                                        aria-expanded={isExpanded}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          toggleExpandedAlert(item.id);
+                                        }}
+                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium transition-colors whitespace-nowrap ${btnTone}`}
+                                      >
+                                        {isStreakRow && <Flame className="w-3 h-3 shrink-0" />}
+                                        {isExpanded ? (
+                                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                                        ) : (
+                                          <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                                        )}
+                                        <span className="tabular-nums">{countLabel}</span>
+                                        <span className="text-slate-400">{toggleActionLabel}</span>
+                                      </button>
+                                    </div>
+                                  );
+                                })()}
                                 <div className="pt-0.5 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
                                   <span>{matchupLabel}</span>
                                   <span className="text-orange-400 font-sans font-medium">
@@ -623,6 +674,13 @@ export function GameDayAlertsSection({
                                       : sub.severity === 'high'
                                       ? 'text-orange-400'
                                       : 'text-slate-400';
+                                  const subIsBroken = isBrokenStreakAlert(sub);
+                                  const subBadgeColor =
+                                    sub.category === 'streak'
+                                      ? subIsBroken
+                                        ? 'text-rose-300'
+                                        : 'text-emerald-300'
+                                      : 'text-slate-200';
                                   const subCategoryLabel = formatAlertCategoryLabelEs({
                                     ...item,
                                     ...sub,
@@ -637,7 +695,7 @@ export function GameDayAlertsSection({
                                         <span className="text-slate-600" aria-hidden="true">·</span>
                                         <span className="text-slate-400">{subCategoryLabel}</span>
                                         <span className="text-slate-600" aria-hidden="true">·</span>
-                                        <span className="font-mono tabular-nums font-bold text-slate-200">
+                                        <span className={`font-mono tabular-nums font-bold ${subBadgeColor}`}>
                                           {sub.badgeText}
                                         </span>
                                       </div>
@@ -843,37 +901,60 @@ export function GameDayAlertsSection({
                                     <p className="text-[11px] text-slate-400 tabular-nums truncate mt-0.5" title={item.detail}>
                                       {item.detail}
                                     </p>
-                                    {hasMerged && (
-                                      <div className="mt-1">
-                                        <button
-                                          type="button"
-                                          aria-expanded={isExpanded}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            toggleExpandedAlert(item.id);
-                                          }}
-                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium transition-colors whitespace-nowrap ${
-                                            isExpanded
-                                              ? 'bg-orange-500/20 border-orange-500/45 text-orange-200'
-                                              : 'bg-[#0B1120] border-[#283548] text-orange-300 hover:border-orange-500/45 hover:text-orange-200'
-                                          }`}
-                                        >
-                                          {isExpanded ? (
-                                            <ChevronDown className="w-3 h-3 shrink-0" />
-                                          ) : (
-                                            <ChevronRight className="w-3 h-3 shrink-0" />
-                                          )}
-                                          <span className="tabular-nums">
-                                            {mergedList.length === 1
-                                              ? '+1 alerta agrupada'
-                                              : `+${mergedList.length} alertas agrupadas`}
-                                          </span>
-                                          <span className="text-slate-400">
-                                            {isExpanded ? '· Ocultar' : '· Ver detalle'}
-                                          </span>
-                                        </button>
-                                      </div>
-                                    )}
+                                    {hasMerged && (() => {
+                                      const isStreakRow = item.category === 'streak';
+                                      const allSubBroken =
+                                        isStreakRow && mergedList.every((s) => isBrokenStreakAlert(s));
+                                      const allSubActive =
+                                        isStreakRow && mergedList.every((s) => !isBrokenStreakAlert(s));
+                                      const countLabel = isStreakRow
+                                        ? allSubActive
+                                          ? mergedList.length === 1
+                                            ? '+1 racha activa más'
+                                            : `+${mergedList.length} rachas activas más`
+                                          : allSubBroken
+                                          ? mergedList.length === 1
+                                            ? '+1 racha cortada más'
+                                            : `+${mergedList.length} rachas cortadas más`
+                                          : `+${mergedList.length} rachas adicionales`
+                                        : mergedList.length === 1
+                                        ? '+1 alerta agrupada'
+                                        : `+${mergedList.length} alertas agrupadas`;
+                                      const toggleActionLabel = isExpanded
+                                        ? '· Ocultar'
+                                        : isStreakRow
+                                        ? '· Ver todas'
+                                        : '· Ver detalle';
+                                      const btnTone = isStreakRow
+                                        ? isExpanded
+                                          ? 'bg-emerald-500/20 border-emerald-500/45 text-emerald-200'
+                                          : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 hover:border-emerald-400/60 hover:text-emerald-200'
+                                        : isExpanded
+                                        ? 'bg-orange-500/20 border-orange-500/45 text-orange-200'
+                                        : 'bg-[#0B1120] border-[#283548] text-orange-300 hover:border-orange-500/45 hover:text-orange-200';
+                                      return (
+                                        <div className="mt-1">
+                                          <button
+                                            type="button"
+                                            aria-expanded={isExpanded}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              toggleExpandedAlert(item.id);
+                                            }}
+                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium transition-colors whitespace-nowrap ${btnTone}`}
+                                          >
+                                            {isStreakRow && <Flame className="w-3 h-3 shrink-0" />}
+                                            {isExpanded ? (
+                                              <ChevronDown className="w-3 h-3 shrink-0" />
+                                            ) : (
+                                              <ChevronRight className="w-3 h-3 shrink-0" />
+                                            )}
+                                            <span className="tabular-nums">{countLabel}</span>
+                                            <span className="text-slate-400">{toggleActionLabel}</span>
+                                          </button>
+                                        </div>
+                                      );
+                                    })()}
                                   </td>
 
                                   <td className="py-2.5 pl-2 pr-4 text-right align-middle">
@@ -903,6 +984,13 @@ export function GameDayAlertsSection({
                                               : sub.severity === 'high'
                                               ? 'text-orange-400'
                                               : 'text-slate-400';
+                                          const subIsBroken = isBrokenStreakAlert(sub);
+                                          const subBadgeColor =
+                                            sub.category === 'streak'
+                                              ? subIsBroken
+                                                ? 'text-rose-300'
+                                                : 'text-emerald-300'
+                                              : 'text-slate-100';
                                           const subCategoryLabel = formatAlertCategoryLabelEs({
                                             ...item,
                                             ...sub,
@@ -915,7 +1003,7 @@ export function GameDayAlertsSection({
                                             >
                                               <div className="min-w-0 flex-1 space-y-0.5">
                                                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                                                  <span className="font-mono tabular-nums text-xs font-bold text-slate-100 shrink-0">
+                                                  <span className={`font-mono tabular-nums text-xs font-bold shrink-0 ${subBadgeColor}`}>
                                                     {sub.badgeText}
                                                   </span>
                                                   <span className="text-slate-600" aria-hidden="true">·</span>

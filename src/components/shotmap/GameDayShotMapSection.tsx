@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
   RefreshCw,
   Target,
@@ -45,7 +47,13 @@ export function GameDayShotMapSection({
   const [courtMode, setCourtMode] = useState<'stats' | 'leaders'>('stats');
   const [dominatorMode, setDominatorMode] = useState<ShotDominatorMode>('absolute'); // Default ABSOLUTE per user spec
   const [selectedZoneId, setSelectedZoneId] = useState<ShotZoneId | null>(null);
+  const [expandedZones, setExpandedZones] = useState<Partial<Record<ShotZoneId, boolean>>>({});
+  const [topTabByZone, setTopTabByZone] = useState<Partial<Record<ShotZoneId, 'players' | 'teams'>>>({});
   const reqIdRef = useRef(0);
+
+  const toggleZoneTop5 = useCallback((zoneId: ShotZoneId) => {
+    setExpandedZones((prev) => ({ ...prev, [zoneId]: !prev[zoneId] }));
+  }, []);
 
   const loadShotMap = useCallback(
     async (forceRefresh = false) => {
@@ -345,8 +353,8 @@ export function GameDayShotMapSection({
             </div>
             <span className="text-[11px] text-slate-400">
               {dominatorMode === 'absolute'
-                ? 'Más puntos y canastas'
-                : 'Mejor %TC (con volumen mínimo)'}
+                ? 'Más pts y canastas (desempate %TC)'
+                : 'Mejor %TC (mín. 4 TCI · 2 en esquina)'}
             </span>
           </div>
 
@@ -383,8 +391,13 @@ export function GameDayShotMapSection({
                   <div className="space-y-2 text-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-                          Mejor Equipo
+                        <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold flex items-center gap-1.5">
+                          <span>Mejor Equipo</span>
+                          {row.teamTieCountAtTop > 1 && (
+                            <span className="text-amber-300/90 normal-case font-mono">
+                              · Empate ×{row.teamTieCountAtTop}
+                            </span>
+                          )}
                         </div>
                         {row.bestTeam ? (
                           <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
@@ -417,8 +430,13 @@ export function GameDayShotMapSection({
                     {/* Mejor Jugador de la Noche */}
                     <div className="pt-2 border-t border-slate-800/60 flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-                          Mejor Jugador
+                        <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold flex items-center gap-1.5">
+                          <span>Mejor Jugador</span>
+                          {row.playerTieCountAtTop > 1 && (
+                            <span className="text-amber-300/90 normal-case font-mono">
+                              · Empate ×{row.playerTieCountAtTop}
+                            </span>
+                          )}
                         </div>
                         {row.bestPlayer ? (
                           <div className="mt-0.5 truncate">
@@ -453,6 +471,209 @@ export function GameDayShotMapSection({
                         </div>
                       )}
                     </div>
+
+                    {/* Desplegable Top 5 de la jornada en esta zona */}
+                    {(row.topPlayers.length > 0 || row.topTeams.length > 0) && (() => {
+                      const isExpanded = Boolean(expandedZones[row.zoneId]);
+                      const activeTab = topTabByZone[row.zoneId] ?? 'players';
+                      const playerList = row.topPlayers;
+                      const teamList = row.topTeams;
+                      const activeTieCount =
+                        activeTab === 'players' ? row.playerTieCountAtTop : row.teamTieCountAtTop;
+
+                      return (
+                        <div className="pt-2 border-t border-slate-800/60">
+                          <button
+                            type="button"
+                            onClick={() => toggleZoneTop5(row.zoneId)}
+                            aria-expanded={isExpanded}
+                            className="w-full flex items-center justify-between gap-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-orange-300 transition-colors"
+                          >
+                            <span className="flex items-center gap-1.5 truncate">
+                              <span>
+                                Top 5 de la zona ({activeTab === 'players' ? playerList.length : teamList.length})
+                              </span>
+                              {activeTieCount > 1 && (
+                                <span className="font-mono text-[10px] text-amber-300/90">
+                                  · Empate ×{activeTieCount}
+                                </span>
+                              )}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-slate-400 shrink-0">
+                              <span>{isExpanded ? 'Ocultar' : 'Desplegar'}</span>
+                              {isExpanded ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </span>
+                          </button>
+
+                          {isExpanded && (
+                            <div className="mt-2 pt-2 border-t border-slate-800/50 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="inline-flex rounded border border-slate-800 bg-slate-900/80 p-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setTopTabByZone((prev) => ({ ...prev, [row.zoneId]: 'players' }))
+                                    }
+                                    className={`rounded px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                      activeTab === 'players'
+                                        ? 'bg-orange-500 text-slate-950'
+                                        : 'text-slate-400 hover:text-slate-100'
+                                    }`}
+                                  >
+                                    Jugadores
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setTopTabByZone((prev) => ({ ...prev, [row.zoneId]: 'teams' }))
+                                    }
+                                    className={`rounded px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                      activeTab === 'teams'
+                                        ? 'bg-orange-500 text-slate-950'
+                                        : 'text-slate-400 hover:text-slate-100'
+                                    }`}
+                                  >
+                                    Equipos
+                                  </button>
+                                </div>
+                                {dominatorMode === 'relative' && (
+                                  <span className="text-[10px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                                    Mín. {activeTab === 'players' ? row.minPlayerFga : row.minTeamFga} TCI
+                                  </span>
+                                )}
+                              </div>
+
+                              {activeTieCount > 1 && (
+                                <p className="text-[10px] text-amber-300/90 leading-snug">
+                                  Empate en cabeza ({activeTieCount}{' '}
+                                  {activeTab === 'players' ? 'jugadores' : 'equipos'}) · Desempate por puntos en el partido
+                                </p>
+                              )}
+
+                              {activeTab === 'players' ? (
+                                <div className="divide-y divide-slate-800/50">
+                                  {playerList.map((pl, idx) => (
+                                    <div
+                                      key={`${row.zoneId}-p-${pl.playerId}-${pl.eventId || idx}`}
+                                      className="py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                                    >
+                                      <div className="min-w-0 flex items-center gap-1.5 truncate">
+                                        <span className="font-mono tabular-nums text-[10px] font-bold text-slate-500 w-4 shrink-0">
+                                          #{idx + 1}
+                                        </span>
+                                        {onInspectPlayer && !pl.playerId.startsWith('name:') ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => onInspectPlayer(pl.playerId)}
+                                            className="font-medium text-slate-200 hover:text-orange-300 hover:underline truncate transition-colors"
+                                          >
+                                            {pl.playerName}
+                                          </button>
+                                        ) : (
+                                          <span className="font-medium text-slate-200 truncate">
+                                            {pl.playerName}
+                                          </span>
+                                        )}
+                                        <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                                          {pl.teamAbbr}
+                                        </span>
+                                        {dominatorMode === 'relative' && pl.isFallbackSample && (
+                                          <span
+                                            className="font-mono text-[9px] text-slate-500 shrink-0"
+                                            title={`Por debajo del mínimo de ${row.minPlayerFga} intentos`}
+                                          >
+                                            (&lt;{row.minPlayerFga} TCI)
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <div className="font-mono tabular-nums whitespace-nowrap shrink-0 flex items-center gap-1.5 text-slate-300">
+                                        <span>
+                                          {pl.fgm}/{pl.fga}
+                                        </span>
+                                        <span className="font-semibold text-emerald-400">
+                                          {pl.fgPct.toFixed(0)}%
+                                        </span>
+                                        <span className="text-slate-400">{pl.pts}p</span>
+                                        {activeTieCount > 1 && typeof pl.gamePts === 'number' && (
+                                          <span
+                                            className="text-[10px] text-amber-300/90"
+                                            title="Puntos totales del jugador en el partido"
+                                          >
+                                            · {pl.gamePts} pts part.
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="divide-y divide-slate-800/50">
+                                  {teamList.map((tm, idx) => (
+                                    <div
+                                      key={`${row.zoneId}-t-${tm.teamAbbr}-${tm.eventId || idx}`}
+                                      className="py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                                    >
+                                      <div className="min-w-0 flex items-center gap-1.5 truncate">
+                                        <span className="font-mono tabular-nums text-[10px] font-bold text-slate-500 w-4 shrink-0">
+                                          #{idx + 1}
+                                        </span>
+                                        <span className="font-semibold text-orange-300 shrink-0">
+                                          {tm.teamAbbr}
+                                        </span>
+                                        {tm.eventId && onOpenReport ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => onOpenReport(tm.eventId!)}
+                                            className="font-mono text-[10px] text-slate-400 hover:text-orange-300 truncate transition-colors"
+                                          >
+                                            {tm.matchupLabel || 'Acta →'}
+                                          </button>
+                                        ) : tm.matchupLabel ? (
+                                          <span className="font-mono text-[10px] text-slate-400 truncate">
+                                            {tm.matchupLabel}
+                                          </span>
+                                        ) : null}
+                                        {dominatorMode === 'relative' && tm.isFallbackSample && (
+                                          <span
+                                            className="font-mono text-[9px] text-slate-500 shrink-0"
+                                            title={`Por debajo del mínimo de ${row.minTeamFga} intentos`}
+                                          >
+                                            (&lt;{row.minTeamFga} TCI)
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <div className="font-mono tabular-nums whitespace-nowrap shrink-0 flex items-center gap-1.5 text-slate-300">
+                                        <span>
+                                          {tm.fgm}/{tm.fga}
+                                        </span>
+                                        <span className="font-semibold text-emerald-400">
+                                          {tm.fgPct.toFixed(0)}%
+                                        </span>
+                                        <span className="text-slate-400">{tm.pts}p</span>
+                                        {activeTieCount > 1 && typeof tm.gamePts === 'number' && (
+                                          <span
+                                            className="text-[10px] text-amber-300/90"
+                                            title="Puntos totales del equipo en el partido"
+                                          >
+                                            · {tm.gamePts} pts part.
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               );

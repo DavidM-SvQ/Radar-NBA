@@ -8,17 +8,46 @@ import {
   type ChronicleMatchupRef,
 } from '../src/utils/chronicleHeadingsFormatter';
 import {
+  computeSeasonFourFactorsBenchmarks,
   computeSlateTacticalRadar,
+  extractDirectQuotesFromRecap,
+  formatOfficialPositionEs,
+  hydrateTacticalRadarBenchmarks,
+  isValidDirectQuoteEs,
+  parseNightQuotes,
   parseTacticalKeys,
   sanitizeEditorialSpanishGrammar,
+  sanitizeFalseDoubleTripleDoubleClaims,
   sanitizeImperialCourtDistancesEs,
   sanitizeInconsistentParentheticalMarginScores,
   sanitizeNarrativePayloadCourtDistances,
+  sanitizePlayerPositionClaimsEs,
+  sanitizeUnjustifiedHyperboleEs,
+  sanitizeUnverifiedDefendingChampionClaims,
 } from '../src/server/scouting/scoutingTextAndSanitizers';
+import {
+  compileUnifiedPlayerStreakRules,
+  compileUnifiedTeamExtraStreakRules,
+  evaluateBestDynamicPlayerStreak,
+} from '../src/server/nba/nbaCoreUtils';
+import { DEFAULT_AUTO_STREAKS_CONFIG } from '../src/utils/autoStreaksConfig';
+import { computeStreakEntryPrestigeScore } from '../src/utils/dailySummaryAnalytics';
+import {
+  computeStreakTabSortScore,
+  mapAlertCategoryToGroup,
+} from '../src/components/gameday/gamedayHelpers';
+import {
+  matchesFantasySearchQuery,
+  mergeFantasyRosterDirectory,
+} from '../src/components/fantasy/fantasyAssistantHelpers';
 import {
   buildRichDeterministicPizarrasSection,
   computeSlateTacticalCollective,
 } from '../src/server/scouting/scoutingTacticalCollective';
+import {
+  buildDefendingChampionDossierLine,
+  getDefendingChampionForSeason,
+} from '../src/server/scouting/scoutingConstants';
 
 const SAMPLE_MATCHUPS: ChronicleMatchupRef[] = [
   {
@@ -412,5 +441,664 @@ describe('Radar Táctico (4 Four Factors) y Lectura Táctica Colectiva (Pizarras
     expect(paragraphs[1]).toMatch(/pintura/i);
     expect(paragraphs[2]).toMatch(/banquillo|segunda unidad/i);
   });
+
+  it('attaches slate average, NBA season average, team season average and signed delta to all 4 Four Factors cards', () => {
+    const sampleLeagueTeams = [
+      {
+        abbreviation: 'LAL',
+        games: [
+          { eventId: 'e1', date: '2026-12-17', fgm: 44, fga: 88, fg3m: 15, ftm: 15, fta: 19, tov: 11, orebPct: 27.3 },
+          { eventId: 'p1', date: '2026-12-15', fgm: 38, fga: 88, fg3m: 10, ftm: 16, fta: 20, tov: 14, orebPct: 23.1 },
+        ],
+      },
+      {
+        abbreviation: 'BOS',
+        games: [
+          { eventId: 'e1', date: '2026-12-17', fgm: 39, fga: 89, fg3m: 12, ftm: 19, fta: 24, tov: 16, orebPct: 20.9 },
+          { eventId: 'p2', date: '2026-12-15', fgm: 43, fga: 89, fg3m: 16, ftm: 14, fta: 18, tov: 11, orebPct: 24.5 },
+        ],
+      },
+      {
+        abbreviation: 'DEN',
+        games: [
+          { eventId: 'e2', date: '2026-12-17', fgm: 43, fga: 85, fg3m: 11, ftm: 17, fta: 22, tov: 10, orebPct: 31.8 },
+          { eventId: 'p3', date: '2026-12-15', fgm: 41, fga: 85, fg3m: 10, ftm: 18, fta: 22, tov: 13, orebPct: 26.2 },
+        ],
+      },
+      {
+        abbreviation: 'MIA',
+        games: [
+          { eventId: 'e2', date: '2026-12-17', fgm: 36, fga: 84, fg3m: 10, ftm: 20, fta: 25, tov: 15, orebPct: 19.0 },
+          { eventId: 'p4', date: '2026-12-15', fgm: 40, fga: 84, fg3m: 12, ftm: 15, fta: 20, tov: 13, orebPct: 22.0 },
+        ],
+      },
+    ];
+
+    const benchmarks = computeSeasonFourFactorsBenchmarks(sampleLeagueTeams);
+    expect(benchmarks.nbaSeasonAvg.efgPct).toBeTypeOf('number');
+    expect(benchmarks.nbaSeasonAvg.tovPct).toBeTypeOf('number');
+    expect(benchmarks.nbaSeasonAvg.orebPct).toBeTypeOf('number');
+    expect(benchmarks.nbaSeasonAvg.ftRate).toBeTypeOf('number');
+    expect(benchmarks.byTeamAbbr.get('LAL')?.efgPct).toBeTypeOf('number');
+
+    const radar = computeSlateTacticalRadar(sampleGd, sampleEnrichments, sampleLeagueTeams);
+    expect(radar.extremes).toHaveLength(4);
+
+    for (const ext of radar.extremes) {
+      expect(ext.factorKey).toMatch(/^(efg|tov|oreb|ftr)$/);
+      expect(ext.value).toBeTypeOf('number');
+      expect(ext.slateAvg).toBeTypeOf('number');
+      expect(ext.nbaSeasonAvg).toBeTypeOf('number');
+      expect(ext.teamSeasonAvg).toBeTypeOf('number');
+      expect(ext.deltaVsTeamSeason).toBeTypeOf('number');
+      expect(ext.deltaVsTeamSeason).toBeCloseTo((ext.value as number) - (ext.teamSeasonAvg as number), 1);
+    }
+
+    const efgCard = radar.extremes.find((e) => e.factorKey === 'efg')!;
+    const tovCard = radar.extremes.find((e) => e.factorKey === 'tov')!;
+    const orebCard = radar.extremes.find((e) => e.factorKey === 'oreb')!;
+    const ftrCard = radar.extremes.find((e) => e.factorKey === 'ftr')!;
+
+    expect(efgCard.teamAbbr).toBe('LAL');
+    expect(efgCard.lowerIsBetter).toBe(false);
+    expect((efgCard.deltaVsTeamSeason as number)).toBeGreaterThan(0);
+
+    expect(tovCard.teamAbbr).toBe('DEN');
+    expect(tovCard.lowerIsBetter).toBe(true);
+    expect((tovCard.deltaVsTeamSeason as number)).toBeLessThan(0);
+
+    expect(orebCard.teamAbbr).toBe('DEN');
+    expect(orebCard.lowerIsBetter).toBe(false);
+    expect(ftrCard.teamAbbr).toBe('MIA');
+    expect(ftrCard.lowerIsBetter).toBe(false);
+
+    // Hydrating a legacy cached chronicle missing the new benchmark fields backfills all 4 cards
+    const legacyCached = {
+      date: '2026-12-17',
+      tacticalRadar: {
+        keys: radar.keys,
+        extremes: radar.extremes.map(({ label, teamAbbr, valueDisplay, matchupLabel, eventId }) => ({
+          label,
+          teamAbbr,
+          valueDisplay,
+          matchupLabel,
+          eventId,
+        })),
+        defensiveDuels: radar.defensiveDuels,
+      },
+    };
+    const hydrated = hydrateTacticalRadarBenchmarks(legacyCached, sampleGd, sampleLeagueTeams);
+    expect(hydrated.tacticalRadar.extremes).toHaveLength(4);
+    for (const ext of hydrated.tacticalRadar.extremes as any[]) {
+      expect(ext.slateAvg).toBeTypeOf('number');
+      expect(ext.nbaSeasonAvg).toBeTypeOf('number');
+      expect(ext.teamSeasonAvg).toBeTypeOf('number');
+      expect(ext.deltaVsTeamSeason).toBeTypeOf('number');
+    }
+    const hydratedTov = (hydrated.tacticalRadar.extremes as any[]).find((e) => e.factorKey === 'tov');
+    expect(hydratedTov?.lowerIsBetter).toBe(true);
+    expect(hydratedTov?.deltaVsTeamSeason).toBeLessThan(0);
+  });
 });
+
+describe('sanitizeUnverifiedDefendingChampionClaims (verificación contextual del vigente campeón NBA)', () => {
+  it('resolves the true defending NBA champion per season and distinguishes NBA Cup winners', () => {
+    const champ2627 = getDefendingChampionForSeason('2026-27');
+    expect(champ2627?.nbaChampionAbbr).toBe('NYK');
+    expect(champ2627?.nbaChampionName).toBe('New York Knicks');
+    expect(champ2627?.cupChampionAbbr).toBe('BOS');
+
+    expect(getDefendingChampionForSeason(undefined, '2026-12-23')?.nbaChampionAbbr).toBe('NYK');
+    expect(getDefendingChampionForSeason('2025-26')?.nbaChampionAbbr).toBe('OKC');
+    expect(getDefendingChampionForSeason('2024-25')?.nbaChampionAbbr).toBe('BOS');
+
+    const dossierLine = buildDefendingChampionDossierLine('2026-27');
+    expect(dossierLine).toContain('New York Knicks (NYK,');
+    expect(dossierLine).toContain('Boston Celtics');
+    expect(dossierLine).toContain('Copa NBA');
+  });
+
+  it('neutralizes "los vigentes campeones" when misattributed to Boston Celtics in 2026-27', () => {
+    const raw =
+      'El pulso disputado en el TD Garden ofreció un desarrollo táctico de máxima exigencia defensiva, donde los vigentes campeones supieron rehacerse de un flojo arranque ofensivo.';
+    const cleaned = sanitizeEditorialSpanishGrammar(raw, {
+      seasonLabel: '2026-27',
+      teamAbbrsInMatch: ['POR', 'BOS'],
+    });
+    expect(cleaned).not.toMatch(/vigentes campeones/i);
+    expect(cleaned).toBe(
+      'El pulso disputado en el TD Garden ofreció un desarrollo táctico de máxima exigencia defensiva, donde los jugadores supieron rehacerse de un flojo arranque ofensivo.'
+    );
+  });
+
+  it('preserves defending-champion epithets when referring to the true champion (NYK in 2026-27, OKC in 2025-26)', () => {
+    const knicks2627 =
+      'En el Madison Square Garden, los vigentes campeones impusieron su defensa y el actual campeón cerró la noche con un parcial de 18-4.';
+    expect(
+      sanitizeEditorialSpanishGrammar(knicks2627, {
+        seasonLabel: '2026-27',
+        teamAbbrsInMatch: ['UTA', 'NYK'],
+      })
+    ).toBe(knicks2627);
+
+    const knicksApposition =
+      'Los New York Knicks, vigentes campeones, controlaron el ritmo frente a Boston.';
+    expect(
+      sanitizeUnverifiedDefendingChampionClaims(knicksApposition, {
+        seasonLabel: '2026-27',
+        teamAbbrsInMatch: ['BOS', 'NYK'],
+      })
+    ).toBe(knicksApposition);
+
+    const thunder2526 =
+      'Los Oklahoma City Thunder, vigentes campeones, dominaron el duelo ante Denver.';
+    expect(
+      sanitizeUnverifiedDefendingChampionClaims(thunder2526, {
+        seasonLabel: '2025-26',
+        teamAbbrsInMatch: ['DEN', 'OKC'],
+      })
+    ).toBe(thunder2526);
+  });
+
+  it('strips false apposition even in a head-to-head game that includes the true champion', () => {
+    expect(
+      sanitizeUnverifiedDefendingChampionClaims(
+        'Los Boston Celtics, vigentes campeones, dominaron el rebote ante los Knicks.',
+        { seasonLabel: '2026-27', teamAbbrsInMatch: ['BOS', 'NYK'] }
+      )
+    ).toBe('Los Boston Celtics dominaron el rebote ante los Knicks.');
+
+    expect(
+      sanitizeUnverifiedDefendingChampionClaims(
+        'El vigente campeón de la NBA sufrió en el primer cuarto ante Portland.',
+        { seasonLabel: '2026-27', teamAbbrsInMatch: ['POR', 'BOS'] }
+      )
+    ).toBe('El equipo sufrió en el primer cuarto ante Portland.');
+
+    expect(
+      sanitizeUnverifiedDefendingChampionClaims(
+        'Portland apretó al actual campeón hasta el tiempo extra.',
+        { seasonLabel: '2026-27', teamAbbrsInMatch: ['POR', 'BOS'] }
+      )
+    ).toBe('Portland apretó al equipo hasta el tiempo extra.');
+  });
+
+  it('sanitizes cached daily chronicles per game/paragraph: neutralizes Celtics, preserves Knicks, and preserves explicit Copa NBA mentions', () => {
+    const cached = {
+      date: '2026-12-23',
+      seasonLabel: '2026-27',
+      dynamicSections: [
+        {
+          kicker: 'Foco Principal',
+          title: 'Portland Trail Blazers 104-107 Boston Celtics — Resiliencia verde',
+          body: 'En el TD Garden, los vigentes campeones levantaron un mal arranque.',
+        },
+        {
+          kicker: 'Segundo Foco',
+          title: 'Utah Jazz 98-114 New York Knicks — Autoridad en el Garden',
+          body: 'Los vigentes campeones controlaron el rebote y cerraron el choque sin sobresaltos.',
+        },
+        {
+          kicker: 'Panorama de la Cartelera',
+          title: 'Resumen del resto de la cartelera',
+          body: [
+            '**Portland Trail Blazers 104-107 Boston Celtics.** En el TD Garden, los vigentes campeones remontaron en la prórroga.',
+            '**Utah Jazz 98-114 New York Knicks.** Los vigentes campeones impusieron su físico desde el salto inicial.',
+          ].join('\n\n'),
+        },
+      ],
+    };
+    const cleaned = sanitizeNarrativePayloadCourtDistances(cached);
+    expect(cleaned.dynamicSections[0].body).not.toMatch(/vigentes campeones/i);
+    expect(cleaned.dynamicSections[1].body).toContain('Los vigentes campeones');
+    const panParas = cleaned.dynamicSections[2].body.split('\n\n');
+    expect(panParas[0]).not.toMatch(/vigentes campeones/i);
+    expect(panParas[1]).toContain('Los vigentes campeones');
+
+    const explicitCup =
+      'Boston llegó a la cita como vigentes campeones de la Copa NBA tras conquistar Las Vegas.';
+    expect(
+      sanitizeUnverifiedDefendingChampionClaims(explicitCup, {
+        seasonLabel: '2026-27',
+        teamAbbrsInMatch: ['POR', 'BOS'],
+      })
+    ).toBe(explicitCup);
+  });
+});
+
+describe('sanitizeFalseDoubleTripleDoubleClaims (verificación aritmética de dobles-dobles y triples-dobles)', () => {
+  it('corrects the reported Giannis 28 pts / 9 reb false double-double and strips its hype adjective', () => {
+    const raw =
+      'Los Miami Heat, pese al imperial doble-doble de Giannis Antetokounmpo (28 puntos y 9 rebotes), cerraron el triunfo en casa.';
+    expect(sanitizeEditorialSpanishGrammar(raw)).toBe(
+      'Los Miami Heat, pese al registro de Giannis Antetokounmpo (28 puntos y 9 rebotes), cerraron el triunfo en casa.'
+    );
+  });
+
+  it('ignores shooting splits like 10/18 TC when counting double-digit categories', () => {
+    const raw =
+      'Giannis firmó un doble-doble (28 puntos, 9 rebotes y 10/18 en tiros de campo) en 36 minutos.';
+    expect(sanitizeFalseDoubleTripleDoubleClaims(raw)).toBe(
+      'Giannis firmó un registro (28 puntos, 9 rebotes y 10/18 en tiros de campo) en 36 minutos.'
+    );
+  });
+
+  it('preserves genuine double-doubles and legitimate near-miss phrasings untouched', () => {
+    const validDD =
+      'Giannis Antetokounmpo sumó un doble-doble (28 puntos y 12 rebotes) ante Miami.';
+    expect(sanitizeFalseDoubleTripleDoubleClaims(validDD)).toBe(validDD);
+
+    const nearMiss =
+      'Giannis Antetokounmpo rozó el doble-doble (28 puntos y 9 rebotes) en la derrota.';
+    expect(sanitizeFalseDoubleTripleDoubleClaims(nearMiss)).toBe(nearMiss);
+
+    const oneAway =
+      'Se quedó a un rebote del doble-doble (28 puntos y 9 rebotes).';
+    expect(sanitizeFalseDoubleTripleDoubleClaims(oneAway)).toBe(oneAway);
+  });
+
+  it('downgrades false triple-doubles to doble-doble when 2 categories are >=10 or registro when <2', () => {
+    expect(
+      sanitizeFalseDoubleTripleDoubleClaims(
+        'Nikola Jokić completó un triple-doble (26 puntos, 12 rebotes y 9 asistencias).'
+      )
+    ).toBe('Nikola Jokić completó un doble-doble (26 puntos, 12 rebotes y 9 asistencias).');
+
+    expect(
+      sanitizeFalseDoubleTripleDoubleClaims(
+        'Luka Dončić firmó un triple-doble (24 puntos, 9 rebotes y 8 asistencias).'
+      )
+    ).toBe('Luka Dončić firmó un registro (24 puntos, 9 rebotes y 8 asistencias).');
+  });
+});
+
+describe('sanitizeUnjustifiedHyperboleEs (tono analítico sobrio y contención de hipérboles)', () => {
+  it('tones down gratuitous superlatives in routine regular-season games while keeping Spanish agreement', () => {
+    const routine =
+      'En una noche histórica, Boston selló un triunfo épico con una actuación memorable y un cierre monumental de su banquillo.';
+    expect(sanitizeUnjustifiedHyperboleEs(routine)).toBe(
+      'En una noche destacada, Boston selló un triunfo intenso con una actuación notable y un cierre notable de su banquillo.'
+    );
+  });
+
+  it('preserves factual historical terms and genuinely extraordinary milestones', () => {
+    const factualHist =
+      'LeBron James subió al tercer puesto histórico y batió el récord histórico de la franquicia.';
+    expect(sanitizeUnjustifiedHyperboleEs(factualHist)).toBe(factualHist);
+
+    const buzzerBeater =
+      'Un cierre épico resuelto con un Buzzer Beater sobre la bocina dejó una noche memorable en Denver.';
+    expect(sanitizeUnjustifiedHyperboleEs(buzzerBeater)).toBe(buzzerBeater);
+
+    const fiftyBurger =
+      'Con 52 puntos en la pista, firmó una exhibición histórica y una actuación memorable.';
+    expect(sanitizeUnjustifiedHyperboleEs(fiftyBurger)).toBe(fiftyBurger);
+  });
+
+  it('sanitizes cached payloads for both false double-doubles and unjustified hyperbole', () => {
+    const cached = {
+      date: '2026-12-23',
+      seasonLabel: '2026-27',
+      dynamicSections: [
+        {
+          kicker: 'Panorama de la Cartelera',
+          title: 'Resumen del resto de la cartelera',
+          body: '**Milwaukee Bucks 102-109 Miami Heat.** Los Miami Heat, pese al imperial doble-doble de Giannis Antetokounmpo (28 puntos y 9 rebotes), firmaron una victoria épica y memorable.',
+        },
+      ],
+    };
+    const cleaned = sanitizeNarrativePayloadCourtDistances(cached);
+    expect(cleaned.dynamicSections[0].body).not.toMatch(/doble-doble/i);
+    expect(cleaned.dynamicSections[0].body).not.toMatch(/imperial|épica|memorable/i);
+    expect(cleaned.dynamicSections[0].body).toContain('pese al registro de Giannis Antetokounmpo (28 puntos y 9 rebotes)');
+  });
+});
+
+describe('Voces de la Noche (filtrado de resúmenes en inglés/tercera persona y extracción de citas reales)', () => {
+  it('rejects English AP/ESPN wire recap leads and Spanish 3rd-person box-score narrations', () => {
+    const rawBadBlock = [
+      'Jayson Tatum | BOS | POR vs BOS | Jayson scored 26 points, including five in overtime, and the Celtics rallied in the second half to extend their win streak to 10 games | AP/ESPN',
+      'Victor Wembanyama | SAS | SAS vs BKN | Wembanyama had 25 points and 16 rebounds after a dismal start, and the San Antonio Spurs opened their holiday stay in New York by beating the Brooklyn Nets 94-90 | AP/ESPN',
+      'Cedric Coward | MEM | TOR vs MEM | Cedric Coward scored 24 points, Cam Spencer added 21 points and 11 assists as the Grizzlies dominated Toronto from start to finish for a 141-104 victory | AP/ESPN',
+      'Victor Wembanyama | SAS | SAS vs BKN | Wembanyama anotó 25 puntos y 16 rebotes para vencer a Brooklyn 94-90 | AP/ESPN',
+    ].join('\n');
+    expect(parseNightQuotes(rawBadBlock)).toEqual([]);
+  });
+
+  it('preserves genuine first-person Spanish postgame quotes and extracts attributed quotes from ESPN recaps', () => {
+    const rawGoodBlock = [
+      'Julius Randle | BKN | BKN vs DET | Pude atrapar el balón, girarme hacia la pintura y encontrar el espacio necesario para lanzar con confianza antes de que sonara la bocina | AP/ESPN',
+      'Cooper Flagg | DAL | DAL vs MIL | Sabíamos que debíamos dar un paso al frente tras el descanso y conseguimos mover el balón con fluidez para romper el partido | AP/ESPN',
+    ].join('\n');
+    const parsed = parseNightQuotes(rawGoodBlock);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].speaker).toBe('Julius Randle');
+    expect(isValidDirectQuoteEs(parsed[1].quoteEs, parsed[1].speaker)).toBe(true);
+
+    const espnStory =
+      'Jayson Tatum scored 26 points and the Celtics rallied in overtime. "We stayed composed when shots stopped falling and trusted our defense down the stretch," Tatum said after the win. Boston improved to 22-8 on the season.';
+    const extracted = extractDirectQuotesFromRecap(espnStory, 3);
+    expect(extracted).toHaveLength(1);
+    expect(extracted[0]).toContain('We stayed composed');
+  });
+
+  it('strips bogus English wire-recap nightQuotes from cached chronicles on read', () => {
+    const cached = {
+      date: '2026-12-23',
+      nightQuotes: [
+        {
+          speaker: 'Jayson Tatum',
+          teamAbbr: 'BOS',
+          matchup: 'POR vs BOS',
+          quoteEs: 'Jayson scored 26 points, including five in overtime, and the Celtics rallied in the second half to extend their win streak to 10 games',
+          sourceTitle: 'AP/ESPN',
+        },
+        {
+          speaker: 'Julius Randle',
+          teamAbbr: 'BKN',
+          matchup: 'BKN vs DET',
+          quoteEs: 'Jugamos con mucha intensidad defensiva durante todo el encuentro y encontramos opciones claras en transición',
+          sourceTitle: 'AP/ESPN',
+        },
+      ],
+    };
+    const cleaned = sanitizeNarrativePayloadCourtDistances(cached);
+    expect(cleaned.nightQuotes).toHaveLength(1);
+    expect(cleaned.nightQuotes[0].speaker).toBe('Julius Randle');
+  });
+});
+
+describe('Rachas — prioridad baloncestística para Doble-Doble y selección dinámica Pareto', () => {
+  it('ranks Karl-Anthony Towns 32-game Double-Double streak decisively above 34-game 8+ REB streak', () => {
+    const rules = compileUnifiedPlayerStreakRules(DEFAULT_AUTO_STREAKS_CONFIG, 0);
+    const makeGame = (points: number, rebounds: number, assists = 3) => ({
+      points,
+      rebounds,
+      assists,
+      steals: 1,
+      blocks: 1,
+      fg3m: 2,
+      fg3a: 5,
+      fga: 15,
+      fgm: 8,
+      fta: 4,
+      ftm: 4,
+      minutes: 34,
+      turnovers: 2,
+      stocks: 2,
+      pra: points + rebounds + assists,
+      ptsReb: points + rebounds,
+      ptsAst: points + assists,
+      rebAst: rebounds + assists,
+      dreb: Math.max(0, rebounds - 2),
+      oreb: Math.min(2, rebounds),
+    });
+
+    // 32 straight Double-Doubles (each 10+ PTS and 10+ REB), preceded by 22 PTS / 8 REB and 15 PTS / 18 REB
+    const katGamesDesc = [
+      ...Array.from({ length: 32 }, (_, idx) => makeGame(idx === 10 ? 12 : 21, idx === 5 ? 10 : 13)),
+      makeGame(22, 8),
+      makeGame(15, 18),
+      makeGame(13, 3),
+    ];
+
+    const results = rules
+      .map((sr: any) => {
+        const dyn = evaluateBestDynamicPlayerStreak(katGamesDesc, sr);
+        return dyn ? { metricId: sr.rule.metricId, label: sr.formatCompactLabel(dyn.exactThreshold), ...dyn } : null;
+      })
+      .filter(Boolean)
+      .sort((a: any, b: any) => b.importanceScore - a.importanceScore);
+
+    expect(results[0].metricId).toBe('doubleDouble');
+    expect(results[0].run).toBe(32);
+    expect(results[0].label).toBe('Doble-Doble');
+
+    // Even inside rebounds itself, Pareto dynamic scan upgrades 34 PJ 8+ REB -> 32 PJ 10+ REB
+    const rebCand = results.find((r: any) => r.metricId === 'rebounds');
+    expect(rebCand).toBeTruthy();
+    expect(rebCand.run).toBe(32);
+    expect(rebCand.label).toBe('10+ REB');
+
+    // Home Summary prestige score also prefers 32 PJ Doble-Doble over 34 PJ 8+ REB or 6+ DR
+    const ddEntry: any = { ruleMetricId: 'doubleDouble', count: 32 };
+    const rebEntry: any = { ruleMetricId: 'rebounds', count: 34 };
+    const drebEntry: any = { ruleMetricId: 'dreb', count: 34 };
+    expect(computeStreakEntryPrestigeScore(ddEntry)).toBeGreaterThan(computeStreakEntryPrestigeScore(rebEntry));
+    expect(computeStreakEntryPrestigeScore(ddEntry)).toBeGreaterThan(computeStreakEntryPrestigeScore(drebEntry));
+  });
+
+  it('orders team streaks (active and broken like Lakers/Suns Fin 5V) above player streaks in the Rachas tab', () => {
+    const celticsWin = {
+      id: 'tstreak:2:10',
+      category: 'streak' as const,
+      entityType: 'team' as const,
+      severity: 'epic' as const,
+      badgeText: '10V seguidas',
+      title: 'Racha activa: Boston Celtics suma 10 victorias seguidas',
+      detail: 'Balance de 24-7 tras imponerse 107-104 vs POR.',
+    };
+    const lakersBroken = {
+      id: 'tstreakbrk:13:401800001',
+      category: 'streak' as const,
+      entityType: 'team' as const,
+      severity: 'high' as const,
+      badgeText: 'Fin 5V',
+      title: 'Se corta la racha de Los Angeles Lakers (5V seguidas)',
+      detail: 'Cayó 108-115 @ PHX tras 5 triunfos consecutivos.',
+    };
+    const wizardsLoss = {
+      id: 'tlossstreak:27:6',
+      category: 'streak' as const,
+      entityType: 'team' as const,
+      severity: 'info' as const,
+      badgeText: '6D seguidas',
+      title: 'Mala racha: Washington Wizards acumula 6 derrotas seguidas',
+      detail: 'Balance de 5-24.',
+    };
+    const katActive = {
+      id: 'stk:3136195:dd_rule:32',
+      category: 'streak' as const,
+      entityType: 'player' as const,
+      severity: 'epic' as const,
+      badgeText: 'Racha 32 PJ',
+      title: 'Racha vigente de Karl-Anthony Towns: 32 partidos seguidos',
+      detail: 'Encadena 32 encuentros consecutivos logrando Doble-Doble (NYK).',
+    };
+    const genericRebActive = {
+      id: 'stk:999:reb_rule:14',
+      category: 'streak' as const,
+      entityType: 'player' as const,
+      severity: 'epic' as const,
+      badgeText: 'Racha 14 PJ',
+      title: 'Racha vigente de Jugador X: 14 partidos seguidos',
+      detail: 'Encadena 14 encuentros consecutivos logrando 8+ REB (CLE).',
+    };
+    const playerBroken = {
+      id: 'stkbrk:123:pts_rule:401800002',
+      category: 'streak' as const,
+      entityType: 'player' as const,
+      severity: 'high' as const,
+      badgeText: 'Fin 9 PJ',
+      title: 'Fin de racha de Jugador Y (9 PJ)',
+      detail: 'Se corta su serie de 9 partidos consecutivos con 20+ PTS.',
+    };
+
+    const ordered = [playerBroken, genericRebActive, lakersBroken, katActive, wizardsLoss, celticsWin].sort(
+      (a, b) => computeStreakTabSortScore(b) - computeStreakTabSortScore(a)
+    );
+
+    expect(ordered.map((x) => x.id)).toEqual([
+      celticsWin.id,
+      lakersBroken.id,
+      wizardsLoss.id,
+      katActive.id,
+      genericRebActive.id,
+      playerBroken.id,
+    ]);
+  });
+
+  it('compiles and detects extra team statistical streaks for expandable team rows', () => {
+    const teamRules = compileUnifiedTeamExtraStreakRules(DEFAULT_AUTO_STREAKS_CONFIG, 0);
+    expect(teamRules.length).toBeGreaterThan(5);
+
+    const teamGamesDesc = Array.from({ length: 6 }, () => ({
+      result: 'W',
+      pointsFor: 121,
+      pointsAgainst: 102,
+      differential: 19,
+      offRtg: 120.5,
+      defRtg: 103.2,
+      netRtg: 17.3,
+      fg3m: 16,
+      fgm: 44,
+      fga: 86,
+      fgPct: 51.2,
+      fg3a: 38,
+      fg3Pct: 42.1,
+      ast: 29,
+      reb: 47,
+      oreb: 12,
+      stl: 9,
+      blk: 6,
+      tov: 10,
+    }));
+
+    const hits = teamRules
+      .map((sr: any) => {
+        const dyn = evaluateBestDynamicPlayerStreak(teamGamesDesc, sr);
+        return dyn ? { metricId: sr.rule.metricId, run: dyn.run, label: sr.formatCompactLabel(dyn.exactThreshold) } : null;
+      })
+      .filter(Boolean);
+
+    expect(hits.some((h: any) => h.metricId === 'team_pts_for' && h.run === 6)).toBe(true);
+    expect(hits.some((h: any) => h.metricId === 'team_pts_against' && h.run === 6)).toBe(true);
+    expect(hits.some((h: any) => h.metricId === 'team_fg3m' && h.run === 6)).toBe(true);
+  });
+
+  it('maps streak alerts separately into streak_team and streak_player tabs', () => {
+    expect(mapAlertCategoryToGroup('streak', 'team')).toBe('streak_team');
+    expect(mapAlertCategoryToGroup('streak', 'player')).toBe('streak_player');
+    expect(mapAlertCategoryToGroup('record', 'player')).toBe('records');
+  });
+});
+
+describe('Fantasy Agentes Libres — inclusión de jugadores con 0 PJ en plantilla NBA y buscador tolerante', () => {
+  it('merges 0-GP active NBA rostered players like Donte DiVincenzo while skipping generic NBA unsigned entries', () => {
+    const basePlayers: any[] = [
+      { id: '1628983', name: 'Shai Gilgeous-Alexander', teamAbbr: 'OKC', teamName: 'Oklahoma City Thunder', position: 'G', games: [{ date: '2026-12-23' }] },
+    ];
+    const rosterDirectory: any[] = [
+      { id: '1628983', name: 'Shai Gilgeous-Alexander', teamAbbr: 'OKC', teamName: 'Oklahoma City Thunder', position: 'G', games: [] },
+      { id: '1628978', name: 'Donte DiVincenzo', teamAbbr: 'MIN', teamName: 'Minnesota Timberwolves', position: 'G', games: [] },
+      { id: '9999999', name: 'Unsigned Free Agent', teamAbbr: 'NBA', teamName: 'NBA', position: 'F', games: [] },
+    ];
+
+    const merged = mergeFantasyRosterDirectory(basePlayers, rosterDirectory);
+    expect(merged).toHaveLength(2);
+    expect(merged[0].games).toHaveLength(1);
+    expect(merged[1].name).toBe('Donte DiVincenzo');
+    expect(merged[1].teamAbbr).toBe('MIN');
+  });
+
+  it('matches both exact spelling and 1-letter surname typo (DiVicenzo -> Donte DiVincenzo)', () => {
+    const hay = 'donte divincenzo min minnesota timberwolves g';
+    expect(matchesFantasySearchQuery(hay, 'divincenzo')).toBe(true);
+    expect(matchesFantasySearchQuery(hay, 'divicenzo')).toBe(true);
+    expect(matchesFantasySearchQuery(hay, 'donte divicenzo')).toBe(true);
+    expect(matchesFantasySearchQuery(hay, 'antetokounmpo')).toBe(false);
+  });
+});
+
+describe('sanitizePlayerPositionClaimsEs (verificación de posiciones oficiales NBA en crónicas)', () => {
+  const samplePositions = new Map<string, string>([
+    ['cooper flagg', 'F'],
+    ['devin booker', 'G'],
+    ['nikola jokic', 'C'],
+    ['santi aldama', 'F-C'],
+    ['jayson tatum', 'F-G'],
+  ]);
+
+  it('formats official NBA position codes in clear Spanish labels for LLM dossiers', () => {
+    expect(formatOfficialPositionEs('F')).toBe('alero/ala-pívot (F)');
+    expect(formatOfficialPositionEs('G')).toBe('base/escolta (G)');
+    expect(formatOfficialPositionEs('C')).toBe('pívot (C)');
+    expect(formatOfficialPositionEs('F-C')).toBe('ala-pívot/pívot (F-C)');
+  });
+
+  it('corrects "El pívot **Cooper Flagg**" and pre/post-modified or appositional forms to alero', () => {
+    expect(
+      sanitizePlayerPositionClaimsEs(
+        'El pívot **Cooper Flagg** rubricó una actuación destacada al liderar a los **Dallas Mavericks** con 41 puntos.',
+        samplePositions
+      )
+    ).toBe(
+      'El alero **Cooper Flagg** rubricó una actuación destacada al liderar a los **Dallas Mavericks** con 41 puntos.'
+    );
+
+    expect(
+      sanitizePlayerPositionClaimsEs(
+        'El joven pívot estadounidense **#32 Cooper Flagg** comandó la remontada.',
+        samplePositions
+      )
+    ).toBe('El joven alero estadounidense **#32 Cooper Flagg** comandó la remontada.');
+
+    expect(
+      sanitizePlayerPositionClaimsEs(
+        'El pívot de los **Dallas Mavericks**, **Cooper Flagg**, sumó 15 asistencias.',
+        samplePositions
+      )
+    ).toBe('El alero de los **Dallas Mavericks**, **Cooper Flagg**, sumó 15 asistencias.');
+
+    expect(
+      sanitizePlayerPositionClaimsEs(
+        '**Cooper Flagg**, pívot de **Dallas**, cerró el choque desde el tiro libre.',
+        samplePositions
+      )
+    ).toBe('**Cooper Flagg**, alero de **Dallas**, cerró el choque desde el tiro libre.');
+  });
+
+  it('corrects guards labeled as pívot and centers labeled as base while preserving valid roles', () => {
+    expect(
+      sanitizePlayerPositionClaimsEs('El pívot **Devin Booker** anotó 32 puntos.', samplePositions)
+    ).toBe('El exterior **Devin Booker** anotó 32 puntos.');
+
+    expect(
+      sanitizePlayerPositionClaimsEs('El base **Nikola Jokić** repartió 12 asistencias.', samplePositions)
+    ).toBe('El pívot **Nikola Jokić** repartió 12 asistencias.');
+
+    // Valid compatible roles stay untouched
+    const validCases = [
+      'El alero **Cooper Flagg** lideró a Dallas.',
+      'El ala-pívot **Cooper Flagg** cerró el rebote.',
+      'El pívot **Nikola Jokić** dominó la pintura.',
+      'El ala-pívot **Santi Aldama** sumó 18 puntos.',
+      'El alero **Jayson Tatum** anotó cinco triples.',
+    ];
+    for (const sentence of validCases) {
+      expect(sanitizePlayerPositionClaimsEs(sentence, samplePositions)).toBe(sentence);
+    }
+  });
+
+  it('automatically fixes mislabeled player positions in cached/archived chronicle payloads using official NBA bios on disk', () => {
+    const cachedChronicle = {
+      date: '2026-12-26',
+      dynamicSections: [
+        {
+          kicker: 'Foco Principal',
+          title: 'Phoenix Suns 109-117 Dallas Mavericks — Remontada local',
+          body: 'El pívot **Cooper Flagg** rubricó una actuación destacada al liderar a los **Dallas Mavericks** con 41 puntos, 7 rebotes y 15 asistencias.',
+        },
+      ],
+    };
+    const cleaned = sanitizeNarrativePayloadCourtDistances(cachedChronicle);
+    expect(cleaned.dynamicSections[0].body).toContain('El alero **Cooper Flagg**');
+    expect(cleaned.dynamicSections[0].body).not.toContain('El pívot **Cooper Flagg**');
+  });
+});
+
+
+
+
+
 

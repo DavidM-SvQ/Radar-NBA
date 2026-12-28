@@ -30,6 +30,7 @@ import { TeamLogo } from '../NbaVisuals';
 import { FantasyBulkMovesSubTab } from './FantasyBulkMovesSubTab';
 import { FantasyExcludedGamesContent } from './FantasyExcludedGamesModal';
 import {
+  matchesFantasySearchQuery,
   normalizeRosterSlots,
   parseStoredFantasyState,
   stripPlayerFromAllRivals,
@@ -148,9 +149,10 @@ export function FantasyLeagueManagerModal({
     const q = normalizeSearchText(rosterSearchQuery);
     const list = enrichedCatalog.filter((x) => {
       if (!q) return true;
-      return normalizeSearchText(
+      const hay = normalizeSearchText(
         `${x.player.name} ${x.player.teamAbbr} ${x.player.position}`
-      ).includes(q);
+      );
+      return matchesFantasySearchQuery(hay, q);
     });
     return list
       .sort((a, b) => b.stats.seasonAvgFpts - a.stats.seasonAvgFpts)
@@ -161,9 +163,10 @@ export function FantasyLeagueManagerModal({
     const q = normalizeSearchText(rivalSearchQuery);
     const list = enrichedCatalog.filter((x) => {
       if (!q) return true;
-      return normalizeSearchText(
+      const hay = normalizeSearchText(
         `${x.player.name} ${x.player.teamAbbr} ${x.player.position}`
-      ).includes(q);
+      );
+      return matchesFantasySearchQuery(hay, q);
     });
     return list
       .sort((a, b) => b.stats.seasonAvgFpts - a.stats.seasonAvgFpts)

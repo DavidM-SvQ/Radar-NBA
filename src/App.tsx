@@ -515,7 +515,7 @@ export default function App() {
     nonce: number;
   } | null>(null);
   const [preselectStandingsNav, setPreselectStandingsNav] = useState<{
-    tab: 'standings' | 'interconf' | 'playoffs' | 'sos_fatigue';
+    tab: 'standings' | 'interconf' | 'playoffs' | 'sos_fatigue' | 'lineal_titles';
     focusTeamAbbr?: string | null;
     nonce: number;
   } | null>(null);
@@ -2587,6 +2587,14 @@ export default function App() {
                 injuriesData={injuriesData}
                 layoutConfig={gamedayLayoutConfig}
                 onRecordRecentGame={handleRecordRecentGame}
+                onOpenLinealTitlesHub={() => {
+                  setPreselectStandingsNav({
+                    tab: 'lineal_titles',
+                    focusTeamAbbr: null,
+                    nonce: Date.now(),
+                  });
+                  handleNavigateSection('standings');
+                }}
                 shortcutsBlocked={
                   commandPaletteOpen || shortcutsHelpOpen || isInspectorOpen
                 }
@@ -2619,6 +2627,7 @@ export default function App() {
             ) : activeSection === 'standings' ? (
               <StandingsPlayoffsHubView
                 teams={teams}
+                players={players}
                 seasonLabel={
                   selectedSeasonTokens.length === 1
                     ? selectedSeasonTokens[0] === '2027'
@@ -3198,6 +3207,14 @@ export default function App() {
               onNavigateSosFatigue={() => {
                 setPreselectStandingsNav({
                   tab: 'sos_fatigue',
+                  focusTeamAbbr: null,
+                  nonce: Date.now(),
+                });
+                handleNavigateSection('standings');
+              }}
+              onNavigateLinealTitles={() => {
+                setPreselectStandingsNav({
+                  tab: 'lineal_titles',
                   focusTeamAbbr: null,
                   nonce: Date.now(),
                 });

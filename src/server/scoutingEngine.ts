@@ -65,6 +65,7 @@ export function createScoutingEngine(deps: ScoutingEngineDeps) {
   const {
     evaluateSlateChronicleReadiness,
     buildGameDayChroniclePayload,
+    hydrateChroniclePayloadBenchmarks,
     startAutoDailyChronicleScheduler,
   } = createScoutingDailyChronicle(deps, {
     fetchLeagueScheduleGames,
@@ -243,7 +244,93 @@ export function createScoutingEngine(deps: ScoutingEngineDeps) {
       })
     );
 
-    return buildGameDayShotMapFromGames(targetDate, matchups.length, collected);
+    const rawDayMap = buildGameDayShotMapFromGames(targetDate, matchups.length, collected);
+    return hydrateGameDayShotMapPlayerPoints(rawDayMap);
+  }
+
+  async function hydrateGameDayShotMapPlayerPoints(
+    payload: GameDayShotMapPayload
+  ): Promise<GameDayShotMapPayload> {
+    if (!payload || !Array.isArray(payload.players) || payload.players.length === 0) {
+      return payload;
+    }
+    const needsPlayers = payload.players.some((p) => typeof p.gamePts !== "number");
+    const needsTeams = payload.teams.some((t) => typeof t.gamePts !== "number");
+    if (!needsPlayers && !needsTeams) return payload;
+
+    const eventIds = Array.from(
+      new Set(
+        payload.players
+          .map((p) => String(p.eventId || "").trim())
+          .filter(Boolean)
+      )
+    );
+    const ptsByEventPlayer = new Map<string, number>();
+    const ptsByEventTeamName = new Map<string, number>();
+    const ptsByEventTeam = new Map<string, number>();
+
+    await Promise.all(
+      eventIds.map(async (eid) => {
+        try {
+          const archived = await readArchivedGameBoxscore(eid);
+          let box = archived?.boxscore;
+          if (!box) {
+            box = await Promise.race([
+              buildGameOfficialReportData(eid, false).catch(() => null),
+              new Promise((resolve) => setTimeout(() => resolve(null), 2200)),
+            ]);
+          }
+          if (!box) return;
+          for (const side of [box.away, box.home]) {
+            if (!side) continue;
+            const abbr = String(side.abbr || "").toUpperCase();
+            if (abbr && Number.isFinite(Number(side.score))) {
+              ptsByEventTeam.set(`${eid}:${abbr}`, Number(side.score));
+            }
+            const roster = [
+              ...(Array.isArray(side.starters) ? side.starters : []),
+              ...(Array.isArray(side.bench) ? side.bench : []),
+            ];
+            for (const pl of roster) {
+              const pts = Number(pl?.points);
+              if (!Number.isFinite(pts)) continue;
+              const pid = String(pl?.playerId || "").trim();
+              if (pid) ptsByEventPlayer.set(`${eid}:${pid}`, pts);
+              const shortN = String(pl?.shortName || pl?.name || "").trim().toLowerCase();
+              if (abbr && shortN) ptsByEventTeamName.set(`${eid}:${abbr}:${shortN}`, pts);
+            }
+          }
+        } catch {
+          // Graceful fallback to FG points
+        }
+      })
+    );
+
+    const hydratedPlayers = payload.players.map((p) => {
+      if (typeof p.gamePts === "number") return p;
+      const eid = String(p.eventId || "").trim();
+      const pid = String(p.playerId || "").trim();
+      const abbr = String(p.teamAbbr || "").toUpperCase();
+      const pName = String(p.playerName || "").trim().toLowerCase();
+      const found =
+        ptsByEventPlayer.get(`${eid}:${pid}`) ??
+        ptsByEventTeamName.get(`${eid}:${abbr}:${pName}`);
+      return typeof found === "number" ? { ...p, gamePts: found } : p;
+    });
+
+    const hydratedTeams = payload.teams.map((t) => {
+      if (typeof t.gamePts === "number") return t;
+      const eid = String(t.eventId || "").trim();
+      const abbr = String(t.teamAbbr || "").toUpperCase();
+      const found = ptsByEventTeam.get(`${eid}:${abbr}`);
+      return typeof found === "number" ? { ...t, gamePts: found } : t;
+    });
+
+    return {
+      ...payload,
+      players: hydratedPlayers,
+      teams: hydratedTeams,
+    };
   }
 
   return {
@@ -251,8 +338,10 @@ export function createScoutingEngine(deps: ScoutingEngineDeps) {
     buildGameNarrativePayload,
     buildDeterministicGameNarrative,
     buildGameDayChroniclePayload,
+    hydrateChroniclePayloadBenchmarks,
     buildGameShotMapPayload,
     buildGameDayShotMapPayload,
+    hydrateGameDayShotMapPlayerPoints,
     evaluateSlateChronicleReadiness,
     startAutoDailyChronicleScheduler,
     fetchLeagueScheduleGames,

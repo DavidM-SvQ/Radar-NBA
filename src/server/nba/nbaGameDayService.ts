@@ -4,6 +4,7 @@ import { detectHeroicClinchersForMatchups } from "../nbaAdvancedStatsService.ts"
 import { translateHeroicShotActionCompactEs } from "../../utils/heroicPlayEs.ts";
 import { getPlayerPriorCareerBaseline } from "../nbaCareerHistoryService.ts";
 import { quantizeDynamicThreshold } from "../../utils/autoStreaksConfig.ts";
+import { computeSeasonLinealTitles } from "../../utils/linealTitleTracker.ts";
 import {
   getAutoStreaksConfig,
   getGamedayThresholdsConfig,
@@ -14,6 +15,7 @@ import {
 import {
   compileUnifiedPlayerStreakRules,
   diffDaysIso,
+  evaluateBestDynamicPlayerStreak,
   evaluateBrokenCareerHighs,
   getPlayerBiosMap,
   getUnifiedTeamWinLossStreakConfig,
@@ -849,84 +851,77 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
       }
     }
     if (isExhibitionGame || nightIdx < 0) continue;
+    const gamesFromNightDesc = p.games.slice(nightIdx);
     const olderChrono = p.games.slice(nightIdx + 1);
     let bestPlayerShift: any = null;
     let bestPlayerPriority = 999;
+    let bestPlayerScore = -1;
     for (const sr of compiledGamedayStreakRules) {
-      let priorCount = 0;
-      const vals: number[] = [];
-      for (const og of olderChrono) {
-        if (sr.check(og)) {
-          priorCount++;
-          vals.push(sr.val(og));
-        } else {
-          break;
-        }
-      }
       const hitTonight = sr.check(g);
       let candidateShift: any = null;
-      if (hitTonight && priorCount + 1 >= sr.requiredGames) {
-        const allVals = [sr.val(g), ...vals];
-        const rawExt = sr.isUpperBound ? Math.max(...allVals) : Math.min(...allVals);
-        const exactThr = sr.isBinary
-          ? sr.rule.threshold
-          : sr.isUpperBound
-          ? Math.min(sr.rule.threshold, quantizeDynamicThreshold(rawExt, sr.rule.metricId, sr.rule.operator))
-          : Math.max(sr.rule.threshold, quantizeDynamicThreshold(rawExt, sr.rule.metricId, sr.rule.operator));
-        const tonightVal = sr.val(g);
-        const tonightDisplay = sr.isBinary
-          ? `${tonightVal >= 1 ? "Sí" : "No"}`
-          : `${Number.isInteger(tonightVal) ? tonightVal : round1(tonightVal)} ${sr.unit}`;
-        candidateShift = {
-          id: `${p.id}-${sr.rule.id}-ext`,
-          playerId: p.id,
-          playerName: p.name,
-          teamAbbr: nightTeamAbbr,
-          position: p.position,
-          opponentAbbr: g.opponentAbbr,
-          isHome: g.isHome,
-          status: "extended",
-          thresholdLabel: sr.formatCompactLabel(exactThr),
-          streakCount: priorCount + 1,
-          nightValueDisplay: tonightDisplay,
-          avgDuringStreak: round1(meanNums(allVals)),
-          unit: sr.unit,
-        };
-      } else if (!hitTonight && priorCount >= sr.requiredGames) {
-        const rawExt = sr.isUpperBound ? Math.max(...vals) : Math.min(...vals);
-        const exactThr = sr.isBinary
-          ? sr.rule.threshold
-          : sr.isUpperBound
-          ? Math.min(sr.rule.threshold, quantizeDynamicThreshold(rawExt, sr.rule.metricId, sr.rule.operator))
-          : Math.max(sr.rule.threshold, quantizeDynamicThreshold(rawExt, sr.rule.metricId, sr.rule.operator));
-        const tonightVal = sr.val(g);
-        const tonightDisplay = sr.isBinary
-          ? "No"
-          : `${Number.isInteger(tonightVal) ? tonightVal : round1(tonightVal)} ${sr.unit}`;
-        candidateShift = {
-          id: `${p.id}-${sr.rule.id}-brk`,
-          playerId: p.id,
-          playerName: p.name,
-          teamAbbr: nightTeamAbbr,
-          position: p.position,
-          opponentAbbr: g.opponentAbbr,
-          isHome: g.isHome,
-          status: "broken",
-          thresholdLabel: sr.formatCompactLabel(exactThr),
-          streakCount: priorCount,
-          nightValueDisplay: tonightDisplay,
-          avgDuringStreak: round1(meanNums(vals)),
-          unit: sr.unit,
-        };
+      let candidateScore = -1;
+      if (hitTonight) {
+        const dyn = evaluateBestDynamicPlayerStreak(gamesFromNightDesc, sr);
+        if (dyn) {
+          const tonightVal = sr.val(g);
+          const tonightDisplay = sr.isBinary
+            ? `${tonightVal >= 1 ? "Sí" : "No"}`
+            : `${Number.isInteger(tonightVal) ? tonightVal : round1(tonightVal)} ${sr.unit}`;
+          candidateScore = dyn.importanceScore;
+          candidateShift = {
+            id: `${p.id}-${sr.rule.id}-ext`,
+            playerId: p.id,
+            playerName: p.name,
+            teamAbbr: nightTeamAbbr,
+            position: p.position,
+            opponentAbbr: g.opponentAbbr,
+            isHome: g.isHome,
+            status: "extended",
+            thresholdLabel: sr.formatCompactLabel(dyn.exactThreshold),
+            streakCount: dyn.run,
+            nightValueDisplay: tonightDisplay,
+            avgDuringStreak: round1(meanNums(dyn.vals)),
+            unit: sr.unit,
+            _importanceScore: dyn.importanceScore,
+          };
+        }
+      } else {
+        const dynBroken = evaluateBestDynamicPlayerStreak(olderChrono, sr);
+        if (dynBroken) {
+          const tonightVal = sr.val(g);
+          const tonightDisplay = sr.isBinary
+            ? "No"
+            : `${Number.isInteger(tonightVal) ? tonightVal : round1(tonightVal)} ${sr.unit}`;
+          candidateScore = dynBroken.importanceScore;
+          candidateShift = {
+            id: `${p.id}-${sr.rule.id}-brk`,
+            playerId: p.id,
+            playerName: p.name,
+            teamAbbr: nightTeamAbbr,
+            position: p.position,
+            opponentAbbr: g.opponentAbbr,
+            isHome: g.isHome,
+            status: "broken",
+            thresholdLabel: sr.formatCompactLabel(dynBroken.exactThreshold),
+            streakCount: dynBroken.run,
+            nightValueDisplay: tonightDisplay,
+            avgDuringStreak: round1(meanNums(dynBroken.vals)),
+            unit: sr.unit,
+            _importanceScore: dynBroken.importanceScore,
+          };
+        }
       }
       if (candidateShift) {
         if (
           !bestPlayerShift ||
-          candidateShift.streakCount > bestPlayerShift.streakCount ||
-          (candidateShift.streakCount === bestPlayerShift.streakCount && sr.priority < bestPlayerPriority)
+          candidateScore > bestPlayerScore + 1e-6 ||
+          (Math.abs(candidateScore - bestPlayerScore) <= 1e-6 &&
+            (candidateShift.streakCount > bestPlayerShift.streakCount ||
+              (candidateShift.streakCount === bestPlayerShift.streakCount && sr.priority < bestPlayerPriority)))
         ) {
           bestPlayerShift = candidateShift;
           bestPlayerPriority = sr.priority;
+          bestPlayerScore = candidateScore;
         }
       }
     }
@@ -943,7 +938,10 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
   });
   slumps.sort((a, b) => a.ptsDelta - b.ptsDelta);
   roleShifts.sort((a, b) => b.minutesDelta + b.usgDelta * 0.6 - (a.minutesDelta + a.usgDelta * 0.6));
-  streakShifts.sort((a, b) => b.streakCount - a.streakCount);
+  streakShifts.sort((a, b) => (b._importanceScore ?? b.streakCount) - (a._importanceScore ?? a.streakCount));
+  for (const st of streakShifts) {
+    delete st._importanceScore;
+  }
   const rawMatchups = [];
   const recordUpTo = (tm) => {
     const sl = tm.games.filter((x) => x.seasonLabel === seasonLabel && x.date.slice(0, 10) <= selectedDate);
@@ -1202,6 +1200,15 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
   const avgPace = gamesCount > 0 ? round1(meanNums(matchups.map((m) => m.pace))) : 99.6;
   const isExhibitionSlate = matchups.length > 0 && matchups.every((m) => Boolean(m.isExhibition));
   const specialEventLabel = specialGamesForDate[0]?.competitionLabel || undefined;
+  const linealTitles =
+    seasonLabel === "2026-27"
+      ? computeSeasonLinealTitles({
+          teams2027: full.s2027?.teamsByAbbr?.values() || [],
+          teams2026: full.s2026?.teamsByAbbr?.values() || [],
+          selectedDate,
+          seasonLabel: "2026-27",
+        })
+      : null;
   return {
     generatedAt: (new Date()).toISOString(),
     dataSource: full.s2027.dataSource,
@@ -1229,6 +1236,7 @@ async function getGameDayPayload(requestedDate, forceRefresh = false) {
     roleShifts: roleShifts.slice(0, 12),
     streakShifts: streakShifts.slice(0, 16),
     liveOrScheduledToday,
+    linealTitles,
   };
 }
 
@@ -1335,9 +1343,25 @@ async function getGamedayThresholdsSeasonCounts(rawConfig) {
   };
 }
 
+async function getLinealTitlesForDate(
+  selectedDate,
+  seasonLabel = "2026-27",
+  forceRefresh = false
+) {
+  if (seasonLabel !== "2026-27") return null;
+  const full = await getFullLeagueMemory(forceRefresh);
+  return computeSeasonLinealTitles({
+    teams2027: full.s2027?.teamsByAbbr?.values() || [],
+    teams2026: full.s2026?.teamsByAbbr?.values() || [],
+    selectedDate,
+    seasonLabel: "2026-27",
+  });
+}
+
 export {
   buildIndividualMatchupKeys,
   getAvailableGameDayDates,
   getGameDayPayload,
   getGamedayThresholdsSeasonCounts,
+  getLinealTitlesForDate,
 };

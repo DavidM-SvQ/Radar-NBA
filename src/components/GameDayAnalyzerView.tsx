@@ -48,6 +48,7 @@ import {
 import { GameDayAlertsSection } from './gameday/GameDayAlertsSection';
 import { GameDayMatchupsSection } from './gameday/GameDayMatchupsSection';
 import { GameDayPerformanceSection } from './gameday/GameDayPerformanceSection';
+import { GameDayLinealTitlesSection } from './gameday/GameDayLinealTitlesSection';
 import { SmoothUpdateRegion } from './StickyTableScrollContainer';
 import { SectionErrorBoundary } from './SectionErrorBoundary';
 import { isEditableKeyboardTarget } from '../utils/keyboardShortcuts';
@@ -82,6 +83,7 @@ interface GameDayAnalyzerViewProps {
   onRecordRecentGame?: (
     entry: Omit<Extract<RecentHistoryEntry, { kind: 'game' }>, 'key' | 'visitedAt'>
   ) => void;
+  onOpenLinealTitlesHub?: () => void;
   shortcutsBlocked?: boolean;
 }
 
@@ -102,6 +104,7 @@ export function GameDayAnalyzerView({
   injuriesData = null,
   layoutConfig,
   onRecordRecentGame,
+  onOpenLinealTitlesHub,
   shortcutsBlocked = false,
 }: GameDayAnalyzerViewProps) {
   const injuriesIndex = useMemo(
@@ -147,7 +150,7 @@ export function GameDayAnalyzerView({
 
   // Mobile section sub-tabs
   const [mobileSectionTab, setMobileSectionTab] = useState<
-    'all' | 'alerts' | 'games' | 'performance' | 'previews'
+    'all' | 'alerts' | 'games' | 'performance' | 'titles' | 'previews'
   >('all');
 
   // Global Daily Chronicle (folded by default every morning) + Match Report Modal state
@@ -562,13 +565,15 @@ export function GameDayAnalyzerView({
     const map = new Map<GamedaySectionId, string>();
     let idx = 0;
     for (const id of orderedVisibleSections) {
+      if (id === 'king_and_potato' && !data?.linealTitles) continue;
+      if (id === 'next_day_previews' && !nextDaySlate) continue;
       if (GAMEDAY_SECTION_META[id].supportsNumbering) {
         idx += 1;
         map.set(id, `0${idx}`);
       }
     }
     return map;
-  }, [orderedVisibleSections]);
+  }, [orderedVisibleSections, data?.linealTitles, nextDaySlate]);
 
   useEffect(() => {
     const visibleSet = new Set(orderedVisibleSections);
@@ -576,11 +581,12 @@ export function GameDayAnalyzerView({
       (mobileSectionTab === 'alerts' && !visibleSet.has('alerts_table')) ||
       (mobileSectionTab === 'games' && !visibleSet.has('matchups')) ||
       (mobileSectionTab === 'performance' && !visibleSet.has('performance_table')) ||
+      (mobileSectionTab === 'titles' && (!visibleSet.has('king_and_potato') || !data?.linealTitles)) ||
       (mobileSectionTab === 'previews' && (!visibleSet.has('next_day_previews') || !nextDaySlate))
     ) {
       setMobileSectionTab('all');
     }
-  }, [orderedVisibleSections, mobileSectionTab, nextDaySlate]);
+  }, [orderedVisibleSections, mobileSectionTab, data?.linealTitles, nextDaySlate]);
 
   const dateAlerts = useMemo(() => alertsData?.alerts || [], [alertsData]);
 
@@ -680,6 +686,7 @@ export function GameDayAnalyzerView({
     if (mobileSectionTab === 'alerts') return id !== 'alerts_table';
     if (mobileSectionTab === 'games') return id !== 'matchups';
     if (mobileSectionTab === 'performance') return id !== 'performance_table';
+    if (mobileSectionTab === 'titles') return id !== 'king_and_potato';
     if (mobileSectionTab === 'previews') return id !== 'next_day_previews';
     return false;
   };
@@ -935,7 +942,7 @@ export function GameDayAnalyzerView({
           {(() => {
             const visibleSet = new Set(orderedVisibleSections);
             const mobileTabs: Array<{
-              id: 'all' | 'alerts' | 'games' | 'performance' | 'previews';
+              id: 'all' | 'alerts' | 'games' | 'performance' | 'titles' | 'previews';
               label: string;
             }> = [{ id: 'all', label: 'Todo' }];
             if (visibleSet.has('alerts_table')) {
@@ -948,6 +955,12 @@ export function GameDayAnalyzerView({
               mobileTabs.push({
                 id: 'performance',
                 label: `Rendimiento (${unifiedPerformanceRows.length})`,
+              });
+            }
+            if (visibleSet.has('king_and_potato') && data.linealTitles) {
+              mobileTabs.push({
+                id: 'titles',
+                label: 'Rey y Patata',
               });
             }
             if (visibleSet.has('next_day_previews') && nextDaySlate) {
@@ -1209,9 +1222,25 @@ export function GameDayAnalyzerView({
               );
             }
 
+            if (sectionId === 'king_and_potato') {
+              if (!data.linealTitles) return null;
+              const secNum = visibleSectionNumberMap.get('king_and_potato') || '05';
+              return (
+                <GameDayLinealTitlesSection
+                  key={sectionId}
+                  linealTitles={data.linealTitles}
+                  sectionNumber={secNum}
+                  hiddenOnMobile={isSectionHiddenOnMobile(sectionId)}
+                  onInspectEntity={onInspectEntity}
+                  onOpenReport={handleSetReportEventId}
+                  onOpenLinealTitlesHub={onOpenLinealTitlesHub}
+                />
+              );
+            }
+
             if (sectionId === 'next_day_previews') {
               if (!nextDaySlate) return null;
-              const secNum = visibleSectionNumberMap.get('next_day_previews') || '05';
+              const secNum = visibleSectionNumberMap.get('next_day_previews') || '06';
               return (
                 <div
                   key={sectionId}

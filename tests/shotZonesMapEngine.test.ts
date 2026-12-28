@@ -268,4 +268,149 @@ describe('shotZonesMapEngine', () => {
     expect(arcRel.bestTeam?.teamAbbr).toBe('GSW');
     expect(arcRel.bestTeam?.eventId).toBe('0022600002');
   });
+
+  it('returns Top 5 players and teams per zone in Absolute (tie-break by fgPct) and Relative (with low-sample backfill)', () => {
+    const shotsGame1 = [
+      // McCain 5/7 = 71.4% (15 pts) -> #1 Absolute & #1 Relative
+      ...Array.from({ length: 5 }, () =>
+        makeShot({ playerId: 'p1', playerName: 'J. McCain', teamAbbr: 'OKC', zoneId: 'aboveBreak3', ptsValue: 3, made: true })
+      ),
+      ...Array.from({ length: 2 }, () =>
+        makeShot({ playerId: 'p1', playerName: 'J. McCain', teamAbbr: 'OKC', zoneId: 'aboveBreak3', ptsValue: 3, made: false })
+      ),
+      // Tatum 5/11 = 45.5% (15 pts) -> tied in pts/fgm with McCain, loses on fgPct (#2 Absolute)
+      ...Array.from({ length: 5 }, () =>
+        makeShot({ playerId: 'p2', playerName: 'J. Tatum', teamAbbr: 'BOS', zoneId: 'aboveBreak3', ptsValue: 3, made: true })
+      ),
+      ...Array.from({ length: 6 }, () =>
+        makeShot({ playerId: 'p2', playerName: 'J. Tatum', teamAbbr: 'BOS', zoneId: 'aboveBreak3', ptsValue: 3, made: false })
+      ),
+      // Pritchard 3/5 = 60.0% (9 pts) -> qualifies in relative (>=4 FGA), #2 Relative, #3 Absolute
+      ...Array.from({ length: 3 }, () =>
+        makeShot({ playerId: 'p3', playerName: 'P. Pritchard', teamAbbr: 'BOS', zoneId: 'aboveBreak3', ptsValue: 3, made: true })
+      ),
+      ...Array.from({ length: 2 }, () =>
+        makeShot({ playerId: 'p3', playerName: 'P. Pritchard', teamAbbr: 'BOS', zoneId: 'aboveBreak3', ptsValue: 3, made: false })
+      ),
+      // White 2/4 = 50.0% (6 pts) -> qualifies in relative (>=4 FGA)
+      ...Array.from({ length: 2 }, () =>
+        makeShot({ playerId: 'p4', playerName: 'D. White', teamAbbr: 'BOS', zoneId: 'aboveBreak3', ptsValue: 3, made: true })
+      ),
+      ...Array.from({ length: 2 }, () =>
+        makeShot({ playerId: 'p4', playerName: 'D. White', teamAbbr: 'BOS', zoneId: 'aboveBreak3', ptsValue: 3, made: false })
+      ),
+      // Hauser 1/1 = 100.0% (3 pts) -> low sample (<4 FGA), #5 backfill in Relative and #5 in Absolute
+      makeShot({ playerId: 'p5', playerName: 'S. Hauser', teamAbbr: 'BOS', zoneId: 'aboveBreak3', ptsValue: 3, made: true }),
+      // Extra player with 1/2 (3 pts) -> should be excluded as #6
+      makeShot({ playerId: 'p6', playerName: 'C. Wallace', teamAbbr: 'OKC', zoneId: 'aboveBreak3', ptsValue: 3, made: true }),
+      makeShot({ playerId: 'p6', playerName: 'C. Wallace', teamAbbr: 'OKC', zoneId: 'aboveBreak3', ptsValue: 3, made: false }),
+    ];
+
+    const g = buildGameShotMapFromShots(
+      {
+        eventId: '0022600999',
+        gameDate: '2026-12-25',
+        awayAbbr: 'OKC',
+        homeAbbr: 'BOS',
+        awayScore: 112,
+        homeScore: 108,
+        source: 'nba_pbp',
+      },
+      shotsGame1
+    );
+
+    const dayMap = buildGameDayShotMapFromGames('2026-12-25', 1, [
+      { shotMap: g, awayScore: 112, homeScore: 108 },
+    ]);
+
+    const absArc = computeGameDayZoneDominators(dayMap, 'absolute').find((d) => d.zoneId === 'aboveBreak3')!;
+    expect(absArc.topPlayers).toHaveLength(5);
+    expect(absArc.topPlayers.map((p) => p.playerName)).toEqual([
+      'J. McCain',
+      'J. Tatum',
+      'P. Pritchard',
+      'D. White',
+      'S. Hauser',
+    ]);
+    expect(absArc.topTeams).toHaveLength(2);
+    expect(absArc.topTeams[0].teamAbbr).toBe('BOS'); // 33 pts > OKC 18 pts
+
+    const relArc = computeGameDayZoneDominators(dayMap, 'relative').find((d) => d.zoneId === 'aboveBreak3')!;
+    expect(relArc.topPlayers).toHaveLength(5);
+    // Qualified (>=4 FGA) ranked first: McCain (71.4%), Pritchard (60%), White (50%), Tatum (45.5%); then 100% low sample Hauser tagged isFallbackSample
+    expect(relArc.topPlayers.map((p) => p.playerName)).toEqual([
+      'J. McCain',
+      'P. Pritchard',
+      'D. White',
+      'J. Tatum',
+      'S. Hauser',
+    ]);
+    expect(relArc.topPlayers[0].isFallbackSample).toBe(false);
+    expect(relArc.topPlayers[4].isFallbackSample).toBe(true);
+  });
+
+  it('detects exact top ties and breaks ties by highest total game points (e.g. multiple 1/1 in rightCorner3)', () => {
+    const g1 = buildGameShotMapFromShots(
+      {
+        eventId: '0022600010',
+        gameDate: '2026-12-25',
+        awayAbbr: 'SAS',
+        homeAbbr: 'NYK',
+        awayScore: 105,
+        homeScore: 102,
+        source: 'nba_pbp',
+      },
+      [
+        makeShot({ playerId: 'p1', playerName: 'D. Vassell', teamAbbr: 'SAS', zoneId: 'rightCorner3', ptsValue: 3, made: true }),
+        makeShot({ playerId: 'p2', playerName: 'T. Harris', teamAbbr: 'SAS', zoneId: 'rightCorner3', ptsValue: 3, made: true }),
+      ]
+    );
+
+    const g2 = buildGameShotMapFromShots(
+      {
+        eventId: '0022600012',
+        gameDate: '2026-12-25',
+        awayAbbr: 'PHI',
+        homeAbbr: 'LAL',
+        awayScore: 126,
+        homeScore: 104,
+        source: 'nba_pbp',
+      },
+      [
+        makeShot({ playerId: 'p3', playerName: 'L. James', teamAbbr: 'PHI', zoneId: 'rightCorner3', ptsValue: 3, made: true }),
+        makeShot({ playerId: 'p4', playerName: 'M. Thybulle', teamAbbr: 'LAL', zoneId: 'rightCorner3', ptsValue: 3, made: true }),
+        makeShot({ playerId: 'p5', playerName: 'A. Simons', teamAbbr: 'PHI', zoneId: 'rightCorner3', ptsValue: 3, made: true }),
+        makeShot({ playerId: 'p6', playerName: 'L. Ball', teamAbbr: 'PHI', zoneId: 'rightCorner3', ptsValue: 3, made: true }),
+      ]
+    );
+
+    const dayMap = buildGameDayShotMapFromGames('2026-12-25', 2, [
+      { shotMap: g1, awayScore: 105, homeScore: 102 },
+      { shotMap: g2, awayScore: 126, homeScore: 104 },
+    ]);
+
+    // Simulate official boxscore gamePts hydration (including FTs)
+    const ptsMap: Record<string, number> = {
+      p1: 15, // Vassell
+      p2: 7,  // Harris
+      p3: 22, // LeBron
+      p4: 13, // Thybulle
+      p5: 19, // Simons
+      p6: 21, // LaMelo
+    };
+    dayMap.players = dayMap.players.map((p) => ({ ...p, gamePts: ptsMap[p.playerId] }));
+
+    const rcAbs = computeGameDayZoneDominators(dayMap, 'absolute').find((d) => d.zoneId === 'rightCorner3')!;
+    expect(rcAbs.playerTieCountAtTop).toBe(6);
+    expect(rcAbs.bestPlayer?.playerName).toBe('L. James');
+    expect(rcAbs.topPlayers.map((p) => p.playerName)).toEqual([
+      'L. James',
+      'L. Ball',
+      'A. Simons',
+      'D. Vassell',
+      'M. Thybulle',
+    ]);
+    expect(rcAbs.topPlayers[0].isTiedAtTop).toBe(true);
+    expect(rcAbs.topPlayers[0].gamePts).toBe(22);
+  });
 });

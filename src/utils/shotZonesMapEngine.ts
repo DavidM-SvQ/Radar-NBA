@@ -723,11 +723,13 @@ export interface ZoneTeamLeader {
   fga: number;
   fgPct: number;
   pts: number;
+  gamePts?: number;
   eventId?: string;
   opponentAbbr?: string;
   matchupLabel?: string;
   scoreDisplay?: string;
   isFallbackSample?: boolean;
+  isTiedAtTop?: boolean;
 }
 
 export interface ZonePlayerLeader {
@@ -738,10 +740,12 @@ export interface ZonePlayerLeader {
   fga: number;
   fgPct: number;
   pts: number;
+  gamePts?: number;
   eventId?: string;
   opponentAbbr?: string;
   matchupLabel?: string;
   isFallbackSample?: boolean;
+  isTiedAtTop?: boolean;
 }
 
 export interface GameZoneDominatorRow {
@@ -760,6 +764,10 @@ export interface GameDayZoneDominatorRow {
   minPlayerFga: number;
   bestTeam: ZoneTeamLeader | null;
   bestPlayer: ZonePlayerLeader | null;
+  topTeams: ZoneTeamLeader[];
+  topPlayers: ZonePlayerLeader[];
+  teamTieCountAtTop: number;
+  playerTieCountAtTop: number;
 }
 
 function getRelativeMinFga(zoneId: ShotZoneId, scope: 'game_team' | 'game_player' | 'day_team' | 'day_player'): number {
@@ -770,29 +778,78 @@ function getRelativeMinFga(zoneId: ShotZoneId, scope: 'game_team' | 'game_player
   return isCorner ? 2 : 4;
 }
 
-function pickLeader<T extends { fgm: number; fga: number; fgPct: number; pts: number }>(
+type CandidateComparable = {
+  fgm: number;
+  fga: number;
+  fgPct: number;
+  pts: number;
+  gamePts?: number;
+  _totalFga?: number;
+};
+
+function pickTopCandidates<T extends CandidateComparable>(
+  candidates: T[],
+  mode: ShotDominatorMode,
+  minFgaForRelative: number,
+  limit = 5
+): { items: Array<T & { isFallbackSample?: boolean; isTiedAtTop?: boolean }>; tieCountAtTop: number } {
+  const withShots = candidates.filter((c) => c.fga > 0 && (mode === 'relative' || c.fgm > 0));
+  if (withShots.length === 0) return { items: [], tieCountAtTop: 0 };
+
+  const cmpZone =
+    mode === 'absolute'
+      ? (a: T, b: T) => b.pts - a.pts || b.fgm - a.fgm || b.fgPct - a.fgPct || a.fga - b.fga
+      : (a: T, b: T) => b.fgPct - a.fgPct || b.fgm - a.fgm || a.fga - b.fga || b.pts - a.pts;
+
+  const cmpWithTieBreak = (a: T, b: T) =>
+    cmpZone(a, b) ||
+    (b.gamePts ?? 0) - (a.gamePts ?? 0) ||
+    (b._totalFga ?? 0) - (a._totalFga ?? 0);
+
+  if (mode === 'absolute') {
+    const sorted = [...withShots].sort(cmpWithTieBreak);
+    const leader = sorted[0];
+    const tieCountAtTop = sorted.filter((c) => cmpZone(c, leader) === 0).length;
+    const items = sorted.slice(0, limit).map((item) => ({
+      ...item,
+      isFallbackSample: false,
+      isTiedAtTop: tieCountAtTop > 1 && cmpZone(item, leader) === 0,
+    }));
+    return { items, tieCountAtTop };
+  }
+
+  // Relative mode: rank candidates meeting minimum attempts first; backfill remaining slots cleanly with low-sample entries tagged isFallbackSample: true
+  const qualified = withShots
+    .filter((c) => c.fga >= minFgaForRelative)
+    .sort(cmpWithTieBreak)
+    .map((item) => ({ ...item, isFallbackSample: false }));
+  const lowSample = withShots
+    .filter((c) => c.fga < minFgaForRelative)
+    .sort(cmpWithTieBreak)
+    .map((item) => ({ ...item, isFallbackSample: true }));
+
+  const primaryPool = qualified.length > 0 ? qualified : lowSample;
+  const leader = primaryPool[0];
+  const tieCountAtTop = leader
+    ? primaryPool.filter((c) => cmpZone(c, leader) === 0).length
+    : 0;
+  const combined = [...qualified, ...lowSample].slice(0, limit).map((item) => ({
+    ...item,
+    isTiedAtTop:
+      tieCountAtTop > 1 &&
+      Boolean(leader) &&
+      item.isFallbackSample === leader.isFallbackSample &&
+      cmpZone(item, leader) === 0,
+  }));
+  return { items: combined, tieCountAtTop };
+}
+
+function pickLeader<T extends CandidateComparable>(
   candidates: T[],
   mode: ShotDominatorMode,
   minFgaForRelative: number
-): (T & { isFallbackSample?: boolean }) | null {
-  const withShots = candidates.filter((c) => c.fga > 0 && (mode === 'relative' || c.fgm > 0));
-  if (withShots.length === 0) return null;
-
-  if (mode === 'absolute') {
-    const sorted = [...withShots].sort(
-      (a, b) => b.pts - a.pts || b.fgm - a.fgm || b.fgPct - a.fgPct || a.fga - b.fga
-    );
-    return { ...sorted[0], isFallbackSample: false };
-  }
-
-  // Relative mode: prioritize candidates meeting minimum attempts; fallback gracefully if none qualifies
-  const qualified = withShots.filter((c) => c.fga >= minFgaForRelative);
-  const pool = qualified.length > 0 ? qualified : withShots;
-  const isFallbackSample = qualified.length === 0;
-  const sorted = [...pool].sort(
-    (a, b) => b.fgPct - a.fgPct || b.fgm - a.fgm || b.fga - a.fga || b.pts - a.pts
-  );
-  return { ...sorted[0], isFallbackSample };
+): (T & { isFallbackSample?: boolean; isTiedAtTop?: boolean }) | null {
+  return pickTopCandidates(candidates, mode, minFgaForRelative, 1).items[0] ?? null;
 }
 
 export function computeGameZoneDominators(
@@ -919,14 +976,25 @@ export function computeGameDayZoneDominators(
     const minTeamFga = getRelativeMinFga(zoneId, 'day_team');
     const minPlayerFga = getRelativeMinFga(zoneId, 'day_player');
 
-    const teamCandidates: ZoneTeamLeader[] = payload.teams.map((t) => {
+    const teamCandidates: Array<ZoneTeamLeader & { _totalFga?: number }> = payload.teams.map((t) => {
       const z = t.zones[zoneId];
+      let parsedScore: number | undefined;
+      if (typeof t.gamePts === 'number' && Number.isFinite(t.gamePts)) {
+        parsedScore = t.gamePts;
+      } else if (t.scoreDisplay && t.matchupLabel) {
+        const parts = t.scoreDisplay.split('-').map((n) => Number(n.trim()));
+        const isAway = t.matchupLabel.startsWith(`${t.teamAbbr} `);
+        const candidateScore = isAway ? parts[0] : parts[1];
+        if (Number.isFinite(candidateScore)) parsedScore = candidateScore;
+      }
       return {
         teamAbbr: t.teamAbbr,
         fgm: z.fgm,
         fga: z.fga,
         fgPct: z.fgPct,
         pts: z.pts,
+        gamePts: parsedScore ?? t.totalPts,
+        _totalFga: t.totalFga,
         eventId: t.eventId,
         opponentAbbr: t.opponentAbbr,
         matchupLabel: t.matchupLabel,
@@ -934,8 +1002,10 @@ export function computeGameDayZoneDominators(
       };
     });
 
-    const playerCandidates: ZonePlayerLeader[] = payload.players.map((p) => {
+    const playerCandidates: Array<ZonePlayerLeader & { _totalFga?: number }> = payload.players.map((p) => {
       const z = p.zones[zoneId];
+      const resolvedGamePts =
+        typeof p.gamePts === 'number' && Number.isFinite(p.gamePts) ? p.gamePts : p.totalPts;
       return {
         playerId: p.playerId,
         playerName: p.playerName,
@@ -944,18 +1014,40 @@ export function computeGameDayZoneDominators(
         fga: z.fga,
         fgPct: z.fgPct,
         pts: z.pts,
+        gamePts: resolvedGamePts,
+        _totalFga: p.totalFga,
         eventId: p.eventId,
         opponentAbbr: p.opponentAbbr,
         matchupLabel: p.matchupLabel,
       };
     });
 
+    const cleanTeamLeader = (raw: (ZoneTeamLeader & { _totalFga?: number }) | null | undefined): ZoneTeamLeader | null => {
+      if (!raw) return null;
+      const { _totalFga, ...rest } = raw;
+      return rest;
+    };
+    const cleanPlayerLeader = (raw: (ZonePlayerLeader & { _totalFga?: number }) | null | undefined): ZonePlayerLeader | null => {
+      if (!raw) return null;
+      const { _totalFga, ...rest } = raw;
+      return rest;
+    };
+
+    const teamRank = pickTopCandidates(teamCandidates, mode, minTeamFga, 5);
+    const playerRank = pickTopCandidates(playerCandidates, mode, minPlayerFga, 5);
+    const topTeams = teamRank.items.map((x) => cleanTeamLeader(x)!);
+    const topPlayers = playerRank.items.map((x) => cleanPlayerLeader(x)!);
+
     return {
       zoneId,
       minTeamFga,
       minPlayerFga,
-      bestTeam: pickLeader(teamCandidates, mode, minTeamFga),
-      bestPlayer: pickLeader(playerCandidates, mode, minPlayerFga),
+      bestTeam: topTeams[0] ?? null,
+      bestPlayer: topPlayers[0] ?? null,
+      topTeams,
+      topPlayers,
+      teamTieCountAtTop: teamRank.tieCountAtTop,
+      playerTieCountAtTop: playerRank.tieCountAtTop,
     };
   });
 }

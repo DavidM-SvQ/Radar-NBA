@@ -18,7 +18,7 @@ import {
   reportInflight,
   writeSharedPersistedNarrative,
 } from "./scoutingNarrativeCache.ts";
-import { extractTacticalRecapDigest, stripHtmlToPlainText } from "./scoutingTextAndSanitizers.ts";
+import { extractDirectQuotesFromRecap, extractTacticalRecapDigest, stripHtmlToPlainText } from "./scoutingTextAndSanitizers.ts";
 
 export function createScoutingDataFetchers(deps: any) {
   async function fetchLivePressContext(dateIso, forceRefresh = false) {
@@ -362,7 +362,7 @@ export function createScoutingDataFetchers(deps: any) {
   }
   async function fetchSlateEspnFullRecaps(gd: any, pressCtx: any, forceRefresh = false) {
     const matchups = Array.isArray(gd?.matchups) ? gd.matchups : [];
-    const digestsByEventId = new Map<string, { headline: string; digest: string; url: string; title: string }>();
+    const digestsByEventId = new Map<string, { headline: string; digest: string; directQuotes: string[]; url: string; title: string }>();
     const sources: Array<{ uri: string; title: string }> = [];
     if (matchups.length === 0) return { digestsByEventId, sources, fetchedCount: 0 };
 
@@ -381,10 +381,12 @@ export function createScoutingDataFetchers(deps: any) {
         const recap = await fetchEspnFullGameRecap(hintId, gd.selectedDate, m.away.abbr, m.home.abbr, forceRefresh).catch(() => null);
         if (recap && !timedOut) {
           const digest = extractTacticalRecapDigest(recap.storyText, 950);
+          const directQuotes = extractDirectQuotesFromRecap(recap.storyText, 3);
           if (digest || recap.headline) {
             digestsByEventId.set(m.eventId, {
               headline: recap.headline,
               digest,
+              directQuotes,
               url: recap.url,
               title: recap.title,
             });

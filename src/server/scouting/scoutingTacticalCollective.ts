@@ -10,6 +10,144 @@ function avgNums(vals: number[]): number {
   return sum / vals.length;
 }
 
+type ChalkboardStatKey = "paint" | "fastBreak" | "ptsOffTov" | "secondChance" | "bench";
+
+function computeSeasonBenchAvgByTeam(
+  allPlayers: any[],
+  seasonLabel = "2026-27"
+): Map<string, number> {
+  const byTeamGame = new Map<
+    string,
+    { teamAbbr: string; logs: Array<{ isStarter?: boolean; minutes: number; points: number }> }
+  >();
+
+  for (const p of allPlayers || []) {
+    for (const g of p?.games || []) {
+      const gSeason = String(g?.seasonLabel || "2026-27");
+      if (gSeason !== seasonLabel) continue;
+      const teamAbbr = String(g?.teamAbbr || p?.teamAbbr || "").toUpperCase();
+      const gameKeyId = String(g?.eventId || g?.date || "").slice(0, 20);
+      if (!teamAbbr || !gameKeyId) continue;
+      const key = `${teamAbbr}::${gameKeyId}`;
+      let bucket = byTeamGame.get(key);
+      if (!bucket) {
+        bucket = { teamAbbr, logs: [] };
+        byTeamGame.set(key, bucket);
+      }
+      bucket.logs.push({
+        isStarter: typeof g.isStarter === "boolean" ? g.isStarter : undefined,
+        minutes: Number(g.minutes || 0),
+        points: Number(g.points || 0),
+      });
+    }
+  }
+
+  const teamBenchVals = new Map<string, number[]>();
+  for (const { teamAbbr, logs } of byTeamGame.values()) {
+    if (logs.length === 0) continue;
+    const explicitStarters = logs.filter((l) => l.isStarter === true);
+    const hasExplicitBenchFlags = logs.some((l) => l.isStarter === false);
+    let starterSet: Set<any>;
+    if (explicitStarters.length === 5 || (explicitStarters.length > 0 && explicitStarters.length < 5 && hasExplicitBenchFlags)) {
+      starterSet = new Set(explicitStarters);
+    } else if (explicitStarters.length > 5) {
+      starterSet = new Set(
+        [...explicitStarters].sort((a, b) => b.minutes - a.minutes).slice(0, 5)
+      );
+    } else {
+      const picked = new Set(explicitStarters);
+      const rest = logs
+        .filter((l) => !picked.has(l) && l.isStarter !== false)
+        .sort((a, b) => b.minutes - a.minutes)
+        .slice(0, Math.max(0, 5 - explicitStarters.length));
+      for (const r of rest) picked.add(r);
+      starterSet = picked;
+    }
+
+    let benchPts = 0;
+    for (const l of logs) {
+      if (!starterSet.has(l)) benchPts += l.points;
+    }
+    const arr = teamBenchVals.get(teamAbbr) || [];
+    arr.push(benchPts);
+    teamBenchVals.set(teamAbbr, arr);
+  }
+
+  const result = new Map<string, number>();
+  for (const [abbr, vals] of teamBenchVals.entries()) {
+    if (vals.length > 0) {
+      result.set(abbr, round1(avgNums(vals)));
+    }
+  }
+  return result;
+}
+
+export function computeSeasonChalkboardBenchmarks(
+  full: any,
+  seasonLabel = "2026-27"
+): {
+  byTeamAbbr: Map<string, Record<ChalkboardStatKey, number | null>>;
+  nbaSeasonAvg: Record<ChalkboardStatKey, number | null>;
+} {
+  const teams = Array.isArray(full?.teams) ? full.teams : [];
+  const allPlayers = Array.isArray(full?.allPlayers) ? full.allPlayers : [];
+  const benchByTeam = computeSeasonBenchAvgByTeam(allPlayers, seasonLabel);
+
+  const byTeamAbbr = new Map<string, Record<ChalkboardStatKey, number | null>>();
+  const acc: Record<ChalkboardStatKey, number[]> = {
+    paint: [],
+    fastBreak: [],
+    ptsOffTov: [],
+    secondChance: [],
+    bench: [],
+  };
+
+  const positiveOrNull = (val: unknown): number | null => {
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? round1(n) : null;
+  };
+
+  for (const tm of teams) {
+    const abbr = String(tm?.abbreviation || tm?.abbr || "").toUpperCase();
+    if (!abbr) continue;
+    const adv = tm?.advanced || {};
+    const entry: Record<ChalkboardStatKey, number | null> = {
+      paint: positiveOrNull(adv.ptsPaint),
+      fastBreak: positiveOrNull(adv.ptsFastBreak),
+      ptsOffTov: positiveOrNull(adv.ptsOffTov),
+      secondChance: positiveOrNull(adv.pts2ndChance),
+      bench: benchByTeam.get(abbr) ?? positiveOrNull(adv.benchPts),
+    };
+    byTeamAbbr.set(abbr, entry);
+    for (const k of ["paint", "fastBreak", "ptsOffTov", "secondChance", "bench"] as ChalkboardStatKey[]) {
+      if (entry[k] !== null) acc[k].push(entry[k]!);
+    }
+  }
+
+  for (const [abbr, benchAvg] of benchByTeam.entries()) {
+    if (!byTeamAbbr.has(abbr)) {
+      byTeamAbbr.set(abbr, {
+        paint: null,
+        fastBreak: null,
+        ptsOffTov: null,
+        secondChance: null,
+        bench: benchAvg,
+      });
+      acc.bench.push(benchAvg);
+    }
+  }
+
+  const nbaSeasonAvg: Record<ChalkboardStatKey, number | null> = {
+    paint: acc.paint.length > 0 ? round1(avgNums(acc.paint)) : null,
+    fastBreak: acc.fastBreak.length > 0 ? round1(avgNums(acc.fastBreak)) : null,
+    ptsOffTov: acc.ptsOffTov.length > 0 ? round1(avgNums(acc.ptsOffTov)) : null,
+    secondChance: acc.secondChance.length > 0 ? round1(avgNums(acc.secondChance)) : null,
+    bench: acc.bench.length > 0 ? round1(avgNums(acc.bench)) : null,
+  };
+
+  return { byTeamAbbr, nbaSeasonAvg };
+}
+
 function resolveStartersVsBenchForSide(
   allPlayers: any[],
   eventId: string,
@@ -451,8 +589,53 @@ export function computeSlateTacticalCollective(
         }
       : null;
 
-  const chalkboardLeaders: any[] = [];
+  const seasonBenchmarks = computeSeasonChalkboardBenchmarks(
+    full,
+    String(gd?.seasonLabel || "2026-27")
+  );
+  const rowsWithRot = teamNightRows.filter((r) => r.hasRotData);
   const rowsWithBreakdown = teamNightRows.filter((r) => r.hasBreakdown);
+  const slateAvgByKey: Record<ChalkboardStatKey, number | undefined> = {
+    paint:
+      rowsWithBreakdown.length > 0
+        ? round1(avgNums(rowsWithBreakdown.map((r) => Number(r.paintPts || 0))))
+        : undefined,
+    fastBreak:
+      rowsWithBreakdown.length > 0
+        ? round1(avgNums(rowsWithBreakdown.map((r) => Number(r.fastBreakPts || 0))))
+        : undefined,
+    ptsOffTov:
+      rowsWithBreakdown.length > 0
+        ? round1(avgNums(rowsWithBreakdown.map((r) => Number(r.ptsOffTov || 0))))
+        : undefined,
+    secondChance:
+      rowsWithBreakdown.length > 0
+        ? round1(avgNums(rowsWithBreakdown.map((r) => Number(r.secondChancePts || 0))))
+        : undefined,
+    bench:
+      rowsWithRot.length > 0
+        ? round1(avgNums(rowsWithRot.map((r) => Number(r.benchPts || 0))))
+        : undefined,
+  };
+
+  const attachLeaderBenchmarks = (key: ChalkboardStatKey, teamAbbr: string, val: number) => {
+    const abbr = String(teamAbbr || "").toUpperCase();
+    const teamSeasonAvg = seasonBenchmarks.byTeamAbbr.get(abbr)?.[key] ?? null;
+    const nbaSeasonAvg = seasonBenchmarks.nbaSeasonAvg[key] ?? null;
+    const slateAvg = slateAvgByKey[key];
+    return {
+      ...(typeof slateAvg === "number" ? { slateAvg } : {}),
+      ...(nbaSeasonAvg !== null ? { nbaSeasonAvg } : {}),
+      ...(teamSeasonAvg !== null
+        ? {
+            teamSeasonAvg,
+            deltaVsTeamSeason: round1(val - teamSeasonAvg),
+          }
+        : {}),
+    };
+  };
+
+  const chalkboardLeaders: any[] = [];
   if (rowsWithBreakdown.length > 0) {
     const pickTop = (
       key: "paint" | "fastBreak" | "ptsOffTov" | "secondChance" | "bench",
@@ -476,6 +659,7 @@ export function computeSlateTacticalCollective(
         detailText: detailFn(top),
         matchupLabel: top.matchupLabel,
         eventId: top.eventId,
+        ...attachLeaderBenchmarks(key, top.abbr, val),
       });
     };
 
@@ -510,6 +694,7 @@ export function computeSlateTacticalCollective(
         detailText: `${topBench.benchSharePct.toFixed(0)}% del marcador (${topBench.starterPts} titulares)`,
         matchupLabel: topBench.matchupLabel,
         eventId: topBench.eventId,
+        ...attachLeaderBenchmarks("bench", topBench.abbr, topBench.benchPts),
       });
     }
   }
@@ -789,4 +974,116 @@ export function buildRichDeterministicPizarrasSection(gd: any, computed: any): s
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+export function hydrateChalkboardLeaderBenchmarks<T>(
+  payload: T,
+  gd: any,
+  full: any,
+  breakdownByEventId?: Map<string, any> | null
+): T {
+  if (!payload || typeof payload !== "object") return payload;
+  const p: any = payload;
+  const rawLeaders = p?.tacticalCollective?.chalkboardLeaders;
+  if (!Array.isArray(rawLeaders) || rawLeaders.length === 0) return payload;
+
+  const needsHydration = rawLeaders.some(
+    (l: any) =>
+      typeof l?.teamSeasonAvg !== "number" ||
+      typeof l?.nbaSeasonAvg !== "number" ||
+      typeof l?.slateAvg !== "number"
+  );
+  if (!needsHydration) return payload;
+
+  const seasonLabel = String(gd?.seasonLabel || p?.seasonLabel || "2026-27");
+  const seasonBenchmarks = computeSeasonChalkboardBenchmarks(full, seasonLabel);
+  const allPlayers = Array.isArray(full?.allPlayers) ? full.allPlayers : [];
+
+  const paintVals: number[] = [];
+  const fbVals: number[] = [];
+  const tovVals: number[] = [];
+  const secVals: number[] = [];
+  const benchVals: number[] = [];
+
+  for (const m of gd?.matchups || []) {
+    const ob = breakdownByEventId?.get(String(m?.eventId || ""));
+    for (const [side, isAway] of [
+      [m?.away, true],
+      [m?.home, false],
+    ] as const) {
+      if (!side?.abbr) continue;
+      const abbr = String(side.abbr).toUpperCase();
+      let bd: any = null;
+      if (ob?.away && ob?.home) {
+        if (String(ob.away.abbr || "").toUpperCase() === abbr) bd = ob.away;
+        else if (String(ob.home.abbr || "").toUpperCase() === abbr) bd = ob.home;
+        else bd = isAway ? ob.away : ob.home;
+      }
+      if (bd) {
+        paintVals.push(Number(bd.paintPts || 0));
+        fbVals.push(Number(bd.fastBreakPts || 0));
+        tovVals.push(Number(bd.ptsOffTov || 0));
+        secVals.push(Number(bd.secondChancePts || 0));
+      }
+      const rotSplit = resolveStartersVsBenchForSide(
+        allPlayers,
+        String(m.eventId || ""),
+        String(gd?.selectedDate || p?.date || ""),
+        abbr,
+        Number(side.score || 0),
+        bd ? Number(bd.benchPts) : null
+      );
+      if (rotSplit.hasData) {
+        benchVals.push(rotSplit.benchPts);
+      }
+    }
+  }
+
+  const slateAvgByKey: Record<ChalkboardStatKey, number | undefined> = {
+    paint: paintVals.length > 0 ? round1(avgNums(paintVals)) : undefined,
+    fastBreak: fbVals.length > 0 ? round1(avgNums(fbVals)) : undefined,
+    ptsOffTov: tovVals.length > 0 ? round1(avgNums(tovVals)) : undefined,
+    secondChance: secVals.length > 0 ? round1(avgNums(secVals)) : undefined,
+    bench: benchVals.length > 0 ? round1(avgNums(benchVals)) : undefined,
+  };
+
+  const hydratedLeaders = rawLeaders.map((leader: any) => {
+    const key = leader?.key as ChalkboardStatKey | undefined;
+    if (!key || !(key in slateAvgByKey)) return leader;
+    const abbr = String(leader?.teamAbbr || "").toUpperCase();
+    const val = Number(leader?.value || 0);
+    const teamSeasonAvg =
+      typeof leader?.teamSeasonAvg === "number"
+        ? leader.teamSeasonAvg
+        : seasonBenchmarks.byTeamAbbr.get(abbr)?.[key] ?? null;
+    const nbaSeasonAvg =
+      typeof leader?.nbaSeasonAvg === "number"
+        ? leader.nbaSeasonAvg
+        : seasonBenchmarks.nbaSeasonAvg[key] ?? null;
+    const slateAvg =
+      typeof leader?.slateAvg === "number" ? leader.slateAvg : slateAvgByKey[key];
+
+    return {
+      ...leader,
+      ...(typeof slateAvg === "number" ? { slateAvg } : {}),
+      ...(nbaSeasonAvg !== null ? { nbaSeasonAvg } : {}),
+      ...(teamSeasonAvg !== null
+        ? {
+            teamSeasonAvg,
+            deltaVsTeamSeason:
+              typeof leader?.deltaVsTeamSeason === "number"
+                ? leader.deltaVsTeamSeason
+                : round1(val - teamSeasonAvg),
+          }
+        : {}),
+    };
+  });
+
+  return {
+    ...p,
+    tacticalCollective: {
+      ...p.tacticalCollective,
+      chalkboardLeaders: hydratedLeaders,
+    },
+  } as T;
 }

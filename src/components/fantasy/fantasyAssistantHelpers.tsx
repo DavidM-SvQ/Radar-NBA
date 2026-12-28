@@ -836,3 +836,102 @@ export function computePlayerRecentWindowStats(
     stats30d: { total: total30d, count: games30d.length, avg: avg30d },
   };
 }
+
+/**
+ * Fusiona los jugadores con partidos en la temporada activa con el directorio completo
+ * de plantillas NBA (incluyendo lesionados o recién incorporados con 0 PJ en 2026-27,
+ * como Donte DiVincenzo, Jimmy Butler III o Bradley Beal).
+ */
+export function mergeFantasyRosterDirectory(
+  basePlayers: PlayerSummary[],
+  rosterPlayers?: PlayerSummary[] | null
+): PlayerSummary[] {
+  if (!Array.isArray(rosterPlayers) || rosterPlayers.length === 0) {
+    return basePlayers;
+  }
+  const seenIds = new Set<string>();
+  const merged: PlayerSummary[] = [];
+  for (const p of basePlayers) {
+    if (!p?.id || seenIds.has(p.id)) continue;
+    seenIds.add(p.id);
+    merged.push(p);
+  }
+  for (const rp of rosterPlayers) {
+    if (!rp?.id || !rp.name || seenIds.has(rp.id)) continue;
+    if (!rp.teamAbbr || rp.teamAbbr === 'NBA') continue;
+    seenIds.add(rp.id);
+    merged.push({
+      ...rp,
+      games: Array.isArray(rp.games) ? rp.games : [],
+    });
+  }
+  return merged;
+}
+
+function boundedLevenshtein(a: string, b: string, maxDist: number): number {
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > maxDist) return maxDist + 1;
+  if (la === 0) return lb;
+  if (lb === 0) return la;
+
+  let prev = new Array<number>(lb + 1);
+  let curr = new Array<number>(lb + 1);
+  for (let j = 0; j <= lb; j++) prev[j] = j;
+
+  for (let i = 1; i <= la; i++) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= lb; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      const val = Math.min(
+        prev[j] + 1,
+        curr[j - 1] + 1,
+        prev[j - 1] + cost
+      );
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[lb];
+}
+
+/**
+ * Coincidencia flexible para el buscador de agentes libres:
+ * acepta coincidencia exacta de subcadena y tolera pequeños errores tipográficos
+ * en apellidos largos (p. ej. "DiVicenzo" encuentra "Donte DiVincenzo").
+ */
+export function matchesFantasySearchQuery(
+  haystackNorm: string,
+  queryNorm: string
+): boolean {
+  if (!queryNorm) return true;
+  if (haystackNorm.includes(queryNorm)) return true;
+
+  const queryTokens = queryNorm.split(/\s+/).filter(Boolean);
+  if (queryTokens.length === 0) return true;
+  const hayTokens = haystackNorm.split(/\s+/).filter(Boolean);
+
+  return queryTokens.every((qt) => {
+    if (haystackNorm.includes(qt)) return true;
+    if (qt.length < 5) return false;
+    const maxDist = qt.length >= 8 ? 2 : 1;
+    return hayTokens.some((ht) => {
+      if (ht.includes(qt)) return true;
+      if (ht.length < 4) return false;
+      if (boundedLevenshtein(qt, ht, maxDist) <= maxDist) return true;
+      // Allow prefix typo match (e.g. user still typing surname)
+      if (ht.length > qt.length && qt.length >= 6) {
+        const prefix = ht.slice(0, qt.length);
+        if (boundedLevenshtein(qt, prefix, 1) <= 1) return true;
+      }
+      return false;
+    });
+  });
+}
+

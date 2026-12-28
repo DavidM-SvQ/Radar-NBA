@@ -5,6 +5,7 @@ import { enrichBiosWithEspnRosters } from "../seasonAwardsService.ts";
 import { executeWithCircuitBreaker, identifyProviderFromUrl, isCircuitOpen } from "../circuitBreaker.ts";
 import { STATIC_SCHEDULE_2027 } from "../../utils/staticSchedule.ts";
 import {
+  TEAM_STREAK_METRIC_MAP,
   compareRuleThreshold,
   formatDynamicNumericValue,
   isBinaryStreakMetric,
@@ -105,6 +106,7 @@ function compileUnifiedPlayerStreakRules(autoStreaksCfg, optionalBellMinGames = 
       return {
         rule,
         unit: cleanUnit || rule.metricLabel,
+        step: metricDef.step ?? 1,
         baseRequiredGames,
         requiredGames,
         priority: UNIFIED_PLAYER_STREAK_PRIORITY_RANK.get(rule.metricId) ?? 50,
@@ -118,6 +120,231 @@ function compileUnifiedPlayerStreakRules(autoStreaksCfg, optionalBellMinGames = 
     })
     .filter((x) => x !== null)
     .sort((a, b) => a.priority - b.priority);
+}
+
+const UNIFIED_STREAK_PRESTIGE_MULTIPLIER = {
+  tripleDouble: 4.5,
+  doubleDouble: 2.1,
+  points: 1.25,
+  assists: 1.15,
+  fg3m: 1.15,
+  rebounds: 0.95,
+  pra: 0.9,
+  ptsReb: 0.86,
+  ptsAst: 0.86,
+  stocks: 0.8,
+  steals: 0.7,
+  blocks: 0.7,
+  team_diff: 1.2,
+  team_net_rtg: 1.2,
+  team_pts_for: 1.1,
+  team_pts_against: 1.1,
+  team_off_rtg: 1.05,
+  team_def_rtg: 1.05,
+  team_fg3m: 1.0,
+  team_fgPct: 1.0,
+  team_fg3Pct: 0.95,
+  team_ast: 0.95,
+  team_reb: 0.95,
+  team_tov: 0.9,
+  team_oreb: 0.85,
+  team_stl: 0.85,
+  team_blk: 0.85,
+};
+
+function getUnifiedStreakPrestigeMultiplier(metricId) {
+  return UNIFIED_STREAK_PRESTIGE_MULTIPLIER[String(metricId || "")] ?? 1.0;
+}
+
+const UNIFIED_TEAM_EXTRA_STREAK_PRIORITY = [
+  "team_diff",
+  "team_net_rtg",
+  "team_pts_for",
+  "team_pts_against",
+  "team_off_rtg",
+  "team_def_rtg",
+  "team_fg3m",
+  "team_fgPct",
+  "team_fg3Pct",
+  "team_ast",
+  "team_reb",
+  "team_tov",
+  "team_oreb",
+  "team_stl",
+  "team_blk",
+];
+const UNIFIED_TEAM_EXTRA_STREAK_PRIORITY_RANK = new Map(
+  UNIFIED_TEAM_EXTRA_STREAK_PRIORITY.map((id, idx) => [id, idx])
+);
+
+function compileUnifiedTeamExtraStreakRules(autoStreaksCfg, optionalBellMinGames = 0) {
+  const bellFloor = Number(optionalBellMinGames || 0);
+  return (autoStreaksCfg?.rules || [])
+    .filter(
+      (r) =>
+        r.enabled &&
+        r.entityType === "team" &&
+        r.isPositive &&
+        r.metricId !== "team_win" &&
+        r.metricId !== "team_loss" &&
+        (UNIFIED_TEAM_EXTRA_STREAK_PRIORITY_RANK.has(r.metricId) || r.isCustom)
+    )
+    .map((rule) => {
+      const metricDef = TEAM_STREAK_METRIC_MAP.get(rule.metricId);
+      if (!metricDef || metricDef.isBinary) return null;
+      const baseRequiredGames =
+        rule.minGamesOverride && rule.minGamesOverride >= 2
+          ? rule.minGamesOverride
+          : autoStreaksCfg.minStreakGames;
+      const requiredGames = bellFloor > 0 ? Math.max(baseRequiredGames, bellFloor) : baseRequiredGames;
+      const cleanUnit = (rule.unit || metricDef.unit || "").trim();
+      const valFn = (game) => metricDef.getValue(game);
+      const checkFn = (game) => {
+        const v = valFn(game);
+        return Number.isFinite(v) && compareRuleThreshold(v, rule.operator, rule.threshold);
+      };
+      const isUpperBound = rule.operator === "lte" || rule.operator === "lt";
+      const formatCompactLabel = (exactThr) => {
+        const isSigned = rule.metricId === "team_diff" || rule.metricId === "team_net_rtg";
+        const valStr = formatDynamicNumericValue(exactThr, isSigned);
+        if (rule.metricId === "team_pts_against") {
+          return isUpperBound ? `≤${valStr} PTS recibidos` : `${valStr}+ PTS recibidos`;
+        }
+        if (rule.metricId === "team_pts_for") {
+          return isUpperBound ? `≤${valStr} PTS anotados` : `${valStr}+ PTS anotados`;
+        }
+        if (rule.metricId === "team_diff") {
+          return isUpperBound ? `≤${valStr} PTS margen` : `${valStr} PTS margen`;
+        }
+        if (rule.metricId === "team_net_rtg") {
+          return isUpperBound ? `≤${valStr} NetRtg` : `${valStr} NetRtg`;
+        }
+        if (rule.metricId === "team_off_rtg") {
+          return isUpperBound ? `≤${valStr} OffRtg` : `${valStr}+ OffRtg`;
+        }
+        if (rule.metricId === "team_def_rtg") {
+          return isUpperBound ? `≤${valStr} DefRtg` : `${valStr}+ DefRtg`;
+        }
+        if (cleanUnit === "%") {
+          const sym = isUpperBound ? "≤" : "≥";
+          const shortTag =
+            rule.metricId === "team_fgPct"
+              ? "TC"
+              : rule.metricId === "team_fg3Pct"
+              ? "3P"
+              : rule.metricLabel;
+          return `${sym}${valStr}% ${shortTag}`;
+        }
+        if (rule.operator === "lte") return `≤${valStr} ${cleanUnit || rule.metricLabel}`;
+        if (rule.operator === "lt") return `<${valStr} ${cleanUnit || rule.metricLabel}`;
+        if (rule.operator === "gt") return `>${valStr} ${cleanUnit || rule.metricLabel}`;
+        return `${valStr}+ ${cleanUnit || rule.metricLabel}`;
+      };
+      const computeExactLabelFromVals = (vals) => {
+        if (!Array.isArray(vals) || vals.length === 0) {
+          return formatCompactLabel(rule.threshold);
+        }
+        const rawExt = isUpperBound ? Math.max(...vals) : Math.min(...vals);
+        const exactThr = isUpperBound
+          ? Math.min(rule.threshold, quantizeDynamicThreshold(rawExt, rule.metricId, rule.operator))
+          : Math.max(rule.threshold, quantizeDynamicThreshold(rawExt, rule.metricId, rule.operator));
+        return formatCompactLabel(exactThr);
+      };
+      return {
+        rule,
+        unit: cleanUnit || metricDef.shortLabel || rule.metricLabel,
+        step: metricDef.step ?? 1,
+        baseRequiredGames,
+        requiredGames,
+        priority: UNIFIED_TEAM_EXTRA_STREAK_PRIORITY_RANK.get(rule.metricId) ?? 50,
+        isUpperBound,
+        isBinary: false,
+        val: valFn,
+        check: checkFn,
+        formatCompactLabel,
+        computeExactLabelFromVals,
+      };
+    })
+    .filter((x) => x !== null)
+    .sort((a, b) => a.priority - b.priority);
+}
+
+function evaluateBestDynamicPlayerStreak(gamesDesc, sr) {
+  if (!Array.isArray(gamesDesc) || gamesDesc.length < sr.requiredGames) return null;
+  const prestigeMult = getUnifiedStreakPrestigeMultiplier(sr.rule?.metricId);
+
+  if (sr.isBinary) {
+    const vals = [];
+    for (const gItem of gamesDesc) {
+      if (sr.check(gItem)) vals.push(sr.val(gItem));
+      else break;
+    }
+    const run = vals.length;
+    if (run < sr.requiredGames) return null;
+    return {
+      run,
+      exactThreshold: sr.rule.threshold,
+      vals,
+      importanceScore: run * prestigeMult,
+    };
+  }
+
+  const vals = [];
+  const extrema = [];
+  let runningExt = 0;
+
+  for (let i = 0; i < gamesDesc.length; i++) {
+    const gItem = gamesDesc[i];
+    if (!sr.check(gItem)) break;
+    const v = sr.val(gItem);
+    if (!Number.isFinite(v)) break;
+    vals.push(v);
+    if (i === 0) {
+      runningExt = v;
+    } else {
+      runningExt = sr.isUpperBound ? Math.max(runningExt, v) : Math.min(runningExt, v);
+    }
+    const quantized = quantizeDynamicThreshold(runningExt, sr.rule.metricId, sr.rule.operator);
+    const clamped = sr.isUpperBound
+      ? Math.min(sr.rule.threshold, quantized)
+      : Math.max(sr.rule.threshold, quantized);
+    extrema.push(clamped);
+  }
+
+  const maxCount = vals.length;
+  if (maxCount < sr.requiredGames) return null;
+
+  const step = Number(sr.step || 1);
+  const normScale = Math.max(Math.abs(Number(sr.rule.threshold || 0)), step * 3, 1);
+
+  let best = null;
+  for (let len = sr.requiredGames; len <= maxCount; len++) {
+    const exactThreshold = extrema[len - 1];
+    if (len < maxCount && extrema[len] === exactThreshold) continue;
+    const excess = sr.isUpperBound
+      ? Math.max(0, sr.rule.threshold - exactThreshold)
+      : Math.max(0, exactThreshold - sr.rule.threshold);
+    const difficultyBonus = excess / normScale;
+    const importanceScore = len * prestigeMult * (1 + 0.9 * difficultyBonus);
+
+    if (
+      !best ||
+      importanceScore > best.importanceScore + 1e-6 ||
+      (Math.abs(importanceScore - best.importanceScore) <= 1e-6 &&
+        (sr.isUpperBound
+          ? exactThreshold < best.exactThreshold
+          : exactThreshold > best.exactThreshold))
+    ) {
+      best = {
+        run: len,
+        exactThreshold,
+        vals: vals.slice(0, len),
+        importanceScore,
+      };
+    }
+  }
+
+  return best;
 }
 
 function getUnifiedTeamWinLossStreakConfig(autoStreaksCfg, optionalBellMinGames = 0) {
@@ -424,6 +651,9 @@ export {
   UNIFIED_PLAYER_STREAK_PRIORITY,
   UNIFIED_PLAYER_STREAK_PRIORITY_RANK,
   compileUnifiedPlayerStreakRules,
+  compileUnifiedTeamExtraStreakRules,
+  getUnifiedStreakPrestigeMultiplier,
+  evaluateBestDynamicPlayerStreak,
   getUnifiedTeamWinLossStreakConfig,
   evaluateBrokenCareerHighs,
   parseHeroicClockSecondsSafe,

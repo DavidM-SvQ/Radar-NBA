@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   ChevronDown,
@@ -120,11 +120,31 @@ export function FantasyWaiversTab({
   onOpenMarketRadar,
 }: FantasyWaiversTabProps) {
   const [activeActionMenuId, setActiveActionMenuId] = useState<string | null>(null);
+  const [visibleLimit, setVisibleLimit] = useState<number>(50);
   const [hoveredBreakdown, setHoveredBreakdown] = useState<{
     playerId: string;
     top: number;
     right: number;
   } | null>(null);
+
+  useEffect(() => {
+    setVisibleLimit(50);
+  }, [
+    waiverQuery,
+    waiverMinGames,
+    waiverOnlyRoleBreakouts,
+    waiverSortBy,
+    waiverTableSortKey,
+    waiverTableSortAsc,
+  ]);
+
+  const effectiveVisibleLimit =
+    waiverQuery.trim().length > 0 ? availableWaiverPool.length : visibleLimit;
+  const visibleWaiverPool = availableWaiverPool.slice(0, effectiveVisibleLimit);
+  const remainingWaiverCount = Math.max(
+    0,
+    availableWaiverPool.length - visibleWaiverPool.length
+  );
 
   return (
     <div className="space-y-4">
@@ -537,7 +557,7 @@ export function FantasyWaiversTab({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1E293B]/70 text-xs font-sans">
-              {availableWaiverPool.slice(0, 50).map((item) => {
+              {visibleWaiverPool.map((item) => {
                 const nextGamesTooltip =
                   item.nextWeekGamesList.length > 0
                     ? item.nextWeekGamesList
@@ -593,12 +613,17 @@ export function FantasyWaiversTab({
                             <span>
                               {item.player.teamAbbr} · {item.player.position}
                             </span>
-                            {item.stats.minutesAvg > 0 && (
+                            {item.stats.minutesAvg > 0 ? (
                               <>
                                 <span className="text-slate-600">·</span>
                                 <span>{item.stats.minutesAvg.toFixed(1)}m</span>
                               </>
-                            )}
+                            ) : item.stats.gamesPlayed === 0 ? (
+                              <>
+                                <span className="text-slate-600">·</span>
+                                <span className="text-slate-500">0 PJ</span>
+                              </>
+                            ) : null}
                             {item.roleBreakout && (
                               <span
                                 className="text-emerald-400 font-semibold ml-0.5"
@@ -841,6 +866,32 @@ export function FantasyWaiversTab({
             </tbody>
           </table>
         </div>
+
+        {availableWaiverPool.length > 0 && (
+          <div className="px-4 py-2.5 border-t border-[#1E293B] bg-[#0F172A]/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-400 font-mono tabular-nums">
+              Mostrando {visibleWaiverPool.length} de {availableWaiverPool.length} agentes libres
+            </span>
+            {remainingWaiverCount > 0 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((prev) => prev + 50)}
+                  className="px-2.5 py-1 rounded border border-[#283548] bg-[#0B1120] text-slate-200 hover:border-orange-500/50 hover:text-white font-medium transition-colors"
+                >
+                  Mostrar {Math.min(50, remainingWaiverCount)} más
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit(availableWaiverPool.length)}
+                  className="px-2.5 py-1 rounded border border-orange-500/35 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20 font-medium transition-colors"
+                >
+                  Ver todos ({availableWaiverPool.length})
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Hover Floating Breakdown Popover */}
         {hoveredBreakdown &&

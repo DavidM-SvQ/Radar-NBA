@@ -563,6 +563,37 @@ export function selectBalancedRows<T>(
   return picked;
 }
 
+const STREAK_ENTRY_PRESTIGE_WEIGHT: Record<string, number> = {
+  tripleDouble: 4.5,
+  doubleDouble: 2.1,
+  points: 1.25,
+  assists: 1.15,
+  fg3m: 1.15,
+  gameScore: 1.05,
+  tsPct: 1.05,
+  efgPct: 1.0,
+  rebounds: 0.95,
+  pra: 0.9,
+  ptsReb: 0.86,
+  ptsAst: 0.86,
+  stocks: 0.8,
+  dreb: 0.72,
+  oreb: 0.75,
+  steals: 0.7,
+  blocks: 0.7,
+  fgm: 0.78,
+  fga: 0.72,
+  fg2m: 0.75,
+  fg2a: 0.7,
+  tsa: 0.7,
+};
+
+export function computeStreakEntryPrestigeScore(st: StreakEntry): number {
+  const metricId = String(st.ruleMetricId || '');
+  const mult = STREAK_ENTRY_PRESTIGE_WEIGHT[metricId] ?? 0.85;
+  return st.count * mult;
+}
+
 export function classifyStreakCategory(st: StreakEntry): StreakCategoryFilterId {
   const m = String(st.ruleMetricId || st.id || '').toLowerCase();
   const lbl = String(st.metricLabel || '').toLowerCase();

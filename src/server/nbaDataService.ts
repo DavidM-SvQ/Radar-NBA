@@ -110,6 +110,7 @@ import {
   getAvailableGameDayDates,
   getGameDayPayload,
   getGamedayThresholdsSeasonCounts,
+  getLinealTitlesForDate,
 } from "./nba/nbaGameDayService.ts";
 
 import { getMilestonesPayload } from "./nba/nbaMilestonesService.ts";
@@ -304,6 +305,7 @@ export {
   getFantasyEspnSyncPayload,
   getFullLeagueMemory,
   getGameDayPayload,
+  getLinealTitlesForDate,
   getGamedayThresholdsConfig,
   getGamedayThresholdsSeasonCounts,
   updateGamedayThresholdsConfig,

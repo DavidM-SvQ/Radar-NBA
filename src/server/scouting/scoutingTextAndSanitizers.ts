@@ -1,5 +1,11 @@
 // @ts-nocheck
-import { normalizePlain, round1 } from "./scoutingConstants.ts";
+import {
+  getDefendingChampionForSeason,
+  normalizePlain,
+  round1,
+  type DefendingChampionContext,
+} from "./scoutingConstants.ts";
+import { readNbaBiosSnapshotFromDisk } from "../nbaSnapshotStore.ts";
 
 const KNOWN_NBA_COACH_NAMES = ["Tom Thibodeau", "Coach Thibs", "Thibodeau", "Thibs", "Mike Brown", "Joe Mazzulla", "Mazzulla", "Kenny Atkinson", "JB Bickerstaff", "J.B. Bickerstaff", "Bickerstaff", "Erik Spoelstra", "Spoelstra", "Rick Carlisle", "Carlisle", "Nick Nurse", "Doc Rivers", "Billy Donovan", "Jamahl Mosley", "Quin Snyder", "Charles Lee", "Jordi Fern\xE1ndez", "Jordi Fernandez", "Darko Rajakovic", "Darko Rajakovi\u0107", "Rajakovic", "Rajakovi\u0107", "Brian Keefe", "Mark Daigneault", "Daigneault", "Chris Finch", "JJ Redick", "J.J. Redick", "Redick", "Steve Kerr", "Tyronn Lue", "Ty Lue", "Ime Udoka", "Udoka", "Jason Kidd", "Michael Malone", "Mike Malone", "David Adelman", "Taylor Jenkins", "Tuomas Iisalo", "Iisalo", "Mike Budenholzer", "Budenholzer", "Frank Vogel", "Darvin Ham", "Monty Williams", "Adrian Griffin", "Jacque Vaughn", "Gregg Popovich", "Popovich", "Mitch Johnson", "Willie Green", "Will Hardy", "Chauncey Billups", "Doug Christie", "Jordan Ott", "James Borrego", "Terry Stotts", "Tiago Splitter", "Sam Cassell", "Micah Nori", "Chris Quinn", "Jeff Van Gundy", "Stan Van Gundy", "Brad Stevens", "Pat Riley", "Leon Rose", "Rob Pelinka", "Sam Presti", "Daryl Morey", "Masai Ujiri", "Danny Ainge"].sort((a, b) => b.length - a.length);
 const NBA_TEAM_SAFE_TOKENS = ["atlanta", "hawks", "atl", "boston", "celtics", "bos", "brooklyn", "nets", "bkn", "charlotte", "hornets", "cha", "chicago", "bulls", "chi", "cleveland", "cavaliers", "cavs", "cle", "dallas", "mavericks", "mavs", "dal", "denver", "nuggets", "den", "detroit", "pistons", "det", "golden state", "warriors", "gsw", "houston", "rockets", "hou", "indiana", "pacers", "ind", "los angeles", "clippers", "lakers", "lac", "lal", "memphis", "grizzlies", "mem", "miami", "heat", "mia", "milwaukee", "bucks", "mil", "minnesota", "timberwolves", "wolves", "min", "new orleans", "pelicans", "nop", "new york", "knicks", "nyk", "oklahoma city", "thunder", "okc", "orlando", "magic", "orl", "philadelphia", "sixers", "76ers", "phi", "phoenix", "suns", "phx", "portland", "trail blazers", "blazers", "por", "sacramento", "kings", "sac", "san antonio", "spurs", "sas", "toronto", "raptors", "tor", "utah", "jazz", "uta", "washington", "wizards", "was", "nba"];
@@ -436,26 +442,81 @@ export function sanitizeImperialCourtDistancesEs(text: string): string {
 
 export function sanitizeNarrativePayloadCourtDistances<T>(payload: T): T {
   if (!payload || typeof payload !== "object") return payload;
-  const visit = (node: any): any => {
+  const root: any = payload;
+  const rootSeason: string | undefined =
+    typeof root.seasonLabel === "string" ? root.seasonLabel : undefined;
+  const rootDate: string | undefined =
+    typeof root.date === "string"
+      ? root.date
+      : typeof root.selectedDate === "string"
+      ? root.selectedDate
+      : undefined;
+  const isMultiGameChronicle = Array.isArray(root.dynamicSections);
+  const rootHeaderCtx = isMultiGameChronicle
+    ? ""
+    : [
+        typeof root.pressHeadline === "string" ? root.pressHeadline : "",
+        typeof root.pressLead === "string" ? root.pressLead : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+  const visit = (node: any, sectionCtx?: string): any => {
     if (typeof node === "string") {
-      return /\b\d{2}(?:[.,]\d+)?\s*metros\b/i.test(node)
-        ? sanitizeImperialCourtDistancesEs(node)
-        : node;
+      let next = node;
+      if (/\b\d{2}(?:[.,]\d+)?\s*metros\b/i.test(next)) {
+        next = sanitizeImperialCourtDistancesEs(next);
+      }
+      if (/\b(?:vigentes?|actuales?|defensor(?:es)?)\b/i.test(next) && /\bcampe[oó]n(?:es)?\b/i.test(next)) {
+        next = sanitizeUnverifiedDefendingChampionClaims(next, {
+          seasonLabel: rootSeason,
+          dateIso: rootDate,
+          sectionContext: sectionCtx,
+        });
+      }
+      if (/\b(?:doble|triple)[-\s]doble\b/i.test(next)) {
+        next = sanitizeFalseDoubleTripleDoubleClaims(next);
+      }
+      if (/(?<![\p{L}])(?:memorables?|[eé]pic[oa]s?|hist[oó]ric[oa]s?|imperial(?:es)?|monumental(?:es)?|colosal(?:es)?|antol[oó]gic[oa]s?|apote[oó]sic[oa]s?|descomunal(?:es)?|tit[aá]nic[oa]s?)(?![\p{L}])/iu.test(next)) {
+        next = sanitizeUnjustifiedHyperboleEs(next, sectionCtx);
+      }
+      if (/\b(?:ala-p[ií]vot|p[ií]vot|alero|escolta|base|interior|exterior)\b/i.test(next)) {
+        next = sanitizePlayerPositionClaimsEs(next);
+      }
+      return next;
     }
     if (Array.isArray(node)) {
       let changed = false;
       const nextArr = node.map((item) => {
-        const nextItem = visit(item);
+        const nextItem = visit(item, sectionCtx);
         if (nextItem !== item) changed = true;
         return nextItem;
       });
       return changed ? nextArr : node;
     }
     if (node && typeof node === "object") {
+      const isPanoramaNode =
+        typeof node.kicker === "string" && /panorama/i.test(node.kicker);
+      const localSectionCtx =
+        typeof node.title === "string" && typeof node.body === "string"
+          ? isPanoramaNode
+            ? undefined
+            : `${node.title} ${node.body}`
+          : sectionCtx;
       let changed = false;
       const nextObj: Record<string, any> = {};
       for (const [k, v] of Object.entries(node)) {
-        const nextV = visit(v);
+        if ((k === "nightQuotes" || k === "postgameQuotes") && Array.isArray(v)) {
+          const filteredQuotes = v
+            .filter((q: any) => q && typeof q.quoteEs === "string" && isValidDirectQuoteEs(q.quoteEs, q.speaker))
+            .map((q: any) => visit(q, localSectionCtx));
+          if (filteredQuotes.length !== v.length || filteredQuotes.some((item: any, idx: number) => item !== v[idx])) {
+            changed = true;
+          }
+          nextObj[k] = filteredQuotes;
+          continue;
+        }
+        const nextV = visit(v, localSectionCtx);
         if (nextV !== v) changed = true;
         nextObj[k] = nextV;
       }
@@ -463,7 +524,7 @@ export function sanitizeNarrativePayloadCourtDistances<T>(payload: T): T {
     }
     return node;
   };
-  return visit(payload) as T;
+  return visit(payload, rootHeaderCtx || undefined) as T;
 }
 
 const SPANISH_SMALL_NUMBERS: Record<string, number> = {
@@ -505,7 +566,567 @@ export function sanitizeInconsistentParentheticalMarginScores(text: string): str
   });
 }
 
-export function sanitizeEditorialSpanishGrammar(text) {
+export interface DefendingChampionSanitizerContext {
+  seasonLabel?: string | null;
+  dateIso?: string | null;
+  sectionContext?: string;
+  teamAbbrsInMatch?: string[];
+}
+
+function textMentionsDefendingChampion(
+  rawText: string,
+  champ: DefendingChampionContext | null
+): boolean {
+  if (!rawText || !champ) return false;
+  const norm = normalizePlain(rawText);
+  if (!norm) return false;
+  return champ.nbaChampionAliases.some((alias) => {
+    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "i").test(norm);
+  });
+}
+
+function precedingSpanTargetsDifferentTeam(
+  beforeText: string,
+  champ: DefendingChampionContext | null
+): boolean {
+  if (!beforeText || !champ) return false;
+  const tail = normalizePlain(beforeText.slice(-48));
+  if (!tail) return false;
+  const champAliasSet = new Set(champ.nbaChampionAliases.map((a) => normalizePlain(a)));
+  if (champ.nbaChampionAliases.some((a) => tail.endsWith(normalizePlain(a)))) {
+    return false;
+  }
+  for (const token of NBA_TEAM_SAFE_TOKENS) {
+    if (token === "nba" || token.length < 3 || champAliasSet.has(token)) continue;
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])\\s*$`, "i").test(tail)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Neutralizes MISATTRIBUTED "vigente(s) campeón(es)" / "actual(es) campeón(es)" / "campeón(es) defensor(es)"
+ * epithets in NBA regular-season chronicles (e.g. calling Boston Celtics defending NBA champions in 2026-27
+ * due to stale memory or conflating the Emirates NBA Cup with the NBA Championship).
+ * PRESERVES those epithets when they genuinely refer to the verified defending NBA champion for that season
+ * (e.g. New York Knicks in 2026-27, Oklahoma City Thunder in 2025-26, Boston Celtics in 2024-25),
+ * as well as explicitly qualified titles like "vigentes campeones de la Copa NBA".
+ */
+export function sanitizeUnverifiedDefendingChampionClaims(
+  text: string,
+  ctx?: DefendingChampionSanitizerContext
+): string {
+  if (!text) return text;
+  if (!/\bcampe[oó]n(?:es)?\b/i.test(text)) return text;
+
+  const champ = getDefendingChampionForSeason(ctx?.seasonLabel, ctx?.dateIso);
+
+  const preserveCase = (raw: string, replacement: string) => {
+    const clean = raw.replace(/^\*\*+/, "").trimStart();
+    if (/^[A-ZÁÉÍÓÚÑ]/.test(clean)) {
+      return replacement.charAt(0).toUpperCase() + replacement.slice(1);
+    }
+    return replacement;
+  };
+
+  // Negative lookahead: do NOT strip if explicitly qualified as Copa NBA / Conference / Division / Olympic / World champion
+  const notQualifiedCup =
+    "(?!\\s+(?:de\\s+la\\s+(?:Copa|NBA\\s+Cup|Emirates)|del\\s+(?:Este|Oeste)|de\\s+(?:conferencia|divisi[oó]n)|ol[ií]mpic|del\\s+mundo))";
+
+  const pluralChampCore =
+    "(?:(?:vigentes|actuales)\\s+campeones|campeones\\s+defensores)(?:\\s+de\\s+la\\s+NBA)?";
+  const singularChampCore =
+    "(?:(?:vigente|actual)\\s+campe[oó]n|campe[oó]n\\s+defensor)(?:\\s+de\\s+la\\s+NBA)?";
+
+  const sanitizeParagraph = (para: string): string => {
+    if (!/\bcampe[oó]n(?:es)?\b/i.test(para)) return para;
+
+    let isChampAllowedHere = false;
+    if (champ) {
+      if (Array.isArray(ctx?.teamAbbrsInMatch) && ctx.teamAbbrsInMatch.length > 0) {
+        isChampAllowedHere = ctx.teamAbbrsInMatch.some(
+          (a) => String(a || "").toUpperCase() === champ.nbaChampionAbbr
+        );
+      } else {
+        // Check paragraph itself first, then section-level context (e.g. chapter title)
+        isChampAllowedHere =
+          textMentionsDefendingChampion(para, champ) ||
+          textMentionsDefendingChampion(ctx?.sectionContext || "", champ);
+      }
+    }
+
+    let out = String(para);
+
+    // 1. Appositions between commas: strip whenever champion is NOT allowed here OR attached directly to a different team
+    const appositionReplacer = (full: string, ...args: any[]) => {
+      const offset = args[args.length - 2] as number;
+      const whole = args[args.length - 1] as string;
+      const before = whole.slice(Math.max(0, offset - 56), offset);
+      if (!isChampAllowedHere || precedingSpanTargetsDifferentTeam(before, champ)) {
+        return "";
+      }
+      return full;
+    };
+
+    out = out.replace(
+      new RegExp(`,\\s*(?:los\\s+)?(?:\\*\\*)?${pluralChampCore}(?:\\*\\*)?${notQualifiedCup}\\s*,`, "giu"),
+      appositionReplacer
+    );
+    out = out.replace(
+      new RegExp(`,\\s*(?:el\\s+)?(?:\\*\\*)?${singularChampCore}(?:\\*\\*)?${notQualifiedCup}\\s*,`, "giu"),
+      appositionReplacer
+    );
+
+    // 2. City-qualified form: "los vigentes campeones de Boston" -> "los de Boston" (unless city IS the real champion)
+    out = out.replace(
+      new RegExp(
+        `(\\*\\*)?\\b(los)\\s+${pluralChampCore}(\\*\\*)?\\s+de\\s+([A-ZÁÉÍÓÚÑ][\\p{L}'-]+(?:\\s+[A-ZÁÉÍÓÚÑ][\\p{L}'-]+)?)`,
+        "giu"
+      ),
+      (full, s1, art, s2, city) => {
+        if (champ && textMentionsDefendingChampion(city, champ)) {
+          return full;
+        }
+        return `${s1 || ""}${preserveCase(art, "los")} de ${city}${s2 || ""}`;
+      }
+    );
+
+    // If the real defending champion IS legitimately in this paragraph/game, preserve standalone references!
+    if (isChampAllowedHere) {
+      return out.replace(/\s{2,}/g, " ");
+    }
+
+    // 3. Standalone plural when real champion is NOT in this game/section
+    out = out.replace(
+      new RegExp(
+        `(\\*\\*)?\\b(los|unos)\\s+${pluralChampCore}\\b(\\*\\*)?${notQualifiedCup}`,
+        "giu"
+      ),
+      (_m, s1, art, s2) => {
+        const rep = /^unos$/i.test(art) ? "unos jugadores" : "los jugadores";
+        return `${s1 || ""}${preserveCase(art, rep)}${s2 || ""}`;
+      }
+    );
+
+    // 4. Standalone singular when real champion is NOT in this game/section
+    out = out.replace(
+      new RegExp(
+        `(\\*\\*)?\\b(el|al|del|un)\\s+${singularChampCore}\\b(\\*\\*)?${notQualifiedCup}`,
+        "giu"
+      ),
+      (_m, s1, art, s2) => `${s1 || ""}${preserveCase(art, `${art.toLowerCase()} equipo`)}${s2 || ""}`
+    );
+
+    return out.replace(/\s{2,}/g, " ");
+  };
+
+  return String(text)
+    .split(/(\n{2,})/)
+    .map((chunk, idx) => (idx % 2 === 1 ? chunk : sanitizeParagraph(chunk)))
+    .join("");
+}
+
+export function sanitizeFalseDoubleTripleDoubleClaims(text: string): string {
+  if (!text || !/\b(?:doble|triple)[-\s]doble\b/i.test(text)) {
+    return text;
+  }
+
+  const extractStatValues = (rawSnippet: string): number[] => {
+    const cleaned = String(rawSnippet || "")
+      .replace(/\b\d+\s*(?:de|\/)\s*\d+\s*(?:en\s+)?(?:tiros?(?:\s+de\s+campo|\s+libres)?|TC|T3|T2|TL|triples?|libres?|FG|3P|FT)\b/gi, " ")
+      .replace(/\b\d+(?:[.,]\d+)?\s*%/g, " ")
+      .replace(/\b\d+(?:[.,]\d+)?\s*(?:minutos?|min\.?|')\b/gi, " ")
+      .replace(/[+-]\d+(?:[.,]\d+)?/g, " ");
+
+    const values: number[] = [];
+    const catRegexes = [
+      /\b(\d{1,3})\s*(?:puntos?|tantos?|pts\.?)\b/i,
+      /\b(\d{1,2})\s*(?:rebotes?|rechaces?|capturas?|reb\.?)\b/i,
+      /\b(\d{1,2})\s*(?:asistencias?|pases?\s+de\s+canasta|ast\.?)\b/i,
+      /\b(\d{1,2})\s*(?:robos?|recuperaciones?|stl\.?)\b/i,
+      /\b(\d{1,2})\s*(?:tapones?|gorros?|blk\.?)\b/i,
+    ];
+    for (const rx of catRegexes) {
+      const m = rx.exec(cleaned);
+      if (m) values.push(Number(m[1]));
+    }
+    if (values.length >= 2) return values;
+
+    const compactPRA = /\b(\d{1,3})\s*P\s*[/,-]\s*(\d{1,2})\s*R(?:\s*[/,-]\s*(\d{1,2})\s*A)?\b/i.exec(cleaned);
+    if (compactPRA) {
+      const out = [Number(compactPRA[1]), Number(compactPRA[2])];
+      if (compactPRA[3] !== undefined) out.push(Number(compactPRA[3]));
+      return out;
+    }
+
+    if (!/\b(?:TC|T3|T2|TL|tiros?|triples?|libres?)\b/i.test(cleaned)) {
+      const tripleSlash = /\b(\d{1,2})\s*[-/]\s*(\d{1,2})\s*[-/]\s*(\d{1,2})\b/.exec(cleaned);
+      if (tripleSlash) {
+        return [Number(tripleSlash[1]), Number(tripleSlash[2]), Number(tripleSlash[3])];
+      }
+    }
+
+    return values;
+  };
+
+  const nearMissPrefixRx =
+    /(?:roz[oó]|rozando|a\s+las\s+puertas|cerca|al\s+borde|sin\s+(?:llegar|alcanzar|completar|firmar|lograr)|a\s+un[ao]?\s+(?:rebote|asistencia|punto|robo|tap[oó]n)|qued[oó]\s+a\s+[^.,;\n]{1,26}|le\s+falt[oó]\s+[^.,;\n]{1,26})\s*(?:de|del|al|el|un|para)?\s*$/i;
+
+  const hypeAdjCore =
+    "(?:imperial|monumental|colosal|[eé]pico|hist[oó]rico|antol[oó]gico|descomunal|memorable|espectacular|tit[aá]nico|apote[oó]sico|brutal|salvaje|gigantesco|monstruoso)";
+
+  const claimRx = new RegExp(
+    `(\\*\\*)?(?:(${hypeAdjCore})\\s+)?\\b(doble[-\\s]doble|triple[-\\s]doble)\\b(\\*\\*)?`,
+    "giu"
+  );
+
+  return String(text).replace(claimRx, (full, s1, _hypeAdj, kind, s2, offset, fullStr) => {
+    const before = fullStr.slice(Math.max(0, offset - 52), offset);
+    if (nearMissPrefixRx.test(before)) {
+      return full;
+    }
+
+    const afterStart = offset + full.length;
+    const afterClause = fullStr.slice(afterStart, afterStart + 115).split(/[\n.;]/)[0] || "";
+
+    let snippet = "";
+    const parenMatch = /\(([^()]{4,95})\)/.exec(afterClause);
+    if (parenMatch) {
+      snippet = parenMatch[1];
+    } else {
+      const inlineMatch = /^(?:\s+(?:de|con|en))?\s+([^,()]{6,85})/i.exec(afterClause);
+      if (inlineMatch) snippet = inlineMatch[1];
+    }
+    if (!snippet) return full;
+
+    const statValues = extractStatValues(snippet);
+    const doubleDigitCount = statValues.filter((v) => v >= 10).length;
+    const isTriple = /^triple/i.test(kind);
+    const preserveLead = (replacement: string) => {
+      const lead = full.replace(/^\*\*+/, "");
+      return /^[A-ZÁÉÍÓÚÑ]/.test(lead)
+        ? replacement.charAt(0).toUpperCase() + replacement.slice(1)
+        : replacement;
+    };
+
+    if (!isTriple) {
+      if (statValues.length >= 2 && doubleDigitCount < 2) {
+        return `${s1 || ""}${preserveLead("registro")}${s2 || ""}`;
+      }
+      return full;
+    }
+
+    if (statValues.length >= 3 && doubleDigitCount < 3) {
+      const rep = doubleDigitCount === 2 ? "doble-doble" : "registro";
+      return `${s1 || ""}${preserveLead(rep)}${s2 || ""}`;
+    }
+    if (statValues.length === 2 && doubleDigitCount < 2) {
+      return `${s1 || ""}${preserveLead("registro")}${s2 || ""}`;
+    }
+    return full;
+  });
+}
+
+export function sanitizeUnjustifiedHyperboleEs(
+  text: string,
+  sectionContext?: string
+): string {
+  if (
+    !text ||
+    !/(?<![\p{L}])(?:memorables?|[eé]pic[oa]s?|hist[oó]ric[oa]s?|imperial(?:es)?|monumental(?:es)?|colosal(?:es)?|antol[oó]gic[oa]s?|apote[oó]sic[oa]s?|descomunal(?:es)?|tit[aá]nic[oa]s?)(?![\p{L}])/iu.test(
+      text
+    )
+  ) {
+    return text;
+  }
+
+  const preserveCase = (orig: string, rep: string) => {
+    if (!orig) return rep;
+    if (orig === orig.toUpperCase() && /[A-ZÁÉÍÓÚÑ]/.test(orig)) {
+      return rep.toUpperCase();
+    }
+    if (/^[A-ZÁÉÍÓÚÑ]/.test(orig)) {
+      return rep.charAt(0).toUpperCase() + rep.slice(1);
+    }
+    return rep;
+  };
+
+  const hasExtraordinaryGameTrigger = (ctxText: string): boolean => {
+    if (/\b(?:buzzer\s*beater|sobre\s+la\s+bocina|game\s*winner)\b/i.test(ctxText)) return true;
+    if (/\b(?:2OT|3OT|OT2|OT3|doble\s+pr[oó]rroga|triple\s+pr[oó]rroga)\b/i.test(ctxText)) return true;
+    if (/\bremont(?:[oó]|ada|ando)[^.\n]{0,40}\b(?:[2-9]\d)\s*(?:puntos?|pts)\b/i.test(ctxText)) return true;
+    if (/\b(?:4[5-9]|[5-9]\d)\s*(?:puntos?|tantos?|pts)\b/i.test(ctxText)) return true;
+    if (/\btriple[-\s]doble\b/i.test(ctxText) && /\b(?:[3-9]\d)\s*(?:puntos?|tantos?|pts)\b/i.test(ctxText)) {
+      return true;
+    }
+    return false;
+  };
+
+  const hasVerifiedRecordTrigger = (ctxText: string): boolean => {
+    return /\b(?:career\s*high|r[eé]cord\s+(?:de\s+franquicia|de\s+la\s+nba|personal\s+de\s+carrera|hist[oó]rico)|puesto\s+hist[oó]rico|en\s+la\s+historia\s+de\s+la\s+(?:nba|franquicia|liga)|igual(?:[oó]|ando)\s+a\s+[A-ZÁÉÍÓÚÑ]|super(?:[oó]|ando)\s+a\s+[A-ZÁÉÍÓÚÑ])\b/i.test(
+      ctxText
+    );
+  };
+
+  const inflect4 = (orig: string, stem: string): string => {
+    const low = orig.toLowerCase();
+    if (low.endsWith("as")) return preserveCase(orig, `${stem}as`);
+    if (low.endsWith("os")) return preserveCase(orig, `${stem}os`);
+    if (low.endsWith("a")) return preserveCase(orig, `${stem}a`);
+    return preserveCase(orig, `${stem}o`);
+  };
+
+  const inflect2 = (orig: string, singular: string, plural: string): string => {
+    const low = orig.toLowerCase();
+    return preserveCase(orig, low.endsWith("s") ? plural : singular);
+  };
+
+  const sanitizeParagraph = (para: string): string => {
+    if (!para) return para;
+    const combinedCtx = sectionContext ? `${sectionContext} ${para}` : para;
+    const extraordinary = hasExtraordinaryGameTrigger(combinedCtx);
+    const verifiedRecord = hasVerifiedRecordTrigger(combinedCtx);
+    let out = para;
+
+    if (!extraordinary) {
+      out = out
+        .replace(/\bimperial(?:es)?\b/giu, (m) => inflect2(m, "sobresaliente", "sobresalientes"))
+        .replace(/\bmemorable(?:s)?\b/giu, (m) => inflect2(m, "notable", "notables"))
+        .replace(/\bcolosal(?:es)?\b/giu, (m) => inflect2(m, "notable", "notables"))
+        .replace(/\bmonumental(?:es)?\b/giu, (m) => inflect2(m, "notable", "notables"))
+        .replace(/\bdescomunal(?:es)?\b/giu, (m) => inflect2(m, "sobresaliente", "sobresalientes"))
+        .replace(/\bapote[oó]sic[oa]s?\b/giu, (m) => inflect2(m, "contundente", "contundentes"))
+        .replace(/\btit[aá]nic[oa]s?\b/giu, (m) => inflect2(m, "exigente", "exigentes"))
+        .replace(/(?<![\p{L}])antol[oó]gic[oa]s?(?![\p{L}])/giu, (m) => inflect4(m, "destacad"))
+        .replace(/(?<![\p{L}])[eé]pic[oa]s?(?![\p{L}])/giu, (m) => inflect4(m, "intens"));
+    }
+
+    if (!extraordinary && !verifiedRecord) {
+      out = out
+        .replace(
+          /\b(noche|jornada|victoria|actuaci[oó]n|exhibici[oó]n|remontada|faena|gesta)\s+(hist[oó]rica)\b/giu,
+          (_m, noun, adj) => `${noun} ${preserveCase(adj, "destacada")}`
+        )
+        .replace(
+          /\b(triunfo|partido|duelo|choque|cierre|despliegue|recital|parcial|rendimiento)\s+(hist[oó]rico)\b/giu,
+          (_m, noun, adj) => `${noun} ${preserveCase(adj, "destacado")}`
+        )
+        .replace(
+          /\b(noches|jornadas|victorias|actuaciones|exhibiciones|remontadas)\s+(hist[oó]ricas)\b/giu,
+          (_m, noun, adj) => `${noun} ${preserveCase(adj, "destacadas")}`
+        )
+        .replace(
+          /\b(triunfos|partidos|duelos|choques|cierres|despliegues|parciales)\s+(hist[oó]ricos)\b/giu,
+          (_m, noun, adj) => `${noun} ${preserveCase(adj, "destacados")}`
+        )
+        .replace(
+          /\b(hist[oó]rica)\s+(noche|jornada|victoria|actuaci[oó]n|exhibici[oó]n|remontada)\b/giu,
+          (_m, adj, noun) => `${preserveCase(adj, "destacada")} ${noun}`
+        )
+        .replace(
+          /\b(hist[oó]rico)\s+(triunfo|partido|duelo|choque|cierre|despliegue|parcial)\b/giu,
+          (_m, adj, noun) => `${preserveCase(adj, "destacado")} ${noun}`
+        );
+    }
+
+    return out;
+  };
+
+  return String(text)
+    .split(/(\n{2,})/)
+    .map((chunk, idx) => (idx % 2 === 1 ? chunk : sanitizeParagraph(chunk)))
+    .join("");
+}
+
+let cachedBiosArrayRef: any[] | null = null;
+let cachedOfficialPositionsByPlainName: Map<string, string> | null = null;
+
+function getOfficialPlayerPositionsByPlainName(): Map<string, string> {
+  try {
+    const bios = readNbaBiosSnapshotFromDisk();
+    if (bios && bios === cachedBiosArrayRef && cachedOfficialPositionsByPlainName) {
+      return cachedOfficialPositionsByPlainName;
+    }
+    const map = new Map<string, string>();
+    if (Array.isArray(bios)) {
+      for (const b of bios) {
+        const name = typeof b?.name === "string" ? b.name.trim() : "";
+        const pos = typeof b?.position === "string" ? b.position.toUpperCase().trim() : "";
+        if (!name || !pos) continue;
+        const key = normalizePlain(name);
+        if (key) map.set(key, pos);
+      }
+    }
+    cachedBiosArrayRef = bios;
+    cachedOfficialPositionsByPlainName = map;
+    return map;
+  } catch {
+    return cachedOfficialPositionsByPlainName || new Map<string, string>();
+  }
+}
+
+export function formatOfficialPositionEs(pos?: string | null): string {
+  const code = String(pos || "").toUpperCase().trim();
+  switch (code) {
+    case "PG":
+      return "base (PG)";
+    case "SG":
+      return "escolta (SG)";
+    case "G":
+      return "base/escolta (G)";
+    case "G-F":
+      return "exterior/alero (G-F)";
+    case "F-G":
+      return "alero/exterior (F-G)";
+    case "SF":
+      return "alero (SF)";
+    case "PF":
+      return "ala-pívot (PF)";
+    case "F":
+      return "alero/ala-pívot (F)";
+    case "F-C":
+      return "ala-pívot/pívot (F-C)";
+    case "C-F":
+      return "pívot/ala-pívot (C-F)";
+    case "C":
+      return "pívot (C)";
+    default:
+      return code ? code : "";
+  }
+}
+
+function getIncompatibleRoleReplacementEs(
+  officialPosRaw: string,
+  claimedRoleRaw: string
+): string | null {
+  const officialPos = String(officialPosRaw || "").toUpperCase().trim();
+  const claimed = normalizePlain(claimedRoleRaw);
+  if (!officialPos || !claimed) return null;
+
+  const rules: Record<string, { incompatible: Set<string>; replacement: string }> = {
+    F: { incompatible: new Set(["pivot", "base", "escolta"]), replacement: "alero" },
+    SF: { incompatible: new Set(["pivot", "base", "escolta", "interior"]), replacement: "alero" },
+    PF: { incompatible: new Set(["pivot", "base", "escolta", "exterior"]), replacement: "ala-pívot" },
+    G: { incompatible: new Set(["pivot", "ala-pivot", "alero", "interior"]), replacement: "exterior" },
+    PG: { incompatible: new Set(["pivot", "ala-pivot", "alero", "interior"]), replacement: "base" },
+    SG: { incompatible: new Set(["pivot", "ala-pivot", "alero", "interior"]), replacement: "escolta" },
+    "G-F": { incompatible: new Set(["pivot", "interior"]), replacement: "exterior" },
+    "F-G": { incompatible: new Set(["pivot", "interior"]), replacement: "alero" },
+    "F-C": { incompatible: new Set(["base", "escolta", "exterior"]), replacement: "ala-pívot" },
+    "C-F": { incompatible: new Set(["base", "escolta", "exterior"]), replacement: "pívot" },
+    C: { incompatible: new Set(["base", "escolta", "alero", "exterior"]), replacement: "pívot" },
+  };
+
+  const rule = rules[officialPos];
+  if (!rule || !rule.incompatible.has(claimed)) return null;
+  return rule.replacement;
+}
+
+function preserveRoleTokenCase(originalToken: string, replacementLower: string): string {
+  if (!originalToken) return replacementLower;
+  if (originalToken === originalToken.toUpperCase() && originalToken !== originalToken.toLowerCase()) {
+    return replacementLower.toUpperCase();
+  }
+  if (/^[A-ZÁÉÍÓÚÑ]/.test(originalToken)) {
+    return replacementLower.charAt(0).toUpperCase() + replacementLower.slice(1);
+  }
+  return replacementLower;
+}
+
+export function sanitizePlayerPositionClaimsEs(
+  text: string,
+  positionsMap?: Map<string, string>
+): string {
+  if (!text || typeof text !== "string") return text;
+  if (!/\b(?:ala-p[ií]vot|p[ií]vot|alero|escolta|base|interior|exterior)\b/i.test(text)) {
+    return text;
+  }
+
+  const lookupMap = positionsMap ?? getOfficialPlayerPositionsByPlainName();
+  if (!lookupMap || lookupMap.size === 0) return text;
+
+  const lookupOfficialPosition = (candidateName: string): string | null => {
+    const clean = normalizePlain(String(candidateName || "").replace(/\*/g, "").trim());
+    if (!clean) return null;
+    const exact = lookupMap.get(clean);
+    if (exact) return exact;
+    const tokens = clean.split(/\s+/).filter(Boolean);
+    if (tokens.length >= 3) {
+      const twoWord = tokens.slice(0, 2).join(" ");
+      const hit2 = lookupMap.get(twoWord);
+      if (hit2) return hit2;
+    }
+    return null;
+  };
+
+  const preAdj =
+    "(?:joven|veterano|estelar|vers[aá]til|explosivo|talentoso|experimentado|titular|suplente|polivalente|habilidoso|joven\\s+y\\s+vers[aá]til)";
+  const postAdj =
+    "(?:estadounidense|espa[ñn]ol|franc[eé]s|serbio|canadiense|australiano|griego|esloveno|alem[aá]n|camerun[eé]s|dominicano|lituano|let[oó]n|turco|brasile[ñn]o|argentino|finland[eé]s|nigeriano|brit[aá]nico|belga|suizo|italiano|croata|montenegrino|bahame[ñn]o|titular|suplente|estrella|estelar|novato|rookie|veterano|joven)";
+  const roleGroup = "(ala-p[ií]vot|p[ií]vot|alero|escolta|base|interior|exterior)";
+  const nameGroup = "([A-ZÁÉÍÓÚÑ][\\p{L}.'-]+(?:\\s+[A-ZÁÉÍÓÚÑ][\\p{L}.'-]+){1,2})";
+  const nonPlayerContextRx =
+    /\b(?:juego|defensa|ataque|dominio|acierto|tiro|lanzamiento|volumen|eficiencia|poder[ií]o|presencia|trabajo|rendimiento|producci[oó]n|l[ií]nea|per[ií]metro)\s*$/iu;
+
+  let out = text;
+
+  // 1) Direct form before player name: "El pívot **Cooper Flagg**", "el joven pívot estadounidense **#32 Cooper Flagg**"
+  const directBeforeRx = new RegExp(
+    `(\\b(?:el|al|del|un|su)\\s+)?((?:${preAdj}\\s+){0,2})\\b${roleGroup}\\b((?:\\s+${postAdj}){0,2})(\\s+(?:\\*\\*)?(?:#\\d{1,2}\\s+)?)${nameGroup}`,
+    "giu"
+  );
+  out = out.replace(
+    directBeforeRx,
+    (match, det = "", pre = "", roleToken, post = "", sep = "", rawName, offset, fullStr) => {
+      const beforeCtx = fullStr.slice(Math.max(0, offset - 28), offset);
+      if (nonPlayerContextRx.test(beforeCtx)) return match;
+      const officialPos = lookupOfficialPosition(rawName);
+      if (!officialPos) return match;
+      const replacement = getIncompatibleRoleReplacementEs(officialPos, roleToken);
+      if (!replacement) return match;
+      return `${det}${pre}${preserveRoleTokenCase(roleToken, replacement)}${post}${sep}${rawName}`;
+    }
+  );
+
+  // 2) Team-qualified apposition before player name: "el pívot de los **Dallas Mavericks**, **Cooper Flagg**"
+  const teamBeforeRx = new RegExp(
+    `(\\b(?:el|al|del|un|su)\\s+(?:${preAdj}\\s+){0,2})\\b${roleGroup}\\b(\\s+de\\s+(?:los\\s+)?(?:\\*\\*)?[A-ZÁÉÍÓÚÑ][\\p{L}\\d\\s.-]{2,28}?(?:\\*\\*)?,\\s+(?:\\*\\*)?(?:#\\d{1,2}\\s+)?)${nameGroup}`,
+    "giu"
+  );
+  out = out.replace(teamBeforeRx, (match, lead, roleToken, mid, rawName, offset, fullStr) => {
+    const beforeCtx = fullStr.slice(Math.max(0, offset - 28), offset);
+    if (nonPlayerContextRx.test(beforeCtx)) return match;
+    const officialPos = lookupOfficialPosition(rawName);
+    if (!officialPos) return match;
+    const replacement = getIncompatibleRoleReplacementEs(officialPos, roleToken);
+    if (!replacement) return match;
+    return `${lead}${preserveRoleTokenCase(roleToken, replacement)}${mid}${rawName}`;
+  });
+
+  // 3) Suffix apposition after player name: "**Cooper Flagg**, pívot de los **Dallas Mavericks**"
+  const suffixRoleGroup = "(ala-p[ií]vot|p[ií]vot|alero|escolta|base)";
+  const afterNameRx = new RegExp(
+    `((?:\\*\\*)?(?:#\\d{1,2}\\s+)?)${nameGroup}((?:\\*\\*)?,\\s+(?:(?:el|un)\\s+)?(?:${preAdj}\\s+){0,2})\\b${suffixRoleGroup}\\b(?=\\s+(?:de\\s|del\\s|${postAdj}|y\\s)|[,.;:]|$)`,
+    "giu"
+  );
+  out = out.replace(afterNameRx, (match, leadStars, rawName, mid, roleToken) => {
+    const officialPos = lookupOfficialPosition(rawName);
+    if (!officialPos) return match;
+    const replacement = getIncompatibleRoleReplacementEs(officialPos, roleToken);
+    if (!replacement) return match;
+    return `${leadStars}${rawName}${mid}${preserveRoleTokenCase(roleToken, replacement)}`;
+  });
+
+  return out;
+}
+
+export function sanitizeEditorialSpanishGrammar(
+  text,
+  championCtx?: DefendingChampionSanitizerContext
+) {
   if (!text) return text;
   const preserveLeadCase = (match, phrase) => {
     const cleanLead = match.replace(/^\*\*+/, "").trimStart();
@@ -514,8 +1135,18 @@ export function sanitizeEditorialSpanishGrammar(text) {
     }
     return phrase;
   };
-  const cleaned = sanitizeInconsistentParentheticalMarginScores(
-    sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
+  const cleaned = sanitizePlayerPositionClaimsEs(
+    sanitizeUnjustifiedHyperboleEs(
+      sanitizeFalseDoubleTripleDoubleClaims(
+        sanitizeUnverifiedDefendingChampionClaims(
+          sanitizeInconsistentParentheticalMarginScores(
+            sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
+          ),
+          championCtx
+        )
+      ),
+      championCtx?.sectionContext
+    )
   );
   return cleaned
     .replace(/\b(de|a|ante|contra|para|por|con|sobre|entre)\s+los\s+(\*\*)?Los\s+Angeles\b/giu, (_m, prep, stars) => `${prep} ${stars || ""}Los Angeles`)
@@ -590,7 +1221,11 @@ function normalizePanoramaParagraphs(rawBody: string): string {
     })
     .join("\n\n");
 }
-export function parseDynamicChapters(raw, fallback) {
+export function parseDynamicChapters(
+  raw,
+  fallback,
+  championCtx?: DefendingChampionSanitizerContext
+) {
   if (!raw || raw.trim().length < 50) return fallback;
   const hrNormalized = raw.replace(/^\s*---+\s*$/gm, "\n---\n").trim();
   const hrChunks = hrNormalized.split(/\n\s*(?:---+\s*\n?\s*)+/).map((c) => c.trim()).filter((c) => c.length > 40);
@@ -644,10 +1279,16 @@ export function parseDynamicChapters(raw, fallback) {
       }
     }
     if (title && body.length >= 45) {
+      const chapterCtx = championCtx
+        ? {
+            ...championCtx,
+            sectionContext: isPanorama ? undefined : `${title} ${body}`,
+          }
+        : undefined;
       chapters.push({
         kicker: chapterKickers[chapterIdx] || "Panorama de la Cartelera",
-        title: sanitizeEditorialSpanishGrammar(title),
-        body: sanitizeEditorialSpanishGrammar(body),
+        title: sanitizeEditorialSpanishGrammar(title, chapterCtx),
+        body: sanitizeEditorialSpanishGrammar(body, chapterCtx),
       });
     }
   }
@@ -805,6 +1446,92 @@ export function parseTacticalKeys(
   }
   return items.slice(0, maxItems);
 }
+const ENGLISH_WIRE_STOPWORDS_RE =
+  /\b(?:the|and|with|for|from|after|their|they|including|overtime|scored|points|rebounds|assists|beating|victory|rallied|dominated|added|had|streak|start|finish|half|quarter|fourth|third|second|first|finished|while|against|win|wins|game|games|opened|stay|holiday|beat|led|shooting|bench|coach|said|told)\b/gi;
+
+const SPANISH_QUOTE_MARKERS_RE =
+  /\b(?:el|la|los|las|de|del|que|en|con|por|para|un|una|nos|me|mi|mis|nuestro|nuestra|hemos|estamos|sabíamos|pudimos|pude|jugamos|creo|cuando|pero|muy|más|todo|esta|este|partido|equipo|balón|victoria|defensa|ataque|cuarto|canasta|tiro|rebote|pista|vestuario|rival|compañeros|noche|siempre|nunca|así|también|porque|aunque|desde|hasta|sobre|entre|fuimos|hicimos|salimos|queríamos|tenemos|estoy|estaban|siento|intentamos)\b/gi;
+
+const THIRD_PERSON_BOXSCORE_RECAP_RE =
+  /\b(?:anot[oó]|sum[oó]|aport[oó]|firm[oó]|registr[oó]|acab[oó]\s+con|encest[oó]|captur[oó]|reparti[oó]|lider[oó]|comand[oó]|scored|had|added|tallied|posted|finished\s+with|poured\s+in)\s+(?:otros\s+)?\d{1,2}\s+(?:puntos|pts|rebotes|reb|asistencias|ast|triples|points|rebounds|assists)\b/i;
+
+const WIRE_SCORELINE_RESULT_RE =
+  /(?:\b(?:en la victoria|al vencer|para vencer|para imponerse|doblegando|superando|derrotando|para llevarse el triunfo|beating|defeating|topping|for a)\b[^.]{0,80}\b\d{2,3}\s*[-–—]\s*\d{2,3}\b|\b\d{2,3}\s*[-–—]\s*\d{2,3}\s+(?:victory|win|sobre|ante)\b)/i;
+
+const UNMISTAKABLE_ENGLISH_WIRE_RE =
+  /\b(?:scored\s+\d+|had\s+\d+\s+points|added\s+\d+\s+points|win\s+streak|rallied\s+in\s+the|dominated\s+\w+\s+from\s+start|beating\s+the\s+|for\s+a\s+\d{2,3}\s*[-–—]\s*\d{2,3}\s+(?:victory|win)|including\s+\w+\s+in\s+overtime)\b/i;
+
+export function isValidDirectQuoteEs(quote: string, speaker?: string): boolean {
+  const clean = String(quote || "")
+    .replace(/^[«"“'‘]+|[»"”'’]+$/g, "")
+    .replace(/\*\*/g, "")
+    .trim();
+  if (!clean || clean.length < 18 || /^ningun[ao]\b/i.test(clean)) return false;
+
+  // Reject unmistakable English wire-service recap phrases
+  if (UNMISTAKABLE_ENGLISH_WIRE_RE.test(clean)) return false;
+
+  // Reject predominantly English text (untranslated wire copy or untranslated quotes)
+  const enMatches = clean.match(ENGLISH_WIRE_STOPWORDS_RE) || [];
+  const esMatches = clean.match(SPANISH_QUOTE_MARKERS_RE) || [];
+  if (enMatches.length >= 3 && enMatches.length >= esMatches.length) return false;
+  if (enMatches.length >= 2 && esMatches.length === 0) return false;
+
+  // Reject third-person box-score recap narration in English or Spanish
+  if (THIRD_PERSON_BOXSCORE_RECAP_RE.test(clean)) return false;
+  if (WIRE_SCORELINE_RESULT_RE.test(clean)) return false;
+
+  // Reject quotes that start by narrating the speaker themselves in 3rd person ("Wembanyama had...", "Tatum anotó...")
+  const speakerTokens = String(speaker || "")
+    .split(/\s+/)
+    .map((t) => t.replace(/[^A-Za-zÀ-ÿ'-]/g, ""))
+    .filter((t) => t.length >= 4);
+  for (const tok of speakerTokens) {
+    const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (
+      new RegExp(
+        `^${escaped}\\b[^,.]{0,28}\\b(?:scored|had|added|led|finished|tallied|posted|anot[oó]|sum[oó]|aport[oó]|firm[oó]|lider[oó]|comand[oó]|encest[oó]|captur[oó])\\b`,
+        "i"
+      ).test(clean)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export function extractDirectQuotesFromRecap(storyText: string, maxQuotes = 3): string[] {
+  const clean = String(storyText || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  const sentences = clean
+    .split(/(?<=[.!?]["”]?)\s+(?=[A-Z"“])/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 24);
+  const picked: string[] = [];
+  const seen = new Set<string>();
+  const attributionRe = /\b(?:said|told|added|noted|explained|asked|continued|laughed|smiled|recalled|admitted)\b/i;
+
+  for (let i = 0; i < sentences.length; i++) {
+    const cur = sentences[i];
+    const hasQuotedSpeech = /["“][^"”]{20,260}["”]/.test(cur);
+    if (!hasQuotedSpeech) continue;
+    let snippet = cur;
+    if (!attributionRe.test(cur) && i + 1 < sentences.length && attributionRe.test(sentences[i + 1])) {
+      snippet = `${cur} ${sentences[i + 1]}`;
+    } else if (!attributionRe.test(cur) && i > 0 && attributionRe.test(sentences[i - 1])) {
+      snippet = `${sentences[i - 1]} ${cur}`;
+    }
+    if (!attributionRe.test(snippet)) continue;
+    const norm = snippet.slice(0, 80).toLowerCase();
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    picked.push(snippet.slice(0, 320).trim());
+    if (picked.length >= maxQuotes) break;
+  }
+  return picked;
+}
+
 export function parsePostgameQuotes(raw: string): Array<{ speaker: string; teamAbbr?: string; quoteEs: string; sourceTitle?: string }> {
   if (!raw) return [];
   const trimmed = raw.trim();
@@ -834,7 +1561,7 @@ export function parsePostgameQuotes(raw: string): Array<{ speaker: string; teamA
     if (!speaker || speaker.length < 3 || /^(?:autor|jugador|nombre|protagonista|n\/a)$/i.test(speaker)) {
       continue;
     }
-    if (!quoteClean || quoteClean.length < 18 || /^ningun[ao]\b/i.test(quoteClean)) {
+    if (!isValidDirectQuoteEs(quoteClean, speaker)) {
       continue;
     }
     quotes.push({
@@ -932,7 +1659,7 @@ export function parseNightQuotes(
     if (!speaker || speaker.length < 3 || /^(?:autor|jugador|nombre|protagonista|n\/a)$/i.test(speaker)) {
       continue;
     }
-    if (!quoteClean || quoteClean.length < 18 || /^ningun[ao]\b/i.test(quoteClean)) {
+    if (!isValidDirectQuoteEs(quoteClean, speaker)) {
       continue;
     }
     quotes.push({
@@ -946,7 +1673,148 @@ export function parseNightQuotes(
   }
   return quotes;
 }
-export function computeSlateTacticalRadar(gd: any, matchEnrichments: Map<string, any>) {
+export interface TeamSeasonFourFactors {
+  efgPct: number | null;
+  tovPct: number | null;
+  orebPct: number | null;
+  ftRate: number | null;
+}
+
+export interface LeagueSeasonFourFactorsBenchmarks {
+  nbaSeasonAvg: TeamSeasonFourFactors;
+  byTeamAbbr: Map<string, TeamSeasonFourFactors>;
+}
+
+export function computeSeasonFourFactorsBenchmarks(
+  leagueTeams?: any[] | null
+): LeagueSeasonFourFactorsBenchmarks {
+  const byTeamAbbr = new Map<string, TeamSeasonFourFactors>();
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+
+  let lgFgm = 0;
+  let lgFg3m = 0;
+  let lgFga = 0;
+  let lgFtm = 0;
+  let lgFta = 0;
+  let lgTov = 0;
+  let lgOrebSum = 0;
+  let lgOrebCount = 0;
+
+  const fallbackEfg: number[] = [];
+  const fallbackTov: number[] = [];
+  const fallbackOreb: number[] = [];
+  const fallbackFtr: number[] = [];
+
+  for (const tm of leagueTeams || []) {
+    const abbr = String(tm?.abbreviation || tm?.abbr || "").toUpperCase();
+    if (!abbr) continue;
+    const games = Array.isArray(tm?.games) ? tm.games : [];
+
+    let sumFgm = 0;
+    let sumFg3m = 0;
+    let sumFga = 0;
+    let sumFtm = 0;
+    let sumFta = 0;
+    let sumTov = 0;
+    let orebSum = 0;
+    let orebCount = 0;
+
+    for (const g of games) {
+      const fga = Number(g?.fga || 0);
+      if (fga <= 0) continue;
+      const fgm = Number(g?.fgm || 0);
+      const fg3m = Number(g?.fg3m || 0);
+      const ftm = Number(g?.ftm || 0);
+      const fta = Number(g?.fta || 0);
+      const tov = Number(g?.tov || 0);
+      sumFgm += fgm;
+      sumFg3m += fg3m;
+      sumFga += fga;
+      sumFtm += ftm;
+      sumFta += fta;
+      sumTov += tov;
+      if (typeof g?.orebPct === "number" && Number.isFinite(g.orebPct) && g.orebPct > 0) {
+        orebSum += g.orebPct;
+        orebCount += 1;
+      }
+    }
+
+    lgFgm += sumFgm;
+    lgFg3m += sumFg3m;
+    lgFga += sumFga;
+    lgFtm += sumFtm;
+    lgFta += sumFta;
+    lgTov += sumTov;
+    lgOrebSum += orebSum;
+    lgOrebCount += orebCount;
+
+    const efgVal =
+      sumFga > 0
+        ? r1(((sumFgm + 0.5 * sumFg3m) / sumFga) * 100)
+        : typeof tm?.efgPct === "number" && Number.isFinite(tm.efgPct)
+        ? r1(tm.efgPct)
+        : typeof tm?.advanced?.efgPct === "number" && Number.isFinite(tm.advanced.efgPct)
+        ? r1(tm.advanced.efgPct)
+        : null;
+
+    const possDenom = sumFga + 0.44 * sumFta + sumTov;
+    const tovVal =
+      possDenom > 0
+        ? r1((sumTov / possDenom) * 100)
+        : typeof tm?.tovPct === "number" && Number.isFinite(tm.tovPct)
+        ? r1(tm.tovPct)
+        : typeof tm?.advanced?.tovPct === "number" && Number.isFinite(tm.advanced.tovPct)
+        ? r1(tm.advanced.tovPct)
+        : null;
+
+    const orebVal =
+      orebCount > 0
+        ? r1(orebSum / orebCount)
+        : typeof tm?.orebPct === "number" && Number.isFinite(tm.orebPct)
+        ? r1(tm.orebPct)
+        : typeof tm?.advanced?.orebPct === "number" && Number.isFinite(tm.advanced.orebPct)
+        ? r1(tm.advanced.orebPct)
+        : null;
+
+    const ftrVal =
+      sumFga > 0
+        ? r1((sumFtm / sumFga) * 100)
+        : typeof tm?.ftRate === "number" && Number.isFinite(tm.ftRate)
+        ? r1(tm.ftRate)
+        : null;
+
+    byTeamAbbr.set(abbr, {
+      efgPct: efgVal,
+      tovPct: tovVal,
+      orebPct: orebVal,
+      ftRate: ftrVal,
+    });
+
+    if (efgVal !== null) fallbackEfg.push(efgVal);
+    if (tovVal !== null) fallbackTov.push(tovVal);
+    if (orebVal !== null) fallbackOreb.push(orebVal);
+    if (ftrVal !== null) fallbackFtr.push(ftrVal);
+  }
+
+  const meanOrNull = (arr: number[]) =>
+    arr.length > 0 ? r1(arr.reduce((s, n) => s + n, 0) / arr.length) : null;
+
+  const lgPossDenom = lgFga + 0.44 * lgFta + lgTov;
+  const nbaSeasonAvg: TeamSeasonFourFactors = {
+    efgPct: lgFga > 0 ? r1(((lgFgm + 0.5 * lgFg3m) / lgFga) * 100) : meanOrNull(fallbackEfg),
+    tovPct: lgPossDenom > 0 ? r1((lgTov / lgPossDenom) * 100) : meanOrNull(fallbackTov),
+    orebPct: lgOrebCount > 0 ? r1(lgOrebSum / lgOrebCount) : meanOrNull(fallbackOreb),
+    ftRate: lgFga > 0 ? r1((lgFtm / lgFga) * 100) : meanOrNull(fallbackFtr),
+  };
+
+  return { nbaSeasonAvg, byTeamAbbr };
+}
+
+export function computeSlateTacticalRadar(
+  gd: any,
+  matchEnrichments: Map<string, any>,
+  leagueTeams?: any[] | null
+) {
   type TeamSlateRow = {
     eventId: string;
     matchupLabel: string;
@@ -990,7 +1858,13 @@ export function computeSlateTacticalRadar(gd: any, matchEnrichments: Map<string,
         : 0;
     const estPoss = fga > 0 ? fga + 0.44 * fta + tov : Math.max(80, Number(m.pace || 98));
     const tovPct = (tov / Math.max(1, estPoss)) * 100;
-    const orebPct = oreb + oppDreb > 0 ? (oreb / (oreb + oppDreb)) * 100 : 0;
+    const hasRawOreb = typeof sideLog?.oreb === "number" && Number.isFinite(sideLog.oreb);
+    const orebPct =
+      hasRawOreb && oreb + oppDreb > 0
+        ? (oreb / (oreb + oppDreb)) * 100
+        : typeof sideLog?.orebPct === "number" && Number.isFinite(sideLog.orebPct) && sideLog.orebPct > 0
+        ? sideLog.orebPct
+        : 0;
     const ftRate = fga > 0 ? (ftm / fga) * 100 : 0;
     const astPct = fgm > 0 ? (ast / fgm) * 100 : 0;
 
@@ -1042,13 +1916,65 @@ export function computeSlateTacticalRadar(gd: any, matchEnrichments: Map<string,
     }
   }
 
+  const seasonBenchmarks = computeSeasonFourFactorsBenchmarks(leagueTeams);
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+
+  const avgField = (list: TeamSlateRow[], getter: (r: TeamSlateRow) => number, onlyPositive = false): number | undefined => {
+    const vals = list.map(getter).filter((v) => Number.isFinite(v) && (!onlyPositive || v > 0));
+    if (vals.length === 0) return undefined;
+    return r1(vals.reduce((s, v) => s + v, 0) / vals.length);
+  };
+
+  const slateEfgAvg = avgField(rows, (r) => r.efgPct, true);
+  const slateTovAvg = avgField(rows, (r) => r.tovPct, true);
+  const slateOrebAvg = avgField(rows, (r) => r.orebPct, true);
+  const slateFtrAvg = avgField(rows, (r) => r.ftRate, true);
+
   const extremes: Array<{
     label: string;
     teamAbbr: string;
     valueDisplay: string;
     matchupLabel: string;
     eventId: string;
+    factorKey: "efg" | "tov" | "oreb" | "ftr";
+    value: number;
+    lowerIsBetter: boolean;
+    slateAvg?: number;
+    nbaSeasonAvg?: number;
+    teamSeasonAvg?: number;
+    deltaVsTeamSeason?: number;
   }> = [];
+
+  const pushExtreme = (
+    factorKey: "efg" | "tov" | "oreb" | "ftr",
+    label: string,
+    row: TeamSlateRow,
+    value: number,
+    lowerIsBetter: boolean,
+    slateAvg: number | undefined,
+    nbaSeasonAvg: number | null,
+    teamSeasonAvg: number | null
+  ) => {
+    const cleanVal = r1(value);
+    extremes.push({
+      label,
+      teamAbbr: row.teamAbbr,
+      valueDisplay: `${cleanVal.toFixed(1)}%`,
+      matchupLabel: row.matchupLabel,
+      eventId: row.eventId,
+      factorKey,
+      value: cleanVal,
+      lowerIsBetter,
+      ...(slateAvg !== undefined ? { slateAvg } : {}),
+      ...(nbaSeasonAvg !== null ? { nbaSeasonAvg } : {}),
+      ...(teamSeasonAvg !== null
+        ? {
+            teamSeasonAvg,
+            deltaVsTeamSeason: r1(cleanVal - teamSeasonAvg),
+          }
+        : {}),
+    });
+  };
 
   if (rows.length > 0) {
     const bestEfg = [...rows].sort((a, b) => b.efgPct - a.efgPct)[0];
@@ -1057,40 +1983,56 @@ export function computeSlateTacticalRadar(gd: any, matchEnrichments: Map<string,
     const bestFtr = [...rows].sort((a, b) => b.ftRate - a.ftRate)[0];
 
     if (bestEfg) {
-      extremes.push({
-        label: "Techo eFG%",
-        teamAbbr: bestEfg.teamAbbr,
-        valueDisplay: `${bestEfg.efgPct.toFixed(1)}%`,
-        matchupLabel: bestEfg.matchupLabel,
-        eventId: bestEfg.eventId,
-      });
+      const tmSeason = seasonBenchmarks.byTeamAbbr.get(bestEfg.teamAbbr.toUpperCase())?.efgPct ?? null;
+      pushExtreme(
+        "efg",
+        "Techo eFG%",
+        bestEfg,
+        bestEfg.efgPct,
+        false,
+        slateEfgAvg,
+        seasonBenchmarks.nbaSeasonAvg.efgPct,
+        tmSeason
+      );
     }
     if (bestTov) {
-      extremes.push({
-        label: "Menor TOV%",
-        teamAbbr: bestTov.teamAbbr,
-        valueDisplay: `${bestTov.tovPct.toFixed(1)}%`,
-        matchupLabel: bestTov.matchupLabel,
-        eventId: bestTov.eventId,
-      });
+      const tmSeason = seasonBenchmarks.byTeamAbbr.get(bestTov.teamAbbr.toUpperCase())?.tovPct ?? null;
+      pushExtreme(
+        "tov",
+        "Menor TOV%",
+        bestTov,
+        bestTov.tovPct,
+        true,
+        slateTovAvg,
+        seasonBenchmarks.nbaSeasonAvg.tovPct,
+        tmSeason
+      );
     }
     if (bestOreb && bestOreb.orebPct > 0) {
-      extremes.push({
-        label: "Dominio OREB%",
-        teamAbbr: bestOreb.teamAbbr,
-        valueDisplay: `${bestOreb.orebPct.toFixed(1)}%`,
-        matchupLabel: bestOreb.matchupLabel,
-        eventId: bestOreb.eventId,
-      });
+      const tmSeason = seasonBenchmarks.byTeamAbbr.get(bestOreb.teamAbbr.toUpperCase())?.orebPct ?? null;
+      pushExtreme(
+        "oreb",
+        "Dominio OREB%",
+        bestOreb,
+        bestOreb.orebPct,
+        false,
+        slateOrebAvg,
+        seasonBenchmarks.nbaSeasonAvg.orebPct,
+        tmSeason
+      );
     }
     if (bestFtr && bestFtr.ftRate > 0) {
-      extremes.push({
-        label: "Máximo FTr",
-        teamAbbr: bestFtr.teamAbbr,
-        valueDisplay: `${bestFtr.ftRate.toFixed(1)}%`,
-        matchupLabel: bestFtr.matchupLabel,
-        eventId: bestFtr.eventId,
-      });
+      const tmSeason = seasonBenchmarks.byTeamAbbr.get(bestFtr.teamAbbr.toUpperCase())?.ftRate ?? null;
+      pushExtreme(
+        "ftr",
+        "Máximo FTr",
+        bestFtr,
+        bestFtr.ftRate,
+        false,
+        slateFtrAvg,
+        seasonBenchmarks.nbaSeasonAvg.ftRate,
+        tmSeason
+      );
     }
   }
 
@@ -1155,7 +2097,144 @@ export function computeSlateTacticalRadar(gd: any, matchEnrichments: Map<string,
     defensiveDuels,
     perGameTacticalLines,
     dossierText,
+    slateAvgs: {
+      efgPct: slateEfgAvg,
+      tovPct: slateTovAvg,
+      orebPct: slateOrebAvg,
+      ftRate: slateFtrAvg,
+    },
+    nbaSeasonAvg: seasonBenchmarks.nbaSeasonAvg,
   };
+}
+
+export function hydrateTacticalRadarBenchmarks<T>(
+  payload: T,
+  gd: any,
+  leagueTeams?: any[] | null
+): T {
+  if (!payload || typeof payload !== "object") return payload;
+  const p: any = payload;
+  const rawExtremes = p?.tacticalRadar?.extremes;
+  if (!Array.isArray(rawExtremes) || rawExtremes.length === 0) return payload;
+
+  const needsHydration = rawExtremes.some(
+    (e: any) =>
+      typeof e?.slateAvg !== "number" ||
+      typeof e?.nbaSeasonAvg !== "number" ||
+      typeof e?.teamSeasonAvg !== "number"
+  );
+  if (!needsHydration) return payload;
+
+  const teamByAbbr = new Map<string, any>();
+  for (const tm of leagueTeams || []) {
+    const abbr = String(tm?.abbreviation || tm?.abbr || "").toUpperCase();
+    if (abbr) teamByAbbr.set(abbr, tm);
+  }
+
+  const quickEnrichments = new Map<string, any>();
+  const targetDate = String(gd?.selectedDate || p?.date || "").slice(0, 10);
+  for (const m of gd?.matchups || []) {
+    const awayTm = teamByAbbr.get(String(m?.away?.abbr || "").toUpperCase());
+    const homeTm = teamByAbbr.get(String(m?.home?.abbr || "").toUpperCase());
+    const findLog = (tm: any) =>
+      Array.isArray(tm?.games)
+        ? tm.games.find(
+            (g: any) =>
+              String(g?.eventId || "") === String(m.eventId) ||
+              (targetDate && String(g?.date || "").slice(0, 10) === targetDate)
+          ) || null
+        : null;
+    quickEnrichments.set(m.eventId, {
+      awayLog: findLog(awayTm),
+      homeLog: findLog(homeTm),
+    });
+  }
+
+  const freshRadar = computeSlateTacticalRadar(gd, quickEnrichments, leagueTeams);
+  const seasonBench = computeSeasonFourFactorsBenchmarks(leagueTeams);
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+
+  const inferFactorKey = (ext: any): "efg" | "tov" | "oreb" | "ftr" | null => {
+    if (ext?.factorKey === "efg" || ext?.factorKey === "tov" || ext?.factorKey === "oreb" || ext?.factorKey === "ftr") {
+      return ext.factorKey;
+    }
+    const lbl = String(ext?.label || "").toLowerCase();
+    if (lbl.includes("efg")) return "efg";
+    if (lbl.includes("tov")) return "tov";
+    if (lbl.includes("oreb")) return "oreb";
+    if (lbl.includes("ftr")) return "ftr";
+    return null;
+  };
+
+  const hydratedExtremes = rawExtremes.map((ext: any) => {
+    const fk = inferFactorKey(ext);
+    if (!fk) return ext;
+    const parsedVal =
+      typeof ext?.value === "number" && Number.isFinite(ext.value)
+        ? ext.value
+        : Number.parseFloat(String(ext?.valueDisplay || "").replace(/[^0-9.-]/g, ""));
+    const abbr = String(ext?.teamAbbr || "").toUpperCase();
+    const tmSeason = seasonBench.byTeamAbbr.get(abbr);
+    const slateAvg =
+      fk === "efg"
+        ? freshRadar.slateAvgs.efgPct
+        : fk === "tov"
+        ? freshRadar.slateAvgs.tovPct
+        : fk === "oreb"
+        ? freshRadar.slateAvgs.orebPct
+        : freshRadar.slateAvgs.ftRate;
+    const nbaSeasonAvg =
+      fk === "efg"
+        ? seasonBench.nbaSeasonAvg.efgPct
+        : fk === "tov"
+        ? seasonBench.nbaSeasonAvg.tovPct
+        : fk === "oreb"
+        ? seasonBench.nbaSeasonAvg.orebPct
+        : seasonBench.nbaSeasonAvg.ftRate;
+    const teamSeasonAvg =
+      fk === "efg"
+        ? tmSeason?.efgPct ?? null
+        : fk === "tov"
+        ? tmSeason?.tovPct ?? null
+        : fk === "oreb"
+        ? tmSeason?.orebPct ?? null
+        : tmSeason?.ftRate ?? null;
+
+    return {
+      ...ext,
+      factorKey: fk,
+      lowerIsBetter: fk === "tov",
+      ...(Number.isFinite(parsedVal) ? { value: r1(parsedVal) } : {}),
+      ...(typeof ext?.slateAvg === "number"
+        ? {}
+        : slateAvg !== undefined
+        ? { slateAvg }
+        : {}),
+      ...(typeof ext?.nbaSeasonAvg === "number"
+        ? {}
+        : nbaSeasonAvg !== null
+        ? { nbaSeasonAvg }
+        : {}),
+      ...(typeof ext?.teamSeasonAvg === "number"
+        ? {}
+        : teamSeasonAvg !== null
+        ? {
+            teamSeasonAvg,
+            ...(Number.isFinite(parsedVal)
+              ? { deltaVsTeamSeason: r1(parsedVal - teamSeasonAvg) }
+              : {}),
+          }
+        : {}),
+    };
+  });
+
+  return {
+    ...p,
+    tacticalRadar: {
+      ...p.tacticalRadar,
+      extremes: hydratedExtremes,
+    },
+  } as T;
 }
 export function computeGameTacticalProfile(report: any) {
   const computeSide = (side: any, opp: any) => {

@@ -2,7 +2,7 @@ import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
 import zlib from "zlib";
-import { DEFAULT_AUTO_STREAKS_CONFIG_VALUES, DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES, DEFAULT_DAILY_SUMMARY_CONFIG_VALUES, DEFAULT_EXPERIENCE_METRICS_CONFIG_VALUES, DEFAULT_FORM_INDEX_CONFIG_VALUES, DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES, DEFAULT_GAMEDAY_THRESHOLDS, DEFAULT_GAMES_CONFIG_VALUES, DEFAULT_INSPECTOR_KPI_CONFIG, DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG, DEFAULT_NEWS_HUB_CONFIG_VALUES, DEFAULT_SIDEBAR_MENU_CONFIG_VALUES, DEFAULT_WEB_FEATURE_FLAGS, getAutoStreaksConfig, getAvailableGameDayDates, getBootstrapPayload, getBootstrapWireBuffers, getCareerHighPaceConfig, getCareerHighPacePayload, getCareerLeadersPayload, getContractsPayload, getDailySummaryConfig, getDraftHistoryPayload, getExperienceMetricsConfig, getFantasyEspnSyncPayload, getFormIndexConfig, getFutureDraftPicksPayload, getGameDayAlertsPayload, getGameDayPayload, getGamedayLayoutConfig, getGamedayThresholdsConfig, getGamedayThresholdsSeasonCounts, getGamesConfig, getGridHistoryIndexPayload, getInjuriesReportPayload, getInspectorKpiDefaultsConfig, getMilestoneNotificationsConfig, getMilestoneNotificationsNbaAvgThresholds, getMilestoneNotificationsPayload, getMilestoneNotificationsSeasonCounts, getMilestonesPayload, getNewsHubConfig, getPlayerCareerHistoryPayload, getPlayerInspectorDossier, getSeasonAwardsPayload, getScoreboardDeltaPayload, getSidebarMenuConfig, getSinglePlayerSummary, getTeamCareerHistoryPayload, getTeamRoster, getWebFeatureFlags, getZeroCostAnalyticsPayload, loadAdminMenuOrderConfig, loadCareerHighPaceConfig, loadGamedayLayoutConfig, loadGamesConfig, loadMilestoneNotificationsConfig, loadNewsHubConfig, loadReadAlertsState, resetAdminMenuOrderConfigDefaultsAsync, resetAutoStreaksConfigDefaults, resetCareerHighPaceConfigDefaults, resetCareerHighPaceConfigDefaultsAsync, resetDailySummaryConfigDefaults, resetExperienceMetricsConfigDefaults, resetFormIndexConfigDefaults, resetGamedayLayoutConfigDefaultsAsync, resetGamedayThresholdsConfigDefaults, resetGamesConfigDefaultsAsync, resetInspectorKpiDefaultsConfig, resetMilestoneNotificationsConfigDefaultsAsync, resetNewsHubConfigDefaultsAsync, resetSidebarMenuConfigDefaults, resolveMilestoneNotificationsConfigWithNbaAvg, scoutingEngine, searchLeaguePlayers, updateAdminMenuOrderConfigAsync, updateAutoStreaksConfig, updateCareerHighPaceConfig, updateCareerHighPaceConfigAsync, updateDailySummaryConfig, updateExperienceMetricsConfig, updateFormIndexConfig, updateGamedayLayoutConfigAsync, updateGamedayThresholdsConfig, updateGamesConfigAsync, updateInspectorKpiDefaultsConfig, updateMilestoneNotificationsConfigAsync, updateNewsHubConfigAsync, updateReadAlertsState, updateSidebarMenuConfig, updateWebFeatureFlags } from "./nbaDataService.ts";
+import { DEFAULT_AUTO_STREAKS_CONFIG_VALUES, DEFAULT_CAREER_HIGH_PACE_CONFIG_VALUES, DEFAULT_DAILY_SUMMARY_CONFIG_VALUES, DEFAULT_EXPERIENCE_METRICS_CONFIG_VALUES, DEFAULT_FORM_INDEX_CONFIG_VALUES, DEFAULT_GAMEDAY_LAYOUT_CONFIG_VALUES, DEFAULT_GAMEDAY_THRESHOLDS, DEFAULT_GAMES_CONFIG_VALUES, DEFAULT_INSPECTOR_KPI_CONFIG, DEFAULT_MILESTONE_NOTIFICATIONS_CONFIG, DEFAULT_NEWS_HUB_CONFIG_VALUES, DEFAULT_SIDEBAR_MENU_CONFIG_VALUES, DEFAULT_WEB_FEATURE_FLAGS, getAutoStreaksConfig, getAvailableGameDayDates, getBootstrapPayload, getBootstrapWireBuffers, getCareerHighPaceConfig, getCareerHighPacePayload, getCareerLeadersPayload, getContractsPayload, getDailySummaryConfig, getDraftHistoryPayload, getExperienceMetricsConfig, getFantasyEspnSyncPayload, getFormIndexConfig, getFutureDraftPicksPayload, getGameDayAlertsPayload, getGameDayPayload, getGamedayLayoutConfig, getGamedayThresholdsConfig, getGamedayThresholdsSeasonCounts, getGamesConfig, getGridHistoryIndexPayload, getInjuriesReportPayload, getInspectorKpiDefaultsConfig, getLinealTitlesForDate, getMilestoneNotificationsConfig, getMilestoneNotificationsNbaAvgThresholds, getMilestoneNotificationsPayload, getMilestoneNotificationsSeasonCounts, getMilestonesPayload, getNewsHubConfig, getPlayerCareerHistoryPayload, getPlayerInspectorDossier, getSeasonAwardsPayload, getScoreboardDeltaPayload, getSidebarMenuConfig, getSinglePlayerSummary, getTeamCareerHistoryPayload, getTeamRoster, getWebFeatureFlags, getZeroCostAnalyticsPayload, loadAdminMenuOrderConfig, loadCareerHighPaceConfig, loadGamedayLayoutConfig, loadGamesConfig, loadMilestoneNotificationsConfig, loadNewsHubConfig, loadReadAlertsState, resetAdminMenuOrderConfigDefaultsAsync, resetAutoStreaksConfigDefaults, resetCareerHighPaceConfigDefaults, resetCareerHighPaceConfigDefaultsAsync, resetDailySummaryConfigDefaults, resetExperienceMetricsConfigDefaults, resetFormIndexConfigDefaults, resetGamedayLayoutConfigDefaultsAsync, resetGamedayThresholdsConfigDefaults, resetGamesConfigDefaultsAsync, resetInspectorKpiDefaultsConfig, resetMilestoneNotificationsConfigDefaultsAsync, resetNewsHubConfigDefaultsAsync, resetSidebarMenuConfigDefaults, resolveMilestoneNotificationsConfigWithNbaAvg, scoutingEngine, searchLeaguePlayers, updateAdminMenuOrderConfigAsync, updateAutoStreaksConfig, updateCareerHighPaceConfig, updateCareerHighPaceConfigAsync, updateDailySummaryConfig, updateExperienceMetricsConfig, updateFormIndexConfig, updateGamedayLayoutConfigAsync, updateGamedayThresholdsConfig, updateGamesConfigAsync, updateInspectorKpiDefaultsConfig, updateMilestoneNotificationsConfigAsync, updateNewsHubConfigAsync, updateReadAlertsState, updateSidebarMenuConfig, updateWebFeatureFlags } from "./nbaDataService.ts";
 import { getLeagueShotZonesAdvanced, getLeagueClutchAdvanced, getLeagueDefenseHustleAdvanced, getLeagueTrackingAdvanced, getLeaguePlaytypesAdvanced, getLeagueScoringSplitsAdvanced, getLeagueFourFactorsAdvanced, getLeagueViolationsAdvanced, getLeagueLineups, getLeagueHeroicShots, getTeamAdvancedDossier, getPlayerAdvancedDossier } from "./nbaAdvancedStatsService.ts";
 import { getDataIntegrityStatus, getSnapshotMemoryStats, readNbaSnapshotMetadataFromDisk } from "./nbaSnapshotStore.ts";
 import { clearHttpCompressionCache, getHttpCompressionCacheStats, nbaHttpCompressionAndCacheMiddleware, sendPreserializedJsonBuffers } from "./httpCompressionCache.ts";
@@ -1265,6 +1265,11 @@ app.get("/api/nba/gameday", validateRequest({ query: gamedayQuerySchema }), asyn
     if (!forceRefresh && targetDate) {
       const archived = await readArchivedGameDay(targetDate);
       if (archived?.gameday) {
+        const linealTitles = await getLinealTitlesForDate(
+          targetDate,
+          archived.gameday.seasonLabel || "2026-27",
+          false
+        );
         res.setHeader(
           "Cache-Control",
           archived.archiveMeta.status === "sealed"
@@ -1275,6 +1280,7 @@ app.get("/api/nba/gameday", validateRequest({ query: gamedayQuerySchema }), asyn
           ...archived.gameday,
           availableDates,
           liveOrScheduledToday,
+          linealTitles,
           archiveMeta: archived.archiveMeta,
         });
         return;
@@ -1286,6 +1292,22 @@ app.get("/api/nba/gameday", validateRequest({ query: gamedayQuerySchema }), asyn
   } catch (err) {
     console.error("Error in /api/nba/gameday:", err);
     res.status(500).json({ error: "Error al analizar la jornada NBA." });
+  }
+});
+app.get("/api/nba/lineal-titles", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
+  try {
+    const { query } = getValidated(req);
+    const forceRefresh = Boolean(query.refresh);
+    const targetDate = query.date ? query.date.slice(0, 10) : undefined;
+    const payload = await getLinealTitlesForDate(targetDate, "2026-27", forceRefresh);
+    res.setHeader(
+      "Cache-Control",
+      forceRefresh ? "no-store" : "public, max-age=120, stale-while-revalidate=600"
+    );
+    res.json(payload);
+  } catch (err) {
+    console.error("Error in /api/nba/lineal-titles:", err);
+    res.status(500).json({ error: "Error al calcular Rey de la Pista y Patata Caliente." });
   }
 });
 app.get("/api/nba/gameday/alerts", validateRequest({ query: gamedayQuerySchema }), async (req, res) => {
@@ -1354,6 +1376,9 @@ app.get("/api/nba/gameday/chronicle", validateRequest({ query: gamedayQuerySchem
     if (!forceRefresh && cleanReqDate) {
       const archived = await readArchivedDailyChronicle(cleanReqDate);
       if (archived?.chronicle && archived.chronicle.engineMode === "gemini_search") {
+        const hydratedChronicle = await scoutingEngine
+          .hydrateChroniclePayloadBenchmarks(archived.chronicle, cleanReqDate)
+          .catch(() => archived.chronicle);
         res.setHeader(
           "Cache-Control",
           archived.archiveMeta.status === "sealed"
@@ -1361,7 +1386,7 @@ app.get("/api/nba/gameday/chronicle", validateRequest({ query: gamedayQuerySchem
             : "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800"
         );
         res.json({
-          ...archived.chronicle,
+          ...hydratedChronicle,
           archiveMeta: archived.archiveMeta,
         });
         return;
@@ -1404,6 +1429,9 @@ app.get("/api/nba/gameday/shotmap", validateRequest({ query: gamedayQuerySchema 
     if (!forceRefresh && targetDate) {
       const archived = await readArchivedDailyShotMap(targetDate);
       if (archived?.dailyShotMap && archived.dailyShotMap.totalShots > 0) {
+        const hydratedShotMap = await scoutingEngine
+          .hydrateGameDayShotMapPlayerPoints(archived.dailyShotMap)
+          .catch(() => archived.dailyShotMap);
         res.setHeader(
           "Cache-Control",
           archived.archiveMeta.status === "sealed"
@@ -1411,7 +1439,7 @@ app.get("/api/nba/gameday/shotmap", validateRequest({ query: gamedayQuerySchema 
             : "public, max-age=1800, s-maxage=86400, stale-while-revalidate=604800"
         );
         res.json({
-          ...archived.dailyShotMap,
+          ...hydratedShotMap,
           archiveMeta: archived.archiveMeta,
         });
         return;

@@ -170,6 +170,120 @@ export function getCurrentNbaSeasonLabel(dateIso = getEasternTodayIso()) {
     return `${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`;
   }
 
+export interface DefendingChampionContext {
+  seasonLabel: string;
+  nbaChampionAbbr: string;
+  nbaChampionName: string;
+  nbaChampionAliases: string[];
+  finalsYear: number;
+  cupChampionAbbr?: string;
+  cupChampionName?: string;
+}
+
+const DEFENDING_NBA_CHAMPIONS_BY_SEASON: Record<string, DefendingChampionContext> = {
+  "2026-27": {
+    seasonLabel: "2026-27",
+    nbaChampionAbbr: "NYK",
+    nbaChampionName: "New York Knicks",
+    nbaChampionAliases: [
+      "new york knicks",
+      "new york",
+      "nueva york",
+      "knicks",
+      "nyk",
+      "madison square garden",
+      "msg",
+    ],
+    finalsYear: 2026,
+    cupChampionAbbr: "BOS",
+    cupChampionName: "Boston Celtics",
+  },
+  "2025-26": {
+    seasonLabel: "2025-26",
+    nbaChampionAbbr: "OKC",
+    nbaChampionName: "Oklahoma City Thunder",
+    nbaChampionAliases: [
+      "oklahoma city thunder",
+      "oklahoma city",
+      "oklahoma",
+      "thunder",
+      "okc",
+      "paycom center",
+    ],
+    finalsYear: 2025,
+  },
+  "2024-25": {
+    seasonLabel: "2024-25",
+    nbaChampionAbbr: "BOS",
+    nbaChampionName: "Boston Celtics",
+    nbaChampionAliases: [
+      "boston celtics",
+      "boston",
+      "celtics",
+      "bos",
+      "td garden",
+    ],
+    finalsYear: 2024,
+  },
+  "2023-24": {
+    seasonLabel: "2023-24",
+    nbaChampionAbbr: "DEN",
+    nbaChampionName: "Denver Nuggets",
+    nbaChampionAliases: [
+      "denver nuggets",
+      "denver",
+      "nuggets",
+      "den",
+      "ball arena",
+    ],
+    finalsYear: 2023,
+  },
+  "2022-23": {
+    seasonLabel: "2022-23",
+    nbaChampionAbbr: "GSW",
+    nbaChampionName: "Golden State Warriors",
+    nbaChampionAliases: [
+      "golden state warriors",
+      "golden state",
+      "warriors",
+      "gsw",
+      "chase center",
+    ],
+    finalsYear: 2022,
+  },
+};
+
+export function getDefendingChampionForSeason(
+  seasonLabel?: string | null,
+  dateIso?: string | null
+): DefendingChampionContext | null {
+  const cleanSeason = String(seasonLabel || "").trim();
+  if (cleanSeason && DEFENDING_NBA_CHAMPIONS_BY_SEASON[cleanSeason]) {
+    return DEFENDING_NBA_CHAMPIONS_BY_SEASON[cleanSeason];
+  }
+  const cleanDate = String(dateIso || "").trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    const inferred = getCurrentNbaSeasonLabel(cleanDate);
+    if (DEFENDING_NBA_CHAMPIONS_BY_SEASON[inferred]) {
+      return DEFENDING_NBA_CHAMPIONS_BY_SEASON[inferred];
+    }
+  }
+  return null;
+}
+
+export function buildDefendingChampionDossierLine(
+  seasonLabel?: string | null,
+  dateIso?: string | null
+): string {
+  const champ = getDefendingChampionForSeason(seasonLabel, dateIso);
+  if (!champ) return "";
+  const cupClause =
+    champ.cupChampionName && champ.cupChampionAbbr
+      ? ` NOTA COPA NBA: ${champ.cupChampionName} (${champ.cupChampionAbbr}) conquistaron la Emirates NBA Cup (Copa NBA), pero NO son los vigentes campeones de la liga NBA; jamás llames "vigentes campeones", "actuales campeones" ni "campeones defensores" a ${champ.cupChampionName} en partidos de liga regular.`
+      : "";
+  return `VIGENTE CAMPEÓN OFICIAL DE LA NBA (TEMPORADA ${champ.seasonLabel}): ${champ.nbaChampionName} (${champ.nbaChampionAbbr}, campeones de las Finales NBA ${champ.finalsYear}). SOLO ${champ.nbaChampionName} pueden ser denominados "vigentes campeones", "vigente campeón", "actuales campeones" o "campeones defensores" en partidos de liga NBA.${cupClause}`;
+}
+
 export function computeGameTimeRemaining(periodNum: number, clockStr: string): string {
     const [mStr, sStr] = (clockStr || "00:00").split(":");
     const m = Number(mStr) || 0;

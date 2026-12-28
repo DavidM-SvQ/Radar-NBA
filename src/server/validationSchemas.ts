@@ -581,6 +581,7 @@ const gamedaySectionIdSchema = z.enum(
     "alerts_table",
     "matchups",
     "performance_table",
+    "king_and_potato",
     "next_day_previews",
   ],
   { error: "Bloque del Analizador de Jornada no válido." }
@@ -588,13 +589,13 @@ const gamedaySectionIdSchema = z.enum(
 const gamedayLayoutConfigBodySchema = z.strictObject({
   sectionOrder: z
     .array(gamedaySectionIdSchema)
-    .length(7, "Deben incluirse exactamente los 7 bloques del Analizador.")
+    .length(8, "Deben incluirse exactamente los 8 bloques del Analizador.")
     .refine((arr) => new Set(arr).size === arr.length, {
       message: "El orden de los bloques no puede contener duplicados.",
     }),
   hiddenSections: z
     .array(gamedaySectionIdSchema)
-    .max(6, "Debe permanecer visible al menos un bloque del Analizador.")
+    .max(7, "Debe permanecer visible al menos un bloque del Analizador.")
     .refine((arr) => new Set(arr).size === arr.length, {
       message: "La lista de bloques ocultos no puede contener duplicados.",
     }),

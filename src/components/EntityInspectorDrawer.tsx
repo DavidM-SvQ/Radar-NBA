@@ -87,6 +87,7 @@ import {
 } from './inspector/inspectorHelpers';
 import { PlayerOverviewTab } from './inspector/PlayerOverviewTab';
 import { TeamOverviewTab } from './inspector/TeamOverviewTab';
+import { TeamRosterContractsTab } from './inspector/TeamRosterContractsTab';
 import { isEditableKeyboardTarget } from '../utils/keyboardShortcuts';
 
 // Re-export para compatibilidad 100% con importadores existentes
@@ -257,7 +258,6 @@ export function EntityInspectorDrawer({
   // Team roster state
   const [roster, setRoster] = useState<RosterPlayerItem[]>([]);
   const [loadingRoster, setLoadingRoster] = useState(false);
-  const [loadingPlayerId, setLoadingPlayerId] = useState<string | null>(null);
 
   const [statScale, setStatScale] = useState<InspectorStatScale>(() => {
     try {
@@ -1326,7 +1326,7 @@ export function EntityInspectorDrawer({
               }`}
             >
               <Users className="w-3.5 h-3.5" />
-              <span>{player ? 'Perfil & Bio' : 'Plantilla / Roster'}</span>
+              <span>{player ? 'Perfil & Bio' : 'Plantilla y Salarios'}</span>
             </button>
 
             {experienceMode === 'advanced' && (
@@ -1646,74 +1646,32 @@ export function EntityInspectorDrawer({
                 </Suspense>
               )}
 
-              {/* TAB 4: PLANTILLA (Equipo) */}
+              {/* TAB 4: PLANTILLA Y SALARIOS (Equipo) */}
               {activeInspectorTab === 'roster' && (
-                <section className="space-y-3">
-                  <h3 className="text-sm font-semibold text-slate-100">
-                    Plantilla oficial NBA.com de {team.name}
-                  </h3>
-                  <div className="bg-[#131C2E] border border-[#1E293B] rounded-lg overflow-hidden">
-                    {loadingRoster ? (
-                      <div className="p-6 text-center text-xs text-slate-400">
-                        Cargando plantilla...
-                      </div>
-                    ) : roster.length === 0 ? (
-                      <div className="p-6 text-center text-xs text-slate-400">
-                        No se pudo cargar la plantilla.
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-[#1E293B]">
-                        {roster.map((rp) => (
-                          <div
-                            key={rp.id}
-                            className="px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#182338] transition-colors"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <PlayerAvatar
-                                playerId={rp.id}
-                                name={rp.name}
-                                teamAbbr={team.abbreviation}
-                                size="sm"
-                              />
-                              <div className="min-w-0">
-                                <div className="text-sm font-medium text-slate-100 truncate">
-                                  {rp.name}
-                                </div>
-                                <div className="text-xs text-slate-400 truncate">
-                                  #{rp.jersey} · {rp.position}
-                                  {rp.height ? ` · ${rp.height}` : ''}
-                                  {rp.country ? ` · ${rp.country}` : ''}
-                                </div>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={loadingPlayerId === rp.id}
-                              onClick={async () => {
-                                setLoadingPlayerId(rp.id);
-                                try {
-                                  await onSelectRosterPlayer({
-                                    id: rp.id,
-                                    name: rp.name,
-                                    teamAbbr: team.abbreviation,
-                                    position: rp.position,
-                                  });
-                                } finally {
-                                  setLoadingPlayerId(null);
-                                }
-                              }}
-                              className="min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-medium bg-[#0B1120] hover:bg-orange-500 hover:text-slate-950 border border-[#283548] rounded-lg sm:rounded-md text-slate-200 transition-colors whitespace-nowrap shrink-0"
-                            >
-                              {loadingPlayerId === rp.id
-                                ? 'Cargando...'
-                                : 'Analizar'}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </section>
+                <TeamRosterContractsTab
+                  team={team}
+                  roster={roster}
+                  loadingRoster={loadingRoster}
+                  teamPlayers={players.filter(
+                    (p) =>
+                      p.teamAbbr?.toUpperCase() ===
+                      team.abbreviation.toUpperCase()
+                  )}
+                  teamCapSheet={
+                    contractsData?.teams.find(
+                      (s) =>
+                        s.teamAbbr.toUpperCase() ===
+                        team.abbreviation.toUpperCase()
+                    ) ?? null
+                  }
+                  thresholds={contractsData?.thresholds ?? null}
+                  contractsLoading={contractsLoading}
+                  contractsError={contractsError}
+                  onRetryContracts={onEnsureContractsLoaded}
+                  onSelectRosterPlayer={onSelectRosterPlayer}
+                  onOpenTeamCapSheet={onOpenTeamCapSheet}
+                  onOpenTeamMultiYearCapSheet={onOpenTeamMultiYearCapSheet}
+                />
               )}
 
               {activeInspectorTab === 'nba_lab' && (

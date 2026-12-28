@@ -62,7 +62,7 @@ export const SIDEBAR_SECTION_CATALOG: SidebarSectionCatalogItem[] = [
   {
     id: 'standings',
     defaultLabel: 'Clasificación y Playoffs',
-    descriptionEs: 'Clasificación Este/Oeste, Este vs Oeste, Divisiones 6×6, Simulador Playoffs y SOS/Fatiga',
+    descriptionEs: 'Clasificación Este/Oeste, Este vs Oeste, Divisiones 6×6, Simulador Playoffs, SOS/Fatiga y Rey y Patata',
     defaultGroupId: 'today',
   },
   {
@@ -207,6 +207,11 @@ export const SECTION_SUBMENUS_CATALOG: Partial<
       id: 'sos_fatigue',
       defaultLabel: 'SOS y Fatiga',
       descriptionEs: 'Dificultad híbrida del calendario (pasado/futuro), Radar 4 cuadrantes y Matriz de fatiga 7d/14d/30d',
+    },
+    {
+      id: 'lineal_titles',
+      defaultLabel: 'Rey y Patata',
+      descriptionEs: 'Evolución visual de temporada, récords, Club Doble Título e historial de Rey de la Pista y Patata Caliente',
     },
   ],
   injuries: [
