@@ -55,17 +55,24 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const CANDIDATE_DATA_DIRS = [
+  path.resolve(process.cwd(), "data"),
+  path.resolve(__dirname, "../data"),
+  path.resolve(__dirname, "../../data"),
+];
+
 const DATA_DIR =
-  [
-    path.resolve(process.cwd(), "data"),
-    path.resolve(__dirname, "../data"),
-    path.resolve(__dirname, "../../data"),
-  ].find((p) => fs.existsSync(p)) || path.resolve(process.cwd(), "data");
+  CANDIDATE_DATA_DIRS.find((p) =>
+    fs.existsSync(path.join(p, "nba-news-archive.json.gz"))
+  ) ||
+  CANDIDATE_DATA_DIRS.find((p) => fs.existsSync(p)) ||
+  path.resolve(process.cwd(), "data");
 
 const ARCHIVE_FILE = path.join(DATA_DIR, "nba-news-archive.json.gz");
 const SERVERLESS_TMP_ARCHIVE_FILE = "/tmp/radarnba-news-archive.json.gz";
 const REDIS_ARCHIVE_KEY = "radarnba:news:archive:v3";
 const REDIS_SUMMARY_PREFIX = "radarnba:news:summary:v1:";
+const IS_SERVERLESS_RUNTIME = Boolean(process.env.VERCEL);
 
 const ALLOWED_NEWS_HOSTS = new Set([
   "site.api.espn.com",
@@ -100,8 +107,9 @@ const CBS_NBA_RSS_URL = "https://www.cbssports.com/rss/headlines/nba/";
 const MEMORY_TTL_MS = 10 * 60 * 1000;
 const ARCHIVE_SCHEMA_VERSION = 3;
 const SEASON_LABEL = "2026-27";
-const GEMINI_BATCH_SIZE = 10;
-const GEMINI_MAX_BATCHES_PER_REFRESH = 8; // Up to 80 articles translated per refresh so all EN feeds finish in one pass
+const GEMINI_BATCH_SIZE = IS_SERVERLESS_RUNTIME ? 6 : 10;
+const GEMINI_MAX_BATCHES_PER_REFRESH = IS_SERVERLESS_RUNTIME ? 2 : 4;
+const GEMINI_ENRICH_BUDGET_MS = IS_SERVERLESS_RUNTIME ? 4_500 : 14_000;
 // Central de Noticias prioritizes the high-quota secondary model (gemini-3.5-flash-lite),
 // falling back to gemini-4-hydrogen ONLY if flash-lite hits temporary overload or quota cooldown.
 const GEMINI_NEWS_LITE_MODEL = "gemini-3.5-flash-lite";
@@ -342,7 +350,11 @@ async function fetchAllowedExternal(
 
 async function fetchEspnNewsRaw(url = ESPN_NEWS_URL, label = "ESPN NBA"): Promise<RawEspnNewsArticle[]> {
   try {
-    const text = await fetchAllowedExternal(url, "espn_api", 9500);
+    const text = await fetchAllowedExternal(
+      url,
+      "espn_api",
+      IS_SERVERLESS_RUNTIME ? 5000 : 8500
+    );
     if (!text) return [];
     const parsed = JSON.parse(text) as { articles?: RawEspnNewsArticle[] };
     return Array.isArray(parsed?.articles) ? parsed.articles : [];
@@ -357,7 +369,13 @@ async function fetchEspnNewsRaw(url = ESPN_NEWS_URL, label = "ESPN NBA"): Promis
 
 async function fetchHoopsRumorsRssRaw(): Promise<string> {
   try {
-    return (await fetchAllowedExternal(HOOPS_RUMORS_RSS_URL, "general", 7500)) || "";
+    return (
+      (await fetchAllowedExternal(
+        HOOPS_RUMORS_RSS_URL,
+        "general",
+        IS_SERVERLESS_RUNTIME ? 4500 : 7000
+      )) || ""
+    );
   } catch (err) {
     console.warn(
       "[RadarNBA News] Hoops Rumors RSS degraded:",
@@ -369,7 +387,13 @@ async function fetchHoopsRumorsRssRaw(): Promise<string> {
 
 async function fetchCbsNbaRssRaw(): Promise<string> {
   try {
-    return (await fetchAllowedExternal(CBS_NBA_RSS_URL, "general", 7500)) || "";
+    return (
+      (await fetchAllowedExternal(
+        CBS_NBA_RSS_URL,
+        "general",
+        IS_SERVERLESS_RUNTIME ? 4500 : 7000
+      )) || ""
+    );
   } catch (err) {
     console.warn(
       "[RadarNBA News] CBS Sports RSS degraded:",
@@ -392,11 +416,21 @@ async function resolveUpcomingPreviewGames(
   }
 
   const todayEt = getEasternTodayIso();
-  const candidateDates = [todayEt, addDaysIso(todayEt, 1), addDaysIso(todayEt, 2)];
+  const candidateDates = IS_SERVERLESS_RUNTIME
+    ? [todayEt, addDaysIso(todayEt, 1)]
+    : [todayEt, addDaysIso(todayEt, 1), addDaysIso(todayEt, 2)];
 
+  const deadlineAt = Date.now() + (IS_SERVERLESS_RUNTIME ? 1500 : 5000);
   for (const dateIso of candidateDates) {
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 400) break;
     try {
-      const games = await fetchLiveScoreboardGames(dateIso, false);
+      const games = await Promise.race([
+        fetchLiveScoreboardGames(dateIso, false),
+        new Promise<ScoreboardGame[]>((resolve) =>
+          setTimeout(() => resolve([]), remaining)
+        ),
+      ]);
       const upcoming = (games || []).filter((g) => !g.isCompleted);
       if (upcoming.length > 0) {
         return upcoming;
@@ -409,7 +443,8 @@ async function resolveUpcomingPreviewGames(
 }
 
 async function translateNewsBatchWithGemini(
-  candidates: NbaNewsItem[]
+  candidates: NbaNewsItem[],
+  deadlineAt: number
 ): Promise<
   Map<
     string,
@@ -425,8 +460,13 @@ async function translateNewsBatchWithGemini(
     { headlineEs: string; summaryEs: string; bulletsEs?: string[] }
   >();
   if (candidates.length === 0) return out;
+  if (deadlineAt - Date.now() < 1500) return out;
 
-  const ai = getGeminiClient(28_000);
+  const perCallTimeoutMs = Math.max(
+    1800,
+    Math.min(IS_SERVERLESS_RUNTIME ? 4200 : 11_000, deadlineAt - Date.now())
+  );
+  const ai = getGeminiClient(perCallTimeoutMs);
   if (!ai) return out;
 
   const compactInput = candidates.map((it) => ({
@@ -434,7 +474,7 @@ async function translateNewsBatchWithGemini(
     source: it.sourceName,
     category: it.category,
     headlineEn: it.rawHeadlineEn || it.headlineEs,
-    descriptionEn: (it.rawDescriptionEn || it.summaryEs || "").slice(0, 380),
+    descriptionEn: (it.rawDescriptionEn || it.summaryEs || "").slice(0, 320),
   }));
 
   const prompt = [
@@ -454,96 +494,106 @@ async function translateNewsBatchWithGemini(
     GEMINI_NEWS_FALLBACK_MODEL,
   ]);
   for (const modelName of modelsToTry) {
-    const maxAttempts = 2;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: {
-            thinkingConfig: { thinkingLevel: getThinkingLevelForNewsModel(modelName) },
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                translations: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      id: { type: Type.STRING },
-                      headlineEs: { type: Type.STRING },
-                      summaryEs: { type: Type.STRING },
-                      bulletsEs: {
-                        type: Type.ARRAY,
-                        items: { type: Type.STRING },
-                      },
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs < 1500) break;
+
+    const controller = new AbortController();
+    const attemptTimeoutMs = Math.min(perCallTimeoutMs, remainingMs);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error(`Timeout ${attemptTimeoutMs}ms translating news batch`));
+        }, attemptTimeoutMs);
+      });
+
+      const genPromise = ai.models.generateContent({
+        model: modelName,
+        contents: prompt,
+        config: {
+          abortSignal: controller.signal,
+          thinkingConfig: { thinkingLevel: getThinkingLevelForNewsModel(modelName) },
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              translations: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    headlineEs: { type: Type.STRING },
+                    summaryEs: { type: Type.STRING },
+                    bulletsEs: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
                     },
-                    required: ["id", "headlineEs", "summaryEs"],
                   },
+                  required: ["id", "headlineEs", "summaryEs"],
                 },
               },
-              required: ["translations"],
             },
+            required: ["translations"],
           },
-        });
+        },
+      });
 
-        const text = response.text?.trim();
-        if (!text) break;
-        const parsed = JSON.parse(text) as {
-          translations?: Array<{
-            id: string;
-            headlineEs: string;
-            summaryEs: string;
-            bulletsEs?: string[];
-          }>;
-        };
-        for (const t of parsed.translations || []) {
-          const cleanH = String(t?.headlineEs || "").trim();
-          const cleanS = String(t?.summaryEs || "").trim();
-          if (
-            t?.id &&
-            cleanH &&
-            cleanS &&
-            !looksLikeEnglishHeadlineOrText(cleanH)
-          ) {
-            out.set(t.id, {
-              headlineEs: cleanH,
-              summaryEs: cleanS,
-              bulletsEs: Array.isArray(t.bulletsEs)
-                ? t.bulletsEs.filter((b) => !looksLikeEnglishHeadlineOrText(String(b || "")))
-                : undefined,
-            });
-          }
+      const response = await Promise.race([genPromise, timeoutPromise]);
+      const text = response.text?.trim();
+      if (!text) continue;
+      const parsed = JSON.parse(text) as {
+        translations?: Array<{
+          id: string;
+          headlineEs: string;
+          summaryEs: string;
+          bulletsEs?: string[];
+        }>;
+      };
+      for (const t of parsed.translations || []) {
+        const cleanH = String(t?.headlineEs || "").trim();
+        const cleanS = String(t?.summaryEs || "").trim();
+        if (
+          t?.id &&
+          cleanH &&
+          cleanS &&
+          !looksLikeEnglishHeadlineOrText(cleanH)
+        ) {
+          out.set(t.id, {
+            headlineEs: cleanH,
+            summaryEs: cleanS,
+            bulletsEs: Array.isArray(t.bulletsEs)
+              ? t.bulletsEs.filter((b) => !looksLikeEnglishHeadlineOrText(String(b || "")))
+              : undefined,
+          });
         }
-        if (out.size > 0) return out;
-        break;
-      } catch (err) {
-        if (attempt < maxAttempts && isTransientOverload(err)) {
-          await new Promise((resolve) => setTimeout(resolve, 1200));
-          continue;
-        }
-        recordNewsModelFailure(modelName, err, "Batch translation");
-        break;
       }
+      if (out.size > 0) return out;
+    } catch (err) {
+      recordNewsModelFailure(modelName, err, "Batch translation");
+      if (deadlineAt - Date.now() < 1800) break;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   return out;
 }
 
 /**
- * Batch-translates ALL untranslated English NBA news items into natural Spanish journalism
- * via Gemini (`gemini-3.5-flash-lite`, fallback `gemini-4-hydrogen`), running batches in parallel.
- * Also guarantees that no raw English headline can ever escape into the returned payload.
+ * Batch-translates the top untranslated English NBA news items into natural Spanish journalism
+ * within a strict serverless-safe latency budget so /api/nba/news NEVER times out on Vercel.
+ * Any remaining untranslated items immediately get deterministic Spanish synthesis (< 1ms).
  */
 async function enrichNewsWithGeminiSpanish(items: NbaNewsItem[]): Promise<NbaNewsItem[]> {
-  const ai = getGeminiClient(28_000);
+  const ai = getGeminiClient(IS_SERVERLESS_RUNTIME ? 4_200 : 11_000);
   const byId = new Map<
     string,
     { headlineEs: string; summaryEs: string; bulletsEs?: string[] }
   >();
 
   if (ai) {
+    const deadlineAt = Date.now() + GEMINI_ENRICH_BUDGET_MS;
     const candidates = items
       .filter((it) => isItemUntranslatedEnglish(it) && Boolean(it.rawHeadlineEn || it.headlineEs))
       .slice(0, GEMINI_BATCH_SIZE * GEMINI_MAX_BATCHES_PER_REFRESH);
@@ -554,16 +604,13 @@ async function enrichNewsWithGeminiSpanish(items: NbaNewsItem[]): Promise<NbaNew
         chunks.push(candidates.slice(i, i + GEMINI_BATCH_SIZE));
       }
 
-      const MAX_CONCURRENCY = 4;
-      for (let i = 0; i < chunks.length; i += MAX_CONCURRENCY) {
-        const wave = chunks.slice(i, i + MAX_CONCURRENCY);
-        const waveMaps = await Promise.all(
-          wave.map((chunk) => translateNewsBatchWithGemini(chunk))
-        );
-        for (const map of waveMaps) {
-          for (const [k, v] of map.entries()) {
-            byId.set(k, v);
-          }
+      // Run a single parallel wave bounded strictly by deadlineAt
+      const waveMaps = await Promise.all(
+        chunks.map((chunk) => translateNewsBatchWithGemini(chunk, deadlineAt))
+      );
+      for (const map of waveMaps) {
+        for (const [k, v] of map.entries()) {
+          byId.set(k, v);
         }
       }
     }
@@ -963,10 +1010,35 @@ async function buildFreshNewsPayload(): Promise<LeagueNewsPayload> {
   };
 }
 
+function buildPayloadFromStoredArchive(
+  archive: StoredNewsArchive,
+  archiveStorage: "redis+disk" | "disk" | "memory"
+): LeagueNewsPayload {
+  const items = Array.isArray(archive.items) ? archive.items : [];
+  const summary = computeNewsSummary(items);
+  const aiTranslatedCount = items.filter(
+    (i) => i.translationSource === "gemini_ai"
+  ).length;
+  return {
+    season: archive.season || SEASON_LABEL,
+    generatedAt: archive.updatedAt || new Date().toISOString(),
+    source: archive.source || "radarnba_archive_fallback",
+    archiveStorage,
+    aiTranslatedCount,
+    summary,
+    items,
+  };
+}
+
 export async function getLeagueNewsPayload(
   forceRefresh = false
 ): Promise<LeagueNewsPayload> {
-  if (!forceRefresh && memoryCache && memoryCache.expiresAt > Date.now()) {
+  if (
+    !forceRefresh &&
+    memoryCache &&
+    memoryCache.expiresAt > Date.now() &&
+    memoryCache.payload.items.length > 0
+  ) {
     return memoryCache.payload;
   }
 
@@ -975,12 +1047,33 @@ export async function getLeagueNewsPayload(
   }
 
   inflightRefresh = buildFreshNewsPayload()
-    .then((payload) => {
-      memoryCache = {
-        payload,
-        expiresAt: Date.now() + MEMORY_TTL_MS,
-      };
+    .then(async (payload) => {
+      if (payload.items.length === 0) {
+        const fallbackArchive = readArchiveFromDisk() || (await readArchiveFromRedis());
+        if (fallbackArchive && fallbackArchive.items.length > 0) {
+          return buildPayloadFromStoredArchive(fallbackArchive, "disk");
+        }
+      }
+      if (payload.items.length > 0) {
+        memoryCache = {
+          payload,
+          expiresAt: Date.now() + MEMORY_TTL_MS,
+        };
+      }
       return payload;
+    })
+    .catch(async (err) => {
+      console.error("[RadarNBA News] Fresh build failed, attempting archive fallback:", err);
+      const fallbackArchive = readArchiveFromDisk() || (await readArchiveFromRedis());
+      if (fallbackArchive && fallbackArchive.items.length > 0) {
+        const fallbackPayload = buildPayloadFromStoredArchive(fallbackArchive, "disk");
+        memoryCache = {
+          payload: fallbackPayload,
+          expiresAt: Date.now() + 2 * 60 * 1000,
+        };
+        return fallbackPayload;
+      }
+      throw err;
     })
     .finally(() => {
       inflightRefresh = null;

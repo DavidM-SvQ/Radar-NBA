@@ -29,6 +29,13 @@ for (const file of [
   'nba-heroic-shots.json.gz',
   'nba-advanced-core.json.gz',
   'nba-advanced-snapshot.json.gz',
+  'nba-news-archive.json.gz',
+  'nba-transactions-archive.json.gz',
+  'nba-injuries-snapshot.json',
+  'nba-contracts-snapshot.json.gz',
+  'nba-draft-history.json.gz',
+  'nba-future-picks.json.gz',
+  'nba-career-history.json.gz',
 ]) {
   void fs.existsSync(path.join(__dirname, '..', 'data', file));
 }

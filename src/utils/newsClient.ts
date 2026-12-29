@@ -27,7 +27,10 @@ export async function fetchLeagueNewsClient(
     url: forceRefresh ? '/api/nba/news?refresh=1' : '/api/nba/news',
     freshTtlMs: CLIENT_FRESH_TTL_MS,
     staleTtlMs: CLIENT_STALE_TTL_MS,
+    timeoutMs: 25_000,
+    retries: 1,
     forceRefresh,
+    validate: (data) => Boolean(data && Array.isArray(data.items) && data.items.length > 0),
     fallbackErrorMessage:
       'No se pudo cargar la Central de Noticias NBA.',
   });

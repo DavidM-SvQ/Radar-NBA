@@ -155,6 +155,7 @@ export const NewsHubView: React.FC<NewsHubViewProps> = ({
 
   const [selectedCategory, setSelectedCategory] = useState<'all' | NbaNewsCategory>('all');
   const [windowFilter, setWindowFilter] = useState<WindowFilter>(resolvedConfig.defaultWindow);
+  const [userPickedWindow, setUserPickedWindow] = useState(false);
   const [impactFilter, setImpactFilter] = useState<ImpactFilter>(resolvedConfig.defaultImpact);
   const [selectedTeam, setSelectedTeam] = useState<string>(resolvedConfig.defaultTeam);
   const [hideGameRecaps, setHideGameRecaps] = useState<boolean>(resolvedConfig.hideGameRecaps);
@@ -164,6 +165,7 @@ export const NewsHubView: React.FC<NewsHubViewProps> = ({
   // Sync defaults whenever Zona Admin updates the News Hub configuration
   useEffect(() => {
     setWindowFilter(resolvedConfig.defaultWindow);
+    setUserPickedWindow(false);
     setImpactFilter(resolvedConfig.defaultImpact);
     setSelectedTeam(resolvedConfig.defaultTeam);
     setHideGameRecaps(resolvedConfig.hideGameRecaps);
@@ -208,6 +210,36 @@ export const NewsHubView: React.FC<NewsHubViewProps> = ({
       return allowedRecordTypeSet.has(recType);
     });
   }, [items, allowedRecordTypeSet]);
+
+  // If the default window (e.g. 24h) has 0 items on an off-day or archived fallback,
+  // automatically widen to the narrowest window that contains news (unless user manually chose one).
+  useEffect(() => {
+    if (userPickedWindow || eligibleItems.length === 0) return;
+    const nowMs = Date.now();
+    const order: WindowFilter[] = ['24h', '72h', '7d', '30d'];
+    const windowMsMap: Record<WindowFilter, number> = {
+      '24h': 24 * 60 * 60 * 1000,
+      '72h': 72 * 60 * 60 * 1000,
+      '7d': 7 * 24 * 60 * 60 * 1000,
+      '30d': 30 * 24 * 60 * 60 * 1000,
+    };
+    const currentIdx = Math.max(0, order.indexOf(windowFilter));
+    const currentHasAny = eligibleItems.some(
+      (it) => nowMs - (Date.parse(it.publishedAt) || 0) <= windowMsMap[windowFilter]
+    );
+    if (currentHasAny) return;
+    for (let i = currentIdx + 1; i < order.length; i += 1) {
+      const candidate = order[i];
+      if (
+        eligibleItems.some(
+          (it) => nowMs - (Date.parse(it.publishedAt) || 0) <= windowMsMap[candidate]
+        )
+      ) {
+        setWindowFilter(candidate);
+        return;
+      }
+    }
+  }, [eligibleItems, windowFilter, userPickedWindow]);
 
   // Apply all non-category filters (window, relevance, team, Solo Mi NBA, search)
   // before game-recap toggle so we also know how many recaps are hidden.
@@ -311,9 +343,27 @@ export const NewsHubView: React.FC<NewsHubViewProps> = ({
     onlyMyNba ||
     searchQuery.trim().length > 0;
 
-  const resetFilters = () => {
+  const resetFilters = (expandWindowIfEmpty = false) => {
     setSelectedCategory('all');
-    setWindowFilter(resolvedConfig.defaultWindow);
+    if (expandWindowIfEmpty && eligibleItems.length > 0) {
+      const nowMs = Date.now();
+      const defaultMaxMs =
+        resolvedConfig.defaultWindow === '24h'
+          ? 24 * 60 * 60 * 1000
+          : resolvedConfig.defaultWindow === '72h'
+          ? 72 * 60 * 60 * 1000
+          : resolvedConfig.defaultWindow === '7d'
+          ? 7 * 24 * 60 * 60 * 1000
+          : 30 * 24 * 60 * 60 * 1000;
+      const defaultHasItems = eligibleItems.some(
+        (it) => nowMs - (Date.parse(it.publishedAt) || 0) <= defaultMaxMs
+      );
+      setWindowFilter(defaultHasItems ? resolvedConfig.defaultWindow : '30d');
+      setUserPickedWindow(!defaultHasItems);
+    } else {
+      setWindowFilter(resolvedConfig.defaultWindow);
+      setUserPickedWindow(false);
+    }
     setImpactFilter(resolvedConfig.defaultImpact);
     setSelectedTeam(resolvedConfig.defaultTeam);
     setHideGameRecaps(resolvedConfig.hideGameRecaps);
@@ -476,7 +526,10 @@ export const NewsHubView: React.FC<NewsHubViewProps> = ({
               <button
                 key={w}
                 type="button"
-                onClick={() => setWindowFilter(w)}
+                onClick={() => {
+                  setWindowFilter(w);
+                  setUserPickedWindow(true);
+                }}
                 className={`px-2.5 py-1 text-[11px] font-mono tabular-nums rounded-md transition-colors ${
                   windowFilter === w
                     ? 'bg-orange-500 text-white dark:text-slate-950 font-semibold'
@@ -564,7 +617,7 @@ export const NewsHubView: React.FC<NewsHubViewProps> = ({
           {hasActiveFilters && (
             <button
               type="button"
-              onClick={resetFilters}
+              onClick={() => resetFilters(false)}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-500 hover:text-orange-500 transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -625,7 +678,7 @@ export const NewsHubView: React.FC<NewsHubViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={resetFilters}
+            onClick={() => resetFilters(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-orange-500 text-white dark:text-slate-950"
           >
             <RotateCcw className="w-3.5 h-3.5" />
