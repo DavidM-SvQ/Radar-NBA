@@ -1,8 +1,45 @@
 {
   "version": 1,
-  "updatedAt": 1798564354982,
-  "lastVerifiedAt": "2026-12-29T02:57:14.416Z",
+  "updatedAt": 1798649941767,
+  "lastVerifiedAt": "2026-12-30T01:19:46.246Z",
   "recentRuns": [
+    {
+      "id": "github_actions-1798649941767",
+      "timestamp": "2026-12-30T16:59:01.767Z",
+      "source": "github_actions",
+      "status": "ok",
+      "summary": "2 jornada(s) procesada(s): 2026-12-29, 2026-12-27.",
+      "datesProcessed": [
+        "2026-12-29",
+        "2026-12-27"
+      ],
+      "errors": [],
+      "durationMs": 30487
+    },
+    {
+      "id": "verify_cron-1798593586246",
+      "timestamp": "2026-12-30T01:19:46.246Z",
+      "source": "verify_cron",
+      "status": "ok",
+      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
+      "datesProcessed": [
+        "2026-12-28"
+      ],
+      "errors": [],
+      "durationMs": 12706
+    },
+    {
+      "id": "verify_cron-1798568145897",
+      "timestamp": "2026-12-29T18:15:45.897Z",
+      "source": "verify_cron",
+      "status": "ok",
+      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
+      "datesProcessed": [
+        "2026-12-28"
+      ],
+      "errors": [],
+      "durationMs": 12403
+    },
     {
       "id": "github_actions-1798564354982",
       "timestamp": "2026-12-29T17:12:34.982Z",
@@ -112,43 +149,6 @@
       ],
       "errors": [],
       "durationMs": 13904
-    },
-    {
-      "id": "github_actions-1798299653154",
-      "timestamp": "2026-12-26T15:40:53.154Z",
-      "source": "github_actions",
-      "status": "ok",
-      "summary": "2 jornada(s) procesada(s): 2026-12-25, 2026-12-23.",
-      "datesProcessed": [
-        "2026-12-25",
-        "2026-12-23"
-      ],
-      "errors": [],
-      "durationMs": 30682
-    },
-    {
-      "id": "verify_cron-1798243051432",
-      "timestamp": "2026-12-25T23:57:31.432Z",
-      "source": "verify_cron",
-      "status": "ok",
-      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
-      "datesProcessed": [
-        "2026-12-23"
-      ],
-      "errors": [],
-      "durationMs": 12929
-    },
-    {
-      "id": "verify_cron-1798219265909",
-      "timestamp": "2026-12-25T17:21:05.909Z",
-      "source": "verify_cron",
-      "status": "ok",
-      "summary": "Comprobación periódica OK: disco (2 archivos) y cobertura verificados.",
-      "datesProcessed": [
-        "2026-12-23"
-      ],
-      "errors": [],
-      "durationMs": 12149
     }
   ]
 }
