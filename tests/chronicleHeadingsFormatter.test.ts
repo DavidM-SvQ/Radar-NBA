@@ -1124,6 +1124,29 @@ describe('sanitizePlayerPositionClaimsEs (verificación de posiciones oficiales 
     expect(cleaned.dynamicSections[0].body).toContain('El alero **Cooper Flagg**');
     expect(cleaned.dynamicSections[0].body).not.toContain('El pívot **Cooper Flagg**');
   });
+
+  it('strips leaked internal dossier position tags like [base/escolta (G)] cleanly on generation and cached reads', () => {
+    const leaked =
+      'En el plano individual, **Luka Dončić** [base/escolta (G)] regresó a la alineación de **Los Angeles Lakers** con una actuación de 40 puntos, 3 rebotes y 10 asistencias, secundado por **Quentin Grimes [base/escolta (G)]** y **Victor Wembanyama** **[pívot (C)]** (pos: pívot (C)).';
+    expect(sanitizePlayerPositionClaimsEs(leaked, samplePositions)).toBe(
+      'En el plano individual, **Luka Dončić** regresó a la alineación de **Los Angeles Lakers** con una actuación de 40 puntos, 3 rebotes y 10 asistencias, secundado por **Quentin Grimes** y **Victor Wembanyama**.'
+    );
+
+    const cachedWithBrackets = {
+      date: '2026-12-29',
+      dynamicSections: [
+        {
+          kicker: 'Foco Principal',
+          title: 'Sacramento Kings 101-125 Los Angeles Lakers — Dominio angelino',
+          body: 'En el plano individual, Luka Dončić [base/escolta (G)] regresó a la alineación de Los Angeles Lakers con 40 puntos, 3 rebotes y 10 asistencias, secundado por Quentin Grimes [base/escolta (G)].',
+        },
+      ],
+    };
+    const cleaned = sanitizeNarrativePayloadCourtDistances(cachedWithBrackets);
+    expect(cleaned.dynamicSections[0].body).toBe(
+      'En el plano individual, Luka Dončić regresó a la alineación de Los Angeles Lakers con 40 puntos, 3 rebotes y 10 asistencias, secundado por Quentin Grimes.'
+    );
+  });
 });
 
 describe('assessFocusChapterDepth, parseDynamicChapters y sanitizeOutdatedNbaArenaNamesEs', () => {

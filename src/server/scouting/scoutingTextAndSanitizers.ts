@@ -480,7 +480,10 @@ export function sanitizeNarrativePayloadCourtDistances<T>(payload: T): T {
       if (/(?<![\p{L}])(?:memorables?|[eé]pic[oa]s?|hist[oó]ric[oa]s?|imperial(?:es)?|monumental(?:es)?|colosal(?:es)?|antol[oó]gic[oa]s?|apote[oó]sic[oa]s?|descomunal(?:es)?|tit[aá]nic[oa]s?)(?![\p{L}])/iu.test(next)) {
         next = sanitizeUnjustifiedHyperboleEs(next, sectionCtx);
       }
-      if (/\b(?:ala-p[ií]vot|p[ií]vot|alero|escolta|base|interior|exterior)\b/i.test(next)) {
+      if (
+        /\[[^\]]+\]|\(\s*pos(?:ici[oó]n)?\s*:/i.test(next) ||
+        /\b(?:ala-p[ií]vot|p[ií]vot|alero|escolta|base|interior|exterior)\b/i.test(next)
+      ) {
         next = sanitizePlayerPositionClaimsEs(next);
       }
       if (/\b(?:AT&T\s+Center|Staples\s+Center|FTX\s+Arena|American\s?Airlines\s+Arena|Amway\s+Center|Pepsi\s+Center|Chesapeake\s+Energy\s+Arena|Vivint(?:\s+Smart\s+Home)?\s+Arena|Rocket\s+Mortgage\s+FieldHouse|Quicken\s+Loans\s+Arena|Bankers\s+Life\s+Fieldhouse|Air\s+Canada\s+Centre|Verizon\s+Center|Oracle\s+Arena|Philips\s+Arena|Talking\s+Stick\s+Resort\s+Arena)\b/i.test(next)) {
@@ -1052,17 +1055,46 @@ function preserveRoleTokenCase(originalToken: string, replacementLower: string):
   return replacementLower;
 }
 
+const DOSSIER_POS_ROLE_TOKEN =
+  "(?:base|escolta|alero|ala-p[ií]vot|p[ií]vot|exterior|interior)(?:\\s*\\/\\s*(?:base|escolta|alero|ala-p[ií]vot|p[ií]vot|exterior|interior))?";
+const DOSSIER_POS_CODE_TOKEN = "(?:PG|SG|SF|PF|G-F|F-G|F-C|C-F|G|F|C)";
+const DOSSIER_POS_BRACKET_INNER = `(?:${DOSSIER_POS_ROLE_TOKEN}(?:\\s*\\(${DOSSIER_POS_CODE_TOKEN}\\))?|${DOSSIER_POS_CODE_TOKEN})`;
+const DOSSIER_POS_BRACKET_RX = new RegExp(
+  `[ \\t]*(?:\\*\\*\\[\\s*${DOSSIER_POS_BRACKET_INNER}\\s*\\]\\*\\*|\\[\\s*${DOSSIER_POS_BRACKET_INNER}\\s*\\])`,
+  "gi"
+);
+const DOSSIER_POS_PAREN_RX = new RegExp(
+  `[ \\t]*\\(\\s*(?:(?:pos(?:ici[oó]n)?\\s*:\\s*)?${DOSSIER_POS_ROLE_TOKEN}\\s*\\(${DOSSIER_POS_CODE_TOKEN}\\)|pos(?:ici[oó]n)?\\s*:\\s*(?:${DOSSIER_POS_ROLE_TOKEN}|${DOSSIER_POS_CODE_TOKEN}))\\s*\\)`,
+  "gi"
+);
+
+export function stripDossierPositionBracketsEs(text: string): string {
+  if (!text || typeof text !== "string") return text;
+  if (!text.includes("[") && !/\(\s*(?:pos(?:ici[oó]n)?\s*:|(?:base|escolta|alero|ala-p[ií]vot|p[ií]vot|exterior|interior))/i.test(text)) {
+    return text;
+  }
+  const stripped = text
+    .replace(DOSSIER_POS_BRACKET_RX, "")
+    .replace(DOSSIER_POS_PAREN_RX, "");
+  if (stripped === text) return text;
+  return stripped
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+([,.;:!?])/g, "$1")
+    .replace(/(^|\n)[ \t]+(?=\S)/g, "$1");
+}
+
 export function sanitizePlayerPositionClaimsEs(
   text: string,
   positionsMap?: Map<string, string>
 ): string {
   if (!text || typeof text !== "string") return text;
-  if (!/\b(?:ala-p[ií]vot|p[ií]vot|alero|escolta|base|interior|exterior)\b/i.test(text)) {
-    return text;
+  let out = stripDossierPositionBracketsEs(text);
+  if (!/\b(?:ala-p[ií]vot|p[ií]vot|alero|escolta|base|interior|exterior)\b/i.test(out)) {
+    return out;
   }
 
   const lookupMap = positionsMap ?? getOfficialPlayerPositionsByPlainName();
-  if (!lookupMap || lookupMap.size === 0) return text;
+  if (!lookupMap || lookupMap.size === 0) return out;
 
   const lookupOfficialPosition = (candidateName: string): string | null => {
     const clean = normalizePlain(String(candidateName || "").replace(/\*/g, "").trim());
@@ -1087,7 +1119,7 @@ export function sanitizePlayerPositionClaimsEs(
   const nonPlayerContextRx =
     /\b(?:juego|defensa|ataque|dominio|acierto|tiro|lanzamiento|volumen|eficiencia|poder[ií]o|presencia|trabajo|rendimiento|producci[oó]n|l[ií]nea|per[ií]metro)\s*$/iu;
 
-  let out = text;
+  // `out` already initialized via stripDossierPositionBracketsEs(text) above.
 
   // 1) Direct form before player name: "El pívot **Cooper Flagg**", "el joven pívot estadounidense **#32 Cooper Flagg**"
   const directBeforeRx = new RegExp(
