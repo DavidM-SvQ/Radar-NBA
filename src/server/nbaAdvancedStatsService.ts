@@ -4,6 +4,7 @@ import {
   readNbaAdvancedSnapshotFromDisk,
   readNbaAdvancedCoreSnapshotFromDisk,
   readNbaLineupsOnlyFromDisk,
+  readNbaBiosSnapshotFromDisk,
   readNbaHeroicShotsFromDisk,
   writeNbaHeroicShotsToDisk,
   writeNbaAdvancedSnapshotToDisk,
@@ -2885,6 +2886,266 @@ async function fetchPlayByPlayFromCdn(gameId: string): Promise<any | null> {
   }
 }
 
+const ESPN_ABBR_NORM_MAP: Record<string, string> = {
+  GS: "GSW",
+  NO: "NOP",
+  NY: "NYK",
+  SA: "SAS",
+  UTAH: "UTA",
+  WSH: "WAS",
+  PHO: "PHX",
+  BRK: "BKN",
+};
+
+function normalizeEspnAbbrLocal(raw: unknown): string {
+  const up = String(raw || "").trim().toUpperCase();
+  return ESPN_ABBR_NORM_MAP[up] || up;
+}
+
+function normalizePlainNameLocal(raw: unknown): string {
+  return String(raw || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s'-]/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+let cachedBiosForHeroicRef: any[] | null = null;
+let cachedNbaIdByPlainName: Map<string, { id: string; name: string }> | null = null;
+
+function getNbaIdLookupByPlainName(): Map<string, { id: string; name: string }> {
+  try {
+    const bios = readNbaBiosSnapshotFromDisk();
+    if (bios && bios === cachedBiosForHeroicRef && cachedNbaIdByPlainName) {
+      return cachedNbaIdByPlainName;
+    }
+    const map = new Map<string, { id: string; name: string }>();
+    if (Array.isArray(bios)) {
+      for (const b of bios) {
+        const id = String(b?.id || "").trim();
+        const name = String(b?.name || "").trim();
+        if (!id || !name) continue;
+        const key = normalizePlainNameLocal(name);
+        if (key) map.set(key, { id, name });
+      }
+    }
+    cachedBiosForHeroicRef = bios;
+    cachedNbaIdByPlainName = map;
+    return map;
+  } catch {
+    return cachedNbaIdByPlainName || new Map();
+  }
+}
+
+function extractLeadingPlayerNameFromEspnPlayText(text: string): string {
+  const clean = String(text || "").trim();
+  if (!clean) return "";
+  const m = clean.match(
+    /^([A-Z][A-Za-zÀ-ÿ.'-]+(?:\s+(?:de|del|la|van|von|di|da|[A-Z][A-Za-zÀ-ÿ.'-]+)){1,3})\s+(?:makes|misses|defensive|offensive|bad\s+pass|lost\s+ball|personal|shooting|loose\s+ball|flagrant|technical|away\s+from|blocks|enters|travels|traveling|turnover|kicked|out\s+of\s+bounds|double\s+dribble|steps\s+out|discontinue|lane\s+violation|palming|shot\s+clock)/i
+  );
+  return m ? m[1].trim() : "";
+}
+
+export function mapEspnSummaryPlaysToNbaActions(
+  espnSummary: any,
+  fallbackAwayAbbr = "",
+  fallbackHomeAbbr = ""
+): any[] {
+  const espnPlays = Array.isArray(espnSummary?.plays) ? espnSummary.plays : [];
+  if (espnPlays.length === 0) return [];
+
+  const teamAbbrByEspnId = new Map<string, string>();
+  for (const t of Array.isArray(espnSummary?.boxscore?.teams) ? espnSummary.boxscore.teams : []) {
+    const tid = String(t?.team?.id || "").trim();
+    const abbr = normalizeEspnAbbrLocal(t?.team?.abbreviation || "");
+    if (tid && abbr) teamAbbrByEspnId.set(tid, abbr);
+  }
+  const competitors = espnSummary?.header?.competitions?.[0]?.competitors;
+  for (const c of Array.isArray(competitors) ? competitors : []) {
+    const tid = String(c?.id || c?.team?.id || "").trim();
+    const abbr = normalizeEspnAbbrLocal(c?.team?.abbreviation || "");
+    if (tid && abbr) teamAbbrByEspnId.set(tid, abbr);
+  }
+
+  const espnAthleteNameById = new Map<string, string>();
+  for (const grp of Array.isArray(espnSummary?.boxscore?.players) ? espnSummary.boxscore.players : []) {
+    for (const statBlock of Array.isArray(grp?.statistics) ? grp.statistics : []) {
+      for (const a of Array.isArray(statBlock?.athletes) ? statBlock.athletes : []) {
+        const aid = String(a?.athlete?.id || "").trim();
+        const name = String(a?.athlete?.displayName || "").trim();
+        if (aid && name) espnAthleteNameById.set(aid, name);
+      }
+    }
+  }
+  const nbaIdLookup = getNbaIdLookupByPlainName();
+  const awayUp = normalizeEspnAbbrLocal(fallbackAwayAbbr);
+  const homeUp = normalizeEspnAbbrLocal(fallbackHomeAbbr);
+
+  let prevHome = 0;
+  let prevAway = 0;
+  return espnPlays.map((p: any, idx: number) => {
+    const text = String(p?.text || "").trim();
+    const textLow = text.toLowerCase();
+    const typeText = String(p?.type?.text || "").trim();
+    const typeLow = typeText.toLowerCase();
+
+    const isScoring = Boolean(p?.scoringPlay);
+    const isMiss = !isScoring && (textLow.includes("misses") || textLow.includes("falla"));
+    const isFreeThrow =
+      typeLow.includes("free throw") ||
+      textLow.includes("free throw") ||
+      textLow.includes("tiro libre");
+    const isShooting = Boolean(p?.shootingPlay) || isScoring || isMiss;
+    const isFieldGoal = isShooting && !isFreeThrow ? 1 : 0;
+    const is3P =
+      Number(p?.scoreValue) === 3 ||
+      /three\s+point|3-pt|3pt|triple/i.test(textLow) ||
+      /three\s+point|3-pt/i.test(typeLow);
+    const isEndGame = typeLow === "end game" || textLow === "end of game";
+    const isTimeout = typeLow.includes("timeout") || textLow.includes("timeout");
+    const isFoul = typeLow.includes("foul") || textLow.includes("foul");
+    const isTurnover =
+      typeLow.includes("turnover") ||
+      textLow.includes("turnover") ||
+      textLow.includes("bad pass") ||
+      textLow.includes("lost ball") ||
+      textLow.includes("traveling");
+
+    const hScore = Number(p?.homeScore);
+    const aScore = Number(p?.awayScore);
+    const safeHome = Number.isFinite(hScore) ? hScore : prevHome;
+    const safeAway = Number.isFinite(aScore) ? aScore : prevAway;
+
+    const espnTeamId = String(p?.team?.id || "").trim();
+    let teamTricode = normalizeEspnAbbrLocal(p?.team?.abbreviation || teamAbbrByEspnId.get(espnTeamId) || "");
+    if (!teamTricode) {
+      if (safeHome > prevHome && homeUp) teamTricode = homeUp;
+      else if (safeAway > prevAway && awayUp) teamTricode = awayUp;
+    }
+    prevHome = safeHome;
+    prevAway = safeAway;
+
+    const espnAthleteId = String(p?.participants?.[0]?.athlete?.id || p?.athlete?.id || "").trim();
+    const rawName =
+      String(p?.athlete?.displayName || "").trim() ||
+      (espnAthleteId ? espnAthleteNameById.get(espnAthleteId) || "" : "") ||
+      extractLeadingPlayerNameFromEspnPlayText(text);
+    const nbaHit = rawName ? nbaIdLookup.get(normalizePlainNameLocal(rawName)) : undefined;
+    const personId = nbaHit?.id || espnAthleteId || "";
+    const playerName = nbaHit?.name || rawName || "";
+
+    const distMatch = text.match(/\b(\d{1,2})-foot\b/i);
+    const shotDistance = distMatch ? Number(distMatch[1]) : null;
+
+    let actionType = typeLow || "play";
+    let subType = typeText;
+    if (isEndGame) {
+      actionType = "game";
+      subType = "end";
+    } else if (isFreeThrow) {
+      actionType = "freethrow";
+    } else if (isFieldGoal === 1) {
+      actionType = is3P ? "3pt" : "2pt";
+    } else if (isTimeout) {
+      actionType = "timeout";
+    } else if (isTurnover) {
+      actionType = "turnover";
+    } else if (isFoul) {
+      actionType = "foul";
+    }
+
+    return {
+      actionNumber: Number(p?.sequenceNumber) || idx + 1,
+      period: Number(p?.period?.number) || 1,
+      clock: String(p?.clock?.displayValue || "0:00").trim(),
+      teamTricode,
+      personId,
+      playerNameI: playerName,
+      playerName,
+      description: text,
+      scoreHome: String(safeHome),
+      scoreAway: String(safeAway),
+      actionType,
+      subType,
+      isFieldGoal,
+      pointsTotal: isScoring ? Number(p?.scoreValue) || (isFreeThrow ? 1 : is3P ? 3 : 2) : 0,
+      shotResult: isScoring ? "made" : isMiss ? "missed" : "",
+      shotDistance,
+    };
+  });
+}
+
+const espnScoreboardDateCache = new Map<string, { ts: number; events: any[] }>();
+
+async function fetchPlayByPlayFromEspnFallback(
+  gameDate: string,
+  awayAbbr: string,
+  homeAbbr: string
+): Promise<any | null> {
+  try {
+    const cleanDate = String(gameDate || "").slice(0, 10).replace(/-/g, "");
+    if (!/^\d{8}$/.test(cleanDate)) return null;
+    const targetAway = normalizeEspnAbbrLocal(awayAbbr);
+    const targetHome = normalizeEspnAbbrLocal(homeAbbr);
+    if (!targetAway || !targetHome) return null;
+
+    let events: any[] | null = null;
+    const cached = espnScoreboardDateCache.get(cleanDate);
+    if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
+      events = cached.events;
+    } else {
+      const sbCtrl = new AbortController();
+      const sbTimer = setTimeout(() => sbCtrl.abort(), 5000);
+      try {
+        const sbRes = await fetch(
+          `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${cleanDate}`,
+          { signal: sbCtrl.signal }
+        );
+        clearTimeout(sbTimer);
+        if (sbRes.ok) {
+          const sbJson: any = await sbRes.json();
+          const parsedEvents: any[] = Array.isArray(sbJson?.events) ? sbJson.events : [];
+          events = parsedEvents;
+          espnScoreboardDateCache.set(cleanDate, { ts: Date.now(), events: parsedEvents });
+        }
+      } catch {
+        clearTimeout(sbTimer);
+      }
+    }
+    if (!events || events.length === 0) return null;
+
+    const matchedEv = events.find((ev: any) => {
+      const comps = ev?.competitions?.[0]?.competitors || [];
+      const abbrs = comps.map((c: any) => normalizeEspnAbbrLocal(c?.team?.abbreviation || ""));
+      return abbrs.includes(targetAway) && abbrs.includes(targetHome);
+    });
+    const espnEventId = String(matchedEv?.id || "").trim();
+    if (!espnEventId) return null;
+
+    const sumCtrl = new AbortController();
+    const sumTimer = setTimeout(() => sumCtrl.abort(), 6000);
+    try {
+      const sumRes = await fetch(
+        `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${espnEventId}`,
+        { signal: sumCtrl.signal }
+      );
+      clearTimeout(sumTimer);
+      if (!sumRes.ok) return null;
+      const sumJson: any = await sumRes.json();
+      const actions = mapEspnSummaryPlaysToNbaActions(sumJson, targetAway, targetHome);
+      if (actions.length === 0) return null;
+      return { game: { actions } };
+    } catch {
+      clearTimeout(sumTimer);
+      return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
 export function analyzeGamePlayByPlayHeroicShots(pbpJson: any, gameMeta: {
   gameId: string;
   date: string;
@@ -2943,8 +3204,23 @@ export function analyzeGamePlayByPlayHeroicShots(pbpJson: any, gameMeta: {
       const prevDiffForShooter = actionIsHome ? prevHome - prevAway : prevAway - prevHome;
       const currDiffForShooter = actionIsHome ? h - aw : aw - h;
       const ptsScored = actionIsHome ? h - prevHome : aw - prevAway;
-      const isMadeFieldGoal = Number(a.isFieldGoal) === 1 && String(a.shotResult || "").toLowerCase() === "made";
-      const isMadeFreeThrow = String(a.actionType || "").toLowerCase() === "freethrow" && String(a.shotResult || "").toLowerCase() === "made";
+      const actTypeLow = String(a.actionType || "").toLowerCase();
+      const subTypeLow = String(a.subType || "").toLowerCase();
+      const descLow = String(a.description || "").toLowerCase();
+      const isShotMade = String(a.shotResult || "").toLowerCase() === "made";
+      const isMadeFreeThrow =
+        isShotMade &&
+        (actTypeLow === "freethrow" ||
+          actTypeLow.includes("free throw") ||
+          subTypeLow.includes("free throw") ||
+          descLow.includes("free throw"));
+      const isMadeFieldGoal =
+        !isMadeFreeThrow &&
+        isShotMade &&
+        (Number(a.isFieldGoal) === 1 ||
+          actTypeLow === "2pt" ||
+          actTypeLow === "3pt" ||
+          ptsScored >= 2);
 
       // Check OT-forcing buzzer beater (0.0s tying shot in 4Q or earlier OT)
       if (
@@ -3028,10 +3304,15 @@ export function analyzeGamePlayByPlayHeroicShots(pbpJson: any, gameMeta: {
     prevAway = aw;
   }
 
-  if (winningCandidate && winningCandidate.playerId && winningCandidate.playerId !== "0") {
+  const hasValidIdentity = (d: any) =>
+    Boolean(
+      (d?.playerId && String(d.playerId) !== "0") ||
+        (d?.playerName && String(d.playerName).trim() !== "" && String(d.playerName).trim() !== "Jugador")
+    );
+  if (winningCandidate && hasValidIdentity(winningCandidate)) {
     detected.push(winningCandidate);
   }
-  return detected.filter((d) => d.playerId && d.playerId !== "0");
+  return detected.filter(hasValidIdentity);
 }
 
 async function scanHeroicClutchShotsFromSnapshotAndCdn(
@@ -3286,8 +3567,12 @@ export async function detectHeroicClinchersForMatchups(
     const newlyFoundAllShots: any[] = [];
     const newlyScannedIds: string[] = [];
     await mapWithConcurrency(missingGames, 5, async (gm) => {
-      const pbp = await fetchPlayByPlayFromCdn(gm.gameId);
-      const actions = Array.isArray(pbp?.game?.actions) ? pbp.game.actions : [];
+      let pbp = await fetchPlayByPlayFromCdn(gm.gameId);
+      let actions = Array.isArray(pbp?.game?.actions) ? pbp.game.actions : [];
+      if (actions.length === 0) {
+        pbp = await fetchPlayByPlayFromEspnFallback(gm.date, gm.awayAbbr, gm.homeAbbr);
+        actions = Array.isArray(pbp?.game?.actions) ? pbp.game.actions : [];
+      }
       if (actions.length === 0) return;
       const allShots = analyzeGamePlayByPlayHeroicShots(pbp, gm);
       const clinchers = allShots.filter((s) => s.shotType === "buzzer_beater" || s.shotType === "game_winner");

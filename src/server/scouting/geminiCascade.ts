@@ -201,6 +201,9 @@ export async function generateWithGeminiCascade(params: {
   budgetMs?: number;
   enableGoogleSearch?: boolean;
   searchTimeoutMs?: number;
+  temperature?: number;
+  responseMimeType?: string;
+  responseJsonSchema?: Record<string, any>;
 }) {
   const totalBudgetMs = Math.max(10000, params.budgetMs ?? 54000);
   const deadlineAt = Date.now() + totalBudgetMs;
@@ -294,6 +297,12 @@ export async function generateWithGeminiCascade(params: {
           abortSignal: searchController.signal,
           tools: [{ googleSearch: {} }],
         };
+        if (
+          typeof params.temperature === "number" &&
+          !/^gemini-(?:4|helium)(?:[.-]|$)/i.test(lowModel)
+        ) {
+          searchConfig.temperature = params.temperature;
+        }
         if (/^gemini-(?:3|4)(?:[.-]|$)/i.test(lowModel)) {
           searchConfig.thinkingConfig = {
             thinkingLevel: ThinkingLevel.LOW,
@@ -384,6 +393,18 @@ export async function generateWithGeminiCascade(params: {
           systemInstruction: params.systemInstruction,
           abortSignal: attemptController.signal,
         };
+        if (
+          typeof params.temperature === "number" &&
+          !/^gemini-(?:4|helium)(?:[.-]|$)/i.test(lowModel)
+        ) {
+          genConfig.temperature = params.temperature;
+        }
+        if (params.responseMimeType) {
+          genConfig.responseMimeType = params.responseMimeType;
+        }
+        if (params.responseJsonSchema) {
+          genConfig.responseJsonSchema = params.responseJsonSchema;
+        }
         // Fast ThinkingLevel.LOW on Gemini 4 / Gemini 3 non-lite; ThinkingLevel.MINIMAL on flash-lite to eliminate thinking stalls
         if (/^gemini-3\.1-flash-lite/i.test(lowModel) || (lowModel.startsWith("gemini-3") && lowModel.includes("lite"))) {
           genConfig.thinkingConfig = {
@@ -395,13 +416,31 @@ export async function generateWithGeminiCascade(params: {
           };
         }
 
-        const callPromise = ai.models.generateContent({
-          model,
-          contents: params.contents,
-          config: genConfig,
-        });
+        const runGenerate = async (cfg: Record<string, any>) => {
+          const callPromise = ai.models.generateContent({
+            model,
+            contents: params.contents,
+            config: cfg,
+          });
+          return (await Promise.race([callPromise, timeoutPromise])) as any;
+        };
 
-        const response = (await Promise.race([callPromise, timeoutPromise])) as any;
+        let response: any;
+        try {
+          response = await runGenerate(genConfig);
+        } catch (schemaErr) {
+          const errStr = String(schemaErr instanceof Error ? schemaErr.message : schemaErr || "");
+          const isSchemaReject =
+            Boolean(genConfig.responseJsonSchema) &&
+            /400|INVALID_ARGUMENT|responseJsonSchema|response_json_schema|schema/i.test(errStr) &&
+            !attemptController.signal.aborted;
+          if (!isSchemaReject) throw schemaErr;
+          // Graceful fallback: retry same model with responseMimeType only (no strict schema)
+          const fallbackCfg = { ...genConfig };
+          delete fallbackCfg.responseJsonSchema;
+          console.info(`[RadarNBA] ${model} rechazó responseJsonSchema; reintentando con JSON libre`);
+          response = await runGenerate(fallbackCfg);
+        }
 
         const text = (response?.text || "").trim();
         if (text && text.length > 80) {

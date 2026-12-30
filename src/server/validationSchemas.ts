@@ -273,6 +273,7 @@ const newsSummarizeBodySchema = z.strictObject({
   category: z.enum(newsCategoryEnumValues),
   teamAbbrs: z.array(z.string().trim().max(6)).max(10).optional(),
   bulletsEs: z.array(z.string().trim().max(320)).max(6).optional(),
+  translationSource: z.enum(["gemini_ai", "native_es", "deterministic_es"]).optional(),
 });
 const formIndexConfigBodySchema = z.strictObject({
   levelWeightPct: z.coerce.number().int().min(10).max(80),

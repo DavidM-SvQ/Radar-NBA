@@ -93,6 +93,8 @@ const dailyModularSnapshots = [
   'nba-advanced-core.json.gz',
   'nba-heroic-shots.json.gz',
   'nba-advanced-snapshot.json.gz',
+  'nba-contracts-snapshot.json.gz',
+  'nba-transactions-archive.json.gz',
 ];
 
 for (const snapFile of dailyModularSnapshots) {

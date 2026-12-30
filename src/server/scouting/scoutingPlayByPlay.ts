@@ -1,4 +1,4 @@
-import { analyzeGamePlayByPlayHeroicShots } from "../nbaAdvancedStatsService.ts";
+import { analyzeGamePlayByPlayHeroicShots, mapEspnSummaryPlaysToNbaActions } from "../nbaAdvancedStatsService.ts";
 import { translateHeroicShotActionCompactEs } from "../../utils/heroicPlayEs.ts";
 import {
   buildGameShotMapFromShots,
@@ -21,6 +21,15 @@ export function createScoutingPlayByPlay(
   deps: any,
   resolveEspnEventIdForGame: (gameDate: any, awayAbbr: any, homeAbbr: any, forceRefresh?: boolean) => Promise<string>
 ) {
+  let nbaCdnBlockedUntil = 0;
+  const shouldSkipNbaCdn = () => Date.now() < nbaCdnBlockedUntil;
+  const noteNbaCdnFailure = (err: unknown) => {
+    const msg = String(err instanceof Error ? err.message : err || "");
+    if (/403|401|forbidden|blocked|timeout|abort|econn|fetch failed/i.test(msg)) {
+      nbaCdnBlockedUntil = Date.now() + 5 * 60 * 1000;
+    }
+  };
+
   async function fetchPlayByPlayFoulOuts(
     eventId: string,
     fouledOutTargets: any[],
@@ -40,13 +49,14 @@ export function createScoutingPlayByPlay(
     const ttl = seasonLabel === "2026-27" ? 15 * 60 * 1e3 : 180 * 60 * 1e3;
     try {
       let actions = [];
-      if (/^00\d{8}$/.test(eventId)) {
+      if (/^00\d{8}$/.test(eventId) && !shouldSkipNbaCdn()) {
         try {
-          const pbp = await deps.cachedFetchJson(`https://cdn.nba.com/static/json/liveData/playbyplay/playbyplay_${eventId}.json`, ttl, NBA_LIVE_HEADERS, 8500, forceRefresh);
+          const pbp = await deps.cachedFetchJson(`https://cdn.nba.com/static/json/liveData/playbyplay/playbyplay_${eventId}.json`, ttl, NBA_LIVE_HEADERS, 4500, forceRefresh);
           if (Array.isArray(pbp?.game?.actions)) {
             actions = pbp.game.actions;
           }
-        } catch {
+        } catch (err) {
+          noteNbaCdnFailure(err);
         }
       }
       if (actions.length === 0) {
@@ -56,18 +66,9 @@ export function createScoutingPlayByPlay(
             : await resolveEspnEventIdForGame(matchupMeta?.gameDate, matchupMeta?.awayAbbr, matchupMeta?.homeAbbr, forceRefresh);
           if (espnEventId) {
             const espnSummary = await deps.cachedFetchJson(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${espnEventId}`, ttl, {}, 7500, forceRefresh);
-            const espnPlays = Array.isArray(espnSummary?.plays) ? espnSummary.plays : [];
-            if (espnPlays.length > 0) {
-              actions = espnPlays.map((p: any) => ({
-                period: Number(p?.period?.number) || 1,
-                clock: p?.clock?.displayValue || "",
-                teamTricode: normalizeEspnTeamAbbr(p?.team?.abbreviation || ""),
-                personId: p?.athlete?.id || "",
-                playerNameI: p?.athlete?.displayName || "",
-                description: String(p?.text || "").trim(),
-                actionType: /foul/i.test(String(p?.type?.text || p?.text || "")) ? "foul" : String(p?.type?.text || "").toLowerCase(),
-                subType: String(p?.type?.text || "").toLowerCase(),
-              }));
+            const espnMapped = mapEspnSummaryPlaysToNbaActions(espnSummary, matchupMeta?.awayAbbr, matchupMeta?.homeAbbr);
+            if (espnMapped.length > 0) {
+              actions = espnMapped;
             }
           }
         } catch {
@@ -133,50 +134,36 @@ export function createScoutingPlayByPlay(
     seasonLabel: string,
     forceRefresh = false,
     gameDate = "",
-    closingContext: any = null
+    closingContext: any = null,
+    knownEspnEventId = ""
   ) {
-    const emptyRes = { keyRun: null, breakpoint: null, clutchPlays: [], playerHotSpurts: [], heroicClinchers: [], formattedDossierBlock: "" };
+    const emptyRes = { keyRun: null, breakpoint: null, clutchPlays: [], clutchExecution: null, playerHotSpurts: [], heroicClinchers: [], formattedDossierBlock: "" };
     if (!eventId) return emptyRes;
     let actions = [];
     const ttl = seasonLabel === "2026-27" ? 15 * 60 * 1000 : 180 * 60 * 1000;
-    if (/^00\d{8}$/.test(eventId)) {
+    if (/^00\d{8}$/.test(eventId) && !shouldSkipNbaCdn()) {
       try {
-        const pbp = await deps.cachedFetchJson(`https://cdn.nba.com/static/json/liveData/playbyplay/playbyplay_${eventId}.json`, ttl, NBA_LIVE_HEADERS, 7500, forceRefresh);
+        const pbp = await deps.cachedFetchJson(`https://cdn.nba.com/static/json/liveData/playbyplay/playbyplay_${eventId}.json`, ttl, NBA_LIVE_HEADERS, 4500, forceRefresh);
         if (Array.isArray(pbp?.game?.actions)) {
           actions = pbp.game.actions;
         }
-      } catch {
+      } catch (err) {
+        noteNbaCdnFailure(err);
       }
     }
     if (actions.length === 0) {
       try {
-        const espnEventId = !/^00\d{8}$/.test(eventId)
+        const espnEventId = knownEspnEventId
+          ? String(knownEspnEventId).trim()
+          : !/^00\d{8}$/.test(eventId)
           ? eventId
           : await resolveEspnEventIdForGame(gameDate, awayAbbr, homeAbbr, forceRefresh);
         const espnSummary = espnEventId
-          ? await deps.cachedFetchJson(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${espnEventId}`, ttl, {}, 7500, forceRefresh)
+          ? await deps.cachedFetchJson(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${espnEventId}`, ttl, {}, 6500, forceRefresh)
           : null;
-        const espnPlays = Array.isArray(espnSummary?.plays) ? espnSummary.plays : [];
-        if (espnPlays.length > 0) {
-          actions = espnPlays.map((p: any) => {
-            const rawTextLow = String(p?.text || "").toLowerCase();
-            const isMiss = rawTextLow.includes("misses") || rawTextLow.includes("falla");
-            const isScoring = Boolean(p?.scoringPlay);
-            return {
-              period: Number(p?.period?.number) || 1,
-              clock: p?.clock?.displayValue || "00:00",
-              teamTricode: normalizeEspnTeamAbbr(p?.team?.abbreviation || ""),
-              personId: p?.athlete?.id ? String(p.athlete.id) : "",
-              playerNameI: p?.athlete?.displayName || String(p?.text || "").split(" ")[0] || "",
-              description: String(p?.text || "").trim(),
-              scoreHome: String(p?.homeScore ?? 0),
-              scoreAway: String(p?.awayScore ?? 0),
-              actionType: p?.type?.text?.toLowerCase() || (isScoring ? "made" : "play"),
-              pointsTotal: isScoring ? (p?.scoreValue || 2) : 0,
-              subType: p?.type?.text || "",
-              shotResult: isScoring ? "made" : isMiss ? "missed" : "",
-            };
-          });
+        const espnMapped = mapEspnSummaryPlaysToNbaActions(espnSummary, awayAbbr, homeAbbr);
+        if (espnMapped.length > 0) {
+          actions = espnMapped;
         }
       } catch {
       }
@@ -184,10 +171,19 @@ export function createScoutingPlayByPlay(
     if (actions.length === 0) return emptyRes;
 
     const clockToSec = (clockStr: string) => {
-      const parts = String(clockStr || "00:00").split(":");
-      const m = Number(parts[0]) || 0;
-      const s = Number(parts[1]) || 0;
-      return m * 60 + s;
+      const str = String(clockStr || "").trim();
+      if (!str) return 0;
+      const iso = /^PT(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/i.exec(str);
+      if (iso && (iso[1] !== undefined || iso[2] !== undefined)) {
+        return (Number(iso[1]) || 0) * 60 + (Number(iso[2]) || 0);
+      }
+      if (str.includes(":")) {
+        const parts = str.split(":");
+        const m = Number(parts[0]) || 0;
+        const s = Number(parts[1]) || 0;
+        return m * 60 + s;
+      }
+      return Number(str) || 0;
     };
 
     // Index all tactical timeouts called during the game
@@ -428,7 +424,7 @@ export function createScoutingPlayByPlay(
     let currentStreak3PCount = 0;
     let currentStreakPts = 0;
     for (const ev of scoringEvents) {
-      const is3P = /\b3pt\b|\btriple\b|\b3-pt\b/i.test(ev.description) || ev.points === 3;
+      const is3P = /\b3pt\b|\btriple\b|\b3-pt\b|\bthree[\s-]point\b|\b3-point\b/i.test(ev.description) || ev.points === 3;
       if (ev.playerName && ev.playerName === currentStreakPlayer) {
         if (is3P) currentStreak3PCount++;
         currentStreakPts += ev.points;
@@ -513,13 +509,13 @@ export function createScoutingPlayByPlay(
       }
     }
 
-    // Clutch Execution in the final 2 minutes (120s) of 4Q or Overtime when margin <= 5 pts
+    // Official NBA Clutch = Last 5 minutes (300s) of 4Q or Overtime when score margin <= 5 pts
     let isClutchGame = false;
     for (const ev of scoringEvents) {
       if (ev.period >= 4) {
         const sec = clockToSec(ev.clock);
         const margin = Math.abs(ev.awayScore - ev.homeScore);
-        if (sec <= 120 && margin <= 5) {
+        if (sec <= 300 && margin <= 5) {
           isClutchGame = true;
           break;
         }
@@ -532,6 +528,18 @@ export function createScoutingPlayByPlay(
       }
     }
 
+    const liveHeroicClinchers = actions.length > 0
+      ? analyzeGamePlayByPlayHeroicShots({ game: { actions } }, {
+          gameId: String(eventId),
+          date: gameDate || "",
+          seasonLabel: seasonLabel || "2026-27",
+          homeAbbr,
+          awayAbbr,
+          homeId: "",
+          awayId: "",
+        }).filter((s) => s.shotType === "buzzer_beater" || s.shotType === "game_winner")
+      : [];
+
     let clutchExecution = null;
     if (isClutchGame) {
       const clutchStats: Record<string, any> = {
@@ -539,12 +547,17 @@ export function createScoutingPlayByPlay(
         [homeAbbr]: { teamAbbr: homeAbbr, fgm: 0, fga: 0, fg3m: 0, fg3a: 0, ftm: 0, fta: 0, points: 0, turnovers: 0, playerShots: new Map<string, any>() },
       };
 
+      const loserAbbr = winnerAbbr === awayAbbr ? homeAbbr : awayAbbr;
+      let decisiveWinnerPlay: { playerName: string; actionEs: string; clockDisplay: string; periodLabel: string; scoreLabel: string; sec: number; period: number } | null = null;
+      let finalLoserStop: { playerName: string; type: "fallo" | "pérdida"; clockDisplay: string; periodLabel: string; sec: number; period: number } | null = null;
+
       for (const a of actions) {
         const pNum = Number(a?.period) || 1;
         if (pNum < 4) continue;
+        const rawSec = clockToSec(String(a?.clock || ""));
         const clock = parsePbpClockRemaining(a?.clock, pNum) || "00:00";
-        const sec = clockToSec(clock);
-        if (sec > 120) continue;
+        const sec = rawSec > 0 ? rawSec : clockToSec(clock);
+        if (sec > 300) continue;
 
         const actType = String(a?.actionType || "").toLowerCase();
         const subType = String(a?.subType || "").toLowerCase();
@@ -563,15 +576,29 @@ export function createScoutingPlayByPlay(
         const pName = rawPlayer || (desc.split(" ")[0] || "Equipo");
         const pEntry = teamObj.playerShots.get(pName) || { name: pName, fgm: 0, fga: 0, fg3m: 0, fg3a: 0, ftm: 0, fta: 0, points: 0, turnovers: 0 };
 
-        const is3P = actType === "3pt" || subType.includes("3pt") || descLow.includes("3pt") || descLow.includes("triple") || descLow.includes("3-pt");
+        const is3P =
+          actType === "3pt" ||
+          subType.includes("3pt") ||
+          descLow.includes("3pt") ||
+          descLow.includes("triple") ||
+          descLow.includes("3-pt") ||
+          descLow.includes("three point") ||
+          descLow.includes("3-point");
         const isFT = actType.includes("freethrow") || descLow.includes("free throw") || descLow.includes("tiro libre");
         const isTurnover = actType.includes("turnover") || descLow.includes("turnover") || descLow.includes("pérdida") || descLow.includes("bad pass") || descLow.includes("lost ball") || descLow.includes("traveling") || descLow.includes("offensive foul");
         const isMade = shotResult === "made" || descLow.includes("makes") || actType === "made" || Number(a?.pointsTotal) > 0;
         const isMissed = shotResult === "missed" || descLow.includes("misses") || descLow.includes("falla");
+        const clockDisplay = sec < 60 && /^\d+(?:\.\d+)?$/.test(String(a?.clock || "").trim())
+          ? `${Number(a.clock).toFixed(1)}s`
+          : clock;
+        const periodLabel = formatPbpPeriodLabel(pNum);
 
         if (isTurnover) {
           teamObj.turnovers++;
           pEntry.turnovers++;
+          if (teamAbbr === loserAbbr && sec <= 35) {
+            finalLoserStop = { playerName: pName, type: "pérdida", clockDisplay, periodLabel, sec, period: pNum };
+          }
         } else if (isFT) {
           teamObj.fta++;
           pEntry.fta++;
@@ -580,6 +607,15 @@ export function createScoutingPlayByPlay(
             teamObj.points += 1;
             pEntry.ftm++;
             pEntry.points += 1;
+            if (teamAbbr === winnerAbbr && sec <= 60) {
+              const sA = Number(a?.scoreAway) || 0;
+              const sH = Number(a?.scoreHome) || 0;
+              const wS = winnerAbbr === homeAbbr ? sH : sA;
+              const lS = winnerAbbr === homeAbbr ? sA : sH;
+              if (wS > lS) {
+                decisiveWinnerPlay = { playerName: pName, actionEs: "un tiro libre clave", clockDisplay, periodLabel, scoreLabel: `${wS}-${lS}`, sec, period: pNum };
+              }
+            }
           }
         } else if (isMade || isMissed || actType === "2pt" || actType === "3pt" || actType === "shot") {
           teamObj.fga++;
@@ -598,6 +634,25 @@ export function createScoutingPlayByPlay(
               teamObj.fg3m++;
               pEntry.fg3m++;
             }
+            if (teamAbbr === winnerAbbr && sec <= 90) {
+              const sA = Number(a?.scoreAway) || 0;
+              const sH = Number(a?.scoreHome) || 0;
+              const wS = winnerAbbr === homeAbbr ? sH : sA;
+              const lS = winnerAbbr === homeAbbr ? sA : sH;
+              if (wS > lS) {
+                decisiveWinnerPlay = {
+                  playerName: pName,
+                  actionEs: translateHeroicShotActionCompactEs(desc),
+                  clockDisplay,
+                  periodLabel,
+                  scoreLabel: `${wS}-${lS}`,
+                  sec,
+                  period: pNum,
+                };
+              }
+            }
+          } else if (isMissed && teamAbbr === loserAbbr && sec <= 30) {
+            finalLoserStop = { playerName: pName, type: "fallo", clockDisplay, periodLabel, sec, period: pNum };
           }
         }
         teamObj.playerShots.set(pName, pEntry);
@@ -607,7 +662,6 @@ export function createScoutingPlayByPlay(
       const totalClutchTov = clutchStats[awayAbbr].turnovers + clutchStats[homeAbbr].turnovers;
 
       if (totalClutchFga > 0 || totalClutchTov > 0) {
-        const loserAbbr = winnerAbbr === awayAbbr ? homeAbbr : awayAbbr;
         const winnerStats = clutchStats[winnerAbbr] || { fgm: 0, fga: 0, fg3m: 0, fg3a: 0, points: 0, turnovers: 0, playerShots: new Map() };
         const loserStats = clutchStats[loserAbbr] || { fgm: 0, fga: 0, fg3m: 0, fg3a: 0, points: 0, turnovers: 0, playerShots: new Map() };
 
@@ -629,17 +683,40 @@ export function createScoutingPlayByPlay(
 
         const finalTimeout = timeoutEvents.find((t) => t.period >= 4 && t.clockSec <= 35);
 
-        const winnerLine = `${winnerAbbr} ejecutó con ${winnerStats.fgm}/${winnerStats.fga} en tiros de campo (${winnerStats.points} pts${winnerStats.fg3m > 0 ? `, ${winnerStats.fg3m} triple(s)` : ""}) y ${winnerStats.turnovers === 0 ? "cero pérdidas" : `${winnerStats.turnovers} pérdida(s)`}${winnerDetail ? ` liderado por ${winnerDetail}` : ""}`;
-        const loserLine = `${loserAbbr} firmó ${loserStats.fgm}/${loserStats.fga} TC (${loserStats.points} pts) y ${loserStats.turnovers > 0 ? `${loserStats.turnovers} pérdida(s) crítica(s)` : "cero pérdidas"}${loserDetail ? ` (${loserDetail})` : ""}`;
+        const winnerLine = `${winnerAbbr} firmó ${winnerStats.fgm}/${winnerStats.fga} en tiros de campo (${winnerStats.points} pts${winnerStats.fg3m > 0 ? `, ${winnerStats.fg3m} triple(s)` : ""}) y ${winnerStats.turnovers === 0 ? "cero pérdidas" : `${winnerStats.turnovers} pérdida(s)`}${winnerDetail ? ` liderado por ${winnerDetail}` : ""}`;
+        const loserLine = `${loserAbbr} registró ${loserStats.fgm}/${loserStats.fga} TC (${loserStats.points} pts) y ${loserStats.turnovers > 0 ? `${loserStats.turnovers} pérdida(s) crítica(s)` : "cero pérdidas"}${loserDetail ? ` (${loserDetail})` : ""}`;
 
-        let summaryNarrative = `En los dos minutos finales con el partido en el alambre (margen ≤5 pts), ${winnerLine}, mientras que ${loserLine}`;
+        let decisivePlaySummary = "";
+        const topClincher = liveHeroicClinchers[0];
+        if (topClincher) {
+          const tag = topClincher.shotType === "buzzer_beater" ? "sobre la bocina (0.0s)" : `a falta de ${topClincher.clock} del ${topClincher.periodLabel}`;
+          decisivePlaySummary = `${topClincher.playerName} (${topClincher.teamAbbr}) decidió el choque con ${translateHeroicShotActionCompactEs(topClincher.description)} ${tag} para poner el ${topClincher.finalScoreTeam}-${topClincher.finalScoreOpp}`;
+        } else if (decisiveWinnerPlay) {
+          decisivePlaySummary = `${decisiveWinnerPlay.playerName} (${winnerAbbr}) anotó ${decisiveWinnerPlay.actionEs} a falta de ${decisiveWinnerPlay.clockDisplay} del ${decisiveWinnerPlay.periodLabel} (${decisiveWinnerPlay.scoreLabel})`;
+        }
+        if (
+          decisivePlaySummary &&
+          finalLoserStop &&
+          (!decisiveWinnerPlay || finalLoserStop.period > decisiveWinnerPlay.period || finalLoserStop.sec <= decisiveWinnerPlay.sec)
+        ) {
+          decisivePlaySummary +=
+            finalLoserStop.type === "pérdida"
+              ? `, antes de una pérdida definitiva de ${finalLoserStop.playerName} (${loserAbbr}) a ${finalLoserStop.clockDisplay} del final`
+              : `, sin respuesta rival tras el fallo de ${finalLoserStop.playerName} (${loserAbbr}) a ${finalLoserStop.clockDisplay} del bocinazo`;
+        }
+
+        let summaryNarrative = `En el tramo clutch (últimos cinco minutos con margen ≤5 pts), ${winnerLine}, mientras que ${loserLine}`;
+        if (decisivePlaySummary) {
+          summaryNarrative += `. Desenlace: ${decisivePlaySummary}`;
+        }
         if (finalTimeout) {
-          summaryNarrative += `, tras un tiempo muerto solicitado por ${finalTimeout.teamAbbr} a falta de ${finalTimeout.clock} para diseñar la posesión definitiva`;
+          summaryNarrative += `, con tiempo muerto táctico de ${finalTimeout.teamAbbr} a falta de ${finalTimeout.clock}`;
         }
 
         clutchExecution = {
           isClutchGame: true,
           summaryNarrative,
+          decisivePlaySummary,
           breakdownLine: `${winnerAbbr}: ${winnerStats.fgm}/${winnerStats.fga} TC, ${winnerStats.points} PTS, ${winnerStats.turnovers} PER (${winnerDetail || "sin tiros"}) | ${loserAbbr}: ${loserStats.fgm}/${loserStats.fga} TC, ${loserStats.points} PTS, ${loserStats.turnovers} PER (${loserDetail || "sin tiros"})`,
           winner: { ...winnerStats, teamAbbr: winnerAbbr },
           loser: { ...loserStats, teamAbbr: loserAbbr },
@@ -647,18 +724,6 @@ export function createScoutingPlayByPlay(
         };
       }
     }
-
-    const liveHeroicClinchers = /^00\d{8}$/.test(String(eventId || "")) && actions.length > 0
-      ? analyzeGamePlayByPlayHeroicShots({ game: { actions } }, {
-          gameId: String(eventId),
-          date: gameDate || "",
-          seasonLabel: seasonLabel || "2026-27",
-          homeAbbr,
-          awayAbbr,
-          homeId: "",
-          awayId: "",
-        }).filter((s) => s.shotType === "buzzer_beater" || s.shotType === "game_winner")
-      : [];
 
     const keyRun = bestRun.runPoints >= 7 ? bestRun : null;
     const lines = [];
@@ -676,7 +741,7 @@ export function createScoutingPlayByPlay(
       lines.push(`- CANASTA GANADORA DECISIVA (${tag}): ${hc.playerName} (${hc.teamAbbr}) firmó ${actionEs} para cerrar el triunfo ${hc.finalScoreTeam}-${hc.finalScoreOpp}`);
     }
     if (clutchExecution && clutchExecution.isClutchGame && clutchExecution.summaryNarrative) {
-      lines.push(`- EJECUCIÓN CLUTCH EN LOS 2 MINUTOS FINALES (MARGEN ≤5 PTS): ${clutchExecution.summaryNarrative}`);
+      lines.push(`- EJECUCIÓN CLUTCH (ÚLTIMOS 5 MINUTOS, MARGEN ≤5 PTS): ${clutchExecution.summaryNarrative}`);
       if (clutchExecution.breakdownLine) lines.push(`  * Reparto de tiros y pérdidas: ${clutchExecution.breakdownLine}`);
     }
     if (playerHotSpurts.length > 0) lines.push(`- RÁFAGAS Y TRIPLES CONSECUTIVOS DE JUGADOR: ${playerHotSpurts.map((s) => s.summary).join("; ")}`);

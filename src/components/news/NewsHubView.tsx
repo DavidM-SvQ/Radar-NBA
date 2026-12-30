@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -20,6 +20,7 @@ import {
   formatNewsDayHeadingEs,
   formatNewsRelativeTimeEs,
   getNewsCategoryMeta,
+  prefetchNewsSummaryClient,
 } from '../../utils/newsClient';
 import {
   inferNewsRecordType,
@@ -161,6 +162,33 @@ export const NewsHubView: React.FC<NewsHubViewProps> = ({
   const [hideGameRecaps, setHideGameRecaps] = useState<boolean>(resolvedConfig.hideGameRecaps);
   const [onlyMyNba, setOnlyMyNba] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const hoverPrefetchTimerRef = useRef<number | null>(null);
+
+  // Preload the reading drawer chunk immediately when entering Central de Noticias
+  useEffect(() => {
+    void import('./NewsReadingDrawer');
+    return () => {
+      if (hoverPrefetchTimerRef.current !== null) {
+        window.clearTimeout(hoverPrefetchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleSummaryPrefetch = useCallback((item: NbaNewsItem) => {
+    if (hoverPrefetchTimerRef.current !== null) {
+      window.clearTimeout(hoverPrefetchTimerRef.current);
+    }
+    hoverPrefetchTimerRef.current = window.setTimeout(() => {
+      prefetchNewsSummaryClient(item);
+    }, 180);
+  }, []);
+
+  const cancelSummaryPrefetch = useCallback(() => {
+    if (hoverPrefetchTimerRef.current !== null) {
+      window.clearTimeout(hoverPrefetchTimerRef.current);
+      hoverPrefetchTimerRef.current = null;
+    }
+  }, []);
 
   // Sync defaults whenever Zona Admin updates the News Hub configuration
   useEffect(() => {
@@ -691,6 +719,9 @@ export const NewsHubView: React.FC<NewsHubViewProps> = ({
           {leadStory && (
             <article
               onClick={() => onSelectNewsItem(leadStory)}
+              onMouseEnter={() => scheduleSummaryPrefetch(leadStory)}
+              onMouseLeave={cancelSummaryPrefetch}
+              onFocus={() => scheduleSummaryPrefetch(leadStory)}
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
@@ -787,6 +818,9 @@ export const NewsHubView: React.FC<NewsHubViewProps> = ({
                     <article
                       key={story.id}
                       onClick={() => onSelectNewsItem(story)}
+                      onMouseEnter={() => scheduleSummaryPrefetch(story)}
+                      onMouseLeave={cancelSummaryPrefetch}
+                      onFocus={() => scheduleSummaryPrefetch(story)}
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
@@ -862,6 +896,9 @@ export const NewsHubView: React.FC<NewsHubViewProps> = ({
                         <article
                           key={item.id}
                           onClick={() => onSelectNewsItem(item)}
+                          onMouseEnter={() => scheduleSummaryPrefetch(item)}
+                          onMouseLeave={cancelSummaryPrefetch}
+                          onFocus={() => scheduleSummaryPrefetch(item)}
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {

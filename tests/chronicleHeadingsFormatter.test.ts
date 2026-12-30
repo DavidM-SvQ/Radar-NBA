@@ -18,6 +18,7 @@ import {
   parseDynamicChapters,
   parseNightQuotes,
   parseTacticalKeys,
+  sanitizeCrossTeamTeammateConflationEs,
   sanitizeEditorialSpanishGrammar,
   sanitizeFalseDoubleTripleDoubleClaims,
   sanitizeImperialCourtDistancesEs,
@@ -51,6 +52,11 @@ import {
   buildDefendingChampionDossierLine,
   getDefendingChampionForSeason,
 } from '../src/server/scouting/scoutingConstants';
+import {
+  analyzeGamePlayByPlayHeroicShots,
+  mapEspnSummaryPlaysToNbaActions,
+} from '../src/server/nbaAdvancedStatsService';
+import { createScoutingPlayByPlay } from '../src/server/scouting/scoutingPlayByPlay';
 
 const SAMPLE_MATCHUPS: ChronicleMatchupRef[] = [
   {
@@ -1146,6 +1152,71 @@ describe('sanitizePlayerPositionClaimsEs (verificación de posiciones oficiales 
     expect(cleaned.dynamicSections[0].body).toBe(
       'En el plano individual, Luka Dončić regresó a la alineación de Los Angeles Lakers con 40 puntos, 3 rebotes y 10 asistencias, secundado por Quentin Grimes.'
     );
+
+    expect(
+      sanitizePlayerPositionClaimsEs(
+        'Pascal Siakam (equipo: IND) sumó 26 puntos y Baba Miller (equipo: LAC; pos: alero/ala-pívot (F)) aportó 19.',
+        samplePositions
+      )
+    ).toBe('Pascal Siakam sumó 26 puntos y Baba Miller aportó 19.');
+  });
+
+  it('separates opposing players mistakenly grouped as teammates in support clauses and heals cached chronicles', () => {
+    const sampleTeams = new Map<string, string>([
+      ['pascal siakam', 'IND'],
+      ['andrew nembhard', 'IND'],
+      ['keaton wagler', 'LAC'],
+      ['baba miller', 'LAC'],
+    ]);
+
+    const conflated =
+      'Pascal Siakam dirigió la anotación local con 26 puntos, bien respaldado por los 21 tantos de Keaton Wagler y los 19 aportados por Baba Miller.';
+
+    // Standalone sentence (no home/away header): separates rival team cleanly
+    expect(sanitizeCrossTeamTeammateConflationEs(conflated, sampleTeams)).toBe(
+      'Pascal Siakam dirigió la anotación local con 26 puntos; en el bando rival (LA Clippers), destacaron los 21 tantos de Keaton Wagler y los 19 aportados por Baba Miller.'
+    );
+
+    // When Indiana is home (LA Clippers @ Indiana Pacers): keeps "local" for Siakam and marks Clippers as visitante
+    expect(
+      sanitizeCrossTeamTeammateConflationEs(
+        `**LA Clippers 112-108 Indiana Pacers.** ${conflated}`,
+        sampleTeams
+      )
+    ).toBe(
+      '**LA Clippers 112-108 Indiana Pacers.** Pascal Siakam dirigió la anotación local con 26 puntos; en el bando visitante (LA Clippers), destacaron los 21 tantos de Keaton Wagler y los 19 aportados por Baba Miller.'
+    );
+
+    // When Indiana is away (Indiana Pacers @ LA Clippers): fixes "local" -> "visitante" and marks Clippers as local
+    expect(
+      sanitizeCrossTeamTeammateConflationEs(
+        `**Indiana Pacers 108-112 LA Clippers.** ${conflated}`,
+        sampleTeams
+      )
+    ).toBe(
+      '**Indiana Pacers 108-112 LA Clippers.** Pascal Siakam dirigió la anotación visitante con 26 puntos; en el bando local (LA Clippers), destacaron los 21 tantos de Keaton Wagler y los 19 aportados por Baba Miller.'
+    );
+
+    // Same-team teammates remain untouched
+    const validTeammates =
+      'Pascal Siakam dirigió la anotación local con 26 puntos, bien respaldado por los 18 tantos de Andrew Nembhard.';
+    expect(sanitizeCrossTeamTeammateConflationEs(validTeammates, sampleTeams)).toBe(validTeammates);
+
+    // Cached/archived chronicle self-heals automatically using official NBA bios on disk
+    const cachedChronicle = {
+      date: '2026-12-29',
+      dynamicSections: [
+        {
+          kicker: 'Panorama de la Cartelera',
+          title: 'Resumen del resto de la cartelera',
+          body: `**Indiana Pacers 108-112 LA Clippers.** ${conflated}`,
+        },
+      ],
+    };
+    const healed = sanitizeNarrativePayloadCourtDistances(cachedChronicle);
+    expect(healed.dynamicSections[0].body).toBe(
+      '**Indiana Pacers 108-112 LA Clippers.** Pascal Siakam dirigió la anotación visitante con 26 puntos; en el bando local (LA Clippers), destacaron los 21 tantos de Keaton Wagler y los 19 aportados por Baba Miller.'
+    );
   });
 });
 
@@ -1209,6 +1280,275 @@ describe('assessFocusChapterDepth, parseDynamicChapters y sanitizeOutdatedNbaAre
     expect(sanitizeOutdatedNbaArenaNamesEs(historical)).toBe(historical);
   });
 });
+
+describe('ESPN Play-by-Play Game Winner fallback y Clutch oficial de 5 minutos', () => {
+  const MOCK_LAC_IND_ESPN_SUMMARY = {
+    boxscore: {
+      teams: [
+        { team: { id: '12', abbreviation: 'LAC' } },
+        { team: { id: '11', abbreviation: 'IND' } },
+      ],
+      players: [
+        {
+          team: { id: '12', abbreviation: 'LAC' },
+          statistics: [
+            {
+              athletes: [
+                { athlete: { id: '5101', displayName: 'Baba Miller' } },
+                { athlete: { id: '5102', displayName: 'Keaton Wagler' } },
+              ],
+            },
+          ],
+        },
+        {
+          team: { id: '11', abbreviation: 'IND' },
+          statistics: [
+            {
+              athletes: [
+                { athlete: { id: '3133603', displayName: 'Kelly Oubre Jr.' } },
+                { athlete: { id: '3149673', displayName: 'Pascal Siakam' } },
+                { athlete: { id: '4278355', displayName: 'Obi Toppin' } },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    plays: [
+      {
+        period: { number: 4 },
+        clock: { displayValue: '4:35' },
+        team: { id: '11' },
+        scoringPlay: true,
+        shootingPlay: true,
+        scoreValue: 2,
+        awayScore: 112,
+        homeScore: 110,
+        type: { text: 'Driving Layup Shot' },
+        participants: [{ athlete: { id: '3149673' } }],
+        text: 'Pascal Siakam makes driving layup',
+      },
+      {
+        period: { number: 4 },
+        clock: { displayValue: '3:18' },
+        team: { id: '12' },
+        scoringPlay: true,
+        shootingPlay: true,
+        scoreValue: 3,
+        awayScore: 115,
+        homeScore: 110,
+        type: { text: 'Jump Shot' },
+        participants: [{ athlete: { id: '5101' } }],
+        text: 'Baba Miller makes 25-foot three point jumper',
+      },
+      {
+        period: { number: 4 },
+        clock: { displayValue: '1:40' },
+        team: { id: '11' },
+        scoringPlay: true,
+        shootingPlay: true,
+        scoreValue: 2,
+        awayScore: 115,
+        homeScore: 112,
+        type: { text: 'Jump Shot' },
+        participants: [{ athlete: { id: '4278355' } }],
+        text: 'Obi Toppin makes 12-foot jumper',
+      },
+      {
+        period: { number: 4 },
+        clock: { displayValue: '0:25' },
+        team: { id: '12' },
+        scoringPlay: true,
+        shootingPlay: true,
+        scoreValue: 3,
+        awayScore: 118,
+        homeScore: 117,
+        type: { text: 'Jump Shot' },
+        participants: [{ athlete: { id: '5102' } }],
+        text: 'Keaton Wagler makes 24-foot three point jumper',
+      },
+      {
+        period: { number: 4 },
+        clock: { displayValue: '14.2' },
+        team: { id: '11' },
+        scoringPlay: false,
+        shootingPlay: false,
+        awayScore: 118,
+        homeScore: 117,
+        type: { text: 'Full Timeout' },
+        text: 'Indiana Full timeout',
+      },
+      {
+        period: { number: 4 },
+        clock: { displayValue: '7.7' },
+        team: { id: '11' },
+        scoringPlay: true,
+        shootingPlay: true,
+        scoreValue: 3,
+        awayScore: 118,
+        homeScore: 120,
+        type: { text: 'Jump Shot' },
+        participants: [{ athlete: { id: '3133603' } }, { athlete: { id: '4278355' } }],
+        text: 'Kelly Oubre Jr. makes 23-foot three point jumper (Obi Toppin assists)',
+      },
+      {
+        period: { number: 4 },
+        clock: { displayValue: '1.1' },
+        team: { id: '12' },
+        scoringPlay: false,
+        shootingPlay: true,
+        awayScore: 118,
+        homeScore: 120,
+        type: { text: 'Jump Shot' },
+        participants: [{ athlete: { id: '5101' } }],
+        text: 'Baba Miller misses 26-foot three point jumper',
+      },
+      {
+        period: { number: 4 },
+        clock: { displayValue: '0.0' },
+        scoringPlay: false,
+        shootingPlay: false,
+        awayScore: 118,
+        homeScore: 120,
+        type: { text: 'End Game' },
+        text: 'End of Game',
+      },
+    ],
+  };
+
+  it('maps ESPN summary plays (with team.id only and participants athlete id) and detects Kelly Oubre Jr. 7.7s 3PT Game Winner', () => {
+    const actions = mapEspnSummaryPlaysToNbaActions(MOCK_LAC_IND_ESPN_SUMMARY, 'LAC', 'IND');
+    expect(actions.length).toBe(MOCK_LAC_IND_ESPN_SUMMARY.plays.length);
+    const gwAction = actions.find((a) => a.clock === '7.7');
+    expect(gwAction?.teamTricode).toBe('IND');
+    expect(gwAction?.isFieldGoal).toBe(1);
+    expect(gwAction?.actionType).toBe('3pt');
+    expect(gwAction?.playerNameI).toBe('Kelly Oubre Jr.');
+
+    const shots = analyzeGamePlayByPlayHeroicShots(
+      { game: { actions } },
+      {
+        gameId: '0022600450',
+        date: '2026-12-29',
+        seasonLabel: '2026-27',
+        homeAbbr: 'IND',
+        awayAbbr: 'LAC',
+        homeId: '1610612754',
+        awayId: '1610612746',
+      }
+    );
+    const gw = shots.find((s) => s.shotType === 'game_winner');
+    expect(gw).toBeDefined();
+    expect(gw?.playerName).toBe('Kelly Oubre Jr.');
+    expect(gw?.teamAbbr).toBe('IND');
+    expect(gw?.clock).toBe('7.7s');
+    expect(gw?.periodLabel).toBe('4Q');
+    expect(gw?.finalScoreTeam).toBe(120);
+    expect(gw?.finalScoreOpp).toBe(118);
+  });
+
+  it('detects both Game Winner and official 5-minute NBA clutch execution via ESPN fallback when NBA CDN is blocked', async () => {
+    const pbpModule = createScoutingPlayByPlay(
+      {
+        cachedFetchJson: async (url: string) => {
+          if (url.includes('cdn.nba.com')) {
+            throw new Error('HTTP 403 Forbidden');
+          }
+          if (url.includes('site.api.espn.com') && url.includes('summary?event=401910213')) {
+            return MOCK_LAC_IND_ESPN_SUMMARY;
+          }
+          return null;
+        },
+      },
+      async () => '401910213'
+    );
+
+    const res = await pbpModule.fetchPlayByPlayHighlights(
+      '0022600450',
+      'LAC',
+      'IND',
+      'IND',
+      '2026-27',
+      false,
+      '2026-12-29'
+    );
+
+    expect(res.heroicClinchers).toHaveLength(1);
+    expect(res.heroicClinchers[0].shotType).toBe('game_winner');
+    expect(res.heroicClinchers[0].playerName).toBe('Kelly Oubre Jr.');
+    expect(res.heroicClinchers[0].clock).toBe('7.7s');
+
+    expect(res.clutchExecution?.isClutchGame).toBe(true);
+    // Includes 4:35 (Pascal Siakam 2PT) + 1:40 (Obi Toppin 2PT) + 7.7s (Kelly Oubre Jr. 3PT) = 7 clutch points in last 5 min for IND
+    expect(res.clutchExecution?.winner?.points).toBe(7);
+    expect(res.clutchExecution?.winner?.fgm).toBe(3);
+    expect(res.clutchExecution?.winner?.fg3m).toBe(1);
+    // Includes 3:18 (Baba Miller 3PT) + 0:25 (Keaton Wagler 3PT) + 1.1s miss = 2/3 FG, 6 pts for LAC
+    expect(res.clutchExecution?.loser?.points).toBe(6);
+    expect(res.clutchExecution?.loser?.fgm).toBe(2);
+    expect(res.clutchExecution?.loser?.fga).toBe(3);
+    expect(res.clutchExecution?.summaryNarrative).toContain('últimos cinco minutos');
+    expect(res.clutchExecution?.summaryNarrative).toContain('Kelly Oubre Jr.');
+    expect(res.clutchExecution?.summaryNarrative).toContain('Baba Miller');
+    expect(res.formattedDossierBlock).toContain('EJECUCIÓN CLUTCH (ÚLTIMOS 5 MINUTOS, MARGEN ≤5 PTS)');
+  });
+
+  it('activates NBA CDN circuit breaker after a 403 and uses knownEspnEventId fast-path on subsequent games', async () => {
+    let cdnCalls = 0;
+    let resolverCalls = 0;
+    const pbpModule = createScoutingPlayByPlay(
+      {
+        cachedFetchJson: async (url: string) => {
+          if (url.includes('cdn.nba.com')) {
+            cdnCalls++;
+            throw new Error('HTTP 403 Forbidden');
+          }
+          if (url.includes('site.api.espn.com') && url.includes('summary?event=401910213')) {
+            return MOCK_LAC_IND_ESPN_SUMMARY;
+          }
+          return null;
+        },
+      },
+      async () => {
+        resolverCalls++;
+        return '401910213';
+      }
+    );
+
+    // First game trips the CDN circuit breaker and uses knownEspnEventId (0 resolver calls)
+    const first = await pbpModule.fetchPlayByPlayHighlights(
+      '0022600450',
+      'LAC',
+      'IND',
+      'IND',
+      '2026-27',
+      false,
+      '2026-12-29',
+      null,
+      '401910213'
+    );
+    expect(first.heroicClinchers).toHaveLength(1);
+    expect(cdnCalls).toBe(1);
+    expect(resolverCalls).toBe(0);
+
+    // Second game skips cdn.nba.com immediately via circuit breaker!
+    const second = await pbpModule.fetchPlayByPlayHighlights(
+      '0022600451',
+      'LAC',
+      'IND',
+      'IND',
+      '2026-27',
+      false,
+      '2026-12-29',
+      null,
+      '401910213'
+    );
+    expect(second.heroicClinchers).toHaveLength(1);
+    expect(cdnCalls).toBe(1);
+    expect(resolverCalls).toBe(0);
+  });
+});
+
 
 
 

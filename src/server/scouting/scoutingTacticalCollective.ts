@@ -702,12 +702,12 @@ export function computeSlateTacticalCollective(
   // Build concise, grounded tactical dossier lines for Gemini & deterministic fallback
   const dossierLines: string[] = [
     `<lectura_tactica_colectiva_profunda>`,
-    `OBJETIVO DEL BLOQUE 04 (PIZARRAS — EXACTAMENTE 3 PÁRRAFOS EDITORIALES COMPLEMENTARIOS Y NO REDUNDANTES): El lector YA tiene arriba las 4 tarjetas del Radar Táctico (extremos eFG%, TOV%, OREB%, FTr) y a la derecha el panel "Líderes de Pizarra Oficial" (máximos de Pintura, Contraataque, Tras Pérdida, 2ª Oportunidad y Banquillo). PROHIBIDO recitar esos 5 líderes como inventario o repetir los 4 extremos aislados; tu misión es EXPLICAR el PORQUÉ colectivo de la jornada combinando: (1) qué factores de los 4 Four Factors y del perfil de tiro/pase (2P%, 3P%, AST%) separaron de verdad a ganadores de perdedores; (2) el choque de estilos entre los Playtypes Synergy (ofensivos y defensivos de temporada) + Zonas de Tiro y el mapa real de anotación de esta noche; y (3) la brecha de profundidad entre titulares y banquillos, las mayores desviaciones frente a las medias de temporada y el desgaste back-to-back.`,
+    `DATOS COLECTIVOS PARA PIZARRAS (no recitar el panel lateral como lista; cruzar con estilos y rotaciones):`,
   ];
 
   if (winnersVsLosers.length > 0) {
     dossierLines.push(
-      `COMPARATIVA GANADORES VS PERDEDORES DE LA JORNADA (${winRows.length}V vs ${loseRows.length}D): ${winnersVsLosers
+      `GANADORES VS PERDEDORES (${winRows.length}V vs ${loseRows.length}D): ${winnersVsLosers
         .map(
           (m) =>
             `${m.label}: ${m.winnersAvg.toFixed(1)}${m.unit === "%" ? "%" : ""} vs ${m.losersAvg.toFixed(1)}${m.unit === "%" ? "%" : ""} (${m.delta >= 0 ? "+" : ""}${m.delta.toFixed(1)})`
@@ -718,7 +718,7 @@ export function computeSlateTacticalCollective(
 
   if (chalkboardLeaders.length > 0) {
     dossierLines.push(
-      `REFERENCIA LATERAL (YA VISIBLE EN EL PANEL "LÍDERES DE PIZARRA OFICIAL" — NO REPETIR COMO LISTADO, SOLO INTERPRETAR ESTILOS SI APORTA CONTEXTO): ${chalkboardLeaders
+      `PANEL LATERAL (referencia contextual, no listar): ${chalkboardLeaders
         .map((c) => `${c.label}: ${c.teamAbbr} ${c.value} PTS (${c.detailText}, ${c.matchupLabel})`)
         .join(" | ")}`
     );

@@ -60,6 +60,8 @@ jobs:
               if (stripGeneratedAt && raw && typeof raw === "object") {
                 delete raw.generatedAt;
                 delete raw.lastSyncedSource;
+                delete raw.savedAt;
+                delete raw.updatedAt;
               }
               return crypto.createHash("sha256").update(JSON.stringify(raw)).digest("hex");
             }
@@ -80,6 +82,8 @@ jobs:
               advCoreHash: hashJsonFile("data/nba-advanced-core.json.gz"),
               heroicHash: hashJsonFile("data/nba-heroic-shots.json.gz"),
               advFullHash: hashJsonFile("data/nba-advanced-snapshot.json.gz"),
+              contractsHash: hashJsonFile("data/nba-contracts-snapshot.json.gz"),
+              transactionsHash: hashJsonFile("data/nba-transactions-archive.json.gz"),
               games27,
               players27,
             };
@@ -92,6 +96,9 @@ jobs:
         continue-on-error: true
         env:
           CI: 'true'
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
         run: |
           if [ "${{ inputs.force_full_2026 }}" = "true" ]; then
             npm run sync:nba -- --full
@@ -144,6 +151,8 @@ jobs:
               if (stripGeneratedAt && raw && typeof raw === "object") {
                 delete raw.generatedAt;
                 delete raw.lastSyncedSource;
+                delete raw.savedAt;
+                delete raw.updatedAt;
               }
               return crypto.createHash("sha256").update(JSON.stringify(raw)).digest("hex");
             }
@@ -163,6 +172,8 @@ jobs:
               advCoreHash: hashJsonFile("data/nba-advanced-core.json.gz"),
               heroicHash: hashJsonFile("data/nba-heroic-shots.json.gz"),
               advFullHash: hashJsonFile("data/nba-advanced-snapshot.json.gz"),
+              contractsHash: hashJsonFile("data/nba-contracts-snapshot.json.gz"),
+              transactionsHash: hashJsonFile("data/nba-transactions-archive.json.gz"),
             };
 
             const changed =
@@ -170,7 +181,9 @@ jobs:
               prev.biosHash !== next.biosHash ||
               prev.advCoreHash !== next.advCoreHash ||
               prev.heroicHash !== next.heroicHash ||
-              prev.advFullHash !== next.advFullHash;
+              prev.advFullHash !== next.advFullHash ||
+              prev.contractsHash !== next.contractsHash ||
+              prev.transactionsHash !== next.transactionsHash;
 
             process.stdout.write(changed ? `yes:${games27}` : `no:${games27}`);
           ')
@@ -187,6 +200,8 @@ jobs:
             "data/nba-advanced-core.json.gz"
             "data/nba-heroic-shots.json.gz"
             "data/nba-advanced-snapshot.json.gz"
+            "data/nba-contracts-snapshot.json.gz"
+            "data/nba-transactions-archive.json.gz"
           )
 
           if [ "$SNAPSHOTS_OK" != "yes" ]; then

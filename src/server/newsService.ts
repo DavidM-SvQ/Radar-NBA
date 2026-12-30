@@ -71,7 +71,7 @@ const DATA_DIR =
 const ARCHIVE_FILE = path.join(DATA_DIR, "nba-news-archive.json.gz");
 const SERVERLESS_TMP_ARCHIVE_FILE = "/tmp/radarnba-news-archive.json.gz";
 const REDIS_ARCHIVE_KEY = "radarnba:news:archive:v3";
-const REDIS_SUMMARY_PREFIX = "radarnba:news:summary:v1:";
+const REDIS_SUMMARY_PREFIX = "radarnba:news:summary:v2:";
 const IS_SERVERLESS_RUNTIME = Boolean(process.env.VERCEL);
 
 const ALLOWED_NEWS_HOSTS = new Set([
@@ -85,6 +85,8 @@ const ALLOWED_ARTICLE_EXCERPT_HOSTS = new Set([
   "espn.com",
   "espndeportes.espn.com",
   "www.espn.com.es",
+  "www.espn.es",
+  "espn.es",
   "www.espn.com.mx",
   "www.espn.com.ar",
   "www.espn.com.co",
@@ -107,9 +109,9 @@ const CBS_NBA_RSS_URL = "https://www.cbssports.com/rss/headlines/nba/";
 const MEMORY_TTL_MS = 10 * 60 * 1000;
 const ARCHIVE_SCHEMA_VERSION = 3;
 const SEASON_LABEL = "2026-27";
-const GEMINI_BATCH_SIZE = IS_SERVERLESS_RUNTIME ? 6 : 10;
-const GEMINI_MAX_BATCHES_PER_REFRESH = IS_SERVERLESS_RUNTIME ? 2 : 4;
-const GEMINI_ENRICH_BUDGET_MS = IS_SERVERLESS_RUNTIME ? 4_500 : 14_000;
+const GEMINI_BATCH_SIZE = IS_SERVERLESS_RUNTIME ? 8 : 10;
+const GEMINI_MAX_BATCHES_PER_REFRESH = IS_SERVERLESS_RUNTIME ? 3 : 4;
+const GEMINI_ENRICH_BUDGET_MS = IS_SERVERLESS_RUNTIME ? 6_500 : 14_000;
 // Central de Noticias prioritizes the high-quota secondary model (gemini-3.5-flash-lite),
 // falling back to gemini-4-hydrogen ONLY if flash-lite hits temporary overload or quota cooldown.
 const GEMINI_NEWS_LITE_MODEL = "gemini-3.5-flash-lite";
@@ -135,6 +137,7 @@ export interface OnDemandNewsSummaryInput {
   category: NbaNewsCategory;
   teamAbbrs?: string[];
   bulletsEs?: string[];
+  translationSource?: "gemini_ai" | "native_es" | "deterministic_es";
 }
 
 export interface OnDemandNewsSummaryResult {
@@ -144,6 +147,8 @@ export interface OnDemandNewsSummaryResult {
   detailedSummaryEs: string;
   whyItMattersEs?: string;
   bulletsEs: string[];
+  listTitleEs?: string;
+  listItemsEs?: string[];
   source: "gemini_ai" | "cached_ai" | "fallback";
 }
 
@@ -153,6 +158,7 @@ let memoryCache: {
 } | null = null;
 let inflightRefresh: Promise<LeagueNewsPayload> | null = null;
 const onDemandSummaryCache = new Map<string, OnDemandNewsSummaryResult>();
+const inflightSummaries = new Map<string, Promise<OnDemandNewsSummaryResult>>();
 const newsModelCooldownUntil = new Map<string, number>();
 
 function getThinkingLevelForNewsModel(modelName: string): ThinkingLevel {
@@ -463,8 +469,8 @@ async function translateNewsBatchWithGemini(
   if (deadlineAt - Date.now() < 1500) return out;
 
   const perCallTimeoutMs = Math.max(
-    1800,
-    Math.min(IS_SERVERLESS_RUNTIME ? 4200 : 11_000, deadlineAt - Date.now())
+    2200,
+    Math.min(IS_SERVERLESS_RUNTIME ? 5800 : 11_000, deadlineAt - Date.now())
   );
   const ai = getGeminiClient(perCallTimeoutMs);
   if (!ai) return out;
@@ -478,14 +484,15 @@ async function translateNewsBatchWithGemini(
   }));
 
   const prompt = [
-    "Eres el redactor jefe de RadarNBA en español (España). Traduce por completo al español periodístico natural, fluido y riguroso cada noticia NBA de la lista.",
+    "Eres el redactor jefe de RadarNBA en español (España). Traduce con fidelidad absoluta al español periodístico natural cada noticia NBA de la lista.",
     "Reglas estrictas:",
-    "- TODO el texto devuelto (headlineEs, summaryEs y bulletsEs) debe estar 100% en español natural (solo conserva nombres propios de jugadores, equipos, premios NBA o términos técnicos como Play-In, All-Star, Draft, Two-Way, Trade Deadline).",
-    "- Jamás devuelvas un titular ni una frase en inglés. Si el original dice 'Notes:', 'Rumors:' o 'Sources:', tradúcelo a un titular natural en español.",
+    "- TODO el texto devuelto (headlineEs, summaryEs y bulletsEs) debe estar 100% en español natural (conserva nombres propios de jugadores, equipos, premios NBA o términos como Play-In, All-Star, Draft, Two-Way, Trade Deadline).",
+    "- FIDELIDAD ESTRICTA EN headlineEs: traduce directamente y con precisión el significado exacto de `headlineEn`. PROHIBIDO añadir nombres de jugadores, equipos, lesiones o tramas que NO figuren explícitamente en `headlineEn` (por ejemplo, si `headlineEn` habla de Anthony Davis y Warriors, JAMÁS añadas a Stephen Curry ni a otra estrella del equipo aunque aparezca en `descriptionEn`).",
+    "- Jamás uses titulares genéricos como 'Actualidad sobre X' ni dejes texto en inglés. Si el original es una lista o clasificación (ej. líderes históricos de triples-dobles, Power Rankings, Trade Grades), reflejalo exactamente en headlineEs.",
     "- NO inventes datos, cifras ni lesiones que no figuren en headlineEn/descriptionEn.",
-    "- headlineEs: titular periodístico ágil y completo en español (máx 125 caracteres), sin prefijos repetitivos.",
-    "- summaryEs: resumen ejecutivo claro en 2-3 frases completas en español (máx 360 caracteres).",
-    "- bulletsEs: 2 claves breves en español basadas en los hechos de la noticia.",
+    "- headlineEs: traducción fiel y periodística de headlineEn (máx 125 caracteres).",
+    "- summaryEs: resumen ejecutivo fiel en 2-3 frases completas en español (máx 360 caracteres).",
+    "- bulletsEs: 2 claves breves en español basadas estrictamente en los hechos proporcionados.",
     `Noticias a traducir:\n${JSON.stringify(compactInput)}`,
   ].join("\n");
 
@@ -586,7 +593,7 @@ async function translateNewsBatchWithGemini(
  * Any remaining untranslated items immediately get deterministic Spanish synthesis (< 1ms).
  */
 async function enrichNewsWithGeminiSpanish(items: NbaNewsItem[]): Promise<NbaNewsItem[]> {
-  const ai = getGeminiClient(IS_SERVERLESS_RUNTIME ? 4_200 : 11_000);
+  const ai = getGeminiClient(IS_SERVERLESS_RUNTIME ? 5_800 : 11_000);
   const byId = new Map<
     string,
     { headlineEs: string; summaryEs: string; bulletsEs?: string[] }
@@ -594,8 +601,16 @@ async function enrichNewsWithGeminiSpanish(items: NbaNewsItem[]): Promise<NbaNew
 
   if (ai) {
     const deadlineAt = Date.now() + GEMINI_ENRICH_BUDGET_MS;
+    // Prioritize newest & highest-impact untranslated items so the entire visible front page gets real Spanish headlines
     const candidates = items
       .filter((it) => isItemUntranslatedEnglish(it) && Boolean(it.rawHeadlineEn || it.headlineEs))
+      .sort((a, b) => {
+        const tsDiff = (Date.parse(b.publishedAt) || 0) - (Date.parse(a.publishedAt) || 0);
+        if (Math.abs(tsDiff) <= 24 * 60 * 60 * 1000 && b.impactScore !== a.impactScore) {
+          return b.impactScore - a.impactScore;
+        }
+        return tsDiff;
+      })
       .slice(0, GEMINI_BATCH_SIZE * GEMINI_MAX_BATCHES_PER_REFRESH);
 
     if (candidates.length > 0) {
@@ -655,6 +670,109 @@ async function enrichNewsWithGeminiSpanish(items: NbaNewsItem[]): Promise<NbaNew
   });
 }
 
+function isGenericPlaceholderHeadline(headline: string): boolean {
+  const h = String(headline || "").trim();
+  if (!h) return true;
+  return /^(?:Actualidad(?:\s+NBA|\s+de|\s+en)|Mercado\s+NBA:\s+[uú]ltimos|Rumores\s+NBA:\s+(?:escenario|movimiento|seguimiento|[uú]ltimos)|R[eé]cord\s+NBA:\s+(?:marca|hito)|Liga\s+NBA:\s+(?:novedad|actualidad))\b/i.test(
+    h
+  );
+}
+
+async function readResponseTextBounded(
+  res: Response,
+  maxBytes = 420_000
+): Promise<string> {
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const full = await res.text();
+    return full.slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function extractStructuredArticleTextFromHtml(html: string): string {
+  if (!html) return "";
+  // Focus on primary article/main region if available to reduce nav/sidebar noise
+  const articleMatch =
+    html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i) ||
+    html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i);
+  const scope =
+    articleMatch && articleMatch[1].length >= 500 ? articleMatch[1] : html;
+
+  const cleanedHtml = scope
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<nav\b[\s\S]*?<\/nav>/gi, " ")
+    .replace(/<footer\b[\s\S]*?<\/footer>/gi, " ")
+    .replace(/<aside\b[\s\S]*?<\/aside>/gi, " ")
+    .replace(/<form\b[\s\S]*?<\/form>/gi, " ");
+
+  const blocks: string[] = [];
+  const seen = new Set<string>();
+  const noiseRegex =
+    /cookie|privacy policy|subscribe|sign up|terms of use|all rights reserved|newsletter|download the espn app|advertisement|watch on espn/i;
+
+  // Capture headings, paragraphs, list items, and table rows IN DOCUMENT ORDER
+  // so rankings, all-time leaderboards (e.g. triple-doubles), and trade tables are preserved!
+  const blockRegex = /<(h2|h3|h4|p|li|tr)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = blockRegex.exec(cleanedHtml)) !== null && blocks.length < 55) {
+    const tag = m[1].toLowerCase();
+    let text = "";
+
+    if (tag === "tr") {
+      const cells: string[] = [];
+      const cellRegex = /<(?:th|td)\b[^>]*>([\s\S]*?)<\/(?:th|td)>/gi;
+      let cm: RegExpExecArray | null;
+      while ((cm = cellRegex.exec(m[2])) !== null) {
+        const cellText = stripHtmlTags(cm[1]).replace(/\s+/g, " ").trim();
+        if (cellText) cells.push(cellText);
+      }
+      if (cells.length >= 2) {
+        text = cells.join(" | ");
+      }
+    } else {
+      text = stripHtmlTags(m[2]).replace(/\s+/g, " ").trim();
+    }
+
+    if (!text || noiseRegex.test(text)) continue;
+
+    // Preserve short numbered ranking lines, headings, list items, and table rows
+    const hasNumericOrRankSignal = /\d/.test(text);
+    if (tag === "p" && text.length < 32 && !hasNumericOrRankSignal) continue;
+    if (tag === "li" && text.length < 10) continue;
+    if ((tag === "h2" || tag === "h3" || tag === "h4") && text.length < 6) continue;
+    if (text.length > 700) text = `${text.slice(0, 697)}...`;
+
+    const dedupeKey = text.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    if (tag === "h2" || tag === "h3" || tag === "h4") {
+      blocks.push(`## ${text}`);
+    } else if (tag === "li" || tag === "tr") {
+      blocks.push(`- ${text}`);
+    } else {
+      blocks.push(text);
+    }
+  }
+
+  return blocks.join("\n").slice(0, 5600);
+}
+
 async function fetchSafeArticleExcerpt(urlStr?: string): Promise<string> {
   if (!urlStr) return "";
   try {
@@ -666,7 +784,10 @@ async function fetchSafeArticleExcerpt(urlStr?: string): Promise<string> {
       return "";
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const timer = setTimeout(
+      () => controller.abort(),
+      IS_SERVERLESS_RUNTIME ? 2600 : 3500
+    );
     try {
       const res = await fetch(parsed.toString(), {
         method: "GET",
@@ -677,18 +798,8 @@ async function fetchSafeArticleExcerpt(urlStr?: string): Promise<string> {
         },
       });
       if (!res.ok) return "";
-      const html = await res.text();
-      // Extract clean paragraph text from the article body
-      const paragraphs: string[] = [];
-      const pRegex = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
-      let m: RegExpExecArray | null;
-      while ((m = pRegex.exec(html)) !== null && paragraphs.length < 14) {
-        const clean = stripHtmlTags(m[1]).replace(/\s+/g, " ").trim();
-        if (clean.length >= 60 && !/cookie|privacy policy|subscribe|sign up|terms of use/i.test(clean)) {
-          paragraphs.push(clean);
-        }
-      }
-      return paragraphs.join("\n").slice(0, 2200);
+      const html = await readResponseTextBounded(res, 420_000);
+      return extractStructuredArticleTextFromHtml(html);
     } finally {
       clearTimeout(timer);
     }
@@ -705,177 +816,233 @@ export async function summarizeNewsItemOnDemand(
     return { ...cachedMem, source: "cached_ai" };
   }
 
-  const redisCfg = getRedisRestConfig();
-  if (redisCfg) {
-    try {
-      const raw = await executeUpstashCommand(
-        redisCfg,
-        ["GET", `${REDIS_SUMMARY_PREFIX}${input.id}`],
-        2500
-      );
-      if (typeof raw === "string" && raw.trim()) {
-        const parsed = JSON.parse(raw) as OnDemandNewsSummaryResult;
-        if (parsed?.ok && parsed?.detailedSummaryEs) {
-          onDemandSummaryCache.set(input.id, parsed);
-          return { ...parsed, source: "cached_ai" };
-        }
-      }
-    } catch {
-      // Continue to Gemini generation
-    }
+  const existingInflight = inflightSummaries.get(input.id);
+  if (existingInflight) {
+    return existingInflight;
   }
 
-  const ai = getGeminiClient(25_000);
-  if (!ai) {
-    return {
-      ok: true,
-      id: input.id,
-      headlineEs: input.headlineEs,
-      detailedSummaryEs: input.summaryEs,
-      bulletsEs: input.bulletsEs || [],
-      source: "fallback",
-    };
-  }
-
-  const modelsToTry = getAvailableNewsModels([
-    GEMINI_NEWS_LITE_MODEL,
-    GEMINI_NEWS_FALLBACK_MODEL,
-  ]);
-  if (modelsToTry.length === 0) {
-    return {
-      ok: true,
-      id: input.id,
-      headlineEs: input.headlineEs,
-      detailedSummaryEs: input.summaryEs,
-      bulletsEs: input.bulletsEs || [],
-      source: "fallback",
-    };
-  }
-
-  const articleExcerpt = await fetchSafeArticleExcerpt(input.sourceUrl);
-
-  const prompt = [
-    "Eres el redactor jefe de RadarNBA en español (España). Elabora un resumen periodístico completo, riguroso y 100% en español para el panel de lectura de esta noticia NBA.",
-    "Reglas estrictas:",
-    "- Traduce y redacta TODO en español natural (España). Jamás dejes frases en inglés.",
-    "- NO inventes datos, cifras, resultados ni partes médicos que no aparezcan en el material proporcionado.",
-    "- headlineEs: titular claro, informativo y atractivo en español (máx 125 caracteres).",
-    "- detailedSummaryEs: resumen editorial bien redactado en 2 párrafos cortos separados por doble salto de línea (aprox. 70-130 palabras en total), explicando con claridad qué ha ocurrido y el contexto NBA.",
-    "- whyItMattersEs: 1 frase breve explicando por qué importa esta noticia en la liga o para la franquicia implicada.",
-    "- bulletsEs: exactamente 3 puntos clave concisos en español.",
-    `Fuente: ${input.sourceName}`,
-    `Categoría: ${input.category}`,
-    `Equipos implicados: ${(input.teamAbbrs || []).join(", ") || "NBA"}`,
-    `Titular actual: ${input.headlineEs}`,
-    input.rawHeadlineEn ? `Titular original (EN): ${input.rawHeadlineEn}` : "",
-    `Resumen base: ${input.summaryEs}`,
-    input.rawDescriptionEn ? `Descripción original (EN): ${input.rawDescriptionEn}` : "",
-    articleExcerpt ? `Extracto del artículo original:\n${articleExcerpt}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-
-  for (const modelName of modelsToTry) {
-    const maxAttempts = 2;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+  const runPromise = (async (): Promise<OnDemandNewsSummaryResult> => {
+    const redisCfg = getRedisRestConfig();
+    if (redisCfg) {
       try {
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: {
-            thinkingConfig: { thinkingLevel: getThinkingLevelForNewsModel(modelName) },
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                headlineEs: { type: Type.STRING },
-                detailedSummaryEs: { type: Type.STRING },
-                whyItMattersEs: { type: Type.STRING },
-                bulletsEs: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
+        const raw = await executeUpstashCommand(
+          redisCfg,
+          ["GET", `${REDIS_SUMMARY_PREFIX}${input.id}`],
+          1100
+        );
+        if (typeof raw === "string" && raw.trim()) {
+          const parsed = JSON.parse(raw) as OnDemandNewsSummaryResult;
+          if (parsed?.ok && parsed?.detailedSummaryEs) {
+            onDemandSummaryCache.set(input.id, parsed);
+            return { ...parsed, source: "cached_ai" };
+          }
+        }
+      } catch {
+        // Continue to Gemini generation
+      }
+    }
+
+    const ai = getGeminiClient(IS_SERVERLESS_RUNTIME ? 9_500 : 20_000);
+    if (!ai) {
+      return {
+        ok: true,
+        id: input.id,
+        headlineEs: input.headlineEs,
+        detailedSummaryEs: input.summaryEs,
+        bulletsEs: input.bulletsEs || [],
+        source: "fallback",
+      };
+    }
+
+    const modelsToTry = getAvailableNewsModels([
+      GEMINI_NEWS_LITE_MODEL,
+      GEMINI_NEWS_FALLBACK_MODEL,
+    ]);
+    if (modelsToTry.length === 0) {
+      return {
+        ok: true,
+        id: input.id,
+        headlineEs: input.headlineEs,
+        detailedSummaryEs: input.summaryEs,
+        bulletsEs: input.bulletsEs || [],
+        source: "fallback",
+      };
+    }
+
+    const articleExcerpt = await fetchSafeArticleExcerpt(input.sourceUrl);
+    const keepExistingHeadline =
+      (input.translationSource === "native_es" ||
+        input.translationSource === "gemini_ai") &&
+      !looksLikeEnglishHeadlineOrText(input.headlineEs) &&
+      !isGenericPlaceholderHeadline(input.headlineEs);
+
+    const prompt = [
+      "Eres el redactor jefe de RadarNBA en español (España). Elabora un informe periodístico completo, fiel y 100% en español para el panel de lectura de esta noticia NBA.",
+      "Reglas estrictas:",
+      "- Redacta TODO en español natural (España). Jamás dejes frases en inglés.",
+      "- NO inventes datos, cifras, jugadores, clasificaciones ni partes médicos que no figuren en el material proporcionado.",
+      keepExistingHeadline
+        ? `- COHERENCIA DE TITULAR: conserva el enfoque y protagonistas exactos de '${input.headlineEs}' (o refínalo mínimamente solo si corrige un error claro respecto al texto). PROHIBIDO añadir jugadores o equipos que no sean protagonistas reales del artículo.`
+        : "- headlineEs: titular fiel, concreto e informativo en español basado en el tema real del artículo y en el titular original (máx 125 caracteres). PROHIBIDO usar títulos genéricos ('Actualidad sobre...') y PROHIBIDO añadir jugadores que no sean protagonistas de la noticia.",
+      "- detailedSummaryEs: resumen editorial completo en 2 o 3 párrafos bien desarrollados separados por doble salto de línea (aprox. 110-210 palabras), explicando con claridad todos los hechos, cifras relevantes, declaraciones clave y contexto NBA del artículo.",
+      "- CLASIFICACIONES, RANKINGS, LISTAS Y DESGLOSES (MUY IMPORTANTE): si el extracto del artículo contiene una clasificación (ej. líderes históricos de triples-dobles, Power Rankings, Top 10), una lista numerada de jugadores/equipos o el desglose completo de un traspaso (piezas que recibe cada equipo), DEBES extraerla fielmente en `listTitleEs` (título descriptivo breve en español) y `listItemsEs` (array ordenado con cada posición/entrada y sus cifras exactas tal y como aparecen en el artículo, hasta 15 filas). Si el artículo NO contiene una clasificación, lista ni desglose tabular, devuelve `listItemsEs: []`.",
+      "- whyItMattersEs: 1 frase concreta explicando por qué importa esta noticia en la liga o para la franquicia implicada.",
+      "- bulletsEs: exactamente 3 claves concisas en español.",
+      `Fuente: ${input.sourceName}`,
+      `Categoría: ${input.category}`,
+      `Equipos implicados: ${(input.teamAbbrs || []).join(", ") || "NBA"}`,
+      `Titular actual: ${input.headlineEs}`,
+      input.rawHeadlineEn ? `Titular original (EN): ${input.rawHeadlineEn}` : "",
+      `Resumen base: ${input.summaryEs}`,
+      input.rawDescriptionEn ? `Descripción original (EN): ${input.rawDescriptionEn}` : "",
+      articleExcerpt ? `Contenido extraído del artículo original (incluye tablas y listas):\n${articleExcerpt}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const perAttemptTimeoutMs = IS_SERVERLESS_RUNTIME ? 8_500 : 18_000;
+
+    for (const modelName of modelsToTry) {
+      const maxAttempts = IS_SERVERLESS_RUNTIME ? 1 : 2;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), perAttemptTimeoutMs);
+        try {
+          const genPromise = ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: {
+              abortSignal: controller.signal,
+              thinkingConfig: { thinkingLevel: getThinkingLevelForNewsModel(modelName) },
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  headlineEs: { type: Type.STRING },
+                  detailedSummaryEs: { type: Type.STRING },
+                  whyItMattersEs: { type: Type.STRING },
+                  bulletsEs: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  listTitleEs: { type: Type.STRING },
+                  listItemsEs: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
                 },
+                required: ["headlineEs", "detailedSummaryEs", "bulletsEs"],
               },
-              required: ["headlineEs", "detailedSummaryEs", "bulletsEs"],
             },
-          },
-        });
+          });
 
-        const text = response.text?.trim();
-        if (!text) break;
-        const parsed = JSON.parse(text) as {
-          headlineEs?: string;
-          detailedSummaryEs?: string;
-          whyItMattersEs?: string;
-          bulletsEs?: string[];
-        };
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            controller.signal.addEventListener("abort", () =>
+              reject(new Error(`Timeout ${perAttemptTimeoutMs}ms summarizing news item`))
+            );
+          });
 
-        if (parsed?.detailedSummaryEs) {
-          const result: OnDemandNewsSummaryResult = {
-            ok: true,
-            id: input.id,
-            headlineEs: String(parsed.headlineEs || input.headlineEs).trim(),
-            detailedSummaryEs: String(parsed.detailedSummaryEs).trim(),
-            whyItMattersEs: parsed.whyItMattersEs
-              ? String(parsed.whyItMattersEs).trim()
-              : undefined,
-            bulletsEs: Array.isArray(parsed.bulletsEs)
-              ? parsed.bulletsEs.map((b) => String(b || "").trim()).filter(Boolean).slice(0, 4)
-              : input.bulletsEs || [],
-            source: "gemini_ai",
+          const response = await Promise.race([genPromise, timeoutPromise]);
+          const text = response.text?.trim();
+          if (!text) break;
+          const parsed = JSON.parse(text) as {
+            headlineEs?: string;
+            detailedSummaryEs?: string;
+            whyItMattersEs?: string;
+            bulletsEs?: string[];
+            listTitleEs?: string;
+            listItemsEs?: string[];
           };
 
-          onDemandSummaryCache.set(input.id, result);
+          if (parsed?.detailedSummaryEs) {
+            const cleanListItems = Array.isArray(parsed.listItemsEs)
+              ? parsed.listItemsEs
+                  .map((row) => String(row || "").trim())
+                  .filter(Boolean)
+                  .slice(0, 15)
+              : [];
+            const cleanListTitle =
+              cleanListItems.length > 0 && parsed.listTitleEs
+                ? String(parsed.listTitleEs).trim()
+                : undefined;
 
-          // Also upgrade matching item in memoryCache so feed shows translated headline immediately
-          if (memoryCache?.payload?.items) {
-            const target = memoryCache.payload.items.find((it) => it.id === input.id);
-            if (target) {
-              target.headlineEs = result.headlineEs;
-              target.detailedSummaryEs = result.detailedSummaryEs;
-              target.whyItMattersEs = result.whyItMattersEs;
-              if (result.bulletsEs.length > 0) target.bulletsEs = result.bulletsEs;
-              if (target.translationSource === "deterministic_es") {
-                target.translationSource = "gemini_ai";
+            const result: OnDemandNewsSummaryResult = {
+              ok: true,
+              id: input.id,
+              headlineEs: String(parsed.headlineEs || input.headlineEs).trim(),
+              detailedSummaryEs: String(parsed.detailedSummaryEs).trim(),
+              whyItMattersEs: parsed.whyItMattersEs
+                ? String(parsed.whyItMattersEs).trim()
+                : undefined,
+              bulletsEs: Array.isArray(parsed.bulletsEs)
+                ? parsed.bulletsEs.map((b) => String(b || "").trim()).filter(Boolean).slice(0, 4)
+                : input.bulletsEs || [],
+              listTitleEs: cleanListTitle,
+              listItemsEs: cleanListItems.length > 0 ? cleanListItems : undefined,
+              source: "gemini_ai",
+            };
+
+            onDemandSummaryCache.set(input.id, result);
+
+            // Also upgrade matching item in memoryCache so feed shows coherent headline & data immediately
+            if (memoryCache?.payload?.items) {
+              const target = memoryCache.payload.items.find((it) => it.id === input.id);
+              if (target) {
+                target.headlineEs = result.headlineEs;
+                target.detailedSummaryEs = result.detailedSummaryEs;
+                target.whyItMattersEs = result.whyItMattersEs;
+                target.listTitleEs = result.listTitleEs;
+                target.listItemsEs = result.listItemsEs;
+                if (result.bulletsEs.length > 0) target.bulletsEs = result.bulletsEs;
+                if (target.translationSource === "deterministic_es") {
+                  target.translationSource = "gemini_ai";
+                }
               }
             }
-          }
 
-          if (redisCfg) {
-            await executeUpstashCommand(
-              redisCfg,
-              [
-                "SET",
-                `${REDIS_SUMMARY_PREFIX}${input.id}`,
-                JSON.stringify(result),
-                "EX",
-                String(60 * 60 * 24 * 7),
-              ],
-              3000
-            ).catch(() => {});
+            if (redisCfg) {
+              await executeUpstashCommand(
+                redisCfg,
+                [
+                  "SET",
+                  `${REDIS_SUMMARY_PREFIX}${input.id}`,
+                  JSON.stringify(result),
+                  "EX",
+                  String(60 * 60 * 24 * 7),
+                ],
+                900
+              ).catch(() => {});
+            }
+            return result;
           }
-          return result;
+          break;
+        } catch (err) {
+          if (attempt < maxAttempts && isTransientOverload(err)) {
+            await new Promise((resolve) => setTimeout(resolve, 900));
+            continue;
+          }
+          recordNewsModelFailure(modelName, err, "On-demand summary");
+          break;
+        } finally {
+          clearTimeout(timer);
         }
-        break;
-      } catch (err) {
-        if (attempt < maxAttempts && isTransientOverload(err)) {
-          await new Promise((resolve) => setTimeout(resolve, 1200));
-          continue;
-        }
-        recordNewsModelFailure(modelName, err, "On-demand summary");
-        break;
       }
     }
-  }
 
-  return {
-    ok: true,
-    id: input.id,
-    headlineEs: input.headlineEs,
-    detailedSummaryEs: input.summaryEs,
-    bulletsEs: input.bulletsEs || [],
-    source: "fallback",
-  };
+    return {
+      ok: true,
+      id: input.id,
+      headlineEs: input.headlineEs,
+      detailedSummaryEs: input.summaryEs,
+      bulletsEs: input.bulletsEs || [],
+      source: "fallback",
+    };
+  })().finally(() => {
+    inflightSummaries.delete(input.id);
+  });
+
+  inflightSummaries.set(input.id, runPromise);
+  return runPromise;
 }
 
 async function buildFreshNewsPayload(): Promise<LeagueNewsPayload> {

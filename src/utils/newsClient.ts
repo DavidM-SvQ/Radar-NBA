@@ -43,17 +43,13 @@ export interface NewsArticleSummaryResponse {
   detailedSummaryEs: string;
   whyItMattersEs?: string;
   bulletsEs: string[];
+  listTitleEs?: string;
+  listItemsEs?: string[];
   source: 'gemini_ai' | 'cached_ai' | 'fallback';
   error?: string;
 }
 
-const summaryMemoryCache = new Map<string, NewsArticleSummaryResponse>();
-
-export function peekCachedNewsSummary(id: string): NewsArticleSummaryResponse | null {
-  return summaryMemoryCache.get(id) || null;
-}
-
-export async function summarizeNewsItemClient(item: {
+export interface SummarizeNewsClientInput {
   id: string;
   headlineEs: string;
   summaryEs: string;
@@ -64,33 +60,78 @@ export async function summarizeNewsItemClient(item: {
   category: NbaNewsCategory;
   teamAbbrs: string[];
   bulletsEs?: string[];
-}): Promise<NewsArticleSummaryResponse> {
+  translationSource?: 'gemini_ai' | 'native_es' | 'deterministic_es';
+  detailedSummaryEs?: string;
+}
+
+const summaryMemoryCache = new Map<string, NewsArticleSummaryResponse>();
+const inflightSummaryRequests = new Map<string, Promise<NewsArticleSummaryResponse>>();
+
+export function peekCachedNewsSummary(id: string): NewsArticleSummaryResponse | null {
+  return summaryMemoryCache.get(id) || null;
+}
+
+/**
+ * Native internal RadarNBA items (injuries, milestones, previews, transactions, TPEs) without
+ * an external sourceUrl already contain verified Spanish copy & live context cards — open them
+ * instantaneously (0ms) without waiting for a redundant Gemini round-trip.
+ */
+export function shouldAutoSummarizeNewsItem(item: {
+  sourceUrl?: string;
+  translationSource?: string;
+  detailedSummaryEs?: string;
+}): boolean {
+  if (item.detailedSummaryEs) return false;
+  if (!item.sourceUrl && item.translationSource === 'native_es') return false;
+  return true;
+}
+
+export async function summarizeNewsItemClient(
+  item: SummarizeNewsClientInput
+): Promise<NewsArticleSummaryResponse> {
   const cached = summaryMemoryCache.get(item.id);
   if (cached) return cached;
 
-  const res = await fetch('/api/nba/news/summarize', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      id: item.id,
-      headlineEs: item.headlineEs,
-      summaryEs: item.summaryEs,
-      rawHeadlineEn: item.rawHeadlineEn,
-      rawDescriptionEn: item.rawDescriptionEn,
-      sourceName: item.sourceName,
-      sourceUrl: item.sourceUrl,
-      category: item.category,
-      teamAbbrs: item.teamAbbrs,
-      bulletsEs: item.bulletsEs,
-    }),
+  const existing = inflightSummaryRequests.get(item.id);
+  if (existing) return existing;
+
+  const reqPromise = (async () => {
+    const res = await fetch('/api/nba/news/summarize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: item.id,
+        headlineEs: item.headlineEs,
+        summaryEs: item.summaryEs,
+        rawHeadlineEn: item.rawHeadlineEn,
+        rawDescriptionEn: item.rawDescriptionEn,
+        sourceName: item.sourceName,
+        sourceUrl: item.sourceUrl,
+        category: item.category,
+        teamAbbrs: item.teamAbbrs,
+        bulletsEs: item.bulletsEs,
+        translationSource: item.translationSource,
+      }),
+    });
+
+    const data = (await res.json().catch(() => null)) as NewsArticleSummaryResponse | null;
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error || 'No se pudo generar el resumen en español.');
+    }
+    summaryMemoryCache.set(item.id, data);
+    return data;
+  })().finally(() => {
+    inflightSummaryRequests.delete(item.id);
   });
 
-  const data = (await res.json().catch(() => null)) as NewsArticleSummaryResponse | null;
-  if (!res.ok || !data?.ok) {
-    throw new Error(data?.error || 'No se pudo generar el resumen en español.');
-  }
-  summaryMemoryCache.set(item.id, data);
-  return data;
+  inflightSummaryRequests.set(item.id, reqPromise);
+  return reqPromise;
+}
+
+export function prefetchNewsSummaryClient(item: SummarizeNewsClientInput): void {
+  if (!shouldAutoSummarizeNewsItem(item)) return;
+  if (summaryMemoryCache.has(item.id) || inflightSummaryRequests.has(item.id)) return;
+  void summarizeNewsItemClient(item).catch(() => {});
 }
 
 export interface NewsCategoryMeta {

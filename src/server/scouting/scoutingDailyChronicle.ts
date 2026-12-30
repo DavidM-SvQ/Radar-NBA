@@ -39,6 +39,8 @@ import {
   parseDelimitedSections,
   parseDynamicChapters,
   parseNightQuotes,
+  parseStructuredFocusResponse,
+  parseStructuredPanoramaResponse,
   parseTacticalKeys,
   reconcileVerifiedFoulOutTimings,
   sanitizeEditorialSpanishGrammar,
@@ -559,6 +561,13 @@ export function createScoutingDailyChronicle(
       : "";
 
     let sTactic = "";
+    const rebClause = wLog && lLog
+      ? wLog.reb >= lLog.reb + 4
+        ? `sumado a su superioridad en el rebote (${wLog.reb}-${lLog.reb})`
+        : wLog.reb < lLog.reb
+        ? `incluso cediendo el pulso del rebote (${wLog.reb}-${lLog.reb})`
+        : `con igualdad en el rebote (${wLog.reb}-${lLog.reb})`
+      : "";
     if (wBd && lBd && wLog && lLog) {
       if (wBd.paintPts >= lBd.paintPts + 12) {
         sTactic = `La ventaja se construyó desde **el castigo constante en la pintura (${wBd.paintPts}-${lBd.paintPts})**, acompañado de un ${wLog.efgPct.toFixed(1)}% de eFG y ${wLog.ast} asistencias que mantuvieron fluida la circulación.`;
@@ -571,14 +580,14 @@ export function createScoutingDailyChronicle(
           wLog.tov + 3 <= lLog.tov
             ? `el rigor en el cuidado del balón (${wLog.tov} pérdidas frente a ${lLog.tov} del rival y ${wBd.ptsOffTov} puntos tras pérdida)`
             : `la superioridad en eficacia de tiro (${wLog.efgPct.toFixed(1)}% eFG frente al ${lLog.efgPct.toFixed(1)}% rival)`
-        }**, sumado a un pulso en el rebote de ${wLog.reb}-${lLog.reb}.`;
+        }**, ${rebClause}.`;
       }
     } else if (wLog && lLog) {
       sTactic = `En pista pesó **${
         wLog.efgPct >= lLog.efgPct + 4
           ? `la claridad en la selección de tiro (${wLog.efgPct.toFixed(1)}% eFG por ${lLog.efgPct.toFixed(1)}% rival)`
           : `el mejor control de cada posesión (${wLog.tov} pérdidas por ${lLog.tov} del adversario)`
-      }** y el control de los tableros (${wLog.reb}-${lLog.reb}).`;
+      }**, ${rebClause}.`;
     }
 
     const sPlayers = wTop
@@ -589,14 +598,23 @@ export function createScoutingDailyChronicle(
         }.`
       : "";
 
+    const rawClutchNarrative = pbp?.clutchExecution?.summaryNarrative
+      ? sClincher
+        ? String(pbp.clutchExecution.summaryNarrative).replace(/\.\s*Desenlace:.*$/i, "").trim()
+        : String(pbp.clutchExecution.summaryNarrative).trim()
+      : "";
+    const loserClosingClause = rawClutchNarrative
+      ? `, aunque ${rawClutchNarrative.charAt(0).toLowerCase()}${rawClutchNarrative.slice(1)}.`
+      : lLog
+      ? lLog.efgPct < 48.0
+        ? `, insuficiente ante una noche espesa en el tiro (${lLog.efgPct.toFixed(1)}% eFG) y ${lLog.tov} pérdidas que impidieron culminar la reacción.`
+        : lLog.efgPct >= 52.0
+        ? `, insuficiente pese al buen acierto colectivo (${lLog.efgPct.toFixed(1)}% eFG) ante las ${lLog.tov} pérdidas y el desenlace final.`
+        : `, insuficiente con un ${lLog.efgPct.toFixed(1)}% eFG y ${lLog.tov} pérdidas en la recta final.`
+      : ", sin encontrar suficiente respaldo colectivo para revertir el marcador.";
+
     const sLoser = lTop
-      ? `En el bando de **${loser.shortName}**, **${lTop.playerName}** sostuvo la pelea con ${lTop.points} puntos${lTop.rebounds >= 6 ? `, ${lTop.rebounds} rebotes` : ""}${lTop.assists >= 4 ? ` y ${lTop.assists} asistencias` : ""}${
-          pbp?.clutchExecution?.summaryNarrative
-            ? `, aunque ${pbp.clutchExecution.summaryNarrative.charAt(0).toLowerCase()}${pbp.clutchExecution.summaryNarrative.slice(1)}.`
-            : lLog
-            ? `, insuficiente ante una noche espesa en el tiro (${lLog.efgPct.toFixed(1)}% eFG) y ${lLog.tov} pérdidas que impidieron culminar la reacción.`
-            : ", sin encontrar suficiente respaldo colectivo para revertir el marcador."
-        }`
+      ? `En el bando de **${loser.shortName}**, **${lTop.playerName}** sostuvo la pelea con ${lTop.points} puntos${lTop.rebounds >= 6 ? `, ${lTop.rebounds} rebotes` : ""}${lTop.assists >= 4 ? ` y ${lTop.assists} asistencias` : ""}${loserClosingClause}`
       : "";
 
     return sanitizeEditorialSpanishGrammar([s1, sClincher, sFlow, sTactic, sPlayers, sLoser].filter(Boolean).join(" "));
@@ -1427,6 +1445,8 @@ export function createScoutingDailyChronicle(
               if (idx >= pbpTargets.length) break;
               const m = pbpTargets[idx];
               const winnerAbbr = m.away.isWinner ? m.away.abbr : m.home.abbr;
+              const knownEspnId =
+                pressCtx?.byMatchup?.get(`${m.away.abbr}@${m.home.abbr}`)?.espnEventId || "";
               const h = await fetchPlayByPlayHighlights(
                 m.eventId,
                 m.away.abbr,
@@ -1434,7 +1454,9 @@ export function createScoutingDailyChronicle(
                 winnerAbbr,
                 gd.seasonLabel,
                 forceRefresh,
-                gd.selectedDate
+                gd.selectedDate,
+                null,
+                knownEspnId
               ).catch(() => null);
               if (h) {
                 const enr = matchEnrichments.get(m.eventId);
@@ -1448,7 +1470,7 @@ export function createScoutingDailyChronicle(
               setTimeout(() => {
                 pbpExpired = true;
                 resolve(null);
-              }, 4200)
+              }, 5200)
             ),
           ]);
         } catch {
@@ -1507,19 +1529,45 @@ export function createScoutingDailyChronicle(
           if (Number.isFinite(sec) && sec > dailyGwMaxSec) return;
         }
         const gid = String(hc.gameId || hc.eventId || "");
-        const dedupKey = `${gid}:${hc.shotType}`;
+        const matchedGame =
+          gd.matchups.find((m) => m.eventId === gid) ||
+          gd.matchups.find(
+            (m) =>
+              hc.awayAbbr &&
+              hc.homeAbbr &&
+              ((m.away.abbr === hc.awayAbbr && m.home.abbr === hc.homeAbbr) ||
+                (m.away.abbr === hc.homeAbbr && m.home.abbr === hc.awayAbbr))
+          ) ||
+          gd.matchups.find(
+            (m) =>
+              hc.teamAbbr &&
+              hc.opponentAbbr &&
+              ((m.away.abbr === hc.teamAbbr && m.home.abbr === hc.opponentAbbr) ||
+                (m.home.abbr === hc.teamAbbr && m.away.abbr === hc.opponentAbbr))
+          );
+        const canonicalEventId = matchedGame?.eventId || gid;
+        const dedupKey = `${canonicalEventId}:${hc.shotType}`;
         if (heroicMapToday.has(dedupKey)) return;
-        const pid = String(hc.playerId || "");
-        const memPl = pid ? playerByIdDay.get(pid) : null;
-        const bio = pid ? biosMap.get(pid) : null;
-        const matchedGame = gd.matchups.find((m) => m.eventId === gid);
+        let pid = String(hc.playerId || "");
+        let memPl = pid ? playerByIdDay.get(pid) : null;
+        let bio = pid ? biosMap.get(pid) : null;
+        if (!memPl && !bio && hc.playerName) {
+          const normHc = normalizePlain(hc.playerName);
+          const matchedPlayer = (full.allPlayers || []).find((p) => normalizePlain(p.name) === normHc);
+          if (matchedPlayer) {
+            pid = String(matchedPlayer.id);
+            memPl = playerByIdDay.get(pid) || matchedPlayer;
+            bio = biosMap.get(pid) || null;
+          }
+        }
         const scoreDisplay = hc.scoreDisplay || (matchedGame
           ? `${matchedGame.away.abbr} ${matchedGame.away.score}-${matchedGame.home.score} ${matchedGame.home.abbr}`
           : `${hc.finalScoreTeam}-${hc.finalScoreOpp}`);
         heroicMapToday.set(dedupKey, {
           ...hc,
-          eventId: matchedGame?.eventId || gid,
-          gameId: gid,
+          playerId: pid || hc.playerId || "",
+          eventId: canonicalEventId,
+          gameId: canonicalEventId,
           playerName: memPl?.name || bio?.name || hc.playerName || "Jugador",
           jersey: sanitizeJersey(memPl?.jersey, bio?.jersey),
           scoreDisplay,
@@ -1577,10 +1625,10 @@ export function createScoutingDailyChronicle(
         return label ? `pos: ${label}; ` : "";
       };
 
-      const formatTopRotLine = (playersList) => {
+      const formatTopRotLine = (playersList, maxPlayers = 4) => {
         return [...(playersList || [])]
           .sort((a, b) => (b.gameScore ?? 0) - (a.gameScore ?? 0) || (b.points ?? 0) - (a.points ?? 0))
-          .slice(0, 4)
+          .slice(0, maxPlayers)
           .map((p) =>
             `${p.playerName} (${getPlayerPosMeta(p.playerId, p.playerName)}${p.points}P/${p.rebounds}R/${p.assists}A${p.steals ? `/${p.steals}ROB` : ""}${p.blocks ? `/${p.blocks}TAP` : ""}, ${p.fgm}/${p.fga} TC, ${p.fg3m}/${p.fg3a} T3, ${p.ftm}/${p.fta} TL, ${p.tsPct.toFixed(1)}% TS, ${p.turnovers} PER, ${Math.round(p.minutes)}m, ${p.plusMinus >= 0 ? `+${p.plusMinus}` : p.plusMinus} +/-; media ${p.ptsBaselineAvg.toFixed(1)} PTS)`
           )
@@ -1607,6 +1655,7 @@ export function createScoutingDailyChronicle(
 
       const slateBreakdownRecords = [];
       const detailedMatchupBlockByEventId = new Map<string, string>();
+      const panoramaMatchupBlockByEventId = new Map<string, string>();
       const detailedMatchupBlocks = gd.matchups.map((m) => {
         const enr = matchEnrichments.get(m.eventId);
         const pbpLines = [];
@@ -1619,7 +1668,9 @@ export function createScoutingDailyChronicle(
                 : `Quiebre: ${enr.pbp.breakpoint.summary}`
             );
           }
-          if (enr.pbp.clutchExecution?.summaryNarrative) pbpLines.push(`Clutch 2min: ${enr.pbp.clutchExecution.summaryNarrative}`);
+          if (enr.pbp.clutchExecution?.summaryNarrative) {
+            pbpLines.push(`DESENLACE CLUTCH (últimos 5 min ≤5 pts — OBLIGATORIO NARRAR EL CIERRE): ${enr.pbp.clutchExecution.summaryNarrative}`);
+          }
           if (enr.pbp.playerHotSpurts?.length) pbpLines.push(`Rachas PBP: ${enr.pbp.playerHotSpurts.map((s) => s.summary).join("; ")}`);
           if (enr.pbp.earlyFoulTroubles?.length) pbpLines.push(`Faltas tempranas PBP: ${enr.pbp.earlyFoulTroubles.map((f) => f.summary).join("; ")}`);
           if (enr.pbp.foulOuts?.length) pbpLines.push(`Expulsados 6 faltas PBP: ${enr.pbp.foulOuts.map((f) => f.summary).join("; ")}`);
@@ -1660,10 +1711,10 @@ export function createScoutingDailyChronicle(
           gd.seasonLabel
         );
         const awayAbsLine = awayAbsSummary
-          ? `  - Bajas médicas y percances en pista VISITANTE (${m.away.name} · ${m.away.abbr}): ${awayAbsSummary.replace(new RegExp(`^${m.away.abbr}:\\s*`), "")}`
+          ? `    · Bajas médicas/percances ${m.away.abbr}: ${awayAbsSummary.replace(new RegExp(`^${m.away.abbr}:\\s*`), "")}`
           : "";
         const homeAbsLine = homeAbsSummary
-          ? `  - Bajas médicas y percances en pista LOCAL (${m.home.name} · ${m.home.abbr}): ${homeAbsSummary.replace(new RegExp(`^${m.home.abbr}:\\s*`), "")}`
+          ? `    · Bajas médicas/percances ${m.home.abbr}: ${homeAbsSummary.replace(new RegExp(`^${m.home.abbr}:\\s*`), "")}`
           : "";
         const gameClinchers = dailyHeroicByEventId.get(m.eventId) || [];
         const gameClincherLine = gameClinchers.length > 0
@@ -1671,21 +1722,45 @@ export function createScoutingDailyChronicle(
           : "";
         const homeArenaInfo = NBA_TEAM_ARENAS[String(m.home.abbr || "").toUpperCase()];
         const arenaTag = homeArenaInfo?.arenaName ? ` · Pabellón oficial: ${homeArenaInfo.arenaName} (${homeArenaInfo.arenaCity})` : "";
+        const headerLine = `PARTIDO: ${m.away.name} (${m.away.abbr} ${m.away.recordAfter || ""}${m.away.isBackToBack ? ", en back-to-back" : ""}) ${m.away.score} - ${m.home.score} ${m.home.name} (${m.home.abbr} ${m.home.recordAfter || ""}${m.home.isBackToBack ? ", en back-to-back" : ""}) [${m.contextTag} · Margen ${m.margin} · Pace ${m.pace.toFixed(1)}${arenaTag}]`;
+        const awayActaLine = `    · Acta: ${formatDetailedTeamLine(m.away, enr?.awayLog, enr?.awayAvgPtsFor || 0)}`;
+        const homeActaLine = `    · Acta: ${formatDetailedTeamLine(m.home, enr?.homeLog, enr?.homeAvgPtsFor || 0)}`;
+        const pbpBlockLine = pbpLines.length > 0 ? `  - Hitos Play-by-Play en pista: ${pbpLines.join(" | ")}` : "";
+
         const block = [
-          `PARTIDO: ${m.away.name} (${m.away.abbr} ${m.away.recordAfter || ""}${m.away.isBackToBack ? ", en back-to-back" : ""}) ${m.away.score} - ${m.home.score} ${m.home.name} (${m.home.abbr} ${m.home.recordAfter || ""}${m.home.isBackToBack ? ", en back-to-back" : ""}) [${m.contextTag} · Margen ${m.margin} · Pace ${m.pace.toFixed(1)}${arenaTag}]`,
+          headerLine,
           gameClincherLine,
-          `  - ${formatDetailedTeamLine(m.away, enr?.awayLog, enr?.awayAvgPtsFor || 0)}`,
-          `  - ${formatDetailedTeamLine(m.home, enr?.homeLog, enr?.homeAvgPtsFor || 0)}`,
+          `  [VISITANTE — ${m.away.name} (${m.away.abbr})]`,
+          awayActaLine,
+          `    · Jugadores ${m.away.abbr}: ${formatTopRotLine(m.away.rotationPlayers, 4)}`,
+          awayAbsLine,
+          `  [LOCAL — ${m.home.name} (${m.home.abbr})]`,
+          homeActaLine,
+          `    · Jugadores ${m.home.abbr}: ${formatTopRotLine(m.home.rotationPlayers, 4)}`,
+          homeAbsLine,
           quartersLine,
           breakdownLine,
-          awayAbsLine,
-          homeAbsLine,
-          `  - Líderes ${m.away.abbr}: ${formatTopRotLine(m.away.rotationPlayers)}`,
-          `  - Líderes ${m.home.abbr}: ${formatTopRotLine(m.home.rotationPlayers)}`,
-          `  - Claves analíticas: ${m.keyTakeawaysAdvanced.map((k) => k.replace(/\*\*/g, "")).join(" / ")}`,
-          pbpLines.length > 0 ? `  - Hitos Play-by-Play en pista: ${pbpLines.join(" | ")}` : "",
+          pbpBlockLine,
         ].filter(Boolean).join("\n");
         detailedMatchupBlockByEventId.set(m.eventId, block);
+
+        const compactPanoramaBlock = [
+          headerLine,
+          gameClincherLine,
+          `  [VISITANTE — ${m.away.name} (${m.away.abbr})]`,
+          awayActaLine,
+          `    · Jugadores ${m.away.abbr}: ${formatTopRotLine(m.away.rotationPlayers, 3)}`,
+          awayAbsLine,
+          `  [LOCAL — ${m.home.name} (${m.home.abbr})]`,
+          homeActaLine,
+          `    · Jugadores ${m.home.abbr}: ${formatTopRotLine(m.home.rotationPlayers, 3)}`,
+          homeAbsLine,
+          quartersLine,
+          breakdownLine,
+          pbpBlockLine,
+        ].filter(Boolean).join("\n");
+        panoramaMatchupBlockByEventId.set(m.eventId, compactPanoramaBlock);
+
         return block;
       });
 
@@ -1746,34 +1821,23 @@ export function createScoutingDailyChronicle(
           `${m.away.name} (${m.away.abbr}) ${m.away.score}-${m.home.score} ${m.home.name} (${m.home.abbr})`;
         const lines: string[] = [
           `<mapa_editorial_sin_repeticion>`,
-          `REGLA MAESTRA ANTI-REPETICIÓN: Cada historia, partido y estadística pertenece a UN ÚNICO bloque principal. PROHIBIDO reciclar el mismo partido o las mismas 2 cifras en 3 o 4 secciones distintas.`,
+          `REPARTO EXCLUSIVO (cero partidos duplicados ni cifras recicladas entre secciones):`,
         ];
         if (list.length >= 3 && focus1 && focus2) {
-          lines.push(`- CAPÍTULO 1 (Foco Principal — SOLO ESTE PARTIDO): ${fmt(focus1)}.`);
-          lines.push(`- CAPÍTULO 2 (Segundo Foco — SOLO ESTE PARTIDO, prohibido meter un segundo duelo aquí): ${fmt(focus2)}.`);
+          lines.push(`- CAPÍTULO 1 (Foco Principal — SOLO este partido): ${fmt(focus1)}.`);
+          lines.push(`- CAPÍTULO 2 (Segundo Foco — SOLO este partido): ${fmt(focus2)}.`);
           lines.push(
-            `- CAPÍTULO 3 (Panorama de la Cartelera — EXACTAMENTE estos ${panorama.length} partidos restantes, 1 párrafo propio por partido citando SIEMPRE ambos equipos con su nombre/apodo oficial y el marcador exacto): ${panorama.map((m, i) => `${i + 1}) ${fmt(m)}`).join(" | ")}.`
-          );
-          lines.push(
-            `- BLOQUE PIZARRAS (EXACTAMENTE 3 PÁRRAFOS EDITORIALES COMPLEMENTARIOS Y NO REDUNDANTES — PROHIBIDO repetir las crónicas de Capítulos 1-2, PROHIBIDO recitar como inventario los 5 líderes del panel lateral "Líderes de Pizarra Oficial" y PROHIBIDO repetir los extremos aislados de RADAR_TACTICO): usa <lectura_tactica_colectiva_profunda> para sintetizar (1) qué factores de los 4 Four Factors y del perfil de tiro/pase (2P%, 3P%, AST%) separaron de verdad a ganadores de perdedores; (2) choque de estilos cruzando Playtypes Synergy (ofensivos y defensivos de temporada) + Zonas de Tiro con el mapa real de anotación de esta noche; (3) brecha titulares vs banquillo, mayores desviaciones frente a la media de temporada y desgaste back-to-back.`
-          );
-          lines.push(
-            `- BLOQUE RADAR_TACTICO (solo v2): EXACTAMENTE 4 líneas —una dedicada a cada uno de los 4 Four Factors oficiales (eFG%, TOV%, OREB%, FTr) con su tendencia global y extremo de la cartelera.`
+            `- CAPÍTULO 3 (Panorama de la Cartelera — EXACTAMENTE estos ${panorama.length} partidos restantes): ${panorama.map((m, i) => `${i + 1}) ${fmt(m)}`).join(" | ")}.`
           );
         } else if (list.length === 2 && focus1 && focus2) {
           lines.push(`- CAPÍTULO 1 (Foco Principal): ${fmt(focus1)}.`);
           lines.push(`- CAPÍTULO 2 (Segundo Foco): ${fmt(focus2)}.`);
-          lines.push(`- BLOQUE PIZARRAS: 3 párrafos complementarios sobre cómo los 4 Four Factors y el pase (2P%, 3P%, AST%) separaron a ganadores de perdedores, cruce Playtypes Synergy/Zonas frente al mapa real de anotación (sin listar los líderes laterales) y brecha titulares vs banquillo/desviaciones/B2B.`);
         } else if (focus1) {
           lines.push(`- CAPÍTULO 1: guion y duelos clave de ${fmt(focus1)}.`);
           lines.push(`- CAPÍTULO 2: ajustes de rotación, banquillo y desglose interior/exterior sin repetir el Capítulo 1.`);
-          lines.push(`- BLOQUE PIZARRAS: 3 párrafos transversales sobre Four Factors/creación, cruce Playtypes Synergy + Zonas frente al desglose de anotación de hoy y brecha titulares/banquillo + NetRtg.`);
         }
         lines.push(
-          `- BLOQUE HITOS: reserva EXCLUSIVAMENTE aquí los récords históricos/Career Highs verificados, triples-dobles, rachas prolongadas/rotas, batacazos y picos de minutos frente a su media de temporada (NO gastes espacio en Capítulos 1-3 repitiendo rachas acumuladas ni conteos históricos de carrera).`
-        );
-        lines.push(
-          `- BLOQUE CLAVES (Síntesis Ejecutiva): 4 aprendizajes distintos de scouting (1 tendencia macro de la noche, 1 factor silencioso/banquillo/posesiones, 1 alerta de forma/racha/rol, 1 lección de cierre/clutch). Máximo 1 aparición por partido y CERO repetición de frases o datos ya usados en RADAR_TACTICO.`
+          `- PIZARRAS: lectura colectiva transversal (sin repetir Cap 1-2 ni listar los 5 líderes laterales). HITOS: anomalías/rachas/Career Highs. CLAVES: 4 aprendizajes distintos (máx. 1 aparición por partido).`
         );
         lines.push(`</mapa_editorial_sin_repeticion>`);
         return { focus1, focus2, panorama, promptBlock: lines.join("\n") };
@@ -1812,32 +1876,38 @@ export function createScoutingDailyChronicle(
       const totalGamesCount = gd.matchups.length;
 
       const capitulosInstruction = totalGamesCount >= 3
-        ? `(Exactamente 3 capítulos separados por una línea con --- respetando estrictamente <mapa_editorial_sin_repeticion> para cubrir el 100% de los ${totalGamesCount} partidos sin duplicar ninguno. Formato obligatorio en cada capítulo: "Título del capítulo :: Párrafo 1\\n\\nPárrafo 2\\n\\nPárrafo 3".\n- CAPÍTULO 1 (Foco Principal — SOLO el partido asignado en el mapa, OBLIGATORIO EXACTAMENTE 3 párrafos extensos y desarrollados separados por doble salto de línea \\n\\n, de 5-7 líneas / ~85-115 palabras cada uno, mínimo ~240 palabras en total; PROHIBIDO resumirlo en 1 solo párrafo corto): el TÍTULO del capítulo DEBE abrir OBLIGATORIAMENTE siguiendo la convención oficial NBA Visitante-primero, Local-segundo sin ** ("Nombre completo Visitante XXX-YYY Nombre completo Local — Subtítulo táctico breve :: ", JAMÁS pongas primero al equipo local ni al ganador si era local); Párrafo 1 narra el guion del partido, choque de estilos, parciales por cuarto y quiebre demostrado con cifras exactas; Párrafo 2 desgrana las claves colectivas probadas con métricas reales (desglose oficial NBA.com, Four Factors, tiro exterior/interior, pérdidas, banquillo); Párrafo 3 desarrolla los duelos individuales decisivos de ambos bandos, bajas verificadas y el desenlace.\n- CAPÍTULO 2 (Segundo Foco — SOLO el segundo partido asignado en el mapa, OBLIGATORIO EXACTAMENTE 3 párrafos extensos y desarrollados separados por doble salto de línea \\n\\n, de 5-7 líneas / ~85-115 palabras cada uno, mínimo ~240 palabras en total; TERMINANTEMENTE PROHIBIDO despachar el Segundo Foco en 1 solo párrafo corto): el TÍTULO del capítulo DEBE abrir OBLIGATORIAMENTE siguiendo la convención oficial NBA Visitante-primero, Local-segundo sin ** ("Nombre completo Visitante XXX-YYY Nombre completo Local — Subtítulo táctico breve :: ", JAMÁS pongas primero al equipo local); Párrafo 1 narra el desarrollo cronológico del encuentro, parciales por cuarto y el tramo donde se rompió o decidió el marcador con cifras exactas; Párrafo 2 desgrana las claves tácticas colectivas probadas con métricas reales (desglose oficial NBA.com, Four Factors, eficiencia exterior/interior, rebote, pérdidas o banquillo); Párrafo 3 analiza los duelos individuales clave de ganadores y perdedores, bajas verificadas y la lectura del cierre, sin mezclar otros partidos.\n- CAPÍTULO 3 (Panorama Completo del Resto de la Cartelera — OBLIGATORIO abrir el capítulo con un TÍTULO GENERAL como "Resumen del resto de la cartelera :: " y NUNCA usar el nombre/marcador del primer partido como título del capítulo; reseña TODOS Y CADA UNO de los ${totalGamesCount - 2} partidos asignados a Capítulo 3 en el mapa con pulso periodístico sobrio, analítico y variado): escribe 1 mini-crónica completa por partido de 4 a 5 frases bien construidas (~115-150 palabras cada una; TERMINANTEMENTE PROHIBIDO despachar un partido en 1 o 2 frases telegráficas o repetir la plantilla "[Jugador] anotó X puntos para liderar a..."), sin viñetas y SIN usar "::" dentro de los párrafos; abre TODOS Y CADA UNO con "**Nombre completo Visitante XXX-YYY Nombre completo Local.** ". Cuenta cómo se jugó y se rompió realmente el encuentro (parciales por cuarto, rachas, final apretado o dominio temprano), la clave táctica probada con datos reales, el protagonista ganador más su escudero/revulsivo, y cómo resistió o cedió el derrotado. Alterna siempre la apertura y el ritmo entre partidos consecutivos).`
-        : `(Exactamente ${totalGamesCount === 1 ? "2 capítulos sobre el único duelo disputado" : "2 capítulos de fondo"} separados por una línea con --- cubriendo el 100% de los ${totalGamesCount} partidos de la jornada. Formato obligatorio: "Título concreto del capítulo :: Párrafo 1\\n\\nPárrafo 2\\n\\nPárrafo 3". OBLIGATORIO EXACTAMENTE 3 párrafos desarrollados por capítulo (5-7 líneas / ~85-115 palabras cada uno; PROHIBIDO resumir un foco en 1 solo párrafo).\n- CAPÍTULO 1 (Foco Principal): el TÍTULO DEBE abrir OBLIGATORIAMENTE en orden NBA Visitante-primero, Local-segundo sin ** ("Nombre completo Visitante XXX-YYY Nombre completo Local — Subtítulo táctico breve"); Párrafo 1 guion y quiebre del marcador, Párrafo 2 claves colectivas con métricas exactas, Párrafo 3 duelos individuales y desenlace.\n- CAPÍTULO 2 (${totalGamesCount === 1 ? "Lectura Táctica Complementaria y Banquillos" : 'Segundo Foco — el TÍTULO DEBE abrir OBLIGATORIAMENTE en orden NBA Visitante-primero, Local-segundo sin ** ("Nombre completo Visitante XXX-YYY Nombre completo Local — Subtítulo táctico breve") y analizar a fondo el otro encuentro de la fecha'}): 3 párrafos con profundidad táctica (guion/quiebre, claves colectivas, duelos individuales y cierre), cifras exactas en cada afirmación y protagonistas reales sin repetir lo ya dicho en el Capítulo 1).`;
+        ? `(Exactamente 3 capítulos separados por --- siguiendo <mapa_editorial_sin_repeticion>, cubriendo el 100% de los ${totalGamesCount} partidos sin duplicar ninguno. Formato por capítulo: "Título sin ** :: Párrafo 1\\n\\nPárrafo 2\\n\\nPárrafo 3".\n- CAPÍTULO 1 (Foco Principal) y CAPÍTULO 2 (Segundo Foco): cada uno cubre EXCLUSIVAMENTE su partido asignado con OBLIGATORIAMENTE 3 párrafos extensos (~85-115 palabras cada uno; PROHIBIDO resumir un foco en 1 párrafo). Título obligatorio Visitante-primero, Local-segundo sin ** ("Nombre Visitante XXX-YYY Nombre Local — Subtítulo táctico breve"): [P1] guion, parciales por cuarto y quiebre con cifras; [P2] claves colectivas (desglose NBA.com, Four Factors, tiro/pérdidas/rebote/banquillo); [P3] duelos individuales de ambos bandos, bajas verificadas y desenlace clutch/game winner si existe.\n- CAPÍTULO 3 (Panorama): empieza con "Resumen del resto de la cartelera :: " y redacta 1 mini-crónica de 4-5 frases (~115-150 palabras) por cada uno de los ${totalGamesCount - 2} partidos restantes, separadas por \\n\\n, abriendo cada una con "**Nombre Visitante XXX-YYY Nombre Local.** " y variando el arranque entre partidos.)`
+        : `(Exactamente 2 capítulos separados por --- cubriendo los ${totalGamesCount} partidos. Formato: "Título sin ** :: Párrafo 1\\n\\nPárrafo 2\\n\\nPárrafo 3" con OBLIGATORIAMENTE 3 párrafos extensos (~85-115 palabras/párrafo) por capítulo; título Visitante-primero, Local-segundo sin ** en los focos de partido: [P1] guion y quiebre; [P2] claves colectivas; [P3] duelos individuales y desenlace.)`;
 
       const systemInstruction = [
-        "Eres el analista jefe y cronista de scouting NBA de referencia en España. Cada mañana escribes la crónica analítica de la jornada con tono sobrio, frío y preciso para que un lector exigente entienda con rigor táctico qué ocurrió exactamente en la pista y por qué se ganaron o perdieron TODOS los partidos de la fecha.",
-        "REGLAS INQUEBRANTABLES DE RIGOR, COBERTURA COMPLETA Y LECTURA TÁCTICA:",
-        "1. RIGOR EMPÍRICO TOTAL, PRUEBA NUMÉRICA OBLIGATORIA Y JERARQUÍA DE FUENTES: Todos los marcadores, puntos, series de tiro, porcentajes, pérdidas, rebotes, récords y rachas que cites deben coincidir al 100% con el dossier adjunto (ante cualquier matiz discrepante en TELETIPOS DE PRENSA, manda siempre el acta oficial). Jamás inventes resultados, cifras ni jugadas concretas no descritas. PRUEBA NUMÉRICA INMEDIATA EN CADA AFIRMACIÓN CAUSAL: CADA VEZ que afirmes una causa táctica o de rendimiento ('precisión en el tiro exterior', 'dominio en la pintura', 'superioridad en el rebote', 'mejor cuidado del balón', 'empuje del banquillo', 'cerrojo defensivo', 'parcial anotador', 'solidez en el 4Q'), es OBLIGATORIO acompañar esa misma frase con la métrica exacta del dossier que la demuestra —PROHIBIDO escribir 'mediante una mayor precisión en el tiro exterior' sin poner '(18/41 T3, 43.9% frente al 10/34 rival)', PROHIBIDO escribir 'ganó mediante el cerrojo defensivo' sin poner 'dejando al rival en 94 PTS y 39.1% TC con 18 pérdidas forzadas', PROHIBIDO escribir 'solidez en el 4Q' o 'un parcial anotador de X' sin la cifra exacta del cuarto o del parcial. Si no tienes la cifra exacta en el dossier, NO lances esa afirmación y apóyate solo en datos exactos presentes en el acta. En expulsiones por 6 faltas, copia literalmente cuarto y reloj si aparecen en `Expulsados 6 faltas PBP`; si no figuran, NO deduzcas ni restes `48 - minutos`. SI Y SOLO SI el dossier incluye `CANASTAS DECISIVAS DE LA JORNADA` o `CANASTA GANADORA DECISIVA DEL PARTIDO`, es OBLIGATORIO indicar y destacar ese Buzzer Beater (sobre la bocina) o Game Winner (canasta ganadora) con jugador, reloj exacto y acción DENTRO DEL CAPÍTULO Y PÁRRAFO DONDE SE NARRA ESE PARTIDO CONCRETO (sin crear un apartado separado exclusivo, integrándolo en el relato del partido), además de poder reflejarlo en ENTRADILLA/HITOS/CLAVES; si NO existe ese bloque, prohibido mencionar buzzer beaters o game winners. SI Y SOLO SI el dossier incluye `RÉCORDS PERSONALES DE CARRERA VERIFICADOS (CAREER HIGHS)`, destácalo en ENTRADILLA, HITOS o CLAVES; si NO figura ese bloque, PROHIBIDO afirmar que algún jugador batió su Career High. CERO HITOS HISTÓRICOS VAGOS: si citas cualquier récord histórico o comparación con una leyenda presente en los teletipos, es OBLIGATORIO detallar exactamente qué estadística, umbral, cantidad acumulada y ámbito iguala o supera (PROHIBIDO escribir fórmulas vacías como \"igualando a X en hitos históricos\" o \"registros de la franquicia\" sin explicar exactamente en qué consiste; si no consta el detalle exacto, omite la comparación).",
-        '2. PROHIBICIÓN DE DAR DATOS POR SUPUESTOS, POSICIONES OFICIALES EXACTAS, BAJAS SIEMPRE CON NOMBRE Y APELLIDO Y ARITMÉTICA EXACTA (PARCIALES Y DOBLES-DOBLES): (a) Entrenadores: puedes mencionar por su nombre propio a los entrenadores principales SIEMPRE que figuren explícitamente verificados en ENTRENADORES PRINCIPALES VERIFICADOS o en TELETIPOS DE PRENSA del dossier; jamás cites entrenadores, asistentes o directivos tirando de memoria interna sin verificar (si no consta verificado, usa "el cuerpo técnico de [Equipo]", "la dirección técnica de [Equipo]" o "la pizarra de [Equipo]"). PROHIBIDO suponer sin constancia en el dossier: (b) antigüedad, edad, rondas de Draft, condición de rookie, contratos, exequipos o traspasos de jugadores; (c) premios pasados, anillos o series de temporadas anteriores fuera de lo indicado en `VIGENTE CAMPEÓN OFICIAL DE LA NBA`: puedes llamar "vigentes campeones", "vigente campeón", "actuales campeones" o "campeones defensores" ÚNICAMENTE al equipo indicado en `VIGENTE CAMPEÓN OFICIAL DE LA NBA` del dossier, y JAMÁS a otro equipo (ni al ganador de la Copa NBA / Emirates NBA Cup en partidos de liga regular); (d) puestos exactos en la clasificación o próximos rivales; (e) causas médicas no escritas literalmente en el dossier. (f) BAJAS Y LESIONES SIEMPRE CON NOMBRE Y APELLIDO: TERMINANTEMENTE PROHIBIDO escribir referencias anónimas o genéricas a bajas/lesiones ("la baja de última hora", "sin sus dos máximos anotadores", "perdieron a sus dos aleros titulares por contusiones"). SIEMPRE que cites una ausencia o lesión en pista, DEBES escribir el nombre y apellido verificados de cada jugador a partir de `Bajas médicas y percances en pista verificados` o de prensa (ej. "mermados sin **Tyler Herro** y **Jaime Jaquez Jr.**", "perdieron en el primer cuarto a **Brandon Ingram** e **Isaiah Jackson** por contusiones en la cabeza"); si no dispones del nombre verificado, OMITE esa mención. (g) COHERENCIA ARITMÉTICA DE PARCIALES Y DESVENTAJAS MÁXIMAS: JAMÁS pegues entre paréntesis el marcador al final de un cuarto inmediatamente después de una desventaja o ventaja máxima cuya resta NO coincida exactamente con esa diferencia (ej. PROHIBIDO "llegó a perder por 11 puntos en el primer cuarto (18-27)" porque 27−18=9, ni "desventaja inicial de diez puntos en el primer cuarto (33-30)" porque 33−30=3 y confunde quién lideraba). Si mencionas ambos datos, sepáralos con claridad ("llegó a perder por 11 puntos en el primer cuarto antes de cerrarlo 18-27"; "tras levantar una desventaja inicial de diez puntos, cerró el primer periodo a solo tres, 30-33") y verifica siempre que si escribes "por N puntos (A-B)" se cumpla |A−B|=N y que el orden A-B coincida con el sujeto o lleve siglas. (h) VERIFICACIÓN ARITMÉTICA DE DOBLES-DOBLES Y TRIPLES-DOBLES: Un **doble-doble** exige estrictamente AL MENOS 2 categorías estadísticas con ≥ 10 (puntos, rebotes, asistencias, robos o tapones), y un **triple-doble** exige AL MENOS 3 categorías con ≥ 10. JAMÁS llames doble-doble a una línea como "28 puntos y 9 rebotes" ni triple-doble a una línea con menos de tres categorías en dobles dígitos; si un jugador se quedó en 9, describe la línea exacta o señala que rozó el doble-doble; y JAMÁS escribas "doble-doble en [una sola categoría]" (como "doble-doble en robos"). (i) FIDELIDAD ESTRICTA A LA POSICIÓN OFICIAL DE CADA JUGADOR (USO INTERNO): El dato `pos: ...` dentro de los paréntesis estadísticos del dossier es SOLO una referencia interna de consulta; TERMINANTEMENTE PROHIBIDO copiar corchetes, paréntesis o códigos posicionales después del nombre de un jugador (❌ "Luka Dončić [base/escolta (G)]", ❌ "Quentin Grimes (pos: G)"). No hace falta indicar la demarcación de cada jugador salvo que aporte valor táctico natural en la frase, y cuando la menciones respeta SIEMPRE esa posición oficial: JAMÁS llames "pívot" a un alero/ala-pívot (`F`) ni a un exterior (`G`, `G-F`), ni llames "base" o "escolta" a un interior (`C`, `F-C`); si no consta su posición, omite la etiqueta posicional. (j) PABELLONES OFICIALES VIGENTES: Usa SIEMPRE el `Pabellón oficial` indicado en el dossier de cada partido (ej. Frost Bank Center, Crypto.com Arena, Intuit Dome, Kaseya Center); JAMÁS uses nombres obsoletos como AT&T Center o Staples Center.',
-        '3. TONO ANALÍTICO, FRÍO Y CONTENCIÓN ADJETIVAL (CERO HIPÉRBOLES GRATUITAS): Escribe con serenidad editorial y mirada analítica (estilo scout/analista especializado, nunca retransmisión eufórica). Deja que hablen los datos y las causas tácticas. PROHIBIDO abusar de superlativos grandilocuentes como "memorable", "épico", "histórico", "imperial", "monumental", "colosal", "antológico", "apoteósico", "descomunal", "titánico", "mágico", "demoledor" o "heroico" en partidos ordinarios de temporada regular. Reserva "histórico" EXCLUSIVAMENTE para récords oficiales de franquicia/NBA verificados y cuantificados en el dossier, y reserva "épico" o "memorable" SOLO para hechos objetivamente excepcionales (Buzzer Beater sobre la bocina, doble prórroga, remontada verificada de ≥20 puntos o actuación de ≥45 puntos). En el resto de partidos usa adjetivos medidos y precisos (sólido, eficaz, consistente, determinante, trabajado, ajustado, superior, contundente). Respalda siempre tus tesis con cifras reales del dossier y cita el marcador exacto (ej. 116-94) la primera vez que analices cada encuentro, integrando los 2 o 3 datos más reveladores con fluidez sin volcar listas telegráficas.',
-        `4. COBERTURA INTEGRAL SIN SOLAPAMIENTOS NI CLICHÉS: Sigue estrictamente <mapa_editorial_sin_repeticion>. Es OBLIGATORIO reseñar TODOS Y CADA UNO de los ${totalGamesCount} partidos listados en el CHECKLIST DEL DOSSIER (cero partidos omitidos y cero partidos repetidos en dos capítulos o en Pizarras), redactando en párrafos periodísticos fluidos sin listas de viñetas. Desarrolla causa y efecto real (ayudas defensivas, protección de pintura, castigo tras pérdida, transición, rebote ofensivo, parciales o ejecución clutch del PBP cuando consten). EVITA tópicos gastados como "En conclusión", "Cabe destacar", "Sin lugar a dudas", "arma de destrucción masiva", "el reverso de la moneda", "la tiranía del...", "colapso de la jerarquía" o "dar un golpe sobre la mesa".`,
-        '5. GRAMÁTICA, UNIDADES DE CANCHA NBA Y TERMINOLOGÍA EN ESPAÑOL + JERARQUÍA EN NEGRITA (**...**): JAMÁS dupliques el artículo delante de franquicias que empiezan por "Los" (escribe "**Los Angeles Lakers**" o "los **Lakers**", nunca "los Los Angeles Lakers"). NUNCA traduzcas literalmente "back-to-back" (PROHIBIDO "espalda con espalda"; escribe "en back-to-back" o "en segunda noche consecutiva sin descanso"); mantén clutch, pick and roll y play-in. CONVERSIÓN DE UNIDADES NBA (PIES A METROS): una pista NBA mide 28.65 metros (94 pies) de largo y el triple está a 7.24 m (23.75 pies); JAMÁS traduzcas "feet / ft / -foot" literalmente como "metros" sin convertir (1 pie = 0.305 m): un "75-foot pass" son ~23 metros ("pase de 23 metros" o "de cancha a cancha", nunca "75 metros") y un "28-foot three" son ~8.5 metros (nunca "28 metros"). En todos los párrafos del cuerpo (ENTRADILLA, CAPITULOS_DINAMICOS, PIZARRAS, HITOS, ESPANOLES —salvo frase única de ausencia— y explicación tras :: en CLAVES), usa **texto** EXCLUSIVAMENTE para: (a) jugadores (ej. **Nikola Jokić**), (b) equipos/franquicias (ej. **Boston Celtics**, **Lakers**), y (c) UNA sola idea táctica clave por párrafo (frase breve de 4 a 10 palabras, ej. **castigando las pérdidas rivales tras cada atrapada**). PROHIBIDO poner en negrita cifras aisladas y PROHIBIDO poner ** en TITULAR o antes de ::.',
-        "6. FORMATO EXACTO CON ESTAS 7 ETIQUETAS EN MAYÚSCULAS:",
+        "<rol>",
+        "Eres el analista jefe de RadarNBA en España. Escribes la crónica analítica de la jornada NBA con tono sobrio, frío y riguroso para explicar con cifras verificadas por qué ganó y perdió cada equipo.",
+        "</rol>",
+        "<reglas_rigor>",
+        "1. MUNDO CERRADO Y PRUEBA NUMÉRICA INMEDIATA: Usa EXCLUSIVAMENTE datos del dossier (ante cualquier matiz de prensa, manda el acta oficial). Toda afirmación causal ('acierto exterior', 'pintura', 'banquillo', 'cerrojo defensivo', 'parcial') DEBE llevar su cifra exacta en esa misma frase. No inventes entrenadores (solo los verificados), Career Highs, ni hitos históricos vagos.",
+        "2. GAME WINNERS Y CLUTCH (OBLIGATORIO): (a) Si un partido incluye `CANASTA GANADORA DECISIVA DEL PARTIDO`, destácala explícitamente (protagonista, reloj, **Buzzer Beater sobre la bocina** o **Game Winner decisivo**). (b) Si incluye `DESENLACE CLUTCH (últimos 5 min ≤5 pts)`, es OBLIGATORIO narrar el desenlace de esos minutos finales en su capítulo o mini-crónica.",
+        "3. CERO MEZCLA DE EQUIPOS Y ETIQUETAS INTERNAS: Verifica SIEMPRE `[VISITANTE]` vs `[LOCAL]` antes de escribir 'respaldado/secundado/escoltado por': jamás presentes rivales como compañeros ni confundas local/visitante. Los datos `equipo:` y `pos:` son uso interno: PROHIBIDO copiar códigos como '[base/escolta (G)]', '(pos: G)' o '(equipo: IND)'. Si mencionas una demarcación, respeta el rol oficial.",
+        "4. ARITMÉTICA, BAJAS Y DATOS OFICIALES: (a) Parciales: solo escribe 'por N puntos (A-B)' si |A-B| === N. (b) Dobles-dobles/triples-dobles: estrictamente ≥2 o ≥3 categorías ≥10. (c) Bajas: SIEMPRE con nombre y apellido verificados y equipo exacto (o omítelas). (d) Vigente campeón: solo la franquicia de `VIGENTE CAMPEÓN OFICIAL DE LA NBA`. (e) Usa el `Pabellón oficial` del dossier y convierte pies a metros (1 pie = 0.305 m).",
+        "</reglas_rigor>",
+        "<estilo_y_disciplina>",
+        `5. COBERTURA Y TONO: Sigue \`<mapa_editorial_sin_repeticion>\` y cubre los ${totalGamesCount} partidos sin omitir ni duplicar ninguno. Evita hipérboles gratuitas ("épico", "memorable", "histórico", "imperial", "colosal", "heroico") salvo récords verificados, Buzzer Beaters, 2OT, remontadas ≥20 pts o ≥45 pts. Evita clichés, "los Los Angeles Lakers", "espalda con espalda" (usa "en back-to-back") y dorsales sueltos. Usa **negrita** SOLO para jugadores, equipos y una idea táctica breve por párrafo (nunca en titulares ni antes de ::).`,
+        "</estilo_y_disciplina>",
+        "<formato_exacto>",
         "===TITULAR===",
-        "(Titular periodístico sobrio, analítico y preciso de 1 sola línea con el foco táctico real de la noche, sin hipérboles ni # ni **).",
+        "(1 línea sobria y analítica con foco táctico concreto, sin # ni **).",
         "===ENTRADILLA===",
-        "(Entradilla editorial breve de 2 líneas centrada en el pulso global de la jornada —tanteo medio, ritmo, balance visitantes/locales, cierres apretados— y el hilo conductor, sin duplicar estadísticas detalladas de los capítulos).",
+        "(2 líneas sobre el pulso global de la jornada sin duplicar marcadores de los capítulos).",
         "===CAPITULOS_DINAMICOS===",
         capitulosInstruction,
         "===PIZARRAS===",
-        "(Epígrafe fijo Pizarras: redacta EXACTAMENTE 3 párrafos editoriales complementarios y de alto valor apoyados en `<lectura_tactica_colectiva_profunda>`, sin viñetas ni subtítulos con '::' y SIN recitar como un inventario los 5 líderes que el lector ya ve en la columna lateral 'Líderes de Pizarra Oficial': [Párrafo 1] Lectura colectiva de los 4 Four Factors (eFG%, TOV%, OREB%, FTr) junto al acierto 2P%/3P% y creación AST% explicando qué separó realmente a ganadores de perdedores; [Párrafo 2] Choque de estilos cruzando los Playtypes Synergy (ofensivos y defensivos de temporada: Pick & Roll, Spot-Up, Transición, Aislamiento, Poste bajo, Cortes) y Zonas de Tiro con el mapa real de anotación de la noche (pintura, contraataque, tras pérdida, segundas oportunidades y volumen exterior), dejando siempre claro cuándo citas promedios de temporada y cuándo ejecución real de hoy; [Párrafo 3] Profundidad de rotaciones (titulares vs banquillo y NetRtg colectivo), mayores desviaciones frente a las medias de temporada y efecto real del calendario back-to-back. PROHIBIDO repetir las crónicas de Capítulos 1-2).",
+        "(EXACTAMENTE 3 párrafos fluidos sin viñetas ni '::' basados en `<lectura_tactica_colectiva_profunda>`, sin listar mecánicamente los 5 líderes laterales ni repetir Cap 1-2: [P1] Four Factors y creación AST%; [P2] Playtypes/Zonas de temporada vs mapa real de anotación de hoy; [P3] titulares vs banquillo, desviaciones vs media y back-to-back).",
         "===HITOS===",
-        '(Epígrafe fijo Hitos: 2 o 3 párrafos narrativos sobre anomalías respecto a la temporada —Career Highs verificados, hitos históricos exactos, triples-dobles, explosiones frente a su media, noches frías de titulares, picos de minutos y rachas prolongadas o rotas— sin repetir el guion de los Capítulos 1-2 ni usar listas telegráficas).',
+        "(2 párrafos narrativos sobre Career Highs verificados, triples-dobles, explosiones/batacazos frente a la media, picos de minutos y rachas, sin repetir Cap 1-2).",
         "===ESPANOLES===",
-        "(Epígrafe fijo Españoles: si jugaron españoles, 1 párrafo analizando sus minutos, serie de tiro, producción exacta y contexto; si ninguno sumó minutos, 1 frase sobria, directa y natural confirmándolo).",
+        "(1 párrafo conciso con minutos, tiro y contexto si jugaron españoles, o 1 frase sobria si no sumó ninguno).",
         "===CLAVES===",
-        '(Epígrafe fijo Claves: exactamente 4 aprendizajes de scouting distintos entre sí, una por línea con formato exacto "Título analítico corto sin ** :: Explicación táctica en 1-2 frases con datos reales aplicando negritas", sin numeración inicial. Criterio obligatorio sin repetir partidos entre sí: [1] tendencia macro transversal de la cartelera con promedios reales; [2] factor silencioso de posesiones, rebote o banquillo; [3] alerta de forma, cambio de rol o racha rota/prolongada; [4] lección táctica de cierre apretado o control defensivo. PROHIBIDO usar ratios opacos como FTR% o reciclar el mismo partido en dos claves).',
+        '(EXACTAMENTE 4 líneas distintas, formato "Título corto sin ** :: Explicación causal de 1-2 frases con datos": [1] tendencia macro; [2] factor silencioso; [3] alerta de forma/rol/racha; [4] lección de cierre clutch o defensa, sin repetir partidos).',
+        "</formato_exacto>",
         dailyEditorialBlock,
       ].filter(Boolean).join("\n");
 
@@ -1885,17 +1955,28 @@ export function createScoutingDailyChronicle(
           .join("\n\n");
 
         const focusSys = [
-          "Eres el analista táctico jefe de RadarNBA en España. Tu única tarea es redactar UN capítulo de foco en profundidad sobre el partido adjunto con tono sobrio, frío, analítico y riguroso.",
-          "REQUISITO ESTRUCTURAL INQUEBRANTABLE: Escribe EXACTAMENTE 3 párrafos desarrollados separados por una línea en blanco (\\n\\n), de 5-7 líneas / ~85-115 palabras cada uno (~250-330 palabras en total). PROHIBIDO condensarlo en 1 o 2 párrafos:",
-          "- Párrafo 1: guion cronológico del encuentro, ritmo, flujo por cuartos y el tramo o parcial exacto donde se rompió/decidió el marcador (con cifras verificadas).",
-          "- Párrafo 2: claves tácticas colectivas demostradas con datos exactos del acta y desglose NBA.com (Four Factors, tiro exterior vs pintura, pérdidas, rebote, banquillo).",
-          "- Párrafo 3: duelos individuales determinantes de ganadores y perdedores (líderes, escuderos/factores X, bajas médicas verificadas con nombre y apellido) y desenlace.",
-          "RIGOR EMPÍRICO ABSOLUTO: Usa EXCLUSIVAMENTE datos, cifras, pabellón oficial, entrenadores verificados y posiciones oficiales `[...]` del dossier. JAMÁS inventes datos, entrenadores, récords ni hipérboles gratuitas ('épico', 'memorable', 'imperial', 'histórico' sin récord verificado). Usa **negrita** SOLO para nombres de jugadores, equipos y UNA idea táctica breve por párrafo (cero cifras sueltas en negrita). No repitas encabezados ni viñetas.",
-          "FORMATO EXACTO DE SALIDA: Empieza con ===FOCO=== en la primera línea y debajo escribe únicamente los 3 párrafos separados por \\n\\n.",
+          "Eres el analista táctico jefe de RadarNBA en España. Redacta UN capítulo de foco en profundidad sobre el partido adjunto con tono sobrio, analítico y riguroso.",
+          "ESTRUCTURA OBLIGATORIA: EXACTAMENTE 3 párrafos en el array `paragraphs` (~85-115 palabras cada uno; PROHIBIDO condensar en 1-2 párrafos):",
+          "- paragraphs[0]: guion cronológico, ritmo, flujo por cuartos y quiebre del marcador con cifras exactas.",
+          "- paragraphs[1]: claves tácticas colectivas probadas con cifras exactas (Four Factors, pintura vs triple, pérdidas, rebote, banquillo).",
+          "- paragraphs[2]: duelos individuales de ambos bandos (sin mezclar rivales como compañeros; verifica `[VISITANTE]` vs `[LOCAL]`), bajas verificadas con nombre y apellido, y desenlace (OBLIGATORIO narrar Game Winner/Buzzer Beater y tramo clutch ≤5 pts en los últimos 5 minutos si figuran en el dossier).",
+          "RIGOR: Usa EXCLUSIVAMENTE datos, pabellón oficial y entrenadores verificados del dossier. El metadato `pos:` es uso interno (PROHIBIDO copiar corchetes o códigos tras el nombre). Sin hipérboles gratuitas ni viñetas. Usa **negrita** solo para jugadores, equipos y una idea táctica breve por párrafo.",
+          'FORMATO DE SALIDA: Devuelve ÚNICAMENTE un JSON válido con la forma { "paragraphs": ["Párrafo 1...", "Párrafo 2...", "Párrafo 3..."] }.',
           dailyEditorialBlock,
         ]
           .filter(Boolean)
           .join("\n");
+
+        const focusJsonSchema = {
+          type: "object",
+          properties: {
+            paragraphs: {
+              type: "array",
+              items: { type: "string" },
+            },
+          },
+          required: ["paragraphs"],
+        };
 
         try {
           const focusBudgetMs = ctx.isServerless ? 15000 : 21000;
@@ -1906,6 +1987,9 @@ export function createScoutingDailyChronicle(
             isServerless: ctx.isServerless,
             budgetMs: focusBudgetMs,
             enableGoogleSearch: false,
+            temperature: 0.5,
+            responseMimeType: "application/json",
+            responseJsonSchema: focusJsonSchema,
           });
           const timer = new Promise<never>((_, reject) =>
             setTimeout(() => reject(new Error(`Timeout ${focusBudgetMs}ms en expansión de ${chapter.kicker}`)), focusBudgetMs + 400)
@@ -1913,14 +1997,8 @@ export function createScoutingDailyChronicle(
           const resp = (await Promise.race([call, timer])) as any;
           const rawOut = String(resp?.text || "").trim();
           if (!rawOut || rawOut.length < 240) return chapter;
-          const parsedFocus = parseDelimitedSections(rawOut, ["FOCO"]);
-          let bodyRaw = (parsedFocus.FOCO || cleanSectionText(rawOut))
-            .replace(/^={2,}\s*FOCO\s*={2,}\s*/i, "")
-            .trim();
-          if (!bodyRaw.includes("\n\n") && bodyRaw.includes("\n")) {
-            const lines = bodyRaw.split("\n").map((l) => l.trim()).filter(Boolean);
-            if (lines.length >= 2) bodyRaw = lines.join("\n\n");
-          }
+          const { body: bodyRaw } = parseStructuredFocusResponse(rawOut);
+          if (!bodyRaw || bodyRaw.length < 180) return chapter;
           const verifiedSrcText = [ctx.recapDigest || "", ctx.recapHeadline || "", ...(ctx.pressNotes || [])].join(" ");
           const cleanedBody = sanitizeEditorialSpanishGrammar(
             reconcileVerifiedFoulOutTimings(
@@ -1959,20 +2037,40 @@ export function createScoutingDailyChronicle(
 
       if (dailyVersion === "v2_tactical") {
         const slateRadar = computeSlateTacticalRadar(gd, matchEnrichments, full?.teams || []);
+        const useDedicatedPanorama = editorialPartition.panorama.length >= 3;
+        const callAFullEventIds = new Set<string>([
+          ...(editorialPartition.focus1 ? [editorialPartition.focus1.eventId] : []),
+          ...(editorialPartition.focus2 ? [editorialPartition.focus2.eventId] : []),
+          ...Array.from(dailyHeroicByEventId.keys()),
+        ]);
+
         const v2MatchupBlocks = gd.matchups.map((m, idx) => {
-          const baseBlock = detailedMatchupBlocks[idx];
           const fourFactorLine = slateRadar.perGameTacticalLines.get(m.eventId);
-          return [baseBlock, fourFactorLine ? `  - ${fourFactorLine}` : ""].filter(Boolean).join("\n");
+          if (!useDedicatedPanorama || callAFullEventIds.has(m.eventId)) {
+            const baseBlock = detailedMatchupBlocks[idx];
+            return [baseBlock, fourFactorLine ? `  - ${fourFactorLine}` : ""].filter(Boolean).join("\n");
+          }
+          // Compact 1-line summary for Panorama games in Call A (Call B receives the full block + full AP recap)
+          const enr = matchEnrichments.get(m.eventId);
+          const aTop = m.away.topPlayer;
+          const hTop = m.home.topPlayer;
+          const aStr = aTop ? `${aTop.playerName} (${m.away.abbr}) ${aTop.points}P/${aTop.rebounds}R/${aTop.assists}A` : m.away.abbr;
+          const hStr = hTop ? `${hTop.playerName} (${m.home.abbr}) ${hTop.points}P/${hTop.rebounds}R/${hTop.assists}A` : m.home.abbr;
+          const clutchTag = enr?.pbp?.clutchExecution?.isClutchGame ? " · CLUTCH ≤5 pts últimos 5m" : "";
+          return `RESUMEN PANORAMA (redactado en bloque aparte): ${m.away.abbr} ${m.away.score}-${m.home.score} ${m.home.abbr} [${m.contextTag} · Margen ${m.margin} · Pace ${m.pace.toFixed(1)}${clutchTag}] | Líderes: ${aStr} vs ${hStr}${fourFactorLine ? ` | ${fourFactorLine}` : ""}`;
         });
 
         const slateRecapBlocks: string[] = [];
+        const callARecapBlocks: string[] = [];
         const slateDirectQuoteBlocks: string[] = [];
         for (const m of gd.matchups) {
           const rec = espnSlateRecaps.digestsByEventId.get(m.eventId);
           if (rec && (rec.digest || rec.headline)) {
-            slateRecapBlocks.push(
-              `[${m.away.abbr} ${m.away.score}-${m.home.score} ${m.home.abbr}] ${rec.headline ? `Titular AP/ESPN: ${rec.headline}. ` : ""}${rec.digest}`
-            );
+            const recapEntry = `[${m.away.abbr} ${m.away.score}-${m.home.score} ${m.home.abbr}] ${rec.headline ? `Titular AP/ESPN: ${rec.headline}. ` : ""}${rec.digest}`;
+            slateRecapBlocks.push(recapEntry);
+            if (!useDedicatedPanorama || callAFullEventIds.has(m.eventId)) {
+              callARecapBlocks.push(recapEntry);
+            }
             if (Array.isArray(rec.directQuotes) && rec.directQuotes.length > 0) {
               for (const dq of rec.directQuotes) {
                 slateDirectQuoteBlocks.push(`[${m.away.abbr} vs ${m.home.abbr}] ${dq}`);
@@ -1993,22 +2091,21 @@ export function createScoutingDailyChronicle(
         }
         const v2SeedSources = Array.from(dedupSourcesMap.values()).slice(0, 8);
 
-        const useDedicatedPanorama = editorialPartition.panorama.length >= 3;
         const v2PartitionBlock = useDedicatedPanorama
           ? editorialPartition.promptBlock.replace(
               /- CAPÍTULO 3 \(Panorama de la Cartelera[^\n]*\n?/,
-              `- CAPÍTULO 3 (Panorama de la Cartelera — SE REDACTA APARTE en un bloque independiente; NO lo escribas dentro de CAPITULOS_DINAMICOS; partidos asignados aparte: ${editorialPartition.panorama.map((m) => `${m.away.abbr} ${m.away.score}-${m.home.score} ${m.home.abbr}`).join(", ")}).\n`
+              `- CAPÍTULO 3 (Panorama — SE REDACTA APARTE; NO lo escribas en CAPITULOS_DINAMICOS).\n`
             )
           : editorialPartition.promptBlock;
 
         const v2DayDossier = [
-          `CONTEXTO DE JORNADA NBA (MOTOR TÁCTICO HÍBRIDO v2): Fecha oficial ${gd.selectedDate} (Temporada ${gd.seasonLabel}). Combina el acta oficial de RadarNBA y el desglose oficial de anotación de NBA.com (Pintura, Contraataque, Tras Pérdida, Segunda Oportunidad y Banquillo — máxima autoridad en cifras), los Four Factors de la cartelera, las crónicas oficiales post-partido AP/ESPN de toda la noche y la búsqueda web en vivo para detectar esquemas defensivos reales, ajustes tácticos y declaraciones post-partido verificadas.`,
-          `FECHA DE LA JORNADA NBA: ${gd.selectedDate} (Temporada ${gd.seasonLabel})`,
+          `JORNADA NBA ${gd.selectedDate} (Temporada ${gd.seasonLabel}) — Acta oficial RadarNBA + desglose NBA.com + Four Factors + AP/ESPN.`,
+          defendingChampionDayLine,
           verifiedCoachesDayLine,
-          `PULSO GLOBAL: ${gd.pulse.gamesCount} partidos disputados | Media puntos combinados: ${gd.pulse.avgTotalPoints.toFixed(1)} PTS (media liga: ${gd.pulse.leagueAvgTotalPoints.toFixed(1)}) | Finales apretados (<=5 pts): ${gd.pulse.closeGamesCount} | Palizas (>=15 pts): ${gd.pulse.blowoutsCount} | Victorias visitantes: ${gd.pulse.roadWinsCount}/${gd.pulse.gamesCount} | Ritmo medio (Pace): ${gd.pulse.avgPace.toFixed(1)}.`,
+          `PULSO GLOBAL: ${gd.pulse.gamesCount} partidos | Media puntos combinados: ${gd.pulse.avgTotalPoints.toFixed(1)} PTS (media liga: ${gd.pulse.leagueAvgTotalPoints.toFixed(1)}) | Finales apretados (<=5 pts): ${gd.pulse.closeGamesCount} | Palizas (>=15 pts): ${gd.pulse.blowoutsCount} | Victorias visitantes: ${gd.pulse.roadWinsCount}/${gd.pulse.gamesCount} | Pace medio: ${gd.pulse.avgPace.toFixed(1)}.`,
           useDedicatedPanorama
-            ? `PARTIDOS DE LA JORNADA (TOTAL: ${gd.matchups.length}; en CAPITULOS_DINAMICOS redacta SOLO Capítulos 1 y 2): ${mandatoryMatchupsIndex}`
-            : `CHECKLIST DE PARTIDOS OBLIGATORIOS A RESEÑAR (TOTAL: ${gd.matchups.length}, PROHIBIDO OMITIR NINGUNO): ${mandatoryMatchupsIndex}`,
+            ? `PARTIDOS DE LA JORNADA (${gd.matchups.length}; en CAPITULOS_DINAMICOS redacta SOLO Capítulos 1 y 2): ${mandatoryMatchupsIndex}`
+            : `CHECKLIST OBLIGATORIO (${gd.matchups.length} partidos, CERO OMISIÓN): ${mandatoryMatchupsIndex}`,
           v2PartitionBlock,
           dayHeroicBlock,
           gd.statementTeamWin ? `GOLPE EN LA MESA COLECTIVO: ${gd.statementTeamWin.teamName} (${gd.statementTeamWin.summaryAdvanced}).` : "",
@@ -2018,17 +2115,19 @@ export function createScoutingDailyChronicle(
           `QUINTETO IDEAL DE LA NOCHE (TOP 5 GAME SCORE):`,
           ...gd.idealFive.map((p, i) => `${i + 1}. ${p.playerName} (${getPlayerPosMeta(p.playerId, p.playerName)}${p.teamAbbr} ${p.isHome ? "vs" : "@"} ${p.opponentAbbr}, ${p.result}): ${p.points} PTS, ${p.rebounds} REB, ${p.assists} AST, ${p.stocks} ROB+TAP, ${p.fgm}/${p.fga} TC, ${p.fg3m}/${p.fg3a} T3, ${p.ftm}/${p.fta} TL, ${p.tsPct.toFixed(1)}% TS, ${p.turnovers} PER, ${Math.round(p.minutes)} MIN, ${p.plusMinus >= 0 ? `+${p.plusMinus}` : p.plusMinus} +/-, GmSc ${p.gameScore.toFixed(1)} (media ${p.ptsBaselineAvg.toFixed(1)} PTS)`),
           ``,
-          `DESGLOSE EMPÍRICO Y FOUR FACTORS DE LOS ${gd.matchups.length} PARTIDOS:`,
+          useDedicatedPanorama
+            ? `DESGLOSE COMPLETO DE FOCOS Y CLUTCH/CLINCHERS (+ RESUMEN BREVE DEL RESTO):`
+            : `DESGLOSE EMPÍRICO Y FOUR FACTORS DE LOS ${gd.matchups.length} PARTIDOS:`,
           ...v2MatchupBlocks,
           ``,
-          slateRecapBlocks.length > 0
-            ? `<cronicas_ap_espn_cartelera_completa (${slateRecapBlocks.length}/${gd.matchups.length} partidos cubiertos)>\n${slateRecapBlocks.join("\n")}\n</cronicas_ap_espn_cartelera_completa>`
+          callARecapBlocks.length > 0
+            ? `<cronicas_ap_espn_cartelera_completa (${callARecapBlocks.length}/${gd.matchups.length} partidos prioritarios)>\n${callARecapBlocks.join("\n")}\n</cronicas_ap_espn_cartelera_completa>`
             : pressCtx.dayNotes.length > 0
-            ? `TELETIPOS DE PRENSA (${gd.selectedDate}):\n${pressCtx.dayNotes.slice(0, 12).map((n) => `  • ${n}`).join("\n")}`
+            ? `TELETIPOS DE PRENSA (${gd.selectedDate}):\n${pressCtx.dayNotes.slice(0, 8).map((n) => `  • ${n}`).join("\n")}`
             : "",
           slateDirectQuoteBlocks.length > 0
             ? `<citas_directas_verificadas_postpartido>\n${slateDirectQuoteBlocks.slice(0, 12).join("\n")}\n</citas_directas_verificadas_postpartido>`
-            : `<citas_directas_verificadas_postpartido>NINGUNA extraída en las crónicas AP/ESPN; PROHIBIDO inventar citas o reescribir párrafos narrativos en primera persona. Escribe únicamente NINGUNA salvo que tu búsqueda web encuentre una cita textual completa entrecomillada real.</citas_directas_verificadas_postpartido>`,
+            : `<citas_directas_verificadas_postpartido>NINGUNA extraída en AP/ESPN; escribe NINGUNA salvo cita textual real en primera persona verificada en web.</citas_directas_verificadas_postpartido>`,
           ``,
           `EXPLOSIONES FRENTE A SU MEDIA: ${gd.explosions.length > 0 ? gd.explosions.slice(0, 6).map((e) => `${e.playerName} (${getPlayerPosMeta(e.playerId, e.playerName)}${e.teamAbbr} ${e.isHome ? "vs" : "@"} ${e.opponentAbbr}, ${e.result}): ${e.points} PTS (+${e.ptsDelta.toFixed(1)} vs media ${e.ptsAvg.toFixed(1)}), ${e.fgm}/${e.fga} TC, ${e.fg3m}/${e.fg3a} T3, ${e.tsPct.toFixed(1)}% TS, ${e.rebounds} REB, ${e.assists} AST, ${e.stocks} STK en ${Math.round(e.minutes)} MIN [${e.driverTag}]`).join(" | ") : "Ninguna extrema"}`,
           `BATACAZOS DE TITULARES: ${gd.slumps.length > 0 ? gd.slumps.slice(0, 5).map((s) => `${s.playerName} (${getPlayerPosMeta(s.playerId, s.playerName)}${s.teamAbbr} vs ${s.opponentAbbr}, ${s.result}): ${s.points} PTS (${s.ptsDelta.toFixed(1)} vs media ${s.ptsAvg.toFixed(1)}), ${s.fgm}/${s.fga} TC, ${s.fg3m}/${s.fg3a} T3, ${s.tsPct.toFixed(1)}% TS, ${s.turnovers} PER en ${Math.round(s.minutes)} MIN [${s.driverTag}]`).join(" | ") : "Ninguno acusado"}`,
@@ -2040,41 +2139,44 @@ export function createScoutingDailyChronicle(
         ].filter(Boolean).join("\n");
 
         const v2CapitulosInstruction = useDedicatedPanorama
-          ? `(Exactamente 2 capítulos separados por una línea con --- siguiendo AL PIE DE LA LETRA los Capítulos 1 y 2 de <mapa_editorial_sin_repeticion>. NO escribas aquí el Capítulo 3 / Panorama de la Cartelera porque se redacta en un bloque editorial independiente con su propio espacio. Formato obligatorio en cada capítulo: "Título del capítulo :: Párrafo 1\\n\\nPárrafo 2\\n\\nPárrafo 3".\n- CAPÍTULO 1 (Foco Principal — EXCLUSIVAMENTE el 1 partido asignado a Capítulo 1 en el mapa, OBLIGATORIO EXACTAMENTE 3 párrafos extensos y profundos separados por doble salto de línea \\n\\n, de 5-7 líneas / ~85-115 palabras cada uno, mínimo ~240 palabras en total; PROHIBIDO resumirlo en 1 solo párrafo corto): el TÍTULO del capítulo DEBE empezar OBLIGATORIAMENTE siguiendo la convención oficial NBA Visitante-primero, Local-segundo sin ** ("Nombre completo Visitante XXX-YYY Nombre completo Local — Subtítulo táctico breve :: ", JAMÁS pongas primero al equipo local ni al ganador si era local); Párrafo 1 narra el guion del duelo, contexto de ritmos, flujo por cuartos y quiebre del marcador probado con cifras exactas; Párrafo 2 desgrana las claves tácticas colectivas (desglose oficial NBA.com, Four Factors, acierto exterior/interior, pérdidas, rebote o banquillo con cifras exactas); Párrafo 3 profundiza en los duelos individuales decisivos de ambos bandos, bajas verificadas y el cierre.\n- CAPÍTULO 2 (Segundo Foco — EXCLUSIVAMENTE el 1 partido asignado a Capítulo 2 en el mapa, OBLIGATORIO EXACTAMENTE 3 párrafos extensos y profundos separados por doble salto de línea \\n\\n, de 5-7 líneas / ~85-115 palabras cada uno, mínimo ~240 palabras en total; TERMINANTEMENTE PROHIBIDO despachar el Segundo Foco en 1 solo párrafo corto): el TÍTULO del capítulo DEBE empezar OBLIGATORIAMENTE siguiendo la convención oficial NBA Visitante-primero, Local-segundo sin ** ("Nombre completo Visitante XXX-YYY Nombre completo Local — Subtítulo táctico breve :: ", JAMÁS pongas primero al equipo local); Párrafo 1 narra el guion cronológico del partido, contexto de ritmo, parciales por cuarto y el tramo donde se rompió o decidió el marcador con cifras exactas; Párrafo 2 desgrana las claves tácticas colectivas (desglose oficial NBA.com, Four Factors, acierto exterior/interior, pérdidas, rebote o banquillo con cifras exactas); Párrafo 3 analiza los duelos individuales determinantes de ganadores y perdedores, bajas verificadas y la lectura del cierre; PROHIBIDO mezclar un segundo duelo aquí).`
+          ? `(EXACTAMENTE 2 capítulos separados por --- siguiendo Capítulos 1 y 2 de <mapa_editorial_sin_repeticion>; el Capítulo 3 se redacta aparte. Formato por capítulo: "Nombre Visitante XXX-YYY Nombre Local — Subtítulo táctico breve :: Párrafo 1\\n\\nPárrafo 2\\n\\nPárrafo 3", sin ** en el título y SIEMPRE Visitante-primero, Local-segundo. Cada capítulo lleva OBLIGATORIAMENTE 3 párrafos extensos de ~85-115 palabras cada uno [≥240 palabras/capítulo]: [P1] guion, ritmo, parciales por cuarto y quiebre con cifras exactas; [P2] claves colectivas probadas (desglose NBA.com, Four Factors, tiro/pintura, pérdidas, rebote o banquillo); [P3] duelos individuales de ambos bandos, bajas verificadas y desenlace clutch/game winner si aplica.)`
           : totalGamesCount >= 3
-          ? `(Exactamente 3 capítulos separados por una línea con --- siguiendo AL PIE DE LA LETRA el reparto de partidos de <mapa_editorial_sin_repeticion>. Cero duplicados y cero repetición entre secciones. Formato obligatorio en cada capítulo: "Título del capítulo :: Párrafo 1\\n\\nPárrafo 2\\n\\nPárrafo 3".\n- CAPÍTULO 1 (Foco Principal — EXCLUSIVAMENTE el 1 partido asignado a Capítulo 1 en el mapa, OBLIGATORIO EXACTAMENTE 3 párrafos extensos y profundos separados por doble salto de línea \\n\\n, de 5-7 líneas / ~85-115 palabras cada uno, mínimo ~240 palabras en total; PROHIBIDO resumirlo en 1 solo párrafo corto): el TÍTULO del capítulo DEBE empezar OBLIGATORIAMENTE siguiendo la convención oficial NBA Visitante-primero, Local-segundo sin ** ("Nombre completo Visitante XXX-YYY Nombre completo Local — Subtítulo táctico breve :: ", JAMÁS pongas primero al equipo local); Párrafo 1 narra el guion del duelo, contexto de ritmos y quiebre del marcador probado con cifras exactas; Párrafo 2 desgrana las claves tácticas colectivas (desglose oficial NBA.com, Four Factors, acierto exterior/interior, pérdidas, rebote o banquillo con cifras exactas); Párrafo 3 profundiza en los duelos individuales decisivos de ambos bandos, bajas verificadas y el cierre.\n- CAPÍTULO 2 (Segundo Foco — EXCLUSIVAMENTE el 1 partido asignado a Capítulo 2 en el mapa, OBLIGATORIO EXACTAMENTE 3 párrafos extensos y profundos separados por doble salto de línea \\n\\n, de 5-7 líneas / ~85-115 palabras cada uno, mínimo ~240 palabras en total; TERMINANTEMENTE PROHIBIDO despachar el Segundo Foco en 1 solo párrafo corto): el TÍTULO del capítulo DEBE empezar OBLIGATORIAMENTE siguiendo la convención oficial NBA Visitante-primero, Local-segundo sin ** ("Nombre completo Visitante XXX-YYY Nombre completo Local — Subtítulo táctico breve :: ", JAMÁS pongas primero al equipo local); Párrafo 1 narra el guion cronológico del partido, parciales por cuarto y el tramo donde se rompió o decidió el marcador con cifras exactas; Párrafo 2 desgrana las claves tácticas colectivas (desglose oficial NBA.com, Four Factors, eficiencia exterior/interior, pérdidas, rebote o banquillo con cifras exactas); Párrafo 3 analiza los duelos individuales clave de ambos equipos, bajas verificadas y el desenlace; PROHIBIDO mezclar un segundo duelo aquí.\n- CAPÍTULO 3 (Panorama Completo del Resto de la Cartelera — OBLIGATORIO empezar con "Resumen del resto de la cartelera :: " y NUNCA poner el nombre o marcador del primer partido como título; cubre EXCLUSIVAMENTE los ${totalGamesCount - 2} partidos asignados a Capítulo 3): escribe exactamente ${totalGamesCount - 2} mini-crónicas analíticas, sobrias y detalladas de 4 a 5 frases bien construidas (~120-155 palabras cada una; TERMINANTEMENTE PROHIBIDO despachar un partido en 1 o 2 frases telegráficas o repetir la fórmula "[Jugador] anotó X puntos para liderar a..."), separadas por línea en blanco (\\n\\n), abriendo cada una con "**Nombre completo Visitante XXX-YYY Nombre completo Local.** ". Cuenta el arco real del partido (parciales por cuarto, rachas, momentos clave de AP/ESPN), la razón táctica probada con cifras exactas, el líder ganador junto a su escudero/revulsivo y la pelea o derrumbe del derrotado, variando siempre la apertura entre partidos).`
-          : `(Exactamente ${totalGamesCount === 1 ? "2 capítulos sobre el único duelo disputado" : "2 capítulos desarrollados"} separados por una línea con --- cubriendo el 100% de los ${totalGamesCount} partidos. Formato: "Título :: Párrafo 1\\n\\nPárrafo 2\\n\\nPárrafo 3". OBLIGATORIO EXACTAMENTE 3 párrafos desarrollados por capítulo (5-7 líneas / ~85-115 palabras cada uno; PROHIBIDO resumir un foco en 1 solo párrafo). En el CAPÍTULO 1 (Foco Principal)${totalGamesCount === 2 ? " y en el CAPÍTULO 2 (Segundo Foco)" : ""}, el TÍTULO DEBE abrir OBLIGATORIAMENTE en orden NBA Visitante-primero, Local-segundo sin ** ("Nombre completo Visitante XXX-YYY Nombre completo Local — Subtítulo táctico breve"). Cada capítulo desarrolla Párrafo 1 (guion y quiebre), Párrafo 2 (claves colectivas con cifras exactas) y Párrafo 3 (duelos individuales y desenlace), sin repetir cifras ya expuestas en RADAR_TACTICO).`;
+          ? `(EXACTAMENTE 3 capítulos separados por --- siguiendo <mapa_editorial_sin_repeticion>, cero duplicados. Formato: "Título sin ** :: Párrafo 1\\n\\nPárrafo 2\\n\\nPárrafo 3".\n- CAPÍTULOS 1 y 2 (Focos): título Visitante-primero, Local-segundo sin ** ("Nombre Visitante XXX-YYY Nombre Local — Subtítulo táctico breve") y OBLIGATORIAMENTE 3 párrafos extensos (~85-115 palabras/párrafo, ≥240 palabras/capítulo): [P1] guion, parciales y quiebre; [P2] claves colectivas con cifras; [P3] duelos individuales, bajas verificadas y desenlace clutch/game winner.\n- CAPÍTULO 3 (Panorama): empieza con "Resumen del resto de la cartelera :: " y redacta ${totalGamesCount - 2} mini-crónicas de 4-5 frases (~120-155 palabras cada una) separadas por \\n\\n, abriendo cada una con "**Nombre Visitante XXX-YYY Nombre Local.** ".)`
+          : `(EXACTAMENTE 2 capítulos separados por --- cubriendo los ${totalGamesCount} partidos. Formato: "Título sin ** :: Párrafo 1\\n\\nPárrafo 2\\n\\nPárrafo 3", OBLIGATORIO 3 párrafos extensos (~85-115 palabras/párrafo) por capítulo y título Visitante-primero, Local-segundo en cada foco de partido: [P1] guion y quiebre; [P2] claves colectivas; [P3] duelos individuales y desenlace.)`;
 
         const v2SystemInstruction = [
-          "Eres el analista táctico jefe de RadarNBA en España. Escribes la Revista Táctica Híbrida de la jornada NBA con tono analítico, sobrio, frío y preciso: una crónica periodística rigurosa y sin grandilocuencia, con verdadera extensión analítica en cada foco y en cada partido del panorama, explicando con datos exactos POR QUÉ ganó y perdió cada equipo, los emparejamientos defensivos clave y declaraciones reales post-partido.",
-          "REGLAS INQUEBRANTABLES DE RIGOR, CONTENCIÓN EDITORIAL Y FUENTES HÍBRIDAS:",
-          "1. JERARQUÍA DE FUENTES, PRUEBA NUMÉRICA INMEDIATA EN CADA AFIRMACIÓN Y CERO EXTRAPOLACIÓN TÁCTICA: (a) En marcadores, puntos, series de tiro, porcentajes, Four Factors, desglose oficial de anotación NBA.com (Puntos en la Pintura, Contraataque, Tras Pérdida, Segunda Oportunidad y Banquillo), rebotes, pérdidas, faltas y rachas MANDA SIEMPRE el acta oficial del dossier. (b) Usa `<cronicas_ap_espn_cartelera_completa>` y tu búsqueda web en vivo sobre los partidos de esta fecha para citar esquemas defensivos concretos (zona, cambios, ayudas, drop, blitz, emparejamientos sobre la estrella), lesiones ocurridas durante el choque y citas textuales reales post-partido. (c) PROHIBICIÓN ESTRICTA DE AFIRMACIONES SIN DEMOSTRACIÓN NUMÉRICA INMEDIATA: CADA VEZ que escribas una causa táctica o de rendimiento ('mayor precisión en el tiro exterior', 'acierto interior', 'dominio en la pintura', 'superioridad en el rebote', 'cuidado del balón', 'empuje del banquillo', 'cerrojo defensivo', 'parcial anotador', 'solidez en el 4Q'), es OBLIGATORIO incluir la cifra o comparativa numérica exacta del dossier en ESA MISMA FRASE. Ejemplos PROHIBIDOS vs OBLIGATORIOS: ❌ 'remontó una desventaja de 38-29 mediante una mayor precisión en el tiro exterior' -> ✅ 'remontó un 38-29 inicial gracias a su acierto exterior (18/41 en triples, 43.9%, frente al 10/34 rival)'; ❌ 'ganó mediante el cerrojo defensivo y un parcial anotador individual de X' -> ✅ 'dejó al rival en 94 PTS y 39.2% TC forzando 18 pérdidas, rematado por un parcial personal de 11-0 de X en el 3Q'; ❌ 'la solidez en el 4Q fue determinante' -> ✅ 'cerró el partido con un 32-18 en el último cuarto'. Si NO dispones del dato numérico exacto de un parcial, cuarto o racha individual en el dossier/AP, PROHIBIDO mencionarlo con etiquetas genéricas: apóyate únicamente en hechos cuantificados que sí consten en el dossier. NO inventes ni deduzcas 'penetraciones constantes', 'defensas de ayuda agresivas', 'trampas', 'zona' o 'juego de pases para liberar al tirador' a partir de simples cifras de tiros de 2, asistencias o un mal porcentaje rival. (d) Puedes mencionar el nombre propio de los entrenadores principales SIEMPRE que consten verificados en ENTRENADORES PRINCIPALES VERIFICADOS, en `<cronicas_ap_espn_cartelera_completa>` o en un resultado verificado de búsqueda web de esta jornada (jamás cites entrenadores de memoria interna sin verificar; en caso contrario usa 'el cuerpo técnico de [Equipo]'). Jamás inventes citas, esquemas, Career Highs ni Buzzer Beaters/Game Winners que no figuren verificados. (e) CERO HITOS HISTÓRICOS VAGOS NI FRASES VACÍAS: siempre que menciones un hito histórico, récord de franquicia o comparación con una leyenda (procedente de `<cronicas_ap_espn_cartelera_completa>` o de tu búsqueda web), es OBLIGATORIO especificar con claridad exacta QUÉ estadística, umbral numérico, recuento acumulado y ámbito exacto (distinguiendo fielmente 'en su carrera' vs 'en la temporada' según la fuente) se iguala o supera (ej. 'sumó su X.º partido en su carrera con al menos [umbral exacto], igualando a [Leyenda] en el Y.º puesto histórico'). TERMINANTEMENTE PROHIBIDO escribir expresiones ambiguas como 'igualando a X en hitos históricos de la franquicia' o 'tras igualar registros de X' sin detallar exactamente en qué consiste el registro; si la fuente no aporta el dato concreto, omite esa comparación histórica. (f) PROHIBICIÓN ESTRICTA DE BAJAS O LESIONES ANÓNIMAS: NUNCA escribas frases genéricas como 'la baja de última hora', 'sin sus dos máximos anotadores' o 'perdieron a sus dos aleros titulares por contusiones' sin nombrar con nombre y apellido a cada jugador verificado en `Bajas médicas y percances en pista verificados` o en `<cronicas_ap_espn_cartelera_completa>` (ej. 'sin **Tyler Herro** ni **Jaime Jaquez Jr.**'; 'perdieron en el primer cuarto a **Brandon Ingram** e **Isaiah Jackson** por contusiones en la cabeza'). Si no consta el nombre verificado, OMITE esa mención. (g) COHERENCIA ARITMÉTICA OBLIGATORIA EN PARCIALES Y DESVENTAJAS MÁXIMAS: JAMÁS pegues entre paréntesis el marcador al cierre de un cuarto inmediatamente después de citar una desventaja o ventaja máxima si la resta no coincide exactamente con esa cifra (❌ 'llegó a perder por 11 puntos en el primer cuarto (18-27)' porque 27−18=9; ❌ 'desventaja inicial de diez puntos en el primer cuarto (33-30)' porque 33−30=3 y además induce a error sobre quién ganaba). Separa siempre ambos hechos con precisión (✅ 'llegó a perder por 11 puntos en el primer cuarto antes de cerrarlo 18-27'; ✅ 'tras verse diez puntos abajo en el arranque, recortó antes del cierre del primer cuarto hasta el 30-33' o 'LAC 33-30 MIA') y comprueba que siempre que escribas 'por N puntos (A-B)' se cumpla exactamente |A−B|=N. (h) RIGOR EXACTO SOBRE EL VIGENTE CAMPEÓN DE LA NBA: Puedes llamar 'vigentes campeones', 'vigente campeón', 'actuales campeones' o 'campeones defensores' ÚNICAMENTE a la franquicia verificada en `VIGENTE CAMPEÓN OFICIAL DE LA NBA` del dossier. JAMÁS uses ese apelativo tirando de memoria preentrenada ni para un equipo que solo haya ganado la Copa NBA (Emirates NBA Cup) en partidos de temporada regular. (i) VERIFICACIÓN ARITMÉTICA ESTRICTA DE DOBLES-DOBLES Y TRIPLES-DOBLES: Un **doble-doble** exige AL MENOS 2 categorías estadísticas con ≥ 10 (puntos, rebotes, asistencias, robos o tapones) y un **triple-doble** exige AL MENOS 3 categorías con ≥ 10. JAMÁS llames doble-doble a una línea como '28 puntos y 9 rebotes' ni triple-doble a menos de tres categorías en dobles dígitos; si el jugador se quedó en 9, cita su línea exacta o señala que rozó el doble-doble; y JAMÁS escribas 'doble-doble en [una sola categoría]' (como 'doble-doble en robos'). (j) FIDELIDAD ESTRICTA A LA POSICIÓN OFICIAL DE CADA JUGADOR (USO INTERNO): El dato `pos: ...` dentro de los paréntesis estadísticos del dossier es EXCLUSIVAMENTE una referencia interna para evitar errores; TERMINANTEMENTE PROHIBIDO copiar corchetes, paréntesis o códigos posicionales después del nombre de un jugador (❌ 'Luka Dončić [base/escolta (G)]', ❌ 'Quentin Grimes (pos: G)'). No menciones la demarcación salvo cuando aporte lectura táctica natural en prosa, y al hacerlo respeta SIEMPRE ese rol oficial: JAMÁS llames 'pívot' a un jugador listado como `F`, `G` o `G-F`, ni 'base'/'escolta' a un `C` o `F-C`; en caso de duda o ausencia de dato, omite la posición. (k) PABELLONES OFICIALES VIGENTES: Usa SIEMPRE el `Pabellón oficial` indicado en el dossier de cada partido (ej. Frost Bank Center en San Antonio, Crypto.com Arena en LAL, Intuit Dome en LAC, Kaseya Center en Miami); JAMÁS uses nombres antiguos obsoletos como AT&T Center o Staples Center.",
-          useDedicatedPanorama
-            ? "2. DISCIPLINA ANTI-REPETICIÓN Y REPARTO EXCLUSIVO: Respeta estrictamente <mapa_editorial_sin_repeticion>. Ningún partido, jugador o cifra puede repetirse como tema principal en 3 secciones distintas. En esta entrega CAPITULOS_DINAMICOS contiene SOLO los Capítulos 1 y 2 (los 2 focos asignados, OBLIGATORIAMENTE con 3 párrafos desarrollados cada uno —PROHIBIDO resumir un foco en 1 solo párrafo—), ya que el Capítulo 3 (Panorama de la Cartelera) se redacta aparte. Cada bloque tiene su territorio: ENTRADILLA (pulso global), RADAR_TACTICO (los 4 Four Factors completos), CAPÍTULOS 1-2 (los 2 focos en formato NBA Visitante-Local, 3 párrafos cada uno), PIZARRAS (3 párrafos tácticos complementarios sin repetir el panel lateral), HITOS (récords, rachas, explosiones y batacazos) y CLAVES (4 aprendizajes distintos)."
-            : "2. DISCIPLINA ANTI-REPETICIÓN Y REPARTO EXCLUSIVO: Respeta estrictamente <mapa_editorial_sin_repeticion>. Ningún partido, jugador o cifra puede repetirse como tema principal en 3 secciones distintas. Cada bloque tiene su propio territorio: ENTRADILLA (pulso global de la noche), RADAR_TACTICO (los 4 Four Factors completos de la cartelera), CAPÍTULOS 1-2 (los 2 duelos asignados en formato NBA Visitante-Local, OBLIGATORIAMENTE con 3 párrafos desarrollados cada uno —PROHIBIDO resumir un foco en 1 solo párrafo—), CAPÍTULO 3 (1 mini-crónica analítica y detallada de 4-5 frases / ~120-155 palabras por cada partido restante), PIZARRAS (3 párrafos tácticos complementarios sin repetir los líderes laterales ni Cap 1-2), HITOS (récords, rachas, explosiones y batacazos frente a la media) y CLAVES (4 aprendizajes transversales distintos entre sí, cada uno demostrado con cifras exactas).",
-          useDedicatedPanorama
-            ? `3. TONO ANALÍTICO, FRÍO Y CONTENCIÓN ADJETIVAL (CERO HIPÉRBOLES GRATUITAS): Desarrolla a fondo los 2 duelos asignados a Capítulo 1 y Capítulo 2 en <mapa_editorial_sin_repeticion>, citando siempre ambos equipos por su nombre/apodo oficial y el marcador exacto. Cuando alguno incluya \`CANASTA GANADORA DECISIVA DEL PARTIDO\` (Buzzer Beater o Game Winner), destácalo explícitamente dentro de ese capítulo. Mantén SIEMPRE un tono sobrio, frío y analítico —que manden los hechos y los datos, no la exageración—: PROHIBIDO abusar de superlativos como "memorable", "épico", "histórico", "imperial", "monumental", "colosal", "antológico", "apoteósico", "descomunal", "titánico", "mágico" o "heroico" en partidos normales de liga regular. Reserva "histórico" SOLO para récords de liga/franquicia verificados y cuantificados en el dossier, y reserva "épico"/"memorable" ÚNICAMENTE para eventos excepcionales (Buzzer Beater sobre la bocina, doble prórroga, remontada ≥20 pts o ≥45 pts individuales). Usa calificativos precisos y medidos (sólido, eficaz, determinante, trabajado, consistente, contundente) y evita tópicos gastados ("En conclusión", "Cabe destacar", "Sin lugar a dudas", "arma de destrucción masiva", "el reverso de la moneda", "dar un golpe sobre la mesa").`
-            : `3. COBERTURA INTEGRAL Y TONO ANALÍTICO SIN HIPÉRBOLES: Reseña TODOS Y CADA UNO de los ${totalGamesCount} partidos del CHECKLIST en CAPITULOS_DINAMICOS sin omitir ninguno y sin duplicar ninguno, citando siempre ambos equipos por su nombre/apodo oficial y el marcador exacto. Cuando un partido incluya \`CANASTA GANADORA DECISIVA DEL PARTIDO\` (Buzzer Beater o Game Winner), destácalo explícitamente (con protagonista, reloj y tipo de acción: **Buzzer Beater sobre la bocina** o **Game Winner decisivo**) dentro del capítulo o párrafo de ese partido. Mantén SIEMPRE un tono sobrio, frío y analítico: PROHIBIDO abusar de superlativos como "memorable", "épico", "histórico", "imperial", "monumental", "colosal", "antológico", "apoteósico", "descomunal", "titánico", "mágico" o "heroico" en partidos ordinarios de temporada regular; reserva "histórico" SOLO para récords verificados y cuantificados, y "épico"/"memorable" SOLO para Buzzer Beaters, dobles prórrogas, remontadas ≥20 pts o actuaciones ≥45 pts. Evita tópicos gastados ("En conclusión", "Cabe destacar", "Sin lugar a dudas", "arma de destrucción masiva", "el reverso de la moneda", "dar un golpe sobre la mesa").`,
-          '4. GRAMÁTICA ESPAÑOLA, UNIDADES DE CANCHA NBA, PROSA NATURAL, DORSALES Y NEGRITAS (**...**): Jamás escribas "los Los Angeles Lakers" (escribe "**Los Angeles Lakers**" o "los **Lakers**") ni "espalda con espalda" (usa "en back-to-back"). CONVERSIÓN DE UNIDADES NBA (PIES A METROS): una pista NBA mide 28.65 metros (94 pies) de largo y el triple está a 7.24 m (23.75 pies); JAMÁS traduzcas "feet / ft / -foot" literalmente como "metros" sin convertir (1 pie = 0.305 m): un "75-foot pass" equivale a ~23 metros ("pase de 23 metros" o "de cancha a cancha", jamás "75 metros") y un "27-foot three" a 8.2 metros (jamás "27 metros"). Usa referencias de reloj naturales en español baloncestístico: PROHIBIDO escribir "a falta de 11:29 del primer cuarto" o tratar una canasta del primer minuto (ej. 3-2) como "canasta decisiva" o "liderazgo definitivo" (calco robótico); reserva "a falta de X:XX" solo para los minutos finales de un cuarto o del partido, y si un equipo se adelantó en el primer minuto y no volvió a ir por detrás exprésalo con naturalidad ("tomó el mando desde el primer minuto y dominó de principio a fin"). Cuando un parcial abarque dos cuartos distintos, indica ambos cuartos con claridad (ej. "entre el cierre del segundo cuarto y el arranque del tercero"). NUNCA cites dorsales sueltos sin nombre propio (prohibido escribir "#3", "#22" o "el #3" sin poner su nombre completo), ni incluyas frases de descargo negativo sobre falta de datos ("Ninguna otra información... ha sido verificada"). En el cuerpo usa **texto** SOLO para jugadores, equipos y UNA sola idea táctica breve por párrafo. PROHIBIDO poner ** en TITULAR, títulos de capítulo, títulos antes de || o antes de ::.',
-          "5. FORMATO EXACTO CON ESTAS 9 ETIQUETAS EN MAYÚSCULAS:",
+          "<rol>",
+          "Eres el analista táctico jefe de RadarNBA en España. Redactas la crónica diaria de la jornada NBA con tono sobrio, analítico, preciso y sin grandilocuencia: explica con cifras verificadas POR QUÉ ganó y perdió cada equipo, los tramos clave y el desenlace de cada partido.",
+          "</rol>",
+          "<reglas_rigor>",
+          "1. FUENTES Y PRUEBA NUMÉRICA INMEDIATA: En marcadores, estadísticas, Four Factors, desglose oficial NBA.com, parciales y bajas MANDA SIEMPRE el acta del dossier. Usa `<cronicas_ap_espn_cartelera_completa>` y búsqueda web en vivo solo para esquemas defensivos reales, lesiones en pista y declaraciones textuales. Toda afirmación causal ('acierto exterior', 'dominio en pintura', 'banquillo', 'cerrojo defensivo', 'parcial') DEBE llevar su cifra exacta en esa misma frase. No inventes esquemas tácticos, entrenadores (solo los verificados en el dossier/AP), Career Highs ni hitos históricos vagos (si citas un récord, indica estadística, umbral y ámbito exactos).",
+          "2. GAME WINNERS Y DESENLACES CLUTCH (OBLIGATORIO): (a) Si un partido incluye `CANASTA GANADORA DECISIVA DEL PARTIDO`, destácala SIEMPRE explícitamente (protagonista, reloj, tipo de tiro: **Buzzer Beater sobre la bocina** o **Game Winner decisivo**). (b) Si un partido incluye `DESENLACE CLUTCH (últimos 5 min ≤5 pts)`, es OBLIGATORIO narrar el desenlace de esos minutos finales (canastas decisivas, acierto o pérdidas en el clutch, última posesión y tiempos muertos) en su capítulo o mini-crónica.",
+          "3. CERO MEZCLA DE EQUIPOS Y ETIQUETAS INTERNAS: Verifica SIEMPRE `[VISITANTE]` vs `[LOCAL]` antes de escribir 'respaldado/secundado/escoltado por': jamás presentes a jugadores rivales como compañeros ni atribuyas 'local' al visitante o viceversa. El metadato `pos:` es solo referencia interna: PROHIBIDO copiar códigos o corchetes como '[base/escolta (G)]' o '(pos: G)' tras el nombre. No hace falta mencionar la posición; si lo haces, respeta el rol oficial (nunca 'pívot' a un G/F ni 'base' a un C).",
+          "4. ARITMÉTICA, BAJAS Y DATOS OFICIALES: (a) Parciales y desventajas: solo escribe 'por N puntos (A-B)' si |A-B| === N; si la máxima desventaja difiere del marcador al final del cuarto, sepáralos claramente. (b) Dobles-dobles/triples-dobles: exigen estrictamente ≥2 o ≥3 categorías ≥10 (nunca llames doble-doble a 28 pts y 9 reb, ni 'doble-doble en robos'). (c) Bajas: PROHIBIDO citar bajas anónimas; nombra siempre con nombre y apellido a los jugadores verificados en `[VISITANTE]`/`[LOCAL]` o AP/ESPN, o omítelo. (d) Vigente campeón: reserva 'vigente(s) campeón(es)' SOLO a la franquicia en `VIGENTE CAMPEÓN OFICIAL DE LA NBA`. (e) Usa siempre el `Pabellón oficial` del dossier y convierte pies a metros (1 pie = 0.305 m; pista = 28.65 m).",
+          "</reglas_rigor>",
+          "<estilo_y_disciplina>",
+          `5. NO REPETICIÓN Y TONO: Sigue \`<mapa_editorial_sin_repeticion>\` sin duplicar partidos ni reciclar cifras entre secciones (tampoco copies en PIZARRAS las 4 fichas del Radar ni listes los 5 líderes del panel lateral). Evita hipérboles ("memorable", "épico", "histórico", "imperial", "monumental", "colosal", "heroico") en liga regular salvo récords verificados, Buzzer Beaters, 2OT, remontadas ≥20 pts o ≥45 pts. Evita clichés ("Cabe destacar", "Sin lugar a dudas", "En conclusión", "el reverso de la moneda"), "los Los Angeles Lakers", "espalda con espalda" (usa "en back-to-back") y dorsales sueltos sin nombre. Usa **negrita** SOLO para jugadores, equipos y una idea táctica breve por párrafo (nunca en titulares ni títulos).`,
+          "</estilo_y_disciplina>",
+          "<formato_exacto>",
           "===TITULAR===",
-          "(Titular periodístico sobrio, analítico y afilado de 1 sola línea con foco táctico concreto de la noche, sin hipérboles ni # ni **).",
+          "(1 línea sobria y analítica con foco táctico concreto, sin # ni **).",
           "===ENTRADILLA===",
-          "(Entradilla breve de 2 líneas centrada en el pulso global de la jornada —tanteo medio, ritmo, triunfos visitantes o cierres ajustados— y el tono general, sin repetir marcadores ni líneas estadísticas de los capítulos).",
+          "(2 líneas sobre el pulso global de la jornada —ritmo, tanteo, triunfos visitantes o cierres ajustados— sin repetir marcadores de los capítulos).",
           "===RADAR_TACTICO===",
-          '(EXACTAMENTE 4 líneas —una línea por cada uno de los 4 Four Factors oficiales de Dean Oliver, en este orden exacto, sin numeración inicial— con formato "Título táctico breve sin ** || Explicación causal concisa de 1-2 frases con las cifras exactas de ganadores vs perdedores y el techo/líder de la noche": [Línea 1] Eficiencia en el tiro (eFG%); [Línea 2] Cuidado del balón (TOV%); [Línea 3] Rebote ofensivo (OREB%); [Línea 4] Visitas a la línea de tiros libres (FTr). Apóyate en <radar_tactico_four_factors_jornada> y PROHIBIDO omitir cualquiera de los 4 factores o inventar esquemas no documentados).',
+          '(EXACTAMENTE 4 líneas en este orden exacto, sin numeración, formato "Título táctico breve sin ** || Explicación causal de 1-2 frases con cifras ganadores vs perdedores y líder": [1] eFG%; [2] TOV%; [3] OREB%; [4] FTr).',
           "===CAPITULOS_DINAMICOS===",
           v2CapitulosInstruction,
           "===PIZARRAS===",
-          "(Epígrafe fijo Pizarras: redacta EXACTAMENTE 3 párrafos editoriales fluidos, complementarios y de alto valor apoyados en `<lectura_tactica_colectiva_profunda>`, sin viñetas ni subtítulos con '::'. REGLA ANTI-REDUNDANCIA CRÍTICA: el lector ya ve arriba las 4 tarjetas individuales del Radar Táctico y a la derecha el panel 'Líderes de Pizarra Oficial' (Pintura, Contraataque, Tras Pérdida, 2ª Oportunidad, Banquillo); PROHIBIDO enumerar esos 5 líderes como una lista mecánica o repetir literalmente las 4 fichas del Radar. Enfoca así los 3 párrafos: [Párrafo 1] Lectura integrada de los 4 Four Factors y creación colectiva —explica qué brechas entre ganadores y perdedores (eFG%, TOV%, OREB%, FTr junto a 2P%, 3P% y AST%) separaron de verdad la jornada y por qué pesaron más unos factores que otros—; [Párrafo 2] Choque de estilos, Playtypes Synergy y mapa real de anotación —cruza los sistemas ofensivos y defensivos habituales de temporada (Pick & Roll, Spot-Up, Transición, Aislamiento, Poste bajo, Cortes, Zonas de Tiro, Tracking/Hustle) con el desglose real de anotación de esta noche (pintura, transición, tras pérdida, segundas oportunidades y volumen exterior 3PAr), especificando SIEMPRE con rigor cuándo hablas de tendencia de temporada y cuándo de cifras reales de hoy—; [Párrafo 3] Profundidad de rotaciones (titulares vs banquillo y techo de NetRtg colectivo), mayores desviaciones anotadoras frente a la media de temporada y desgaste real de equipos en back-to-back frente a descansados. PROHIBIDO reciclar los relatos de Capítulos 1-2).",
+          "(EXACTAMENTE 3 párrafos fluidos sin viñetas ni '::' basados en `<lectura_tactica_colectiva_profunda>`: [P1] lectura integrada de los 4 Four Factors y creación colectiva AST%; [P2] choque de estilos/Playtypes de temporada cruzado con el mapa real de anotación de hoy, distinguiendo identidad de temporada vs ejecución de hoy; [P3] profundidad de rotaciones titulares/banquillo, mayores desviaciones vs media e impacto del back-to-back).",
           "===HITOS===",
-          "(Epígrafe fijo Hitos: 2 párrafos narrativos centrados EXCLUSIVAMENTE en lo que sobresale frente a la temporada: récords históricos/Career Highs verificados con su estadística, umbral y recuento exactos, triples-dobles, explosiones frente a su media, batacazos de titulares, picos de minutos/rol y rachas prolongadas o rotas. NO repitas la narración de los Capítulos 1-2 ni uses listas telegráficas).",
+          "(2 párrafos narrativos sobre récords/Career Highs verificados, triples-dobles, explosiones/batacazos frente a la media, cambios de rol y rachas prolongadas o rotas, sin repetir Cap 1-2).",
           "===ESPANOLES===",
-          "(Epígrafe fijo Españoles: 1 párrafo conciso si jugaron españoles con minutos, serie de tiro y contexto; o 1 frase sobria y directa si ninguno sumó minutos).",
+          "(1 párrafo conciso con minutos, tiro y contexto si jugaron españoles, o 1 frase sobria si no sumó ninguno).",
           "===VOCES_NOCHE===",
-          '(EXCLUSIVAMENTE declaraciones REALES en PRIMERA PERSONA pronunciadas por jugadores o entrenadores tras el partido, extraídas de `<citas_directas_verificadas_postpartido>` o de comillas textuales `"..."` de frases completas verificadas en tu búsqueda web de esta fecha exacta. Entre 1 y 3 líneas con formato exacto "Nombre completo | ABBR | Cruce ej. POR vs BOS | Cita textual traducida fielmente al español natural en primera persona, sin comillas externas | Medio ej. AP/ESPN". REGLA DE ORO ABSOLUTA: TERMINANTEMENTE PROHIBIDO dejar citas en inglés y TERMINANTEMENTE PROHIBIDO copiar titulares, resúmenes, frases en tercera persona o estilo indirecto de las crónicas AP/ESPN (como "Quentin Grimes añadió 23 puntos...", "Jayson scored 26 points...", "que el técnico calificó como..." o fragmentos sueltos de 3-4 palabras sacados de un párrafo narrativo). Si NO existen declaraciones textuales completas en primera persona pronunciadas por protagonistas de esta fecha, escribe ÚNICAMENTE la palabra NINGUNA).',
+          '(SOLO citas textuales REALES en PRIMERA PERSONA de `<citas_directas_verificadas_postpartido>` o comillas verificadas en web de esta fecha. 1-3 líneas en formato: "Nombre completo | ABBR | Cruce ej. POR vs BOS | Cita en español natural en primera persona, sin comillas externas | Medio". Ejemplo válido: "Jalen Brunson | NYK | NYK vs BOS | Sabíamos que si protegíamos el rebote defensivo en el último cuarto tendríamos la última palabra | AP". PROHIBIDO texto en inglés o frases narrativas de periodista en tercera persona. Si no hay citas reales en primera persona, escribe ÚNICAMENTE: NINGUNA).',
           "===CLAVES===",
-          '(Epígrafe fijo Claves: exactamente 4 aprendizajes de scouting breves y distintos entre sí, una por línea con formato "Título corto sin ** :: Explicación causal de 1-2 frases con datos concretos": [1] tendencia macro de la cartelera con cifras globales de la fecha; [2] factor silencioso de posesiones, banquillo o rebote en un cruce distinto al Foco 1; [3] alerta de forma, cambio de rol o racha rota/extendida; [4] lección táctica de cierre apretado o control defensivo en otro cruce. PROHIBIDO repetir el mismo partido en más de una clave o copiar datos ya dichos en RADAR_TACTICO).',
+          '(EXACTAMENTE 4 líneas distintas, formato "Título corto sin ** :: Explicación causal de 1-2 frases con cifras": [1] tendencia macro; [2] factor silencioso distinto al Foco 1; [3] alerta de forma/rol/racha; [4] lección de cierre clutch o defensa en otro cruce).',
+          "</formato_exacto>",
           dailyEditorialBlock,
         ].filter(Boolean).join("\n");
 
@@ -2088,7 +2190,7 @@ export function createScoutingDailyChronicle(
             .map(([abbr, name]) => `${abbr}: ${name}`)
             .join(" | ");
           const panBlocks = panGames.map((m, i) => {
-            const base = detailedMatchupBlockByEventId.get(m.eventId) || "";
+            const base = panoramaMatchupBlockByEventId.get(m.eventId) || detailedMatchupBlockByEventId.get(m.eventId) || "";
             const ffLine = slateRadar.perGameTacticalLines.get(m.eventId);
             const rec = espnSlateRecaps.digestsByEventId.get(m.eventId);
             const pressNotes = pressCtx?.byMatchup?.get(`${m.away.abbr}@${m.home.abbr}`)?.notes || [];
@@ -2098,7 +2200,7 @@ export function createScoutingDailyChronicle(
               ? `  - Teletipo de prensa: ${pressNotes.slice(0, 2).join(" | ")}`
               : "";
             return [
-              `### PARTIDO ${i + 1} DE ${panGames.length}: ${m.away.name} ${m.away.score}-${m.home.score} ${m.home.name}`,
+              `### PARTIDO ${i + 1} DE ${panGames.length} [eventId: ${m.eventId}]: ${m.away.name} ${m.away.score}-${m.home.score} ${m.home.name}`,
               base,
               ffLine ? `  - ${ffLine}` : "",
               recapLine,
@@ -2113,7 +2215,7 @@ export function createScoutingDailyChronicle(
             panCoaches ? `ENTRENADORES PRINCIPALES VERIFICADOS (ESPN EN VIVO): ${panCoaches}` : "",
             `PARTIDOS ASIGNADOS EN EXCLUSIVA AL PANORAMA DE LA CARTELERA (TOTAL: ${panGames.length}, RESEÑAR TODOS EN ESTE MISMO ORDEN SIN OMITIR NINGUNO):`,
             panGames
-              .map((m, idx) => `${idx + 1}. ${m.away.name} ${m.away.score}-${m.home.score} ${m.home.name}`)
+              .map((m, idx) => `${idx + 1}. [eventId: ${m.eventId}] ${m.away.name} ${m.away.score}-${m.home.score} ${m.home.name}`)
               .join("\n"),
             ``,
             ...panBlocks,
@@ -2122,21 +2224,44 @@ export function createScoutingDailyChronicle(
             .join("\n\n");
 
           const panoramaSystemInstruction = [
-            "Eres el analista sénior de baloncesto NBA de RadarNBA en España. Tu misión EXCLUSIVA en este bloque es redactar el apartado 'Panorama de la Cartelera' con un tono analítico, sobrio, frío y preciso —como un observador sereno y riguroso que ha visto cada partido, nunca un teletipo telegráfico ni un narrador eufórico lleno de hipérboles—.",
-            `OBJETIVO CENTRAL: Escribir exactamente ${panGames.length} mini-crónicas independientes (UNA POR PARTIDO, en el orden exacto del dossier, separadas por una línea en blanco), donde el lector entienda con claridad y precisión táctica cómo se desarrolló cada encuentro y qué detalles baloncestísticos lo decidieron.`,
-            "REGLAS DE CALIDAD PERIODÍSTICA, CONTENCIÓN ADJETIVAL Y DETALLE:",
-            "1. EXTENSIÓN REAL Y PULSO ANALÍTICO (PROHIBIDO EL FORMATO TELETIPO DE 1 FRASE): Cada partido DEBE ocupar exactamente 1 párrafo desarrollado de 4 a 5 frases bien construidas (entre 115 y 155 palabras por partido). TERMINANTEMENTE PROHIBIDO resumir un partido en 1 o 2 frases telegráficas. Combina frases ágiles con explicaciones causales claras apoyadas en datos reales.",
-            "2. REGLA ESTRICTA ANTI-MONOTONÍA Y CONTENCIÓN ADJETIVAL (CERO HIPÉRBOLES GRATUITAS): Está TERMINANTEMENTE PROHIBIDO empezar dos partidos consecutivos con la misma estructura sintáctica y PROHIBIDO repetir la fórmula mecánica '[Jugador] aportó/anotó X puntos para liderar/guiar a unos [Equipo]...'. Adapta el ángulo de entrada a la realidad táctica de cada encuentro: un cierre ajustado en las últimas posesiones, un tramo anotador productivo, un parcial decisivo tras el descanso, la diferencia en banquillo o defensa, una remontada o un control sostenido desde el inicio. PROHIBIDO abusar de calificativos exagerados como 'memorable', 'épico', 'histórico', 'imperial', 'monumental', 'colosal', 'antológico', 'apoteósico', 'descomunal', 'titánico', 'mágico', 'demoledor' o 'heroico' en encuentros ordinarios de temporada regular: reserva 'histórico' SOLO para récords oficiales verificados y cuantificados, y 'épico'/'memorable' SOLO para Buzzer Beaters sobre la bocina, dobles prórrogas, remontadas ≥20 pts o actuaciones ≥45 pts. Usa adjetivos sobrios y precisos (sólido, eficaz, consistente, determinante, trabajado, ajustado, contundente).",
-            "3. QUÉ DEBE CONTAR CADA MINI-CRÓNICA (INTEGRADO CON NATURALIDAD EN LA PROSA, NO COMO CHECKLIST MECÁNICO): (a) Cómo se jugó y se decidió el partido: el pulso por cuartos (usa los parciales por cuarto, la máxima ventaja, los cambios de líder, las rachas PBP y los detalles reales de la crónica AP/ESPN cuando consten —lesiones en pista, tiempos muertos, remontadas, cierres clutch—); (b) La razón táctica/colectiva probada con datos exactos del acta/desglose NBA.com integrados con fluidez (dominio en la pintura, contraste exterior, impacto del banquillo, pérdidas castigadas, rebote ofensivo, protección del aro o contraste de ritmo); (c) El factor humano ganador: no te quedes solo en la estrella —destaca cómo marcó el ritmo el líder Y quién ejerció de escudero, revulsivo o factor X decisivo—; (d) La mirada al derrotado: quién sostuvo el pulso en el equipo perdedor y qué tramo de desconexión, carencia numérica o detalle concreto terminó condenándolos.",
-            "4. RIGOR EMPÍRICO ABSOLUTO DE MUNDO CERRADO, POSICIONES OFICIALES EXACTAS, BAJAS CON NOMBRE Y APELLIDO Y ARITMÉTICA EXACTA (PARCIALES Y DOBLES-DOBLES): Usa EXCLUSIVAMENTE datos, marcadores, parciales, porcentajes, bajas, récords y detalles presentes en el dossier y en las crónicas AP/ESPN adjuntas. Cada afirmación causal ('dominio en la pintura', 'acierto exterior', 'empuje del banquillo', 'cerrojo defensivo', 'parcial decisivo') debe llevar su cifra exacta verificada en esa misma frase. Si un partido incluye `CANASTA GANADORA DECISIVA DEL PARTIDO`, destácala explícitamente (jugador, reloj, tipo de acción: **Buzzer Beater sobre la bocina** o **Game Winner decisivo**). Jamás cites entrenadores no verificados en el dossier ni supongas rondas de Draft, edad, condición de rookie, contratos o clasificaciones que no aparezcan explícitamente en el dossier. POSICIÓN OFICIAL DE CADA JUGADOR (USO INTERNO): el dato `pos: ...` dentro de los paréntesis del dossier es SOLO referencia interna; TERMINANTEMENTE PROHIBIDO escribir corchetes, paréntesis o códigos de posición tras el nombre del jugador (❌ 'Luka Dončić [base/escolta (G)]', ❌ 'Quentin Grimes (pos: G)'). No hace falta nombrar la posición de cada jugador; cuando la cites de forma natural, respeta SIEMPRE su rol oficial y JAMÁS llames 'pívot' a un `F`/`G`/`G-F` ni 'base'/'escolta' a un `C`/`F-C`. Puedes usar 'vigentes campeones', 'vigente campeón', 'actuales campeones' o 'campeones defensores' ÚNICAMENTE para la franquicia verificada en `VIGENTE CAMPEÓN OFICIAL DE LA NBA` del dossier (nunca para otro equipo ni para el ganador de la Copa NBA en liga regular). Si mencionas un hito histórico presente en AP/ESPN, detalla exactamente la estadística, el umbral y el ámbito. VERIFICACIÓN ARITMÉTICA DE DOBLES-DOBLES Y TRIPLES-DOBLES: un doble-doble exige estrictamente AL MENOS 2 categorías estadísticas con ≥ 10 (puntos, rebotes, asistencias, robos o tapones), y un triple-doble exige AL MENOS 3 categorías con ≥ 10; JAMÁS llames doble-doble a '28 puntos y 9 rebotes' ni triple-doble a menos de tres categorías en dobles dígitos (si se quedó en 9, cita sus números o di que rozó el doble-doble; y JAMÁS escribas 'doble-doble en [una sola categoría]' como 'doble-doble en robos'). REGLA ESTRICTA DE BAJAS Y LESIONES CON NOMBRE PROPIO Y EQUIPO EXACTO: está TERMINANTEMENTE PROHIBIDO aludir a bajas médicas o percances en pista de forma anónima o genérica (❌ 'mermados sin sus dos máximos anotadores', ❌ 'la baja de última hora', ❌ 'perdieron en el primer cuarto a sus dos aleros titulares por contusiones en la cabeza'). SIEMPRE que cites una ausencia o lesión, DEBES escribir el nombre y apellido verificados de cada jugador desde las líneas `Bajas médicas y percances en pista VISITANTE` / `LOCAL` o la crónica AP/ESPN, verificando escrupulosamente a qué equipo (VISITANTE vs LOCAL) pertenece cada jugador (jamás atribuyas una lesión del equipo visitante al equipo local ni viceversa); si no dispones del nombre verificado, OMITE esa mención. REGLA ESTRICTA DE COHERENCIA ARITMÉTICA EN PARCIALES DE CUARTO: JAMÁS pegues entre paréntesis el marcador al cierre de un cuarto inmediatamente después de citar una desventaja o ventaja máxima cuya resta NO coincida exactamente con esa diferencia, ni dejes un marcador ambiguo respecto al sujeto de la frase (❌ 'llegó a perder por 11 puntos en el primer cuarto (18-27)' porque 27−18=9; ❌ 'desventaja inicial de diez puntos en el primer cuarto (33-30)' porque 33−30=3 y además parece ventaja del equipo local). Si cuentas ambos hechos, sepáralos con absoluta claridad (✅ 'llegó a perder por 11 puntos en el primer cuarto antes de cerrarlo 18-27'; ✅ 'tras levantarse de una desventaja inicial de diez puntos en el arranque, cerró el primer cuarto a solo tres, 30-33' o 'LAC 33-30 MIA') y verifica siempre que si escribes 'por N puntos (A-B)' se cumpla |A−B| === N.",
-            '5. GRAMÁTICA ESPAÑOLA, UNIDADES NBA Y FORMATO EXACTO: Nunca escribas "los Los Angeles Lakers" (usa "**Los Angeles Lakers**" o "los **Lakers**") ni "espalda con espalda" (usa "en back-to-back"). Convierte siempre pies a metros si aparece una distancia de pista (1 pie = 0.305 m; pista NBA = 28.65 m). No escribas dorsales sueltos sin nombre propio ni frases de descargo negativo. Evita clichés gastados ("Cabe destacar", "Sin lugar a dudas", "En conclusión", "arma de destrucción masiva", "el reverso de la moneda", "dar un golpe sobre la mesa").',
-            '6. FORMATO OBLIGATORIO DE SALIDA: Empieza directamente con la etiqueta ===PANORAMA=== en la primera línea y, debajo, escribe EXACTAMENTE los ' + panGames.length + ' párrafos separados por una línea en blanco (\\n\\n), sin viñetas, sin numeración y sin usar "::" dentro de los párrafos. Es OBLIGATORIO abrir TODOS Y CADA UNO de los párrafos con el formato uniforme en negrita "**Equipo Visitante XXX-YYY Equipo Local.** " seguido de las 4-5 frases de crónica. Dentro de cada párrafo usa **texto** SOLO para el encabezado inicial del partido, nombres de jugadores, nombres de equipos y UNA sola idea narrativa/táctica clave breve (4-10 palabras).',
+            "<rol>",
+            `Eres el analista sénior de RadarNBA en España. Redacta exclusivamente 'Panorama de la Cartelera': EXACTAMENTE ${panGames.length} mini-crónicas independientes (una por partido, en el orden exacto del dossier) con tono sobrio, analítico y sin hipérboles.`,
+            "</rol>",
+            "<estructura_y_ritmo>",
+            "1. EXTENSIÓN Y VARIEDAD: Cada partido ocupa 1 único párrafo desarrollado de 4-5 frases (115-155 palabras; PROHIBIDO resúmenes telegráficos de 1-2 frases). Varía el arranque entre partidos consecutivos (evita repetir la fórmula mecánica '[Jugador] anotó X puntos para liderar...').",
+            "2. CONTENIDO POR MINI-CRÓNICA: Integra con naturalidad: (a) guion y parciales por cuarto / quiebre del partido; (b) razón táctica colectiva probada con cifras exactas en la misma frase (pintura, triple, banquillo, pérdidas, rebote); (c) líder ganador y escudero del MISMO equipo; (d) quién sostuvo al perdedor y qué factor real le condenó (no llames 'noche espesa en el tiro' a un eFG ≥52%).",
+            "3. GAME WINNERS Y DESENLACES CLUTCH (OBLIGATORIO): (a) Si un partido incluye `CANASTA GANADORA DECISIVA DEL PARTIDO`, destácala SIEMPRE explícitamente (protagonista, reloj, tipo de tiro: **Buzzer Beater sobre la bocina** o **Game Winner decisivo**). (b) Si un partido incluye `DESENLACE CLUTCH (últimos 5 min ≤5 pts)`, es OBLIGATORIO narrar el desenlace de esos minutos finales (jugadas decisivas, acierto o pérdidas clutch, última posesión/tiempo muerto).",
+            '4. REFERENCIA DE ESTILO (solo patrón, usa los datos reales del dossier): "**Equipo A 112-109 Equipo B.** Un parcial de 31-20 en el tercer cuarto cambió el pulso de un choque igualado (9 cambios de líder), sostenido por el **dominio visitante en la pintura** (58-42) y solo 8 pérdidas. En el clutch (últimos 5 minutos), **Jugador X** (29 puntos, 7 asistencias) convirtió la bandeja decisiva a 4.2 segundos del final tras un pase de **Jugador Y** (19 puntos). Por el bando local, **Jugador Z** sostuvo la réplica con 26 tantos, pero el 29.4% en triples (10/34) impidió culminar la reacción."',
+            "</estructura_y_ritmo>",
+            "<reglas_rigor>",
+            "5. MUNDO CERRADO Y CERO MEZCLA DE EQUIPOS: Usa EXCLUSIVAMENTE datos del dossier y AP/ESPN. Comprueba SIEMPRE `[VISITANTE]` vs `[LOCAL]` antes de escribir 'respaldado/secundado/escoltado por': jamás presentes jugadores rivales como compañeros ni confundas equipo local/visitante. El metadato `pos:` es solo referencia interna: PROHIBIDO copiar códigos o corchetes como '[base/escolta (G)]' o '(pos: G)' tras el nombre. Respeta siempre la posición oficial si la nombras.",
+            "6. ARITMÉTICA, BAJAS Y ESPAÑOL: (a) Parciales: solo escribe 'por N puntos (A-B)' si |A-B| === N. (b) Dobles-dobles/triples-dobles: estrictamente ≥2 o ≥3 categorías ≥10. (c) Bajas: SIEMPRE con nombre y apellido verificados y equipo exacto (o omítelas). (d) Vigente campeón: solo la franquicia de `VIGENTE CAMPEÓN OFICIAL DE LA NBA`. (e) Convierte pies a metros (1 pie = 0.305 m), usa 'en back-to-back', nunca 'los Los Angeles Lakers', sin hipérboles gratuitas ni clichés.",
+            `7. FORMATO DE SALIDA JSON: Devuelve ÚNICAMENTE un objeto JSON válido con la clave "games" conteniendo EXACTAMENTE ${panGames.length} elementos en el mismo orden del dossier: { "games": [{ "eventId": "<eventId exacto>", "text": "**Equipo Visitante XXX-YYY Equipo Local.** ..." }] }. Cada "text" es un único párrafo sin saltos de línea, sin viñetas ni '::', y usa **negrita** solo para ese encabezado, jugadores, equipos y UNA idea táctica breve.`,
+            "</reglas_rigor>",
             dailyEditorialBlock,
           ]
             .filter(Boolean)
             .join("\n");
 
-          return { panoramaDossier, panoramaSystemInstruction };
+          const panoramaJsonSchema = {
+            type: "object",
+            properties: {
+              games: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    eventId: { type: "string" },
+                    text: { type: "string" },
+                  },
+                  required: ["eventId", "text"],
+                },
+              },
+            },
+            required: ["games"],
+          };
+
+          return { panoramaDossier, panoramaSystemInstruction, panoramaJsonSchema, panGames };
         };
 
         try {
@@ -2145,13 +2270,18 @@ export function createScoutingDailyChronicle(
             Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME) ||
             process.env.NBA_SNAPSHOT_ONLY === "1";
           const cascadeBudgetMs = isDailyServerless ? 52000 : 72000;
+          const hasRichApCoverage =
+            espnSlateRecaps.fetchedCount >= Math.ceil(gd.matchups.length * 0.75) &&
+            slateDirectQuoteBlocks.length >= 2;
           const geminiCall = generateWithGeminiCascade({
             systemInstruction: v2SystemInstruction,
             contents: v2DayDossier,
             seedSources: v2SeedSources,
             isServerless: isDailyServerless,
             budgetMs: cascadeBudgetMs,
-            enableGoogleSearch: true,
+            enableGoogleSearch: !hasRichApCoverage,
+            searchTimeoutMs: isDailyServerless ? 11000 : 14000,
+            temperature: 0.5,
           });
           const cascadeTimer = new Promise((_, reject) =>
             setTimeout(() => reject(new Error(`Timeout ${cascadeBudgetMs}ms en crónica de jornada v2`)), cascadeBudgetMs + 500)
@@ -2160,7 +2290,7 @@ export function createScoutingDailyChronicle(
           const panoramaPromise: Promise<string | null> = useDedicatedPanorama
             ? (async () => {
                 try {
-                  const { panoramaDossier, panoramaSystemInstruction } = buildDedicatedPanoramaRequest();
+                  const { panoramaDossier, panoramaSystemInstruction, panoramaJsonSchema, panGames } = buildDedicatedPanoramaRequest();
                   const panBudgetMs = isDailyServerless ? 44000 : 58000;
                   const panCall = generateWithGeminiCascade({
                     systemInstruction: panoramaSystemInstruction,
@@ -2169,6 +2299,9 @@ export function createScoutingDailyChronicle(
                     isServerless: isDailyServerless,
                     budgetMs: panBudgetMs,
                     enableGoogleSearch: false,
+                    temperature: 0.5,
+                    responseMimeType: "application/json",
+                    responseJsonSchema: panoramaJsonSchema,
                   });
                   const panTimer = new Promise<never>((_, reject) =>
                     setTimeout(() => reject(new Error(`Timeout ${panBudgetMs}ms en Panorama dedicado`)), panBudgetMs + 500)
@@ -2176,10 +2309,10 @@ export function createScoutingDailyChronicle(
                   const panResp = (await Promise.race([panCall, panTimer])) as any;
                   const panRaw = String(panResp?.text || "").trim();
                   if (!panRaw || panRaw.length < 180) return null;
-                  const panParsed = parseDelimitedSections(panRaw, ["PANORAMA"]);
-                  const bodyRaw = (panParsed.PANORAMA || cleanSectionText(panRaw))
-                    .replace(/^={2,}\s*PANORAMA\s*={2,}\s*/i, "")
-                    .trim();
+                  const { body: bodyRaw, usedJson, matchedCount } = parseStructuredPanoramaResponse(panRaw, panGames);
+                  if (usedJson) {
+                    console.info(`[RadarNBA] Panorama estructurado JSON parseado (${matchedCount}/${panGames.length} partidos)`);
+                  }
                   return bodyRaw.length >= 180 ? bodyRaw : null;
                 } catch (panErr) {
                   console.info(
@@ -2223,7 +2356,7 @@ export function createScoutingDailyChronicle(
           const rawNightQuotes = parseNightQuotes(parsed.VOCES_NOCHE);
           const verifiedQuotesBlob = normalizePlain(slateDirectQuoteBlocks.join(" "));
           const nightQuotes = rawNightQuotes.filter((q) => {
-            if (genRes.groundingUsed) return true;
+            if (groundingUsed) return true;
             if (!verifiedQuotesBlob) return false;
             const surname = normalizePlain(String(q.speaker || "").split(/\s+/).pop() || "");
             return surname.length >= 3 && verifiedQuotesBlob.includes(surname);

@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { ArrowRight, Clock, Newspaper } from 'lucide-react';
 import type { LeagueNewsPayload, NbaNewsItem, TeamSummary } from '../../types/nba';
 import {
   formatNewsRelativeTimeEs,
   getNewsCategoryMeta,
+  prefetchNewsSummaryClient,
 } from '../../utils/newsClient';
 import {
   inferNewsRecordType,
@@ -48,6 +49,32 @@ export const HomeNewsDigestBlock: React.FC<HomeNewsDigestBlockProps> = ({
     () => normalizeNewsHubConfig(newsHubConfig),
     [newsHubConfig]
   );
+  const hoverTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+    };
+  }, []);
+
+  const schedulePrefetch = useCallback((item: NbaNewsItem) => {
+    void import('./NewsReadingDrawer');
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+    }
+    hoverTimerRef.current = window.setTimeout(() => {
+      prefetchNewsSummaryClient(item);
+    }, 180);
+  }, []);
+
+  const cancelPrefetch = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  }, []);
 
   const teamIdByAbbr = useMemo(() => {
     const map = new Map<string, string>();
@@ -184,6 +211,9 @@ export const HomeNewsDigestBlock: React.FC<HomeNewsDigestBlockProps> = ({
           {/* Lead Highlight */}
           <article
             onClick={() => onSelectNewsItem?.(lead)}
+            onMouseEnter={() => schedulePrefetch(lead)}
+            onMouseLeave={cancelPrefetch}
+            onFocus={() => schedulePrefetch(lead)}
             role="button"
             tabIndex={0}
             onKeyDown={(e) => {
@@ -254,6 +284,9 @@ export const HomeNewsDigestBlock: React.FC<HomeNewsDigestBlockProps> = ({
                 <article
                   key={item.id}
                   onClick={() => onSelectNewsItem?.(item)}
+                  onMouseEnter={() => schedulePrefetch(item)}
+                  onMouseLeave={cancelPrefetch}
+                  onFocus={() => schedulePrefetch(item)}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {

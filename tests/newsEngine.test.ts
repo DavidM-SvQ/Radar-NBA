@@ -17,7 +17,9 @@ import {
   classifyExternalNewsCategory,
   classifyMilestoneRecordType,
   computeNewsSummary,
+  computePlayerHeadlineAverages,
   deduplicateAndRankNews,
+  extractEntitiesFromText,
   inferNewsRecordType,
   isGameRecapNewsItem,
   isItemUntranslatedEnglish,
@@ -866,6 +868,75 @@ describe('newsEngine — Central de Noticias NBA (Fase 34)', () => {
     expect(sanitizedMerged[0].translationSource).toBe('deterministic_es');
     expect(looksLikeEnglishHeadlineOrText(sanitizedMerged[0].headlineEs)).toBe(false);
     expect(sanitizedMerged[0].headlineEs).not.toContain('interested in trade talks');
+  });
+
+  it('computes real 2026-27 season averages from player.games, ignores unrelated external star hints, and names all-time triple-double leaderboards accurately', () => {
+    const bootstrapShapePlayer = {
+      id: '203076',
+      name: 'Anthony Davis',
+      teamId: '1610612744',
+      teamAbbr: 'GSW',
+      teamName: 'Golden State Warriors',
+      position: 'F-C',
+      games: [
+        { seasonLabel: '2026-27', points: 28, rebounds: 12, assists: 4, minutes: 35 },
+        { seasonLabel: '2026-27', points: 24, rebounds: 10, assists: 2, minutes: 33 },
+        { seasonLabel: '2025-26', points: 10, rebounds: 5, assists: 1, minutes: 20 },
+      ],
+    } as unknown as PlayerSummary;
+
+    const avg = computePlayerHeadlineAverages(bootstrapShapePlayer);
+    expect(avg.gamesPlayed).toBe(2);
+    expect(avg.ptsAvg).toBe(26);
+    expect(avg.rebAvg).toBe(11);
+    expect(avg.astAvg).toBe(3);
+
+    const zeroGamesPlayer = {
+      id: '999999',
+      name: 'Injured Rookie',
+      teamId: '1610612744',
+      teamAbbr: 'GSW',
+      teamName: 'Golden State Warriors',
+      position: 'G',
+      games: [],
+    } as unknown as PlayerSummary;
+    expect(computePlayerHeadlineAverages(zeroGamesPlayer).gamesPlayed).toBe(0);
+
+    const curryPlayer = {
+      id: '201939',
+      name: 'Stephen Curry',
+      teamId: '1610612744',
+      teamAbbr: 'GSW',
+      teamName: 'Golden State Warriors',
+      position: 'G',
+      games: [{ seasonLabel: '2026-27', points: 27, rebounds: 5, assists: 6, minutes: 34 }],
+    } as unknown as PlayerSummary;
+
+    const customCatalog = buildNewsCatalogContext(
+      [bootstrapShapePlayer, curryPlayer],
+      mockTeams
+    );
+    // ESPN metadata tags Stephen Curry even though the trade text only mentions Anthony Davis
+    const extracted = extractEntitiesFromText(
+      'Wizards trade Anthony Davis to Warriors for Draymond Green and picks',
+      customCatalog,
+      ['GSW', 'WAS'],
+      ['Stephen Curry', 'Anthony Davis']
+    );
+    const playerNames = extracted.entities.filter((e) => e.type === 'player').map((e) => e.name);
+    expect(playerNames).toContain('Anthony Davis');
+    expect(playerNames).not.toContain('Stephen Curry');
+
+    const jokicTdSynth = synthesizeDeterministicSpanishFromEnglish(
+      'NBA all-time triple-double leaders: Where Nikola Jokic ranks in NBA history',
+      'Nikola Jokic continues climbing the all-time NBA triple-doubles list.',
+      'breaking_news',
+      'ESPN NBA',
+      [{ type: 'player', id: '203999', name: 'Nikola Jokic', teamAbbr: 'DEN' }]
+    );
+    expect(jokicTdSynth.headlineEs.toLowerCase()).toContain('triples-dobles');
+    expect(jokicTdSynth.headlineEs).toContain('Nikola Jokic');
+    expect(jokicTdSynth.headlineEs).not.toContain('Actualidad NBA: última hora');
   });
 });
 

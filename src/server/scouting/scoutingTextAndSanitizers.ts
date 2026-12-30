@@ -481,10 +481,17 @@ export function sanitizeNarrativePayloadCourtDistances<T>(payload: T): T {
         next = sanitizeUnjustifiedHyperboleEs(next, sectionCtx);
       }
       if (
-        /\[[^\]]+\]|\(\s*pos(?:ici[oó]n)?\s*:/i.test(next) ||
+        /\[[^\]]+\]|\(\s*(?:pos(?:ici[oó]n)?|equipo)\s*:/i.test(next) ||
         /\b(?:ala-p[ií]vot|p[ií]vot|alero|escolta|base|interior|exterior)\b/i.test(next)
       ) {
         next = sanitizePlayerPositionClaimsEs(next);
+      }
+      if (
+        /\b(?:respaldad[oa]s?|secundad[oa]s?|escoltad[oa]s?|acompa[ñn]ad[oa]s?|flanquead[oa]s?|apoyad[oa]s?)\s+por\b|\bcon\s+el\s+(?:respaldo|apoyo)\s+de\b/i.test(
+          next
+        )
+      ) {
+        next = sanitizeCrossTeamTeammateConflationEs(next, undefined, sectionCtx);
       }
       if (/\b(?:AT&T\s+Center|Staples\s+Center|FTX\s+Arena|American\s?Airlines\s+Arena|Amway\s+Center|Pepsi\s+Center|Chesapeake\s+Energy\s+Arena|Vivint(?:\s+Smart\s+Home)?\s+Arena|Rocket\s+Mortgage\s+FieldHouse|Quicken\s+Loans\s+Arena|Bankers\s+Life\s+Fieldhouse|Air\s+Canada\s+Centre|Verizon\s+Center|Oracle\s+Arena|Philips\s+Arena|Talking\s+Stick\s+Resort\s+Arena)\b/i.test(next)) {
         next = sanitizeOutdatedNbaArenaNamesEs(next);
@@ -962,29 +969,45 @@ export function sanitizeUnjustifiedHyperboleEs(
 
 let cachedBiosArrayRef: any[] | null = null;
 let cachedOfficialPositionsByPlainName: Map<string, string> | null = null;
+let cachedOfficialTeamAbbrByPlainName: Map<string, string> | null = null;
 
-function getOfficialPlayerPositionsByPlainName(): Map<string, string> {
+function refreshOfficialBiosCaches(): void {
   try {
     const bios = readNbaBiosSnapshotFromDisk();
-    if (bios && bios === cachedBiosArrayRef && cachedOfficialPositionsByPlainName) {
-      return cachedOfficialPositionsByPlainName;
+    if (bios && bios === cachedBiosArrayRef && cachedOfficialPositionsByPlainName && cachedOfficialTeamAbbrByPlainName) {
+      return;
     }
-    const map = new Map<string, string>();
+    const posMap = new Map<string, string>();
+    const teamMap = new Map<string, string>();
     if (Array.isArray(bios)) {
       for (const b of bios) {
         const name = typeof b?.name === "string" ? b.name.trim() : "";
-        const pos = typeof b?.position === "string" ? b.position.toUpperCase().trim() : "";
-        if (!name || !pos) continue;
+        if (!name) continue;
         const key = normalizePlain(name);
-        if (key) map.set(key, pos);
+        if (!key) continue;
+        const pos = typeof b?.position === "string" ? b.position.toUpperCase().trim() : "";
+        if (pos) posMap.set(key, pos);
+        const teamAbbr = typeof b?.teamAbbr === "string" ? b.teamAbbr.toUpperCase().trim() : "";
+        if (teamAbbr) teamMap.set(key, teamAbbr);
       }
     }
     cachedBiosArrayRef = bios;
-    cachedOfficialPositionsByPlainName = map;
-    return map;
+    cachedOfficialPositionsByPlainName = posMap;
+    cachedOfficialTeamAbbrByPlainName = teamMap;
   } catch {
-    return cachedOfficialPositionsByPlainName || new Map<string, string>();
+    if (!cachedOfficialPositionsByPlainName) cachedOfficialPositionsByPlainName = new Map<string, string>();
+    if (!cachedOfficialTeamAbbrByPlainName) cachedOfficialTeamAbbrByPlainName = new Map<string, string>();
   }
+}
+
+function getOfficialPlayerPositionsByPlainName(): Map<string, string> {
+  refreshOfficialBiosCaches();
+  return cachedOfficialPositionsByPlainName || new Map<string, string>();
+}
+
+function getOfficialPlayerTeamAbbrByPlainName(): Map<string, string> {
+  refreshOfficialBiosCaches();
+  return cachedOfficialTeamAbbrByPlainName || new Map<string, string>();
 }
 
 export function formatOfficialPositionEs(pos?: string | null): string {
@@ -1064,13 +1087,13 @@ const DOSSIER_POS_BRACKET_RX = new RegExp(
   "gi"
 );
 const DOSSIER_POS_PAREN_RX = new RegExp(
-  `[ \\t]*\\(\\s*(?:(?:pos(?:ici[oó]n)?\\s*:\\s*)?${DOSSIER_POS_ROLE_TOKEN}\\s*\\(${DOSSIER_POS_CODE_TOKEN}\\)|pos(?:ici[oó]n)?\\s*:\\s*(?:${DOSSIER_POS_ROLE_TOKEN}|${DOSSIER_POS_CODE_TOKEN}))\\s*\\)`,
+  `[ \\t]*\\(\\s*(?:equipo\\s*:\\s*[A-Z]{2,3}(?:\\s*;\\s*(?:pos(?:ici[oó]n)?\\s*:\\s*)?(?:${DOSSIER_POS_ROLE_TOKEN}(?:\\s*\\(${DOSSIER_POS_CODE_TOKEN}\\))?|${DOSSIER_POS_CODE_TOKEN}))?|(?:pos(?:ici[oó]n)?\\s*:\\s*)?${DOSSIER_POS_ROLE_TOKEN}\\s*\\(${DOSSIER_POS_CODE_TOKEN}\\)|pos(?:ici[oó]n)?\\s*:\\s*(?:${DOSSIER_POS_ROLE_TOKEN}|${DOSSIER_POS_CODE_TOKEN}))\\s*\\)`,
   "gi"
 );
 
 export function stripDossierPositionBracketsEs(text: string): string {
   if (!text || typeof text !== "string") return text;
-  if (!text.includes("[") && !/\(\s*(?:pos(?:ici[oó]n)?\s*:|(?:base|escolta|alero|ala-p[ií]vot|p[ií]vot|exterior|interior))/i.test(text)) {
+  if (!text.includes("[") && !/\(\s*(?:(?:pos(?:ici[oó]n)?|equipo)\s*:|(?:base|escolta|alero|ala-p[ií]vot|p[ií]vot|exterior|interior))/i.test(text)) {
     return text;
   }
   const stripped = text
@@ -1171,6 +1194,272 @@ export function sanitizePlayerPositionClaimsEs(
   return out;
 }
 
+const NBA_TEAM_FULL_NAME_BY_ABBR: Record<string, string> = {
+  ATL: "Atlanta Hawks",
+  BOS: "Boston Celtics",
+  BKN: "Brooklyn Nets",
+  CHA: "Charlotte Hornets",
+  CHI: "Chicago Bulls",
+  CLE: "Cleveland Cavaliers",
+  DAL: "Dallas Mavericks",
+  DEN: "Denver Nuggets",
+  DET: "Detroit Pistons",
+  GSW: "Golden State Warriors",
+  HOU: "Houston Rockets",
+  IND: "Indiana Pacers",
+  LAC: "LA Clippers",
+  LAL: "Los Angeles Lakers",
+  MEM: "Memphis Grizzlies",
+  MIA: "Miami Heat",
+  MIL: "Milwaukee Bucks",
+  MIN: "Minnesota Timberwolves",
+  NOP: "New Orleans Pelicans",
+  NYK: "New York Knicks",
+  OKC: "Oklahoma City Thunder",
+  ORL: "Orlando Magic",
+  PHI: "Philadelphia 76ers",
+  PHX: "Phoenix Suns",
+  POR: "Portland Trail Blazers",
+  SAC: "Sacramento Kings",
+  SAS: "San Antonio Spurs",
+  TOR: "Toronto Raptors",
+  UTA: "Utah Jazz",
+  WAS: "Washington Wizards",
+};
+
+const NBA_TEAM_ALIAS_TO_ABBR: Array<[RegExp, string]> = [
+  [/\batlanta\s+hawks\b|\bhawks\b/i, "ATL"],
+  [/\bboston\s+celtics\b|\bceltics\b/i, "BOS"],
+  [/\bbrooklyn\s+nets\b|\bnets\b/i, "BKN"],
+  [/\bcharlotte\s+hornets\b|\bhornets\b/i, "CHA"],
+  [/\bchicago\s+bulls\b|\bbulls\b/i, "CHI"],
+  [/\bcleveland\s+cavaliers\b|\bcavaliers\b|\bcavs\b/i, "CLE"],
+  [/\bdallas\s+mavericks\b|\bmavericks\b|\bmavs\b/i, "DAL"],
+  [/\bdenver\s+nuggets\b|\bnuggets\b/i, "DEN"],
+  [/\bdetroit\s+pistons\b|\bpistons\b/i, "DET"],
+  [/\bgolden\s+state\s+warriors\b|\bwarriors\b/i, "GSW"],
+  [/\bhouston\s+rockets\b|\brockets\b/i, "HOU"],
+  [/\bindiana\s+pacers\b|\bpacers\b/i, "IND"],
+  [/\b(?:la|los\s+angeles)\s+clippers\b|\bclippers\b/i, "LAC"],
+  [/\b(?:la|los\s+angeles)\s+lakers\b|\blakers\b/i, "LAL"],
+  [/\bmemphis\s+grizzlies\b|\bgrizzlies\b/i, "MEM"],
+  [/\bmiami\s+heat\b|\bheat\b/i, "MIA"],
+  [/\bmilwaukee\s+bucks\b|\bbucks\b/i, "MIL"],
+  [/\bminnesota\s+timberwolves\b|\btimberwolves\b|\bwolves\b/i, "MIN"],
+  [/\bnew\s+orleans\s+pelicans\b|\bpelicans\b/i, "NOP"],
+  [/\bnew\s+york\s+knicks\b|\bknicks\b/i, "NYK"],
+  [/\boklahoma\s+city\s+thunder\b|\bthunder\b/i, "OKC"],
+  [/\borlando\s+magic\b|\bmagic\b/i, "ORL"],
+  [/\bphiladelphia\s+76ers\b|\b76ers\b|\bsixers\b/i, "PHI"],
+  [/\bphoenix\s+suns\b|\bsuns\b/i, "PHX"],
+  [/\bportland\s+trail\s+blazers\b|\btrail\s+blazers\b|\bblazers\b/i, "POR"],
+  [/\bsacramento\s+kings\b|\bkings\b/i, "SAC"],
+  [/\bsan\s+antonio\s+spurs\b|\bspurs\b/i, "SAS"],
+  [/\btoronto\s+raptors\b|\braptors\b/i, "TOR"],
+  [/\butah\s+jazz\b|\bjazz\b/i, "UTA"],
+  [/\bwashington\s+wizards\b|\bwizards\b/i, "WAS"],
+];
+
+function resolveTeamAbbrFromSnippet(snippet: string): string | null {
+  const clean = String(snippet || "").replace(/\*\*/g, "").trim();
+  if (!clean) return null;
+  for (const [rx, abbr] of NBA_TEAM_ALIAS_TO_ABBR) {
+    if (rx.test(clean)) return abbr;
+  }
+  const upper = clean.toUpperCase();
+  if (NBA_TEAM_FULL_NAME_BY_ABBR[upper]) return upper;
+  return null;
+}
+
+function extractMatchupSidesFromHeaderText(rawText?: string): { awayAbbr: string; homeAbbr: string } | null {
+  if (!rawText || typeof rawText !== "string") return null;
+  const plain = rawText.replace(/\*\*/g, "");
+  const scoreHeaderRx =
+    /([A-Z][A-Za-z0-9 .'-]{2,30}?)\s+(\d{2,3})\s*[-–—]\s*(\d{2,3})\s+([A-Z][A-Za-z0-9 .'-]{2,30}?)(?=\s*(?:—|–|\.|,|\n|$))/g;
+  let m: RegExpExecArray | null;
+  while ((m = scoreHeaderRx.exec(plain)) !== null) {
+    const awayAbbr = resolveTeamAbbrFromSnippet(m[1]);
+    const homeAbbr = resolveTeamAbbrFromSnippet(m[4]);
+    if (awayAbbr && homeAbbr && awayAbbr !== homeAbbr) {
+      return { awayAbbr, homeAbbr };
+    }
+  }
+  return null;
+}
+
+function extractVerifiedPlayerTeamsFromClause(
+  clause: string,
+  teamMap: Map<string, string>
+): Array<{ plainName: string; teamAbbr: string }> {
+  const cleaned = String(clause || "").replace(/\*\*/g, " ");
+  const rawTokens = cleaned.match(/[\p{L}\p{N}][\p{L}\p{N}.'-]*/gu) || [];
+  if (rawTokens.length < 2) return [];
+  const normTokens = rawTokens.map((t) => normalizePlain(t.replace(/^\.+|\.+$/g, "")));
+  const found: Array<{ plainName: string; teamAbbr: string }> = [];
+  for (let i = 0; i < normTokens.length; i++) {
+    let matched = false;
+    for (const span of [3, 2]) {
+      if (i + span > normTokens.length) continue;
+      const slice = normTokens.slice(i, i + span);
+      if (slice.some((tok) => !tok)) continue;
+      const candidate = slice.join(" ");
+      const teamAbbr = teamMap.get(candidate);
+      if (teamAbbr) {
+        found.push({ plainName: candidate, teamAbbr });
+        i += span - 1;
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+  }
+  return found;
+}
+
+function isTrueSentencePeriod(text: string, dotIdx: number): boolean {
+  const ch = text[dotIdx];
+  if (ch === "!" || ch === "?" || ch === ";") return true;
+  if (ch !== ".") return false;
+  const prev = dotIdx > 0 ? text[dotIdx - 1] : "";
+  const next = dotIdx + 1 < text.length ? text[dotIdx + 1] : "";
+  if (/\d/.test(prev) && /\d/.test(next)) return false;
+  const before = text.slice(Math.max(0, dotIdx - 6), dotIdx);
+  if (/(?:^|\s|\*\*)(?:Jr|Sr|Dr|St|Mr|Mrs|Ms|[A-Z])$/i.test(before)) return false;
+  if (next && !/[\s*"'»)\]]/.test(next)) return false;
+  return true;
+}
+
+const CROSS_TEAM_SUPPORT_FAST_RX =
+  /\b(?:respaldad[oa]s?|secundad[oa]s?|escoltad[oa]s?|acompa[ñn]ad[oa]s?|flanquead[oa]s?|apoyad[oa]s?)\s+por\b|\bcon\s+el\s+(?:respaldo|apoyo)\s+de\b/i;
+
+const CROSS_TEAM_SUPPORT_CONNECTOR_RX =
+  /(?:,\s*|\s+)(?:(?:muy\s+|bien\s+)?(?:respaldad[oa]s?|secundad[oa]s?|escoltad[oa]s?|acompa[ñn]ad[oa]s?|flanquead[oa]s?|apoyad[oa]s?)\s+por|con\s+el\s+(?:respaldo|apoyo)\s+de)\s+/gi;
+
+export function sanitizeCrossTeamTeammateConflationEs(
+  text: string,
+  playerTeamMap?: Map<string, string>,
+  sectionContext?: string
+): string {
+  if (!text || typeof text !== "string" || !CROSS_TEAM_SUPPORT_FAST_RX.test(text)) {
+    return text;
+  }
+  const teamMap = playerTeamMap ?? getOfficialPlayerTeamAbbrByPlainName();
+  if (!teamMap || teamMap.size === 0) return text;
+
+  const ctxSides = extractMatchupSidesFromHeaderText(sectionContext);
+
+  const sanitizeParagraph = (para: string): string => {
+    if (!CROSS_TEAM_SUPPORT_FAST_RX.test(para)) return para;
+    const paraSides = extractMatchupSidesFromHeaderText(para) || ctxSides;
+    let out = para;
+    let searchFrom = 0;
+
+    for (let guard = 0; guard < 6; guard++) {
+      CROSS_TEAM_SUPPORT_CONNECTOR_RX.lastIndex = searchFrom;
+      const m = CROSS_TEAM_SUPPORT_CONNECTOR_RX.exec(out);
+      if (!m) break;
+
+      const connStart = m.index;
+      const connEnd = m.index + m[0].length;
+
+      let sentStart = 0;
+      for (let i = connStart - 1; i >= 0; i--) {
+        if (isTrueSentencePeriod(out, i)) {
+          sentStart = i + 1;
+          while (sentStart < connStart && /[\s*"'»)\]]/.test(out[sentStart])) sentStart++;
+          break;
+        }
+      }
+
+      let sentEnd = out.length;
+      for (let i = connEnd; i < out.length; i++) {
+        if (isTrueSentencePeriod(out, i)) {
+          sentEnd = i;
+          break;
+        }
+      }
+
+      const leadPart = out.slice(sentStart, connStart);
+      const tailPart = out.slice(connEnd, sentEnd);
+      const leadPlayers = extractVerifiedPlayerTeamsFromClause(leadPart, teamMap);
+      const tailPlayers = extractVerifiedPlayerTeamsFromClause(tailPart, teamMap);
+
+      if (leadPlayers.length === 0 || tailPlayers.length === 0) {
+        searchFrom = connEnd;
+        continue;
+      }
+
+      const subjectTeam = leadPlayers[leadPlayers.length - 1].teamAbbr;
+      const tailTeams = new Set(tailPlayers.map((p) => p.teamAbbr));
+      if (tailTeams.size !== 1) {
+        searchFrom = connEnd;
+        continue;
+      }
+      const oppTeam = tailPlayers[0].teamAbbr;
+      if (!oppTeam || oppTeam === subjectTeam) {
+        searchFrom = connEnd;
+        continue;
+      }
+
+      // Trade-safety guard: when the matchup teams are known, only rewrite if both teams belong to this game.
+      if (paraSides) {
+        const gameTeams = new Set([paraSides.awayAbbr, paraSides.homeAbbr]);
+        if (!gameTeams.has(subjectTeam) || !gameTeams.has(oppTeam)) {
+          searchFrom = connEnd;
+          continue;
+        }
+      }
+
+      let fixedLead = leadPart;
+      if (paraSides) {
+        if (subjectTeam === paraSides.awayAbbr) {
+          fixedLead = fixedLead.replace(/\blocal(es)?\b/gi, (tok, plural, offset, full) => {
+            const before = full.slice(Math.max(0, offset - 22), offset);
+            if (/\b(?:ante|contra|frente\s+a|sobre|en\s+(?:pista|cancha|casa|territorio)|defensa)\b/i.test(before)) {
+              return tok;
+            }
+            const repl = plural ? "visitantes" : "visitante";
+            return /^[A-Z]/.test(tok) ? repl.charAt(0).toUpperCase() + repl.slice(1) : repl;
+          });
+        } else if (subjectTeam === paraSides.homeAbbr) {
+          fixedLead = fixedLead.replace(/\bvisitante(s)?\b/gi, (tok, plural, offset, full) => {
+            const before = full.slice(Math.max(0, offset - 22), offset);
+            if (/\b(?:ante|contra|frente\s+a|sobre|defensa)\b/i.test(before)) {
+              return tok;
+            }
+            const repl = plural ? "locales" : "local";
+            return /^[A-Z]/.test(tok) ? repl.charAt(0).toUpperCase() + repl.slice(1) : repl;
+          });
+        }
+      }
+
+      const sidePhrase = paraSides
+        ? oppTeam === paraSides.awayAbbr
+          ? "en el bando visitante"
+          : oppTeam === paraSides.homeAbbr
+          ? "en el bando local"
+          : "en el bando rival"
+        : "en el bando rival";
+      const oppFullName = NBA_TEAM_FULL_NAME_BY_ABBR[oppTeam] || oppTeam;
+      const usesBold = leadPart.includes("**") || tailPart.includes("**");
+      const teamParen = oppFullName ? (usesBold ? ` (**${oppFullName}**)` : ` (${oppFullName})`) : "";
+      const isPluralTail = tailPlayers.length >= 2 || /^(?:los|las)\s+/i.test(tailPart.trim());
+      const verb = isPluralTail ? "destacaron" : "destacó";
+      const replacement = `${fixedLead}; ${sidePhrase}${teamParen}, ${verb} ${tailPart}`;
+
+      out = out.slice(0, sentStart) + replacement + out.slice(sentEnd);
+      searchFrom = sentStart + replacement.length;
+    }
+
+    return out;
+  };
+
+  return text
+    .split(/(\n{2,})/)
+    .map((chunk, idx) => (idx % 2 === 1 ? chunk : sanitizeParagraph(chunk)))
+    .join("");
+}
+
 const OUTDATED_NBA_ARENA_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\bAT&T\s+Center\b/gi, "Frost Bank Center"],
   [/\bStaples\s+Center\b/gi, "Crypto.com Arena"],
@@ -1244,18 +1533,22 @@ export function sanitizeEditorialSpanishGrammar(
     return phrase;
   };
   const cleaned = sanitizeOutdatedNbaArenaNamesEs(
-    sanitizePlayerPositionClaimsEs(
-      sanitizeUnjustifiedHyperboleEs(
-        sanitizeFalseDoubleTripleDoubleClaims(
-          sanitizeUnverifiedDefendingChampionClaims(
-            sanitizeInconsistentParentheticalMarginScores(
-              sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
-            ),
-            championCtx
-          )
-        ),
-        championCtx?.sectionContext
-      )
+    sanitizeCrossTeamTeammateConflationEs(
+      sanitizePlayerPositionClaimsEs(
+        sanitizeUnjustifiedHyperboleEs(
+          sanitizeFalseDoubleTripleDoubleClaims(
+            sanitizeUnverifiedDefendingChampionClaims(
+              sanitizeInconsistentParentheticalMarginScores(
+                sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
+              ),
+              championCtx
+            )
+          ),
+          championCtx?.sectionContext
+        )
+      ),
+      undefined,
+      championCtx?.sectionContext
     )
   );
   return cleaned
@@ -2473,3 +2766,157 @@ export function computeGameTacticalProfile(report: any) {
     defensiveDuels: Array.isArray(report.pbpHighlights?.defensiveDuels) ? report.pbpHighlights.defensiveDuels.slice(0, 6) : [],
   };
 }
+
+function tryExtractJsonObject(raw: string): any | null {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return null;
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const candidates = [unfenced];
+  const firstBrace = unfenced.indexOf("{");
+  const lastBrace = unfenced.lastIndexOf("}");
+  if (firstBrace >= 0 && lastBrace > firstBrace && (firstBrace > 0 || lastBrace < unfenced.length - 1)) {
+    candidates.push(unfenced.slice(firstBrace, lastBrace + 1));
+  }
+  for (const cand of candidates) {
+    try {
+      const parsed = JSON.parse(cand);
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
+/**
+ * Parses a dedicated Panorama response returned as structured JSON `{ games: [{ eventId, text }] }`,
+ * normalizing each entry to a single cohesive paragraph in exact matchup order with canonical
+ * `**Away Score-Score Home.** ` lead-in. Transparently falls back to legacy `===PANORAMA===` text
+ * if the model returned delimited plain text instead of JSON.
+ */
+export function parseStructuredPanoramaResponse(
+  raw: string,
+  panGames: Array<{
+    eventId: string;
+    away: { name: string; abbr?: string; score: number };
+    home: { name: string; abbr?: string; score: number };
+  }>
+): { body: string; usedJson: boolean; matchedCount: number } {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return { body: "", usedJson: false, matchedCount: 0 };
+
+  const json = tryExtractJsonObject(trimmed);
+  const rawGames = Array.isArray(json?.games)
+    ? json.games
+    : Array.isArray(json?.partidos)
+    ? json.partidos
+    : null;
+
+  if (rawGames && rawGames.length > 0 && Array.isArray(panGames) && panGames.length > 0) {
+    const byEventId = new Map<string, string>();
+    const unmatchedTexts: string[] = [];
+    const expectedIds = new Set(panGames.map((g) => String(g.eventId).trim()));
+
+    for (const item of rawGames) {
+      const rawText = String(item?.text ?? item?.texto ?? item?.summary ?? "").trim();
+      if (!rawText) continue;
+      // Flatten accidental line breaks inside a single game mini-chronicle into clean spaces
+      const cleanOnePara = rawText.replace(/\s*\n+\s*/g, " ").replace(/\s{2,}/g, " ").trim();
+      const eid = String(item?.eventId ?? item?.event_id ?? item?.id ?? "").trim();
+      if (eid && expectedIds.has(eid) && !byEventId.has(eid)) {
+        byEventId.set(eid, cleanOnePara);
+      } else {
+        unmatchedTexts.push(cleanOnePara);
+      }
+    }
+
+    const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const orderedParagraphs: string[] = [];
+    let fallbackCursor = 0;
+
+    for (const m of panGames) {
+      const eid = String(m.eventId).trim();
+      let text = byEventId.get(eid) || "";
+      if (!text && fallbackCursor < unmatchedTexts.length) {
+        text = unmatchedTexts[fallbackCursor++];
+      }
+      if (!text || text.length < 40) continue;
+
+      const canonicalHeader = `**${m.away.name} ${m.away.score}-${m.home.score} ${m.home.name}.**`;
+      const startsWithScoreHeader = new RegExp(
+        `^(?:\\*\\*)?\\s*(?:${escapeRx(m.away.name)}|${escapeRx(m.home.name)}|${escapeRx(m.away.abbr || "")}|${escapeRx(m.home.abbr || "")})[^.\\n]{0,40}\\b(?:${m.away.score}\\s*[-–—]\\s*${m.home.score}|${m.home.score}\\s*[-–—]\\s*${m.away.score})\\b`,
+        "i"
+      ).test(text);
+      if (!startsWithScoreHeader) {
+        text = `${canonicalHeader} ${text}`;
+      }
+      orderedParagraphs.push(text);
+    }
+
+    if (orderedParagraphs.length > 0) {
+      return {
+        body: orderedParagraphs.join("\n\n").trim(),
+        usedJson: true,
+        matchedCount: orderedParagraphs.length,
+      };
+    }
+  }
+
+  // Fallback to legacy delimited ===PANORAMA=== text parsing
+  const panParsed = parseDelimitedSections(trimmed, ["PANORAMA"]);
+  const bodyRaw = (panParsed.PANORAMA || cleanSectionText(trimmed))
+    .replace(/^={2,}\s*PANORAMA\s*={2,}\s*/i, "")
+    .trim();
+  return {
+    body: bodyRaw,
+    usedJson: false,
+    matchedCount: bodyRaw ? bodyRaw.split(/\n{2,}/).filter(Boolean).length : 0,
+  };
+}
+
+/**
+ * Parses a focus-chapter expansion response returned as structured JSON `{ paragraphs: string[] }`,
+ * transparently falling back to legacy `===FOCO===` delimited text if needed.
+ */
+export function parseStructuredFocusResponse(raw: string): { body: string; usedJson: boolean } {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return { body: "", usedJson: false };
+
+  const json = tryExtractJsonObject(trimmed);
+  const rawParas = Array.isArray(json?.paragraphs)
+    ? json.paragraphs
+    : Array.isArray(json?.parrafos)
+    ? json.parrafos
+    : null;
+
+  if (rawParas && rawParas.length > 0) {
+    const cleanParas = rawParas
+      .map((p: any) =>
+        String(p || "")
+          .replace(/\s*\n+\s*/g, " ")
+          .replace(/\s{2,}/g, " ")
+          .trim()
+      )
+      .filter((p: string) => p.length >= 25);
+    if (cleanParas.length > 0) {
+      return {
+        body: cleanParas.join("\n\n"),
+        usedJson: true,
+      };
+    }
+  }
+
+  const parsedFocus = parseDelimitedSections(trimmed, ["FOCO"]);
+  let bodyRaw = (parsedFocus.FOCO || cleanSectionText(trimmed))
+    .replace(/^={2,}\s*FOCO\s*={2,}\s*/i, "")
+    .trim();
+  if (!bodyRaw.includes("\n\n") && bodyRaw.includes("\n")) {
+    const lines = bodyRaw.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (lines.length >= 2) bodyRaw = lines.join("\n\n");
+  }
+  return { body: bodyRaw, usedJson: false };
+}
+

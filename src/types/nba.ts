@@ -3953,6 +3953,8 @@ export interface NbaNewsItem {
   detailedSummaryEs?: string;
   whyItMattersEs?: string;
   bulletsEs?: string[];
+  listTitleEs?: string;
+  listItemsEs?: string[];
   rawHeadlineEn?: string;
   rawDescriptionEn?: string;
   translationSource: 'gemini_ai' | 'native_es' | 'deterministic_es';

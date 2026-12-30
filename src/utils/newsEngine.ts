@@ -318,6 +318,65 @@ export function parseRssFeedXml(xml: string): RawRssItem[] {
   return items;
 }
 
+export interface PlayerHeadlineAverages {
+  gamesPlayed: number;
+  ptsAvg: number;
+  rebAvg: number;
+  astAvg: number;
+  minutesAvg: number;
+}
+
+/**
+ * Computes real season averages from PlayerSummary.games (prioritizing active 2026-27 games),
+ * falling back to pre-populated ptsAvg/rebAvg/astAvg fields when present (e.g. unit mocks).
+ */
+export function computePlayerHeadlineAverages(
+  player: PlayerSummary | null | undefined
+): PlayerHeadlineAverages {
+  if (!player) {
+    return { gamesPlayed: 0, ptsAvg: 0, rebAvg: 0, astAvg: 0, minutesAvg: 0 };
+  }
+  const allGames = Array.isArray(player.games) ? player.games : [];
+  if (allGames.length > 0) {
+    const games27 = allGames.filter((g) => g.seasonLabel === "2026-27");
+    const pool = games27.length > 0 ? games27 : allGames;
+    let pts = 0;
+    let reb = 0;
+    let ast = 0;
+    let min = 0;
+    for (const g of pool) {
+      pts += Number(g.points) || 0;
+      reb += Number(g.rebounds) || 0;
+      ast += Number(g.assists) || 0;
+      min += Number(g.minutes) || 0;
+    }
+    const n = pool.length;
+    return {
+      gamesPlayed: n,
+      ptsAvg: pts / n,
+      rebAvg: reb / n,
+      astAvg: ast / n,
+      minutesAvg: min / n,
+    };
+  }
+  const hasExplicit =
+    typeof player.ptsAvg === "number" ||
+    typeof player.rebAvg === "number" ||
+    typeof player.astAvg === "number";
+  return {
+    gamesPlayed:
+      typeof player.gamesPlayed === "number"
+        ? player.gamesPlayed
+        : hasExplicit && ((player.ptsAvg || 0) > 0 || (player.minutesAvg || 0) > 0)
+        ? 1
+        : 0,
+    ptsAvg: Number(player.ptsAvg) || 0,
+    rebAvg: Number(player.rebAvg) || 0,
+    astAvg: Number(player.astAvg) || 0,
+    minutesAvg: Number(player.minutesAvg) || 0,
+  };
+}
+
 export function buildNewsCatalogContext(
   players: PlayerSummary[] = [],
   teams: TeamSummary[] = []
@@ -352,6 +411,7 @@ export function buildNewsCatalogContext(
 
   const playerByNormName = new Map<string, PlayerSummary>();
   const playerById = new Map<string, PlayerSummary>();
+  const playerScoreMap = new Map<string, number>();
   for (const p of players) {
     if (!p?.id || !p?.name) continue;
     playerById.set(p.id, p);
@@ -359,17 +419,17 @@ export function buildNewsCatalogContext(
     if (norm && !playerByNormName.has(norm)) {
       playerByNormName.set(norm, p);
     }
+    const avg = computePlayerHeadlineAverages(p);
+    playerScoreMap.set(p.id, avg.ptsAvg * 1.4 + avg.minutesAvg);
   }
 
   const topPlayers = [...players]
     .filter((p) => p.name && p.name.length >= 6)
     .sort(
       (a, b) =>
-        (b.ptsAvg || 0) * 1.4 +
-        (b.minutesAvg || 0) -
-        ((a.ptsAvg || 0) * 1.4 + (a.minutesAvg || 0))
+        (playerScoreMap.get(b.id) || 0) - (playerScoreMap.get(a.id) || 0)
     )
-    .slice(0, 320);
+    .slice(0, 360);
 
   return {
     teamByAbbr,
@@ -423,36 +483,70 @@ export function extractEntitiesFromText(
     if (p.teamAbbr) addTeam(p.teamAbbr);
   };
 
-  for (const hint of extraTeamHints) {
-    const abbr = resolveTeamAbbr({ abbr: hint, text: hint });
-    if (abbr) addTeam(abbr);
-  }
-
-  for (const hint of extraPlayerHints) {
-    const normHint = normalizeTextKey(hint);
-    const p = catalog.playerByNormName.get(normHint);
-    if (p) addPlayer(p);
-  }
-
-  // Match team names / nicknames in text
-  for (const entry of catalog.teamNameIndex) {
-    if (teamSet.size >= 4) break;
-    if (entry.needle.length < 4) continue;
-    if (norm.includes(` ${entry.needle} `)) {
-      addTeam(entry.abbr);
-    }
-  }
-
-  // Match players from top catalog
+  // 1. Match players explicitly mentioned in the actual headline/description FIRST
+  // (avoids unrelated franchise stars tagged in external metadata overriding the real subject)
   let matchedPlayers = 0;
+  const matchedInTextPlayers: PlayerSummary[] = [];
   for (const p of catalog.topPlayers) {
     if (matchedPlayers >= 4) break;
     const pNorm = normalizeTextKey(p.name);
     if (!pNorm || !pNorm.includes(" ")) continue;
     if (norm.includes(` ${pNorm} `)) {
+      matchedInTextPlayers.push(p);
+      matchedPlayers += 1;
+    }
+  }
+  // Order players by appearance position in the text (so headline protagonist comes first)
+  matchedInTextPlayers.sort((a, b) => {
+    const posA = norm.indexOf(` ${normalizeTextKey(a.name)} `);
+    const posB = norm.indexOf(` ${normalizeTextKey(b.name)} `);
+    return posA - posB;
+  });
+  for (const p of matchedInTextPlayers) {
+    addPlayer(p);
+  }
+
+  // 2. External player hints (e.g. ESPN athlete tags): only accept if their surname/name
+  // actually appears in the headline/description, OR as fallback if no player matched in text
+  for (const hint of extraPlayerHints) {
+    if (matchedPlayers >= 4) break;
+    const normHint = normalizeTextKey(hint);
+    if (!normHint) continue;
+    const p = catalog.playerByNormName.get(normHint);
+    if (!p) continue;
+    const parts = normHint.split(" ").filter((w) => w.length >= 3);
+    const lastName = parts[parts.length - 1] || "";
+    const mentionedInText =
+      norm.includes(` ${normHint} `) ||
+      (lastName.length >= 4 && norm.includes(` ${lastName} `));
+    if (mentionedInText || matchedPlayers === 0) {
       addPlayer(p);
       matchedPlayers += 1;
     }
+  }
+
+  // 3. Match team names / nicknames explicitly in text, ordered by appearance
+  const matchedTeams: Array<{ abbr: string; pos: number }> = [];
+  const seenTeamInText = new Set<string>();
+  for (const entry of catalog.teamNameIndex) {
+    if (entry.needle.length < 4) continue;
+    const pos = norm.indexOf(` ${entry.needle} `);
+    if (pos !== -1 && !seenTeamInText.has(entry.abbr)) {
+      seenTeamInText.add(entry.abbr);
+      matchedTeams.push({ abbr: entry.abbr, pos });
+    }
+  }
+  matchedTeams.sort((a, b) => a.pos - b.pos);
+  for (const entry of matchedTeams) {
+    if (teamSet.size >= 4) break;
+    addTeam(entry.abbr);
+  }
+
+  // 4. External team hints only if room remains and relevant
+  for (const hint of extraTeamHints) {
+    if (teamSet.size >= 4) break;
+    const abbr = resolveTeamAbbr({ abbr: hint, text: hint });
+    if (abbr) addTeam(abbr);
   }
 
   // Keep players before teams for editorial scanability
@@ -717,104 +811,141 @@ export function synthesizeDeterministicSpanishFromEnglish(
       ? `${primaryPlayer} y ${primaryTeam}`
       : primaryPlayer || (secondaryTeam ? `${primaryTeam} y ${secondaryTeam}` : primaryTeam) || "la actualidad de la NBA";
 
+  const isAllTimeTripleDouble =
+    /\btriple doubles?\b/.test(normHead) &&
+    /\b(all time|history|historic|most|leaders?|list|ranking|passes|passed|ties|tied)\b/.test(normHead);
+  const isPowerRanking = /\bpower rankings?\b/.test(normHead);
+  const isAllTimeList =
+    /\b(all time|nba history|most .* in nba history|leaderboard|top \d+|rankings?)\b/.test(normHead);
+  const isTradeGrades = /\btrade grades?\b/.test(normHead);
+  const isMvpRace = /\bmvp\b/.test(normHead) && /\b(race|ladder|award|candidate|odds|favorite)\b/.test(normHead);
+  const isAllStar = /\ball star\b/.test(normHead);
+
   let headlineEs = "";
-  switch (category) {
-    case "injury": {
-      const isOut = /\b(out|ruled out|miss|surgery|torn|sidelined|indefinitely)\b/.test(normHead);
-      const isReturn = /\b(return|cleared|available|nearing|back)\b/.test(normHead);
-      if (primaryPlayer && primaryTeam) {
-        headlineEs = isReturn
-          ? `Parte médico en ${primaryTeam}: evolución positiva de ${primaryPlayer}`
-          : isOut
-          ? `Parte médico en ${primaryTeam}: situación de baja de ${primaryPlayer}`
-          : `Parte médico en ${primaryTeam}: novedad física sobre ${primaryPlayer}`;
-      } else if (primaryPlayer) {
-        headlineEs = isReturn
-          ? `Parte médico NBA: evolución y regreso de ${primaryPlayer}`
-          : `Parte médico NBA: actualización sobre la lesión de ${primaryPlayer}`;
-      } else if (primaryTeam) {
-        headlineEs = `Parte médico en ${primaryTeam}: novedades en la enfermería`;
-      } else {
-        headlineEs = `Parte médico NBA: últimas novedades físicas en la liga`;
+  if (isAllTimeTripleDouble) {
+    headlineEs = primaryPlayer
+      ? `Triples-dobles en la historia de la NBA: ${primaryPlayer} y la clasificación histórica`
+      : `Clasificación histórica de triples-dobles en la NBA`;
+  } else if (isTradeGrades) {
+    headlineEs =
+      primaryTeam && secondaryTeam
+        ? `Notas del traspaso entre ${primaryTeam} y ${secondaryTeam}${primaryPlayer ? ` por ${primaryPlayer}` : ""}`
+        : primaryPlayer
+        ? `Valoración y notas del traspaso de ${primaryPlayer}`
+        : `Notas y análisis de los traspasos en la NBA`;
+  } else if (isPowerRanking) {
+    headlineEs = primaryTeam
+      ? `Power Rankings NBA: dónde se sitúa ${primaryTeam} en la clasificación`
+      : `Power Rankings NBA: así queda la clasificación de equipos`;
+  } else if (isMvpRace) {
+    headlineEs = primaryPlayer
+      ? `Carrera por el MVP NBA: el momento de ${primaryPlayer} y sus rivales`
+      : `Carrera por el MVP de la NBA: últimos movimientos en la clasificación`;
+  } else if (isAllStar && /\b(roster|voting|votes|starters|reserves|picks|selections|ballot)\b/.test(normHead)) {
+    headlineEs = primaryPlayer
+      ? `All-Star NBA: votaciones y selección con protagonismo de ${primaryPlayer}`
+      : `All-Star NBA: votaciones, titulares y convocatorias`;
+  } else if (isAllTimeList && primaryPlayer) {
+    headlineEs = `Récords históricos NBA: ${primaryPlayer} escala en la clasificación`;
+  } else {
+    switch (category) {
+      case "injury": {
+        const isOut = /\b(out|ruled out|miss|surgery|torn|sidelined|indefinitely)\b/.test(normHead);
+        const isReturn = /\b(return|cleared|available|nearing|back)\b/.test(normHead);
+        if (primaryPlayer && primaryTeam) {
+          headlineEs = isReturn
+            ? `Parte médico en ${primaryTeam}: evolución positiva de ${primaryPlayer}`
+            : isOut
+            ? `Parte médico en ${primaryTeam}: situación de baja de ${primaryPlayer}`
+            : `Parte médico en ${primaryTeam}: novedad física sobre ${primaryPlayer}`;
+        } else if (primaryPlayer) {
+          headlineEs = isReturn
+            ? `Parte médico NBA: evolución y regreso de ${primaryPlayer}`
+            : `Parte médico NBA: actualización sobre la lesión de ${primaryPlayer}`;
+        } else if (primaryTeam) {
+          headlineEs = `Parte médico en ${primaryTeam}: novedades en la enfermería`;
+        } else {
+          headlineEs = `Parte médico NBA: últimas novedades físicas en la liga`;
+        }
+        break;
       }
-      break;
-    }
-    case "trade_market": {
-      const isTrade = /\b(trade|traded|blockbuster|deal|swap)\b/.test(normHead);
-      const isSign = /\b(sign|signed|signing|contract|extension|extend|two way|g league)\b/.test(normHead);
-      const isWaive = /\b(waive|waived|buyout|release)\b/.test(normHead);
-      if (isTrade && primaryTeam && secondaryTeam) {
+      case "trade_market": {
+        const isTrade = /\b(trade|traded|blockbuster|deal|swap)\b/.test(normHead);
+        const isSign = /\b(sign|signed|signing|contract|extension|extend|two way|g league)\b/.test(normHead);
+        const isWaive = /\b(waive|waived|buyout|release)\b/.test(normHead);
+        if (isTrade && primaryTeam && secondaryTeam) {
+          headlineEs = primaryPlayer
+            ? `Mercado NBA: traspaso entre ${primaryTeam} y ${secondaryTeam} con ${primaryPlayer}`
+            : `Mercado NBA: operación de traspaso entre ${primaryTeam} y ${secondaryTeam}`;
+        } else if (isWaive && primaryPlayer) {
+          headlineEs = primaryTeam
+            ? `Mercado NBA: ${primaryTeam} decide sobre el futuro de ${primaryPlayer}`
+            : `Mercado NBA: movimiento de corte y mercado en torno a ${primaryPlayer}`;
+        } else if (isSign && primaryPlayer) {
+          headlineEs = primaryTeam
+            ? `Mercado NBA: movimiento contractual de ${primaryTeam} con ${primaryPlayer}`
+            : `Mercado NBA: novedad contractual en torno a ${primaryPlayer}`;
+        } else {
+          headlineEs = `Mercado NBA: últimos movimientos en torno a ${subjectLabel}`;
+        }
+        break;
+      }
+      case "rumor": {
+        if (primaryPlayer && primaryTeam) {
+          headlineEs = `Rumores NBA: escenario de mercado en ${primaryTeam} con ${primaryPlayer}`;
+        } else if (primaryTeam && secondaryTeam) {
+          headlineEs = `Rumores NBA: movimientos de despachos entre ${primaryTeam} y ${secondaryTeam}`;
+        } else if (primaryTeam) {
+          headlineEs = `Rumores NBA: movimiento de despachos y planes de ${primaryTeam}`;
+        } else if (primaryPlayer) {
+          headlineEs = `Rumores NBA: seguimiento de mercado en torno a ${primaryPlayer}`;
+        } else {
+          headlineEs = `Rumores NBA: últimos movimientos y sondeos de despachos en la liga`;
+        }
+        break;
+      }
+      case "coaching_league": {
+        const isFine = /\b(fined|fine|suspended|suspension)\b/.test(normHead);
+        const isCoach = /\b(coach|coaching|fired|hired|front office|president|general manager)\b/.test(normHead);
+        if (isFine && primaryPlayer) {
+          headlineEs = `Liga NBA: sanción disciplinaria con protagonismo de ${primaryPlayer}`;
+        } else if (isCoach && primaryTeam) {
+          headlineEs = `Banquillos y despachos en ${primaryTeam}: novedad institucional`;
+        } else if (primaryTeam) {
+          headlineEs = `Liga NBA: novedad institucional vinculada a ${primaryTeam}`;
+        } else {
+          headlineEs = `Liga NBA: actualidad institucional, normativa y banquillos`;
+        }
+        break;
+      }
+      case "milestone": {
         headlineEs = primaryPlayer
-          ? `Mercado NBA: movimiento entre ${primaryTeam} y ${secondaryTeam} con ${primaryPlayer}`
-          : `Mercado NBA: operación de traspaso entre ${primaryTeam} y ${secondaryTeam}`;
-      } else if (isWaive && primaryPlayer) {
-        headlineEs = primaryTeam
-          ? `Mercado NBA: ${primaryTeam} decide sobre el futuro de ${primaryPlayer}`
-          : `Mercado NBA: movimiento de corte y mercado en torno a ${primaryPlayer}`;
-      } else if (isSign && primaryPlayer) {
-        headlineEs = primaryTeam
-          ? `Mercado NBA: movimiento contractual de ${primaryTeam} con ${primaryPlayer}`
-          : `Mercado NBA: novedad contractual en torno a ${primaryPlayer}`;
-      } else {
-        headlineEs = `Mercado NBA: últimos movimientos en torno a ${subjectLabel}`;
+          ? `Récord NBA: marca destacada firmada por ${primaryPlayer}`
+          : `Récord NBA: hito destacado en la jornada de la liga`;
+        break;
       }
-      break;
-    }
-    case "rumor": {
-      if (primaryPlayer && primaryTeam) {
-        headlineEs = `Rumores NBA: escenario de mercado en ${primaryTeam} con ${primaryPlayer}`;
-      } else if (primaryTeam && secondaryTeam) {
-        headlineEs = `Rumores NBA: movimientos de despachos entre ${primaryTeam} y ${secondaryTeam}`;
-      } else if (primaryTeam) {
-        headlineEs = `Rumores NBA: movimiento de despachos y planes de ${primaryTeam}`;
-      } else if (primaryPlayer) {
-        headlineEs = `Rumores NBA: seguimiento de mercado en torno a ${primaryPlayer}`;
-      } else {
-        headlineEs = `Rumores NBA: últimos movimientos y sondeos de despachos en la liga`;
+      case "preview": {
+        headlineEs =
+          primaryTeam && secondaryTeam
+            ? `Previa NBA: claves del duelo entre ${primaryTeam} y ${secondaryTeam}`
+            : `Previa NBA: análisis previo en torno a ${subjectLabel}`;
+        break;
       }
-      break;
-    }
-    case "coaching_league": {
-      const isFine = /\b(fined|fine|suspended|suspension)\b/.test(normHead);
-      const isCoach = /\b(coach|coaching|fired|hired|front office|president|general manager)\b/.test(normHead);
-      if (isFine && primaryPlayer) {
-        headlineEs = `Liga NBA: sanción disciplinaria con protagonismo de ${primaryPlayer}`;
-      } else if (isCoach && primaryTeam) {
-        headlineEs = `Banquillos y despachos en ${primaryTeam}: novedad institucional`;
-      } else if (primaryTeam) {
-        headlineEs = `Liga NBA: novedad institucional vinculada a ${primaryTeam}`;
-      } else {
-        headlineEs = `Liga NBA: actualidad institucional, normativa y banquillos`;
+      case "breaking_news":
+      default: {
+        if (primaryPlayer && primaryTeam) {
+          headlineEs = `Actualidad de ${primaryTeam}: novedades en torno a ${primaryPlayer}`;
+        } else if (primaryTeam && secondaryTeam) {
+          headlineEs = `Actualidad NBA: foco en ${primaryTeam} y ${secondaryTeam}`;
+        } else if (primaryTeam) {
+          headlineEs = `Actualidad en ${primaryTeam}: última hora de la franquicia`;
+        } else if (primaryPlayer) {
+          headlineEs = `Actualidad NBA: última hora sobre ${primaryPlayer}`;
+        } else {
+          headlineEs = `Actualidad NBA: resumen de última hora publicado por ${sourceName}`;
+        }
+        break;
       }
-      break;
-    }
-    case "milestone": {
-      headlineEs = primaryPlayer
-        ? `Récord NBA: marca destacada firmada por ${primaryPlayer}`
-        : `Récord NBA: hito destacado en la jornada de la liga`;
-      break;
-    }
-    case "preview": {
-      headlineEs =
-        primaryTeam && secondaryTeam
-          ? `Previa NBA: claves del duelo entre ${primaryTeam} y ${secondaryTeam}`
-          : `Previa NBA: análisis previo en torno a ${subjectLabel}`;
-      break;
-    }
-    case "breaking_news":
-    default: {
-      if (primaryPlayer && primaryTeam) {
-        headlineEs = `Actualidad de ${primaryTeam}: novedades en torno a ${primaryPlayer}`;
-      } else if (primaryTeam && secondaryTeam) {
-        headlineEs = `Actualidad NBA: foco en ${primaryTeam} y ${secondaryTeam}`;
-      } else if (primaryTeam) {
-        headlineEs = `Actualidad en ${primaryTeam}: última hora de la franquicia`;
-      } else if (primaryPlayer) {
-        headlineEs = `Actualidad NBA: última hora sobre ${primaryPlayer}`;
-      } else {
-        headlineEs = `Actualidad NBA: resumen de última hora publicado por ${sourceName}`;
-      }
-      break;
     }
   }
 
@@ -899,7 +1030,7 @@ export function scoreNewsImpact(
     if (ent.type === "player") {
       const p = catalog.playerById.get(ent.id);
       if (p) {
-        const pts = p.ptsAvg || 0;
+        const pts = computePlayerHeadlineAverages(p).ptsAvg;
         if (pts >= 24) score += 14;
         else if (pts >= 18) score += 9;
         else if (pts >= 13) score += 5;

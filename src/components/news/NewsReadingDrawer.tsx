@@ -7,6 +7,7 @@ import {
   Clock,
   ExternalLink,
   HeartPulse,
+  ListOrdered,
   Newspaper,
   Sparkles,
   Trophy,
@@ -23,8 +24,13 @@ import {
   formatNewsRelativeTimeEs,
   getNewsCategoryMeta,
   peekCachedNewsSummary,
+  shouldAutoSummarizeNewsItem,
   summarizeNewsItemClient,
 } from '../../utils/newsClient';
+import {
+  computePlayerHeadlineAverages,
+  normalizeTextKey,
+} from '../../utils/newsEngine';
 import { PlayerAvatar, TeamLogo } from '../NbaVisuals';
 
 interface NewsReadingDrawerProps {
@@ -46,6 +52,8 @@ interface DrawerSummaryState {
   detailedSummaryEs?: string;
   whyItMattersEs?: string;
   bulletsEs?: string[];
+  listTitleEs?: string;
+  listItemsEs?: string[];
   isAi?: boolean;
 }
 
@@ -73,14 +81,16 @@ export const NewsReadingDrawer: React.FC<NewsReadingDrawerProps> = ({
       return;
     }
 
-    if (item.detailedSummaryEs) {
+    if (item.detailedSummaryEs || !shouldAutoSummarizeNewsItem(item)) {
       setSummaryState({
         itemId: item.id,
         loading: false,
         headlineEs: item.headlineEs,
-        detailedSummaryEs: item.detailedSummaryEs,
+        detailedSummaryEs: item.detailedSummaryEs || item.summaryEs,
         whyItMattersEs: item.whyItMattersEs,
         bulletsEs: item.bulletsEs,
+        listTitleEs: item.listTitleEs,
+        listItemsEs: item.listItemsEs,
         isAi: item.translationSource === 'gemini_ai',
       });
       return;
@@ -95,15 +105,21 @@ export const NewsReadingDrawer: React.FC<NewsReadingDrawerProps> = ({
         detailedSummaryEs: cached.detailedSummaryEs,
         whyItMattersEs: cached.whyItMattersEs,
         bulletsEs: cached.bulletsEs,
-        isAi: cached.source === 'gemini_ai',
+        listTitleEs: cached.listTitleEs,
+        listItemsEs: cached.listItemsEs,
+        isAi: cached.source === 'gemini_ai' || cached.source === 'cached_ai',
       });
       onItemSummarized?.(item.id, {
         headlineEs: cached.headlineEs || item.headlineEs,
         detailedSummaryEs: cached.detailedSummaryEs,
         whyItMattersEs: cached.whyItMattersEs,
         bulletsEs: cached.bulletsEs || item.bulletsEs,
+        listTitleEs: cached.listTitleEs,
+        listItemsEs: cached.listItemsEs,
         translationSource:
-          cached.source === 'gemini_ai' ? 'gemini_ai' : item.translationSource,
+          cached.source === 'gemini_ai' || cached.source === 'cached_ai'
+            ? 'gemini_ai'
+            : item.translationSource,
       });
       return;
     }
@@ -111,30 +127,40 @@ export const NewsReadingDrawer: React.FC<NewsReadingDrawerProps> = ({
     let cancelled = false;
     setSummaryState({ itemId: item.id, loading: true });
 
-    void summarizeNewsItemClient(item).then((res) => {
-      if (cancelled) return;
-      if (res.ok && res.detailedSummaryEs) {
-        setSummaryState({
-          itemId: item.id,
-          loading: false,
-          headlineEs: res.headlineEs || item.headlineEs,
-          detailedSummaryEs: res.detailedSummaryEs,
-          whyItMattersEs: res.whyItMattersEs,
-          bulletsEs: res.bulletsEs,
-          isAi: res.source === 'gemini_ai',
-        });
-        onItemSummarized?.(item.id, {
-          headlineEs: res.headlineEs || item.headlineEs,
-          detailedSummaryEs: res.detailedSummaryEs,
-          whyItMattersEs: res.whyItMattersEs,
-          bulletsEs: res.bulletsEs && res.bulletsEs.length > 0 ? res.bulletsEs : item.bulletsEs,
-          translationSource:
-            res.source === 'gemini_ai' ? 'gemini_ai' : item.translationSource,
-        });
-      } else {
-        setSummaryState({ itemId: item.id, loading: false });
-      }
-    });
+    void summarizeNewsItemClient(item)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.detailedSummaryEs) {
+          const isAiSource = res.source === 'gemini_ai' || res.source === 'cached_ai';
+          setSummaryState({
+            itemId: item.id,
+            loading: false,
+            headlineEs: res.headlineEs || item.headlineEs,
+            detailedSummaryEs: res.detailedSummaryEs,
+            whyItMattersEs: res.whyItMattersEs,
+            bulletsEs: res.bulletsEs,
+            listTitleEs: res.listTitleEs,
+            listItemsEs: res.listItemsEs,
+            isAi: isAiSource,
+          });
+          onItemSummarized?.(item.id, {
+            headlineEs: res.headlineEs || item.headlineEs,
+            detailedSummaryEs: res.detailedSummaryEs,
+            whyItMattersEs: res.whyItMattersEs,
+            bulletsEs: res.bulletsEs && res.bulletsEs.length > 0 ? res.bulletsEs : item.bulletsEs,
+            listTitleEs: res.listTitleEs,
+            listItemsEs: res.listItemsEs,
+            translationSource: isAiSource ? 'gemini_ai' : item.translationSource,
+          });
+        } else {
+          setSummaryState({ itemId: item.id, loading: false });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSummaryState({ itemId: item.id, loading: false });
+        }
+      });
 
     return () => {
       cancelled = true;
@@ -157,12 +183,17 @@ export const NewsReadingDrawer: React.FC<NewsReadingDrawerProps> = ({
     };
   }, [item, onClose]);
 
-  const playerLookup = useMemo(() => {
-    const map = new Map<string, PlayerSummary>();
+  const { playerLookupById, playerLookupByNormName } = useMemo(() => {
+    const byId = new Map<string, PlayerSummary>();
+    const byName = new Map<string, PlayerSummary>();
     for (const p of players) {
-      map.set(p.id, p);
+      byId.set(p.id, p);
+      const norm = normalizeTextKey(p.name);
+      if (norm && !byName.has(norm)) {
+        byName.set(norm, p);
+      }
     }
-    return map;
+    return { playerLookupById: byId, playerLookupByNormName: byName };
   }, [players]);
 
   const teamLookup = useMemo(() => {
@@ -183,10 +214,16 @@ export const NewsReadingDrawer: React.FC<NewsReadingDrawerProps> = ({
 
   const linkedPlayers = item.entities
     .filter((e) => e.type === 'player')
-    .map((e) => ({
-      ref: e,
-      summary: playerLookup.get(e.id),
-    }));
+    .map((e) => {
+      const summary =
+        playerLookupById.get(e.id) ||
+        playerLookupByNormName.get(normalizeTextKey(e.name));
+      return {
+        ref: e,
+        summary,
+        averages: computePlayerHeadlineAverages(summary),
+      };
+    });
 
   const linkedTeams = item.entities
     .filter((e) => e.type === 'team')
@@ -213,6 +250,12 @@ export const NewsReadingDrawer: React.FC<NewsReadingDrawerProps> = ({
     (activeSummary?.bulletsEs && activeSummary.bulletsEs.length > 0
       ? activeSummary.bulletsEs
       : item.bulletsEs) || [];
+  const displayListItems =
+    (activeSummary?.listItemsEs && activeSummary.listItemsEs.length > 0
+      ? activeSummary.listItemsEs
+      : item.listItemsEs) || [];
+  const displayListTitle =
+    activeSummary?.listTitleEs || item.listTitleEs || 'Clasificación y datos de la noticia';
   const isSummarizing = Boolean(activeSummary?.loading);
 
   return (
@@ -359,6 +402,30 @@ export const NewsReadingDrawer: React.FC<NewsReadingDrawerProps> = ({
               <div className="space-y-2 pt-1 animate-pulse">
                 <div className="h-3.5 w-full bg-slate-200 dark:bg-slate-800 rounded" />
                 <div className="h-3.5 w-5/6 bg-slate-200 dark:bg-slate-800 rounded" />
+              </div>
+            )}
+
+            {displayListItems.length > 0 && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10182B] overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center gap-2 bg-slate-50/80 dark:bg-[#0D1526]">
+                  <ListOrdered className="w-3.5 h-3.5 text-orange-500 dark:text-amber-400 shrink-0" />
+                  <h4 className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-800 dark:text-slate-200">
+                    {displayListTitle}
+                  </h4>
+                </div>
+                <ol className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {displayListItems.map((entry, idx) => (
+                    <li
+                      key={idx}
+                      className="px-4 py-2 text-[13px] leading-snug text-slate-700 dark:text-slate-200 flex items-start gap-2.5"
+                    >
+                      <span className="font-mono tabular-nums text-[11px] font-bold text-orange-600 dark:text-amber-400 w-5 shrink-0 pt-0.5">
+                        {idx + 1}.
+                      </span>
+                      <span className="min-w-0 flex-1">{entry}</span>
+                    </li>
+                  ))}
+                </ol>
               </div>
             )}
 
@@ -809,7 +876,7 @@ export const NewsReadingDrawer: React.FC<NewsReadingDrawerProps> = ({
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {linkedPlayers.map(({ ref, summary }) => (
+                {linkedPlayers.map(({ ref, summary, averages }) => (
                   <button
                     key={`p-${ref.id}`}
                     type="button"
@@ -827,8 +894,10 @@ export const NewsReadingDrawer: React.FC<NewsReadingDrawerProps> = ({
                           {ref.name}
                         </div>
                         <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
-                          {summary
-                            ? `${summary.teamAbbr} · ${(summary.ptsAvg || 0).toFixed(1)} PTS · ${(summary.rebAvg || 0).toFixed(1)} REB · ${(summary.astAvg || 0).toFixed(1)} AST`
+                          {summary && averages.gamesPlayed > 0
+                            ? `${summary.teamAbbr} · ${averages.ptsAvg.toFixed(1)} PTS · ${averages.rebAvg.toFixed(1)} REB · ${averages.astAvg.toFixed(1)} AST`
+                            : summary
+                            ? `${summary.teamAbbr}${summary.position ? ` · ${summary.position}` : ''} · Sin partidos 26-27`
                             : ref.teamAbbr || 'Jugador NBA'}
                         </div>
                       </div>
