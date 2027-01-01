@@ -265,7 +265,7 @@ describe('sanitizeInconsistentParentheticalMarginScores (coherencia aritmética 
     const raw =
       'Sobreponiéndose a una desventaja inicial de diez puntos en el primer cuarto (33-30), los locales arrollaron a su rival.';
     expect(sanitizeEditorialSpanishGrammar(raw)).toBe(
-      'Sobreponiéndose a una desventaja inicial de diez puntos en el primer cuarto, los locales arrollaron a su rival.'
+      'Sobreponiéndose a una desventaja inicial de 10 puntos en el primer cuarto, los locales arrollaron a su rival.'
     );
   });
 

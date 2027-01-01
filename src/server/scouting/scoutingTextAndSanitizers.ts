@@ -1520,6 +1520,215 @@ export function assessFocusChapterDepth(chapter?: { title?: string; body?: strin
   };
 }
 
+const SP_UNITS: Record<string, number> = {
+  cero: 0,
+  uno: 1,
+  un: 1,
+  dos: 2,
+  tres: 3,
+  cuatro: 4,
+  cinco: 5,
+  seis: 6,
+  siete: 7,
+  ocho: 8,
+  nueve: 9,
+  diez: 10,
+  once: 11,
+  doce: 12,
+  trece: 13,
+  catorce: 14,
+  quince: 15,
+  dieciseis: 16,
+  diecisiete: 17,
+  dieciocho: 18,
+  diecinueve: 19,
+  veinte: 20,
+  veintiuno: 21,
+  veintiun: 21,
+  veintidos: 22,
+  veintitres: 23,
+  veinticuatro: 24,
+  veinticinco: 25,
+  veintiseis: 26,
+  veintisiete: 27,
+  veintiocho: 28,
+  veintinueve: 29,
+};
+
+const SP_TENS: Record<string, number> = {
+  treinta: 30,
+  cuarenta: 40,
+  cincuenta: 50,
+  sesenta: 60,
+  setenta: 70,
+  ochenta: 80,
+  noventa: 90,
+};
+
+function parseSpanishCardinalEs(raw: string): number | null {
+  const norm = String(raw || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!norm) return null;
+  if (norm === "cien") return 100;
+  if (norm === "doscientos") return 200;
+
+  let rest = norm;
+  let total = 0;
+  if (rest.startsWith("ciento ")) {
+    total += 100;
+    rest = rest.slice(7).trim();
+  } else if (rest.startsWith("doscientos ")) {
+    total += 200;
+    rest = rest.slice(11).trim();
+  }
+
+  if (rest in SP_UNITS) {
+    return total + SP_UNITS[rest];
+  }
+  if (rest in SP_TENS) {
+    return total + SP_TENS[rest];
+  }
+  const compound = /^(treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+y\s+(uno|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)$/.exec(rest);
+  if (compound) {
+    return total + SP_TENS[compound[1]] + SP_UNITS[compound[2]];
+  }
+  return null;
+}
+
+const SP_SUB100_PAT =
+  "(?:(?:treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)(?:\\s+y\\s+(?:uno|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve))?|veinti(?:uno|[uú]n|d[oó]s|tr[eé]s|cuatro|cinco|s[eé]is|siete|ocho|nueve)|dieci(?:s[eé]is|siete|ocho|nueve)|veinte|diez|once|doce|trece|catorce|quince|cero|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)";
+const SP_SUB100_NO_ONE_PAT =
+  "(?:(?:treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)(?:\\s+y\\s+(?:uno|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve))?|veinti(?:uno|[uú]n|d[oó]s|tr[eé]s|cuatro|cinco|s[eé]is|siete|ocho|nueve)|dieci(?:s[eé]is|siete|ocho|nueve)|veinte|diez|once|doce|trece|catorce|quince|cero|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)";
+const SP_CARDINAL_PAT = `(?:(?:ciento|doscientos)\\s+(?:un|${SP_SUB100_PAT})|cien|doscientos|${SP_SUB100_PAT})`;
+const SP_CARDINAL_NO_ONE_PAT = `(?:(?:ciento|doscientos)\\s+(?:un|${SP_SUB100_PAT})|cien|doscientos|${SP_SUB100_NO_ONE_PAT})`;
+
+const BASKETBALL_COUNT_UNITS_PAT =
+  "(?:puntos?|tantos?|rebotes?(?:\\s+ofensivos?|\\s+defensivos?)?|rechaces?|asistencias?|p[eé]rdidas?|robos?|tapones?|bloqueos?|triples?|tiros?\\s+libres?|lanzamientos?|canastas?|faltas?(?:\\s+personales?)?|minutos?|segundos?|d[eé]cimas?|posesiones?|cambios?\\s+de\\s+l[ií]der(?:ato)?|empates?|pr[oó]rrogas?|partidos?|victorias?|derrotas?|triunfos?|encuentros?|juegos?|jugadores?|titulares?|suplentes?)";
+
+/**
+ * Converts spelled-out Spanish basketball scores, runs, minutes, shooting splits, and stat quantities
+ * into numeric digits (e.g. "veinticuatro a veintitrés" -> "24-23", "catorce a tres" -> "14-3",
+ * "entre el minuto siete y el cuatro" -> "entre el minuto 7 y el 4", "tres puntos" -> "3 puntos"),
+ * while leaving quarter ordinals ("primer/segundo/tercer/cuarto cuarto") and normal prose articles untouched.
+ */
+export function sanitizeSpelledOutBasketballNumbersEs(text: string): string {
+  if (!text) return text;
+  let out = String(text);
+
+  const parseNumOrDigits = (token: string): number | null => {
+    if (/^\d+$/.test(token)) return Number(token);
+    return parseSpanishCardinalEs(token);
+  };
+
+  // 1. Ranges before a unit: "de dos a tres minutos" -> "de 2 a 3 minutos"
+  const rangeWithUnitRx = new RegExp(
+    `\\b(de\\s+)?(${SP_CARDINAL_PAT})\\s+a\\s+(${SP_CARDINAL_PAT})\\s+(${BASKETBALL_COUNT_UNITS_PAT}|d[ií]as?|semanas?|meses?|p[aá]rrafos?|frases?|l[ií]neas?)\\b`,
+    "giu"
+  );
+  out = out.replace(rangeWithUnitRx, (m, prep, n1, n2, unit) => {
+    const a = parseSpanishCardinalEs(n1);
+    const b = parseSpanishCardinalEs(n2);
+    if (a === null || b === null) return m;
+    return `${prep || ""}${a} a ${b} ${unit}`;
+  });
+
+  // 2. Scores & runs: "veinticuatro a veintitrés" -> "24-23", "catorce a tres" -> "14-3"
+  // Guard against following time/count units or prose words like "uno a uno"
+  const scorePairRx = new RegExp(
+    `\\b(${SP_CARDINAL_PAT})\\s+a\\s+(${SP_CARDINAL_PAT})(?!\\s+(?:${BASKETBALL_COUNT_UNITS_PAT}|d[ií]as?|semanas?|meses?|a[nñ]os?|p[aá]rrafos?|frases?|l[ií]neas?|veces?))\\b`,
+    "giu"
+  );
+  out = out.replace(scorePairRx, (m, n1, n2) => {
+    const a = parseSpanishCardinalEs(n1);
+    const b = parseSpanishCardinalEs(n2);
+    if (a === null || b === null) return m;
+    // Keep idiomatic "uno a uno" (1-on-1)
+    if (a === 1 && b === 1) return m;
+    return `${a}-${b}`;
+  });
+
+  // 3. Game minutes: "entre el minuto siete y el cuatro", "del minuto diez al seis", "minuto cinco"
+  const numOrWordPat = `(?:\\d+|${SP_CARDINAL_PAT})`;
+  const betweenMinutesRx = new RegExp(
+    `\\b(entre\\s+el\\s+minuto)\\s+(${numOrWordPat})\\s+(y\\s+el)\\s+(${numOrWordPat})\\b`,
+    "giu"
+  );
+  out = out.replace(betweenMinutesRx, (m, p1, n1, p2, n2) => {
+    const a = parseNumOrDigits(n1);
+    const b = parseNumOrDigits(n2);
+    return a !== null && b !== null ? `${p1} ${a} ${p2} ${b}` : m;
+  });
+
+  const fromToMinutesRx = new RegExp(
+    `\\b(del\\s+minuto)\\s+(${numOrWordPat})\\s+(al)\\s+(${numOrWordPat})\\b`,
+    "giu"
+  );
+  out = out.replace(fromToMinutesRx, (m, p1, n1, p2, n2) => {
+    const a = parseNumOrDigits(n1);
+    const b = parseNumOrDigits(n2);
+    return a !== null && b !== null ? `${p1} ${a} ${p2} ${b}` : m;
+  });
+
+  const singleMinuteRx = new RegExp(`\\b(minuto)\\s+(${SP_CARDINAL_PAT})\\b`, "giu");
+  out = out.replace(singleMinuteRx, (m, label, n1) => {
+    const a = parseSpanishCardinalEs(n1);
+    return a !== null ? `${label} ${a}` : m;
+  });
+
+  // 4. Shooting splits in words: "cinco de ocho en triples" -> "5 de 8 en triples"
+  const shootingSplitRx = new RegExp(
+    `\\b(${SP_CARDINAL_PAT})\\s+de\\s+(${SP_CARDINAL_NO_ONE_PAT})(?=\\s+(?:en\\s+(?:triples|tiros|lanzamientos)|desde\\s+(?:el\\s+triple|la\\s+l[ií]nea|el\\s+per[ií]metro)|de\\s+campo|TC|T3|TL))\\b`,
+    "giu"
+  );
+  out = out.replace(shootingSplitRx, (m, n1, n2) => {
+    const a = parseSpanishCardinalEs(n1);
+    const b = parseSpanishCardinalEs(n2);
+    return a !== null && b !== null ? `${a} de ${b}` : m;
+  });
+
+  // 5. Stat quantities before basketball units: "tres puntos" -> "3 puntos", "siete pérdidas" -> "7 pérdidas"
+  const statCountRx = new RegExp(
+    `\\b(${SP_CARDINAL_NO_ONE_PAT})\\s+(${BASKETBALL_COUNT_UNITS_PAT})\\b`,
+    "giu"
+  );
+  out = out.replace(statCountRx, (m, n1, unit) => {
+    const a = parseSpanishCardinalEs(n1);
+    return a !== null ? `${a} ${unit}` : m;
+  });
+
+  // 6. Margin directions & bare margin labels: "diez abajo", "doce arriba", "ventaja de catorce", "máxima de doce"
+  const marginDirRx = new RegExp(
+    `\\b(${SP_CARDINAL_NO_ONE_PAT})\\s+(abajo|arriba)\\b`,
+    "giu"
+  );
+  out = out.replace(marginDirRx, (m, n1, dir) => {
+    const a = parseSpanishCardinalEs(n1);
+    return a !== null ? `${a} ${dir}` : m;
+  });
+
+  const marginLabelRx = new RegExp(
+    `\\b(ventaja|desventaja|renta|diferencia|margen|m[aá]xima|brecha|colch[oó]n|distancia)\\s+de\\s+(${SP_CARDINAL_NO_ONE_PAT})\\b`,
+    "giu"
+  );
+  out = out.replace(marginLabelRx, (m, label, n1) => {
+    const a = parseSpanishCardinalEs(n1);
+    return a !== null ? `${label} de ${a}` : m;
+  });
+
+  // 7. Spelled-out percentages: "cincuenta por ciento" -> "50%"
+  const pctRx = new RegExp(`\\b(${SP_CARDINAL_PAT})\\s+por\\s+ciento\\b`, "giu");
+  out = out.replace(pctRx, (m, n1) => {
+    const a = parseSpanishCardinalEs(n1);
+    return a !== null ? `${a}%` : m;
+  });
+
+  return out;
+}
+
 export function sanitizeEditorialSpanishGrammar(
   text,
   championCtx?: DefendingChampionSanitizerContext
@@ -1532,23 +1741,25 @@ export function sanitizeEditorialSpanishGrammar(
     }
     return phrase;
   };
-  const cleaned = sanitizeOutdatedNbaArenaNamesEs(
-    sanitizeCrossTeamTeammateConflationEs(
-      sanitizePlayerPositionClaimsEs(
-        sanitizeUnjustifiedHyperboleEs(
-          sanitizeFalseDoubleTripleDoubleClaims(
-            sanitizeUnverifiedDefendingChampionClaims(
-              sanitizeInconsistentParentheticalMarginScores(
-                sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
-              ),
-              championCtx
-            )
-          ),
-          championCtx?.sectionContext
-        )
-      ),
-      undefined,
-      championCtx?.sectionContext
+  const cleaned = sanitizeSpelledOutBasketballNumbersEs(
+    sanitizeOutdatedNbaArenaNamesEs(
+      sanitizeCrossTeamTeammateConflationEs(
+        sanitizePlayerPositionClaimsEs(
+          sanitizeUnjustifiedHyperboleEs(
+            sanitizeFalseDoubleTripleDoubleClaims(
+              sanitizeUnverifiedDefendingChampionClaims(
+                sanitizeInconsistentParentheticalMarginScores(
+                  sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
+                ),
+                championCtx
+              )
+            ),
+            championCtx?.sectionContext
+          )
+        ),
+        undefined,
+        championCtx?.sectionContext
+      )
     )
   );
   return cleaned
