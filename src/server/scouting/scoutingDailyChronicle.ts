@@ -173,7 +173,21 @@ export function createScoutingDailyChronicle(
         );
       }
       if (pbp?.keyRun?.summary) {
-        p1Parts.push(`El punto de inflexión llegó con el ${pbp.keyRun.summary}, tramo que terminó por inclinar el guion del encuentro.`);
+        const isEarlyOrTightRun =
+          pbp.keyRun.isDecisiveRun === false ||
+          pbp.keyRun.wasErasedOrTightLater === true ||
+          (typeof pbp.keyRun.endPeriod === "number" && pbp.keyRun.endPeriod <= 2) ||
+          focusMatch.margin <= 6 ||
+          Boolean(pbp?.clutchExecution?.isClutchGame);
+        if (isEarlyOrTightRun) {
+          p1Parts.push(
+            `Aunque durante el choque se registró un ${pbp.keyRun.summary}, el encuentro se mantuvo abierto y exigió sostener el pulso hasta el tramo final.`
+          );
+        } else {
+          p1Parts.push(
+            `El punto de inflexión llegó con el ${pbp.keyRun.summary}, tramo que terminó por inclinar el guion del encuentro.`
+          );
+        }
       }
 
       const p2Parts = [];
@@ -552,11 +566,21 @@ export function createScoutingDailyChronicle(
           } mediante ${mClinchers[0].actionEs}.`
         : "";
 
+    const isEarlyOrTightPanoramaRun =
+      pbp?.keyRun?.isDecisiveRun === false ||
+      pbp?.keyRun?.wasErasedOrTightLater === true ||
+      (typeof pbp?.keyRun?.endPeriod === "number" && pbp.keyRun.endPeriod <= 2) ||
+      m.margin <= 6 ||
+      Boolean(pbp?.clutchExecution?.isClutchGame);
     const sFlow = !sClincher
-      ? pbp?.keyRun?.summary
-        ? `${bestQuarterClause ? `${bestQuarterClause}, impulsado además por el ${pbp.keyRun.summary}` : `El punto de inflexión llegó con el ${pbp.keyRun.summary}, estirón que terminó de torcer el brazo rival`}.`
+      ? pbp?.clutchExecution?.isClutchGame && pbp?.clutchExecution?.summaryNarrative
+        ? `${pbp.clutchExecution.summaryNarrative}.`
+        : pbp?.keyRun?.summary
+        ? isEarlyOrTightPanoramaRun
+          ? `${bestQuarterClause ? `${bestQuarterClause}; pese al ${pbp.keyRun.summary}, el pulso se mantuvo abierto hasta el cierre` : `Pese al ${pbp.keyRun.summary}, el rival mantuvo el duelo abierto hasta las posesiones finales`}.`
+          : `${bestQuarterClause ? `${bestQuarterClause}, impulsado además por el ${pbp.keyRun.summary}` : `El punto de inflexión llegó con el ${pbp.keyRun.summary}, estirón que terminó de torcer el brazo rival`}.`
         : bestQuarterClause
-        ? `${bestQuarterClause}${wBd?.biggestRun >= 9 ? ` con una racha máxima de ${wBd.biggestRun}-0` : ""}.`
+        ? `${bestQuarterClause}${wBd?.biggestRun >= 9 && m.margin > 6 ? ` con una racha máxima de ${wBd.biggestRun}-0` : ""}.`
         : ""
       : "";
 
@@ -1660,12 +1684,26 @@ export function createScoutingDailyChronicle(
         const enr = matchEnrichments.get(m.eventId);
         const pbpLines = [];
         if (enr?.pbp) {
-          if (enr.pbp.keyRun?.summary) pbpLines.push(`Parcial/TM: ${enr.pbp.keyRun.summary}`);
+          if (enr.pbp.keyRun?.summary) {
+            const nonDecisiveRun =
+              enr.pbp.keyRun.isDecisiveRun === false ||
+              enr.pbp.keyRun.wasErasedOrTightLater === true ||
+              (typeof enr.pbp.keyRun.endPeriod === "number" && enr.pbp.keyRun.endPeriod <= 2) ||
+              m.margin <= 6 ||
+              Boolean(enr.pbp.clutchExecution?.isClutchGame);
+            pbpLines.push(
+              nonDecisiveRun
+                ? `Parcial temprano/pasajero (NO fue quiebre definitivo; el rival volvió a igualar/apretar el partido): ${enr.pbp.keyRun.summary}`
+                : `Parcial decisivo/TM: ${enr.pbp.keyRun.summary}`
+            );
+          }
           if (enr.pbp.breakpoint?.summary) {
             pbpLines.push(
-              enr.pbp.breakpoint.isEarlyControl
+              enr.pbp.breakpoint.isTightClutchAfter
+                ? `Ventaja temprana sin romper el partido (NO fue quiebre definitivo; duelo apretado hasta el clutch): ${enr.pbp.breakpoint.summary}`
+                : enr.pbp.breakpoint.isEarlyControl
                 ? `Control de marcador: ${enr.pbp.breakpoint.summary}`
-                : `Quiebre: ${enr.pbp.breakpoint.summary}`
+                : `Quiebre definitivo: ${enr.pbp.breakpoint.summary}`
             );
           }
           if (enr.pbp.clutchExecution?.summaryNarrative) {
@@ -1887,7 +1925,7 @@ export function createScoutingDailyChronicle(
         "1. MUNDO CERRADO Y PRUEBA NUMÉRICA INMEDIATA: Usa EXCLUSIVAMENTE datos del dossier (ante cualquier matiz de prensa, manda el acta oficial). Toda afirmación causal ('acierto exterior', 'pintura', 'banquillo', 'cerrojo defensivo', 'parcial') DEBE llevar su cifra exacta en esa misma frase. No inventes entrenadores (solo los verificados), Career Highs, ni hitos históricos vagos.",
         "2. GAME WINNERS Y CLUTCH (OBLIGATORIO): (a) Si un partido incluye `CANASTA GANADORA DECISIVA DEL PARTIDO`, destácala explícitamente (protagonista, reloj, **Buzzer Beater sobre la bocina** o **Game Winner decisivo**). (b) Si incluye `DESENLACE CLUTCH (últimos 5 min ≤5 pts)`, es OBLIGATORIO narrar el desenlace de esos minutos finales en su capítulo o mini-crónica.",
         "3. CERO MEZCLA DE EQUIPOS Y ETIQUETAS INTERNAS: Verifica SIEMPRE `[VISITANTE]` vs `[LOCAL]` antes de escribir 'respaldado/secundado/escoltado por': jamás presentes rivales como compañeros ni confundas local/visitante. Los datos `equipo:` y `pos:` son uso interno: PROHIBIDO copiar códigos como '[base/escolta (G)]', '(pos: G)' o '(equipo: IND)'. Si mencionas una demarcación, respeta el rol oficial.",
-        "4. ARITMÉTICA, BAJAS Y DATOS OFICIALES: (a) Parciales: solo escribe 'por N puntos (A-B)' si |A-B| === N. (b) Dobles-dobles/triples-dobles: estrictamente ≥2 o ≥3 categorías ≥10. (c) Bajas: SIEMPRE con nombre y apellido verificados y equipo exacto (o omítelas). (d) Vigente campeón: solo la franquicia de `VIGENTE CAMPEÓN OFICIAL DE LA NBA`. (e) Usa el `Pabellón oficial` del dossier y convierte pies a metros (1 pie = 0.305 m).",
+        "4. ARITMÉTICA, COHERENCIA CRONOLÓGICA, BAJAS Y DATOS OFICIALES: (a) Parciales y quiebre: solo escribe 'por N puntos (A-B)' si |A-B| === N; JAMÁS llames 'quiebre definitivo', 'golpe definitivo' ni 'sentenció' a un parcial o racha del 1Q/2Q si el partido siguió igualado o llegó al clutch, ni fusiones en la misma frase un parcial de la primera mitad con una canasta del tramo final como si ambos fueran el quiebre definitivo (verifica siempre el cuarto exacto del parcial). (b) Dobles-dobles/triples-dobles: estrictamente ≥2 o ≥3 categorías ≥10. (c) Bajas: SIEMPRE con nombre y apellido verificados y equipo exacto (o omítelas). (d) Vigente campeón: solo la franquicia de `VIGENTE CAMPEÓN OFICIAL DE LA NBA`. (e) Usa el `Pabellón oficial` del dossier y convierte pies a metros (1 pie = 0.305 m).",
         "</reglas_rigor>",
         "<estilo_y_disciplina>",
         `5. COBERTURA, CIFRAS Y TONO: Sigue \`<mapa_editorial_sin_repeticion>\` y cubre los ${totalGamesCount} partidos sin omitir ni duplicar ninguno. Escribe SIEMPRE en dígitos los marcadores, parciales, minutos y cantidades ("24-23", "parcial de 14-3", "3 puntos", "minuto 7"; PROHIBIDO en letras como "veinticuatro a veintitrés" o "catorce a tres"); usa letras solo para el ordinal del periodo ("primer/segundo/tercer/cuarto cuarto"). Evita hipérboles gratuitas ("épico", "memorable", "histórico", "imperial", "colosal", "heroico") salvo récords verificados, Buzzer Beaters, 2OT, remontadas ≥20 pts o ≥45 pts. Evita clichés, "los Los Angeles Lakers", "espalda con espalda" (usa "en back-to-back") y dorsales sueltos. Usa **negrita** SOLO para jugadores, equipos y una idea táctica breve por párrafo (nunca en titulares ni antes de ::).`,
@@ -1960,7 +1998,7 @@ export function createScoutingDailyChronicle(
           "- paragraphs[0]: guion cronológico, ritmo, flujo por cuartos y quiebre del marcador con cifras exactas.",
           "- paragraphs[1]: claves tácticas colectivas probadas con cifras exactas (Four Factors, pintura vs triple, pérdidas, rebote, banquillo).",
           "- paragraphs[2]: duelos individuales de ambos bandos (sin mezclar rivales como compañeros; verifica `[VISITANTE]` vs `[LOCAL]`), bajas verificadas con nombre y apellido, y desenlace (OBLIGATORIO narrar Game Winner/Buzzer Beater y tramo clutch ≤5 pts en los últimos 5 minutos si figuran en el dossier).",
-          "RIGOR: Usa EXCLUSIVAMENTE datos, pabellón oficial y entrenadores verificados del dossier. Escribe SIEMPRE en dígitos los marcadores, parciales, minutos y cantidades (ej. '24-23', 'parcial de 14-3', '3 puntos', 'minuto 7'; PROHIBIDO escribir números en letras, salvo el ordinal del cuarto: primer/segundo/tercer/cuarto cuarto). El metadato `pos:` es uso interno (PROHIBIDO copiar corchetes o códigos tras el nombre). Sin hipérboles gratuitas ni viñetas. Usa **negrita** solo para jugadores, equipos y una idea táctica breve por párrafo.",
+          "RIGOR: Usa EXCLUSIVAMENTE datos, pabellón oficial y entrenadores verificados del dossier. Escribe SIEMPRE en dígitos los marcadores, parciales, minutos y cantidades (ej. '24-23', 'parcial de 14-3', '3 puntos', 'minuto 7'; PROHIBIDO escribir números en letras, salvo el ordinal del cuarto: primer/segundo/tercer/cuarto cuarto). COHERENCIA CRONOLÓGICA: JAMÁS llames 'quiebre definitivo' ni 'golpe definitivo' a una racha del 1Q/2Q si el partido siguió igualado o llegó al tramo final, ni fusiones un parcial temprano con una canasta clutch en la misma frase como un único quiebre (respeta el cuarto exacto de cada parcial). El metadato `pos:` es uso interno (PROHIBIDO copiar corchetes o códigos tras el nombre). Sin hipérboles gratuitas ni viñetas. Usa **negrita** solo para jugadores, equipos y una idea táctica breve por párrafo.",
           'FORMATO DE SALIDA: Devuelve ÚNICAMENTE un JSON válido con la forma { "paragraphs": ["Párrafo 1...", "Párrafo 2...", "Párrafo 3..."] }.',
           dailyEditorialBlock,
         ]
@@ -2152,7 +2190,7 @@ export function createScoutingDailyChronicle(
           "1. FUENTES Y PRUEBA NUMÉRICA INMEDIATA: En marcadores, estadísticas, Four Factors, desglose oficial NBA.com, parciales y bajas MANDA SIEMPRE el acta del dossier. Usa `<cronicas_ap_espn_cartelera_completa>` y búsqueda web en vivo solo para esquemas defensivos reales, lesiones en pista y declaraciones textuales. Toda afirmación causal ('acierto exterior', 'dominio en pintura', 'banquillo', 'cerrojo defensivo', 'parcial') DEBE llevar su cifra exacta en esa misma frase. No inventes esquemas tácticos, entrenadores (solo los verificados en el dossier/AP), Career Highs ni hitos históricos vagos (si citas un récord, indica estadística, umbral y ámbito exactos).",
           "2. GAME WINNERS Y DESENLACES CLUTCH (OBLIGATORIO): (a) Si un partido incluye `CANASTA GANADORA DECISIVA DEL PARTIDO`, destácala SIEMPRE explícitamente (protagonista, reloj, tipo de tiro: **Buzzer Beater sobre la bocina** o **Game Winner decisivo**). (b) Si un partido incluye `DESENLACE CLUTCH (últimos 5 min ≤5 pts)`, es OBLIGATORIO narrar el desenlace de esos minutos finales (canastas decisivas, acierto o pérdidas en el clutch, última posesión y tiempos muertos) en su capítulo o mini-crónica.",
           "3. CERO MEZCLA DE EQUIPOS Y ETIQUETAS INTERNAS: Verifica SIEMPRE `[VISITANTE]` vs `[LOCAL]` antes de escribir 'respaldado/secundado/escoltado por': jamás presentes a jugadores rivales como compañeros ni atribuyas 'local' al visitante o viceversa. El metadato `pos:` es solo referencia interna: PROHIBIDO copiar códigos o corchetes como '[base/escolta (G)]' o '(pos: G)' tras el nombre. No hace falta mencionar la posición; si lo haces, respeta el rol oficial (nunca 'pívot' a un G/F ni 'base' a un C).",
-          "4. ARITMÉTICA, BAJAS Y DATOS OFICIALES: (a) Parciales y desventajas: solo escribe 'por N puntos (A-B)' si |A-B| === N; si la máxima desventaja difiere del marcador al final del cuarto, sepáralos claramente. (b) Dobles-dobles/triples-dobles: exigen estrictamente ≥2 o ≥3 categorías ≥10 (nunca llames doble-doble a 28 pts y 9 reb, ni 'doble-doble en robos'). (c) Bajas: PROHIBIDO citar bajas anónimas; nombra siempre con nombre y apellido a los jugadores verificados en `[VISITANTE]`/`[LOCAL]` o AP/ESPN, o omítelo. (d) Vigente campeón: reserva 'vigente(s) campeón(es)' SOLO a la franquicia en `VIGENTE CAMPEÓN OFICIAL DE LA NBA`. (e) Usa siempre el `Pabellón oficial` del dossier y convierte pies a metros (1 pie = 0.305 m; pista = 28.65 m).",
+          "4. ARITMÉTICA, COHERENCIA CRONOLÓGICA, BAJAS Y DATOS OFICIALES: (a) Parciales y quiebre: solo escribe 'por N puntos (A-B)' si |A-B| === N; si la máxima desventaja difiere del marcador al final del cuarto, sepáralos. JAMÁS llames 'quiebre definitivo', 'golpe definitivo' ni 'sentenció' a un parcial o racha del 1Q/2Q cuando el partido siguió igualado o se resolvió en el tramo final/clutch, ni fusiones en la misma frase una racha de la primera mitad con una canasta de los últimos minutos como si ambos formaran el mismo quiebre definitivo (verifica siempre el cuarto exacto del parcial). (b) Dobles-dobles/triples-dobles: exigen estrictamente ≥2 o ≥3 categorías ≥10 (nunca llames doble-doble a 28 pts y 9 reb, ni 'doble-doble en robos'). (c) Bajas: PROHIBIDO citar bajas anónimas; nombra siempre con nombre y apellido a los jugadores verificados en `[VISITANTE]`/`[LOCAL]` o AP/ESPN, o omítelo. (d) Vigente campeón: reserva 'vigente(s) campeón(es)' SOLO a la franquicia en `VIGENTE CAMPEÓN OFICIAL DE LA NBA`. (e) Usa siempre el `Pabellón oficial` del dossier y convierte pies a metros (1 pie = 0.305 m; pista = 28.65 m).",
           "</reglas_rigor>",
           "<estilo_y_disciplina>",
           `5. NO REPETICIÓN, CIFRAS Y TONO: Sigue \`<mapa_editorial_sin_repeticion>\` sin duplicar partidos ni reciclar cifras entre secciones (tampoco copies en PIZARRAS las 4 fichas del Radar ni listes los 5 líderes del panel lateral). Escribe SIEMPRE en dígitos todos los marcadores, parciales, minutos, ventajas y cantidades (ej. "24-23", "parcial de 14-3", "56-54", "3 puntos", "minuto 7"; PROHIBIDO escribir resultados o cantidades con letras como "veinticuatro a veintitrés" o "catorce a tres"); reserva las letras únicamente para el ordinal del periodo ("primer cuarto", "segundo cuarto", "tercer cuarto", "cuarto cuarto"). Evita hipérboles ("memorable", "épico", "histórico", "imperial", "monumental", "colosal", "heroico") en liga regular salvo récords verificados, Buzzer Beaters, 2OT, remontadas ≥20 pts o ≥45 pts. Evita clichés ("Cabe destacar", "Sin lugar a dudas", "En conclusión", "el reverso de la moneda"), "los Los Angeles Lakers", "espalda con espalda" (usa "en back-to-back") y dorsales sueltos sin nombre. Usa **negrita** SOLO para jugadores, equipos y una idea táctica breve por párrafo (nunca en titulares ni títulos).`,
@@ -2235,7 +2273,7 @@ export function createScoutingDailyChronicle(
             "</estructura_y_ritmo>",
             "<reglas_rigor>",
             "5. MUNDO CERRADO Y CERO MEZCLA DE EQUIPOS: Usa EXCLUSIVAMENTE datos del dossier y AP/ESPN. Comprueba SIEMPRE `[VISITANTE]` vs `[LOCAL]` antes de escribir 'respaldado/secundado/escoltado por': jamás presentes jugadores rivales como compañeros ni confundas equipo local/visitante. El metadato `pos:` es solo referencia interna: PROHIBIDO copiar códigos o corchetes como '[base/escolta (G)]' o '(pos: G)' tras el nombre. Respeta siempre la posición oficial si la nombras.",
-            "6. ARITMÉTICA, CIFRAS, BAJAS Y ESPAÑOL: (a) Escribe SIEMPRE en dígitos los marcadores, parciales, minutos y cantidades ('24-23', 'parcial de 14-3', '3 puntos', 'minuto 7'; PROHIBIDO escribir resultados o cantidades en letras, usando letras solo para primer/segundo/tercer/cuarto cuarto). (b) Parciales: solo escribe 'por N puntos (A-B)' si |A-B| === N. (c) Dobles-dobles/triples-dobles: estrictamente ≥2 o ≥3 categorías ≥10. (d) Bajas: SIEMPRE con nombre y apellido verificados y equipo exacto (o omítelas). (e) Vigente campeón: solo la franquicia de `VIGENTE CAMPEÓN OFICIAL DE LA NBA`. (f) Convierte pies a metros (1 pie = 0.305 m), usa 'en back-to-back', nunca 'los Los Angeles Lakers', sin hipérboles gratuitas ni clichés.",
+            "6. ARITMÉTICA, COHERENCIA CRONOLÓGICA, CIFRAS, BAJAS Y ESPAÑOL: (a) Escribe SIEMPRE en dígitos los marcadores, parciales, minutos y cantidades ('24-23', 'parcial de 14-3', '3 puntos', 'minuto 7'; PROHIBIDO escribir resultados o cantidades en letras, usando letras solo para primer/segundo/tercer/cuarto cuarto). (b) Parciales y quiebre: solo escribe 'por N puntos (A-B)' si |A-B| === N; JAMÁS llames 'quiebre definitivo' ni 'golpe definitivo' a una racha del 1Q/2Q si el partido siguió igualado o se resolvió al final, ni mezcles en la misma frase un parcial de la primera mitad con una canasta del cierre como si ambos fueran el quiebre definitivo (respeta el cuarto exacto de cada parcial). (c) Dobles-dobles/triples-dobles: estrictamente ≥2 o ≥3 categorías ≥10. (d) Bajas: SIEMPRE con nombre y apellido verificados y equipo exacto (o omítelas). (e) Vigente campeón: solo la franquicia de `VIGENTE CAMPEÓN OFICIAL DE LA NBA`. (f) Convierte pies a metros (1 pie = 0.305 m), usa 'en back-to-back', nunca 'los Los Angeles Lakers', sin hipérboles gratuitas ni clichés.",
             `7. FORMATO DE SALIDA JSON: Devuelve ÚNICAMENTE un objeto JSON válido con la clave "games" conteniendo EXACTAMENTE ${panGames.length} elementos en el mismo orden del dossier: { "games": [{ "eventId": "<eventId exacto>", "text": "**Equipo Visitante XXX-YYY Equipo Local.** ..." }] }. Cada "text" es un único párrafo sin saltos de línea, sin viñetas ni '::', y usa **negrita** solo para ese encabezado, jugadores, equipos y UNA idea táctica breve.`,
             "</reglas_rigor>",
             dailyEditorialBlock,

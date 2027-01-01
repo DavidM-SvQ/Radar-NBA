@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   parseStructuredFocusResponse,
   parseStructuredPanoramaResponse,
+  sanitizeChronologicalTurningPointContradictionsEs,
   sanitizeEditorialSpanishGrammar,
   sanitizeSpelledOutBasketballNumbersEs,
 } from "../src/server/scouting/scoutingTextAndSanitizers.ts";
+import { createScoutingPlayByPlay } from "../src/server/scouting/scoutingPlayByPlay.ts";
 
 describe("Structured JSON chronicle parsers with legacy fallback", () => {
   const sampleGames = [
@@ -152,5 +154,76 @@ describe("sanitizeSpelledOutBasketballNumbersEs / sanitizeEditorialSpanishGramma
         "Resistió de dos a tres minutos con una máxima de catorce y diez abajo en los últimos cinco minutos."
       )
     ).toBe("Resistió de 2 a 3 minutos con una máxima de 14 y 10 abajo en los últimos 5 minutos.");
+  });
+});
+
+describe("Chronological turning-point coherence (early runs in tight games)", () => {
+  it("repairs the exact OKC-Miami sentence that fused a 1Q run with a closing-stretch triple as 'el quiebre definitivo'", () => {
+    const input =
+      "El quiebre definitivo llegó tras una racha local de 14-3 en el primer cuarto y un triple clave de Jared McCain que rompió el equilibrio en los compases finales.";
+    const expected =
+      "Aunque hubo una racha local de 14-3 en el primer cuarto, el quiebre definitivo llegó con un triple clave de Jared McCain que rompió el equilibrio en los compases finales.";
+
+    expect(sanitizeChronologicalTurningPointContradictionsEs(input)).toBe(expected);
+    expect(sanitizeEditorialSpanishGrammar(input)).toBe(expected);
+  });
+
+  it("downgrades standalone 'quiebre definitivo en el primer cuarto' when the paragraph describes a tight clutch finish, while sparing true blowouts", () => {
+    const tightPara =
+      "El quiebre definitivo se produjo en el primer cuarto con un 14-3 local. Sin embargo, el choque acumuló 9 cambios de líder hasta el tramo final.";
+    expect(sanitizeChronologicalTurningPointContradictionsEs(tightPara)).toBe(
+      "El primer estirón se produjo en el primer cuarto con un 14-3 local. Sin embargo, el choque acumuló 9 cambios de líder hasta el tramo final."
+    );
+
+    const blowoutPara =
+      "El quiebre definitivo llegó en el tercer cuarto con un parcial de 22-4 que elevó la renta a +28.";
+    expect(sanitizeChronologicalTurningPointContradictionsEs(blowoutPara)).toBe(blowoutPara);
+  });
+
+  it("marks an early 14-3 Q1 run as non-decisive in PBP highlights when the game later returns to a clutch finish", async () => {
+    const pbpHelpers = createScoutingPlayByPlay(
+      {
+        cachedFetchJson: async () => ({
+          game: {
+            actions: [
+              // 1Q: OKC 14-3 run from 3-0 to 6-14
+              { period: 1, clock: "PT08M00.00S", teamTricode: "MIA", actionType: "3pt", shotResult: "Made", scoreAway: 3, scoreHome: 0, playerNameI: "T. Herro", description: "Herro 3PT" },
+              { period: 1, clock: "PT07M10.00S", teamTricode: "OKC", actionType: "3pt", shotResult: "Made", scoreAway: 3, scoreHome: 3, playerNameI: "S. Gilgeous-Alexander", description: "SGA 3PT" },
+              { period: 1, clock: "PT06M20.00S", teamTricode: "OKC", actionType: "3pt", shotResult: "Made", scoreAway: 3, scoreHome: 6, playerNameI: "J. Williams", description: "Williams 3PT" },
+              { period: 1, clock: "PT05M40.00S", teamTricode: "OKC", actionType: "3pt", shotResult: "Made", scoreAway: 3, scoreHome: 9, playerNameI: "C. Holmgren", description: "Holmgren 3PT" },
+              { period: 1, clock: "PT05M00.00S", teamTricode: "MIA", actionType: "3pt", shotResult: "Made", scoreAway: 6, scoreHome: 9, playerNameI: "B. Adebayo", description: "Adebayo 3PT" },
+              { period: 1, clock: "PT04M30.00S", teamTricode: "OKC", actionType: "3pt", shotResult: "Made", scoreAway: 6, scoreHome: 12, playerNameI: "L. Dort", description: "Dort 3PT" },
+              { period: 1, clock: "PT04M05.00S", teamTricode: "OKC", actionType: "2pt", shotResult: "Made", scoreAway: 6, scoreHome: 14, playerNameI: "S. Gilgeous-Alexander", description: "SGA 2PT" },
+              // Miami answers steadily so Q4 is tied and decided in the clutch
+              { period: 2, clock: "PT08M00.00S", teamTricode: "MIA", actionType: "3pt", shotResult: "Made", scoreAway: 9, scoreHome: 14, playerNameI: "T. Herro", description: "Herro 3PT" },
+              { period: 2, clock: "PT06M00.00S", teamTricode: "MIA", actionType: "3pt", shotResult: "Made", scoreAway: 12, scoreHome: 14, playerNameI: "B. Adebayo", description: "Adebayo 3PT" },
+              { period: 3, clock: "PT07M00.00S", teamTricode: "OKC", actionType: "2pt", shotResult: "Made", scoreAway: 12, scoreHome: 16, playerNameI: "S. Gilgeous-Alexander", description: "SGA 2PT" },
+              { period: 3, clock: "PT04M00.00S", teamTricode: "MIA", actionType: "2pt", shotResult: "Made", scoreAway: 14, scoreHome: 16, playerNameI: "T. Herro", description: "Herro 2PT" },
+              { period: 4, clock: "PT02M10.00S", teamTricode: "MIA", actionType: "2pt", shotResult: "Made", scoreAway: 16, scoreHome: 16, playerNameI: "T. Herro", description: "Herro 2PT" },
+              { period: 4, clock: "PT00M38.00S", teamTricode: "OKC", actionType: "3pt", shotResult: "Made", scoreAway: 16, scoreHome: 19, playerNameI: "J. McCain", description: "McCain 3PT" },
+            ],
+          },
+        }),
+      },
+      async () => ""
+    );
+
+    const pbp = await pbpHelpers.fetchPlayByPlayHighlights(
+      "0022600999",
+      "MIA",
+      "OKC",
+      "OKC",
+      "2026-27",
+      false,
+      "2026-12-31"
+    );
+
+    expect(pbp.keyRun).not.toBeNull();
+    expect(pbp.keyRun?.isEarlyRun).toBe(true);
+    expect(pbp.keyRun?.wasErasedOrTightLater).toBe(true);
+    expect(pbp.keyRun?.isDecisiveRun).toBe(false);
+    expect(pbp.formattedDossierBlock).toContain("NO FUE QUIEBRE DEFINITIVO");
+    expect(pbp.breakpoint?.playerScoreName).toBe("J. McCain");
+    expect(pbp.breakpoint?.periodLabel).toBe("4Q");
   });
 });

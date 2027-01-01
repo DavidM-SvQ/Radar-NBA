@@ -1729,6 +1729,56 @@ export function sanitizeSpelledOutBasketballNumbersEs(text: string): string {
   return out;
 }
 
+/**
+ * Repairs logically contradictory basketball prose that labels a 1Q/2Q scoring run as
+ * "el quiebre definitivo / golpe definitivo / ruptura definitiva" while the same sentence or
+ * paragraph clearly describes a tight game decided in the closing stretch / clutch.
+ */
+export function sanitizeChronologicalTurningPointContradictionsEs(text: string): string {
+  if (!text) return text;
+  const paragraphs = String(text).split(/\n\n+/);
+  const lateGameIndicatorRx =
+    /\b(?:compases?\s+finales?|tramo\s+final|minutos?\s+finales?|[uú]ltimos?\s+(?:\d+\s+)?minutos?|[uú]ltimo\s+cuarto|cuarto\s+cuarto|4Q|clutch|pr[oó]rroga|rompi[oó]\s+el\s+equilibrio|desequilibr[oó]\s+el\s+final|cambios?\s+de\s+l[ií]der(?:ato)?|m[aá]xima\s+igualdad|empates?|final\s+apretado|posesiones?\s+finales?)\b/i;
+  const earlyQuarterPat =
+    "(?:en\\s+el\\s+(?:primer|segundo)\\s+(?:cuarto|periodo|per[ií]odo)|en\\s+el\\s+[12]Q|durante\\s+el\\s+(?:primer|segundo)\\s+(?:cuarto|periodo|per[ií]odo))";
+
+  const fusedEarlyLateRx = new RegExp(
+    `\\b(El\\s+(?:quiebre|golpe|punto\\s+de\\s+inflexi[oó]n|punto\\s+de\\s+ruptura)\\s+definitivo|La\\s+ruptura\\s+definitiva)\\s+(lleg[oó]|naci[oó]|se\\s+produjo|se\\s+gest[oó]|vino)\\s+(?:tras|con|desde)\\s+((?:una\\s+racha|un\\s+parcial|un\\s+estir[oó]n)[^.?!\\n]{0,110}?${earlyQuarterPat})\\s+y\\s+([^.?!\\n]{8,220}?(?:compases?\\s+finales?|tramo\\s+final|minutos?\\s+finales?|[uú]ltimos?\\s+(?:\\d+\\s+)?minutos?|[uú]ltimo\\s+cuarto|cuarto\\s+cuarto|4Q|clutch|pr[oó]rroga|rompi[oó]\\s+el\\s+equilibrio|decidi[oó]\\s+el\\s+(?:choque|partido|duelo)|sell[oó]\\s+el\\s+triunfo)[^.?!\\n]*)`,
+    "giu"
+  );
+
+  const downgradeEarlyDefinitiveRx = new RegExp(
+    `\\b(El\\s+quiebre\\s+definitivo|el\\s+quiebre\\s+definitivo|El\\s+golpe\\s+definitivo|el\\s+golpe\\s+definitivo|La\\s+ruptura\\s+definitiva|la\\s+ruptura\\s+definitiva|El\\s+punto\\s+de\\s+inflexi[oó]n\\s+definitivo|el\\s+punto\\s+de\\s+inflexi[oó]n\\s+definitivo)([^.?!\\n]{0,110}?${earlyQuarterPat})`,
+    "giu"
+  );
+
+  const cleanedParagraphs = paragraphs.map((para) => {
+    let out = para.replace(
+      fusedEarlyLateRx,
+      (_m, subjectPhrase, verb, earlyRunClause, latePlayClause) => {
+        const lowerSubj = String(subjectPhrase).charAt(0).toLowerCase() + String(subjectPhrase).slice(1);
+        return `Aunque hubo ${earlyRunClause}, ${lowerSubj} ${verb} con ${latePlayClause}`;
+      }
+    );
+
+    if (lateGameIndicatorRx.test(out)) {
+      out = out.replace(downgradeEarlyDefinitiveRx, (_m, leadPhrase, tail) => {
+        const isCap = /^[A-ZÁÉÍÓÚÑ]/.test(leadPhrase);
+        const isFem = /^la\s+/i.test(leadPhrase);
+        const replacement = isFem
+          ? isCap ? "La primera brecha" : "la primera brecha"
+          : /golpe/i.test(leadPhrase)
+          ? isCap ? "El primer golpe" : "el primer golpe"
+          : isCap ? "El primer estirón" : "el primer estirón";
+        return `${replacement}${tail}`;
+      });
+    }
+    return out;
+  });
+
+  return cleanedParagraphs.join("\n\n");
+}
+
 export function sanitizeEditorialSpanishGrammar(
   text,
   championCtx?: DefendingChampionSanitizerContext
@@ -1741,24 +1791,26 @@ export function sanitizeEditorialSpanishGrammar(
     }
     return phrase;
   };
-  const cleaned = sanitizeSpelledOutBasketballNumbersEs(
-    sanitizeOutdatedNbaArenaNamesEs(
-      sanitizeCrossTeamTeammateConflationEs(
-        sanitizePlayerPositionClaimsEs(
-          sanitizeUnjustifiedHyperboleEs(
-            sanitizeFalseDoubleTripleDoubleClaims(
-              sanitizeUnverifiedDefendingChampionClaims(
-                sanitizeInconsistentParentheticalMarginScores(
-                  sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
-                ),
-                championCtx
-              )
-            ),
-            championCtx?.sectionContext
-          )
-        ),
-        undefined,
-        championCtx?.sectionContext
+  const cleaned = sanitizeChronologicalTurningPointContradictionsEs(
+    sanitizeSpelledOutBasketballNumbersEs(
+      sanitizeOutdatedNbaArenaNamesEs(
+        sanitizeCrossTeamTeammateConflationEs(
+          sanitizePlayerPositionClaimsEs(
+            sanitizeUnjustifiedHyperboleEs(
+              sanitizeFalseDoubleTripleDoubleClaims(
+                sanitizeUnverifiedDefendingChampionClaims(
+                  sanitizeInconsistentParentheticalMarginScores(
+                    sanitizeImperialCourtDistancesEs(stripUnverifiedMetaDisclaimers(text))
+                  ),
+                  championCtx
+                )
+              ),
+              championCtx?.sectionContext
+            )
+          ),
+          undefined,
+          championCtx?.sectionContext
+        )
       )
     )
   );

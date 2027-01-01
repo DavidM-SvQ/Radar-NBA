@@ -1487,7 +1487,7 @@ describe('ESPN Play-by-Play Game Winner fallback y Clutch oficial de 5 minutos',
     expect(res.clutchExecution?.loser?.points).toBe(6);
     expect(res.clutchExecution?.loser?.fgm).toBe(2);
     expect(res.clutchExecution?.loser?.fga).toBe(3);
-    expect(res.clutchExecution?.summaryNarrative).toContain('últimos cinco minutos');
+    expect(res.clutchExecution?.summaryNarrative).toContain('últimos 5 minutos');
     expect(res.clutchExecution?.summaryNarrative).toContain('Kelly Oubre Jr.');
     expect(res.clutchExecution?.summaryNarrative).toContain('Baba Miller');
     expect(res.formattedDossierBlock).toContain('EJECUCIÓN CLUTCH (ÚLTIMOS 5 MINUTOS, MARGEN ≤5 PTS)');

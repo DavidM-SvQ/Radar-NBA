@@ -263,18 +263,38 @@ export function createScoutingPlayByPlay(
         ? `en el ${startP} (reloj ${startClk} a ${endClk})`
         : `entre el ${startP} (${startClk}) y el ${endP} (${endClk})`;
 
-    let bestRun = { scoringTeamAbbr: "", defendingTeamAbbr: "", runPoints: 0, opponentPoints: 0, periodLabel: "", endPeriodLabel: "", startClock: "", endClock: "", summary: "", timeoutCalled: null as any };
+    let bestRun = {
+      scoringTeamAbbr: "",
+      defendingTeamAbbr: "",
+      runPoints: 0,
+      opponentPoints: 0,
+      startPeriod: 0,
+      endPeriod: 0,
+      endEventIndex: -1,
+      periodLabel: "",
+      endPeriodLabel: "",
+      startClock: "",
+      endClock: "",
+      summary: "",
+      timeoutCalled: null as any,
+      isEarlyRun: false,
+      wasErasedOrTightLater: false,
+      isDecisiveRun: false,
+    };
     for (const team of [awayAbbr, homeAbbr]) {
       const oppTeam = team === awayAbbr ? homeAbbr : awayAbbr;
       let runPts = 0;
       let oppPts = 0;
       let startEv = scoringEvents[0];
       let endEv = scoringEvents[0];
-      for (const ev of scoringEvents) {
+      let endEvIdx = 0;
+      for (let idx = 0; idx < scoringEvents.length; idx++) {
+        const ev = scoringEvents[idx];
         if (ev.teamAbbr === team) {
           if (runPts === 0) startEv = ev;
           runPts += ev.points;
           endEv = ev;
+          endEvIdx = idx;
         } else if (ev.teamAbbr === oppTeam) {
           if (runPts > bestRun.runPoints && runPts >= 7) {
             bestRun = {
@@ -282,18 +302,26 @@ export function createScoutingPlayByPlay(
               defendingTeamAbbr: oppTeam,
               runPoints: runPts,
               opponentPoints: oppPts,
+              startPeriod: startEv.period,
+              endPeriod: endEv.period,
+              endEventIndex: endEvIdx,
               periodLabel: startEv.periodLabel,
               endPeriodLabel: endEv.periodLabel,
               startClock: startEv.clock,
               endClock: endEv.clock,
               summary: `Parcial de ${runPts}-${oppPts} para ${team} ${formatRunSpan(startEv.periodLabel, startEv.clock, endEv.periodLabel, endEv.clock)}`,
               timeoutCalled: null,
+              isEarlyRun: endEv.period <= 2,
+              wasErasedOrTightLater: false,
+              isDecisiveRun: false,
             };
           }
-          oppPts += ev.points;
-          if (oppPts > 4) {
-            runPts = 0;
-            oppPts = 0;
+          if (runPts > 0) {
+            oppPts += ev.points;
+            if (oppPts > 4) {
+              runPts = 0;
+              oppPts = 0;
+            }
           }
         }
       }
@@ -303,12 +331,18 @@ export function createScoutingPlayByPlay(
           defendingTeamAbbr: oppTeam,
           runPoints: runPts,
           opponentPoints: oppPts,
+          startPeriod: startEv.period,
+          endPeriod: endEv.period,
+          endEventIndex: endEvIdx,
           periodLabel: startEv.periodLabel,
           endPeriodLabel: endEv.periodLabel,
           startClock: startEv.clock,
           endClock: endEv.clock,
           summary: `Parcial de ${runPts}-${oppPts} para ${team} ${formatRunSpan(startEv.periodLabel, startEv.clock, endEv.periodLabel, endEv.clock)}`,
           timeoutCalled: null,
+          isEarlyRun: endEv.period <= 2,
+          wasErasedOrTightLater: false,
+          isDecisiveRun: false,
         };
       }
     }
@@ -386,12 +420,14 @@ export function createScoutingPlayByPlay(
           }
           lastLeadChange = {
             winningTeamAbbr: winnerAbbr,
+            period: ev.period,
             periodLabel: ev.periodLabel,
             clock: ev.clock,
             playerScoreName: scorerLabel,
             awayScore: ev.awayScore,
             homeScore: ev.homeScore,
             isEarlyControl,
+            isTightClutchAfter: false,
             summary,
           };
           break;
@@ -521,10 +557,49 @@ export function createScoutingPlayByPlay(
         }
       }
     }
-    if (!isClutchGame && scoringEvents.length > 0) {
-      const lastEv = scoringEvents[scoringEvents.length - 1];
-      if (Math.abs(lastEv.awayScore - lastEv.homeScore) <= 5) {
-        isClutchGame = true;
+    const finalMarginPbp = scoringEvents.length > 0
+      ? Math.abs(scoringEvents[scoringEvents.length - 1].awayScore - scoringEvents[scoringEvents.length - 1].homeScore)
+      : 99;
+    if (!isClutchGame && scoringEvents.length > 0 && finalMarginPbp <= 5) {
+      isClutchGame = true;
+    }
+
+    // Evaluate whether bestRun was actually decisive vs. an early/neutralized run in a tight game
+    if (bestRun.runPoints >= 7) {
+      let dippedToOnePossessionAfter = false;
+      const runTeamIsHome = bestRun.scoringTeamAbbr === homeAbbr;
+      for (let j = bestRun.endEventIndex + 1; j < scoringEvents.length; j++) {
+        const fut = scoringEvents[j];
+        const runTeamLead = runTeamIsHome ? fut.homeScore - fut.awayScore : fut.awayScore - fut.homeScore;
+        if (runTeamLead <= 3) {
+          dippedToOnePossessionAfter = true;
+          break;
+        }
+      }
+      bestRun.isEarlyRun = bestRun.endPeriod <= 2;
+      bestRun.wasErasedOrTightLater =
+        isClutchGame ||
+        finalMarginPbp <= 6 ||
+        dippedToOnePossessionAfter ||
+        bestRun.scoringTeamAbbr !== winnerAbbr;
+      bestRun.isDecisiveRun =
+        bestRun.scoringTeamAbbr === winnerAbbr &&
+        !bestRun.isEarlyRun &&
+        !bestRun.wasErasedOrTightLater;
+    }
+
+    if (lastLeadChange && lastLeadChange.period <= 2) {
+      let hadTightLateGame = isClutchGame || finalMarginPbp <= 6;
+      if (!hadTightLateGame) {
+        for (const ev of scoringEvents) {
+          if (ev.period >= 4 && Math.abs(ev.awayScore - ev.homeScore) <= 4) {
+            hadTightLateGame = true;
+            break;
+          }
+        }
+      }
+      if (hadTightLateGame) {
+        lastLeadChange.isTightClutchAfter = true;
       }
     }
 
@@ -705,7 +780,7 @@ export function createScoutingPlayByPlay(
               : `, sin respuesta rival tras el fallo de ${finalLoserStop.playerName} (${loserAbbr}) a ${finalLoserStop.clockDisplay} del bocinazo`;
         }
 
-        let summaryNarrative = `En el tramo clutch (últimos cinco minutos con margen ≤5 pts), ${winnerLine}, mientras que ${loserLine}`;
+        let summaryNarrative = `En el tramo clutch (últimos 5 minutos con margen ≤5 pts), ${winnerLine}, mientras que ${loserLine}`;
         if (decisivePlaySummary) {
           summaryNarrative += `. Desenlace: ${decisivePlaySummary}`;
         }
@@ -727,10 +802,18 @@ export function createScoutingPlayByPlay(
 
     const keyRun = bestRun.runPoints >= 7 ? bestRun : null;
     const lines = [];
-    if (keyRun) lines.push(`- PARCIAL MÁXIMO INDEXADO E INTERVENCIÓN TÁCTICA: ${keyRun.summary}`);
+    if (keyRun) {
+      lines.push(
+        keyRun.isDecisiveRun
+          ? `- PARCIAL DECISIVO E INTERVENCIÓN TÁCTICA: ${keyRun.summary}`
+          : `- PARCIAL TEMPRANO / PASAJERO (NO FUE QUIEBRE DEFINITIVO — el rival reaccionó y el partido siguió igualado después): ${keyRun.summary}`
+      );
+    }
     if (lastLeadChange) {
       lines.push(
-        lastLeadChange.isEarlyControl
+        lastLeadChange.isTightClutchAfter
+          ? `- VENTAJA TEMPRANA SIN ROMPER EL PARTIDO (NO FUE QUIEBRE DEFINITIVO — el duelo siguió apretado hasta el tramo final): ${lastLeadChange.summary}`
+          : lastLeadChange.isEarlyControl
           ? `- CONTROL DEL MARCADOR: ${lastLeadChange.summary}`
           : `- PUNTO DE QUIEBRE Y VENTAJA DEFINITIVA: ${lastLeadChange.summary}`
       );
