@@ -413,4 +413,89 @@ describe('shotZonesMapEngine', () => {
     expect(rcAbs.topPlayers[0].isTiedAtTop).toBe(true);
     expect(rcAbs.topPlayers[0].gamePts).toBe(22);
   });
+
+  it('extracts the real shooter name from ESPN blocked-shot plays (with or without athleteIdToName) and self-heals archived daily shot maps', () => {
+    const teamMap = new Map([['10', 'HOU']]);
+    const blockedPlay = {
+      shootingPlay: true,
+      scoringPlay: false,
+      scoreValue: 2,
+      type: { text: 'Driving Floating Jump Shot' },
+      text: "Morez Johnson Jr. blocks Alperen Sengun 's 3-foot driving floating jump shot",
+      team: { id: '10' },
+      participants: [{ athlete: { id: '4871144' } }, { athlete: { id: '5199999' } }],
+      period: { number: 1 },
+      clock: { displayValue: '11:20' },
+      coordinate: { x: 25, y: 8 },
+    };
+
+    // Without boxscore map: must parse shooter "Alperen Sengun", never the full play-by-play string
+    const ptNoMap = normalizeEspnPlayShot(blockedPlay, 'HOU', 'DET', teamMap, 0);
+    expect(ptNoMap).not.toBeNull();
+    expect(ptNoMap?.playerName).toBe('Alperen Sengun');
+    expect(ptNoMap?.playerId).toBe('4871144');
+    expect(ptNoMap?.made).toBe(false);
+
+    // With boxscore map: resolves exact official ESPN displayName
+    const athleteMap = new Map([['4871144', 'Alperen Sengun']]);
+    const ptWithMap = normalizeEspnPlayShot(blockedPlay, 'HOU', 'DET', teamMap, 0, athleteMap);
+    expect(ptWithMap?.playerName).toBe('Alperen Sengun');
+
+    // Apostrophe names and no-space possessives
+    expect(
+      normalizeEspnPlayShot(
+        {
+          ...blockedPlay,
+          participants: [],
+          text: "Rudy Gobert blocks De'Aaron Fox 's 4-foot layup",
+        },
+        'HOU',
+        'DET',
+        teamMap,
+        1
+      )?.playerName
+    ).toBe("De'Aaron Fox");
+    expect(
+      normalizeEspnPlayShot(
+        {
+          ...blockedPlay,
+          participants: [],
+          text: "Jaxson Hayes blocks Dylan Cardwell's layup",
+        },
+        'HOU',
+        'DET',
+        teamMap,
+        2
+      )?.playerName
+    ).toBe('Dylan Cardwell');
+
+    // Self-healing an already-archived GameDayShotMapPayload with a corrupted #1 playerName
+    const legacyCorruptedGame = buildGameShotMapFromShots(
+      {
+        eventId: '0022600501',
+        gameDate: '2026-12-31',
+        awayAbbr: 'HOU',
+        homeAbbr: 'DET',
+        awayScore: 112,
+        homeScore: 108,
+        source: 'espn_pbp',
+      },
+      [
+        makeShot({ playerId: '4871144', playerName: 'Alperen Sengun', teamAbbr: 'HOU', zoneId: 'restrictedArea', made: true }),
+        makeShot({ playerId: '4871144', playerName: 'Alperen Sengun', teamAbbr: 'HOU', zoneId: 'restrictedArea', made: true }),
+        makeShot({ playerId: '4871144', playerName: 'Alperen Sengun', teamAbbr: 'HOU', zoneId: 'restrictedArea', made: false }),
+      ]
+    );
+    const archivedDayMap = buildGameDayShotMapFromGames('2026-12-31', 1, [
+      { shotMap: legacyCorruptedGame, awayScore: 112, homeScore: 108 },
+    ]);
+    // Simulate legacy corrupted archived entry where first blocked shot poisoned playerName
+    archivedDayMap.players[0].playerName =
+      "Morez Johnson Jr. blocks Alperen Sengun 's 3-foot driving floating jump shot";
+
+    const healedDom = computeGameDayZoneDominators(archivedDayMap, 'absolute');
+    const raRow = healedDom.find((d) => d.zoneId === 'restrictedArea')!;
+    expect(raRow.bestPlayer?.playerName).toBe('Alperen Sengun');
+    expect(raRow.topPlayers[0].playerName).toBe('Alperen Sengun');
+  });
 });

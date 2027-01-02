@@ -450,6 +450,39 @@ export function normalizeNbaPbpShotAction(
   };
 }
 
+const CORRUPTED_SHOT_PLAYER_NAME_RX =
+  /\b(?:blocks|makes|misses|layup|dunk|jumper|jump\s+shot|hook\s+shot|tip\s+shot|two\s+point|three\s+point|free\s+throw|\d+-foot)\b/i;
+
+export function isCorruptedShotPlayerName(rawName: string): boolean {
+  const clean = String(rawName || '').trim();
+  if (!clean) return false;
+  return clean.length > 42 || CORRUPTED_SHOT_PLAYER_NAME_RX.test(clean);
+}
+
+/**
+ * Extracts a clean shooter display name even when ESPN play-by-play fallback text leaks a
+ * blocked-shot description ("Morez Johnson Jr. blocks Alperen Sengun 's 3-foot driving floating jump shot")
+ * or a makes/misses sentence into the player name field.
+ */
+export function sanitizeShotPlayerName(rawName: string, fallbackDesc = ''): string {
+  const candidate = String(rawName || '').trim() || String(fallbackDesc || '').trim();
+  if (!candidate) return 'Jugador';
+
+  const blockMatch = /^.+?\s+blocks\s+(.+?)(?:\s*['’]s|\s*['’])(?:\s|$)/i.exec(candidate);
+  if (blockMatch && blockMatch[1]) {
+    const shooter = blockMatch[1].replace(/\s+/g, ' ').trim();
+    if (shooter) return shooter;
+  }
+
+  const actionMatch = /^(.+?)\s+(?:makes|misses)\b/i.exec(candidate);
+  if (actionMatch && actionMatch[1]) {
+    const shooter = actionMatch[1].replace(/\s+/g, ' ').trim();
+    if (shooter) return shooter;
+  }
+
+  return candidate.replace(/\s+/g, ' ').trim() || 'Jugador';
+}
+
 /**
  * Normalizes an ESPN Summary play object into a canonical GameShotPoint (fallback source).
  */
@@ -458,7 +491,8 @@ export function normalizeEspnPlayShot(
   awayAbbr: string,
   homeAbbr: string,
   teamIdToAbbr?: Map<string, string>,
-  seedIndex = 0
+  seedIndex = 0,
+  athleteIdToName?: Map<string, string>
 ): GameShotPoint | null {
   if (!play || !play.shootingPlay) return null;
   const typeText = String(play.type?.text || '');
@@ -510,8 +544,13 @@ export function normalizeEspnPlayShot(
   const isClutch = period >= 4 && secondsRemaining <= 300 && margin <= 5;
 
   const participant = Array.isArray(play.participants) && play.participants[0]?.athlete ? play.participants[0].athlete : null;
-  const rawName = String(play.athlete?.displayName || participant?.displayName || desc.split(/\s+(?:makes|misses)\b/i)[0] || 'Jugador').trim();
-  const playerId = String(play.athlete?.id || participant?.id || `name:${rawName.toLowerCase()}`);
+  const athleteId = String(play.athlete?.id || participant?.id || '').trim();
+  const boxscoreName = athleteId && athleteIdToName ? athleteIdToName.get(athleteId) : '';
+  const rawCandidate = String(
+    play.athlete?.displayName || participant?.displayName || boxscoreName || desc || 'Jugador'
+  ).trim();
+  const playerName = sanitizeShotPlayerName(rawCandidate, desc);
+  const playerId = athleteId || `name:${playerName.toLowerCase()}`;
 
   const distMatch = /(\d{1,2})-foot/i.exec(desc);
   const distanceFt = distMatch ? Number(distMatch[1]) : round1(Math.hypot(xFt, yFt));
@@ -524,7 +563,7 @@ export function normalizeEspnPlayShot(
     ptsValue,
     teamAbbr,
     playerId,
-    playerName: rawName,
+    playerName,
     period,
     clock,
     distanceFt,
@@ -599,14 +638,29 @@ export function buildGameShotMapFromShots(
   },
   shots: GameShotPoint[]
 ): GameShotMapPayload {
-  const awayShots = shots.filter((s) => s.teamAbbr === meta.awayAbbr);
-  const homeShots = shots.filter((s) => s.teamAbbr === meta.homeAbbr);
+  const sanitizedShots = shots.map((s) => {
+    if (!isCorruptedShotPlayerName(s.playerName)) return s;
+    const cleanName = sanitizeShotPlayerName(s.playerName);
+    const cleanId = s.playerId.startsWith('name:') ? `name:${cleanName.toLowerCase()}` : s.playerId;
+    return { ...s, playerName: cleanName, playerId: cleanId };
+  });
+
+  const awayShots = sanitizedShots.filter((s) => s.teamAbbr === meta.awayAbbr);
+  const homeShots = sanitizedShots.filter((s) => s.teamAbbr === meta.homeAbbr);
 
   const playerGroups = new Map<string, { playerId: string; playerName: string; teamAbbr: string; shots: GameShotPoint[] }>();
-  for (const s of shots) {
+  for (const s of sanitizedShots) {
     const key = `${s.teamAbbr}:${s.playerId}`;
     const prev = playerGroups.get(key);
     if (prev) {
+      if (
+        (isCorruptedShotPlayerName(prev.playerName) || prev.playerName === 'Jugador') &&
+        s.playerName &&
+        !isCorruptedShotPlayerName(s.playerName) &&
+        s.playerName !== 'Jugador'
+      ) {
+        prev.playerName = s.playerName;
+      }
       prev.shots.push(s);
     } else {
       playerGroups.set(key, {
@@ -643,13 +697,130 @@ export function buildGameShotMapFromShots(
     awayScore: meta.awayScore ?? null,
     homeScore: meta.homeScore ?? null,
     source: meta.source,
-    totalShots: shots.length,
+    totalShots: sanitizedShots.length,
     generatedAt: new Date().toISOString(),
-    overall: aggregateShotsIntoBucket('ALL', shots),
+    overall: aggregateShotsIntoBucket('ALL', sanitizedShots),
     away: aggregateShotsIntoBucket(meta.awayAbbr, awayShots),
     home: aggregateShotsIntoBucket(meta.homeAbbr, homeShots),
     players,
-    shots,
+    shots: sanitizedShots,
+  };
+}
+
+function mergePlayerBuckets<T extends GameShotMapPlayerBucket & { eventId?: string; gamePts?: number }>(
+  players: T[],
+  keyFn: (p: T) => string
+): T[] {
+  const merged = new Map<string, T>();
+  for (const raw of players) {
+    const cleanName = sanitizeShotPlayerName(raw.playerName);
+    const cleanId = raw.playerId.startsWith('name:') ? `name:${cleanName.toLowerCase()}` : raw.playerId;
+    const item: T = { ...raw, playerName: cleanName, playerId: cleanId };
+    const k = keyFn(item);
+    const prev = merged.get(k);
+    if (!prev) {
+      const zones = createEmptyZonesRecord();
+      for (const zid of SHOT_ZONE_IDS) {
+        if (item.zones?.[zid]) {
+          zones[zid] = { ...item.zones[zid] };
+        }
+      }
+      merged.set(k, { ...item, zones });
+      continue;
+    }
+
+    let totalFgm = 0;
+    let totalFga = 0;
+    let totalPts = 0;
+    for (const zid of SHOT_ZONE_IDS) {
+      const dst = prev.zones[zid];
+      const src = item.zones?.[zid];
+      if (src) {
+        dst.fgm += src.fgm;
+        dst.fga += src.fga;
+        dst.pts += src.pts;
+      }
+      totalFgm += dst.fgm;
+      totalFga += dst.fga;
+      totalPts += dst.pts;
+    }
+    for (const zid of SHOT_ZONE_IDS) {
+      const z = prev.zones[zid];
+      z.fgPct = z.fga > 0 ? round1((z.fgm / z.fga) * 100) : 0;
+      z.freqPct = totalFga > 0 ? round1((z.fga / totalFga) * 100) : 0;
+      const is3 = SHOT_ZONE_META[zid].isThreePoint;
+      z.efgPct = z.fga > 0 ? round1(((z.fgm + (is3 ? 0.5 * z.fgm : 0)) / z.fga) * 100) : 0;
+    }
+    prev.totalFgm = totalFgm;
+    prev.totalFga = totalFga;
+    prev.totalPts = totalPts;
+    prev.totalFgPct = totalFga > 0 ? round1((totalFgm / totalFga) * 100) : 0;
+    if (typeof item.gamePts === 'number' && Number.isFinite(item.gamePts)) {
+      prev.gamePts =
+        typeof prev.gamePts === 'number' && Number.isFinite(prev.gamePts)
+          ? Math.max(prev.gamePts, item.gamePts)
+          : item.gamePts;
+    }
+    if (prev.playerId.startsWith('name:') && !item.playerId.startsWith('name:')) {
+      prev.playerId = item.playerId;
+    }
+  }
+  return Array.from(merged.values()).sort(
+    (a, b) => b.totalFga - a.totalFga || b.totalPts - a.totalPts || a.playerName.localeCompare(b.playerName)
+  );
+}
+
+/**
+ * Self-heals archived/cached GameShotMapPayload records whose playerName leaked an ESPN blocked-shot description.
+ * Fast zero-allocation passthrough when payload is already clean.
+ */
+export function sanitizeGameShotMapPayload(payload: GameShotMapPayload): GameShotMapPayload {
+  if (!payload) return payload;
+  const hasBadPlayer = Array.isArray(payload.players) && payload.players.some((p) => isCorruptedShotPlayerName(p?.playerName));
+  const hasBadShot = Array.isArray(payload.shots) && payload.shots.some((s) => isCorruptedShotPlayerName(s?.playerName));
+  if (!hasBadPlayer && !hasBadShot) return payload;
+
+  if (Array.isArray(payload.shots) && payload.shots.length > 0) {
+    const rebuilt = buildGameShotMapFromShots(
+      {
+        eventId: payload.eventId,
+        gameDate: payload.gameDate,
+        awayAbbr: payload.awayAbbr,
+        homeAbbr: payload.homeAbbr,
+        awayScore: payload.awayScore,
+        homeScore: payload.homeScore,
+        source: payload.source,
+      },
+      payload.shots
+    );
+    return {
+      ...payload,
+      players: rebuilt.players,
+      shots: rebuilt.shots,
+    };
+  }
+
+  return {
+    ...payload,
+    players: mergePlayerBuckets(payload.players || [], (p) => `${p.teamAbbr}:${p.playerName.toLowerCase()}`),
+  };
+}
+
+/**
+ * Self-heals archived/cached GameDayShotMapPayload records whose player entries leaked ESPN blocked-shot text.
+ * Fast zero-allocation passthrough when payload is already clean.
+ */
+export function sanitizeGameDayShotMapPayload(payload: GameDayShotMapPayload): GameDayShotMapPayload {
+  if (!payload) return payload;
+  const hasBadPlayer = Array.isArray(payload.players) && payload.players.some((p) => isCorruptedShotPlayerName(p?.playerName));
+  if (!hasBadPlayer) return payload;
+
+  return {
+    ...payload,
+    players: mergePlayerBuckets(
+      payload.players || [],
+      (p) => `${p.eventId || ''}:${p.teamAbbr}:${p.playerName.toLowerCase()}`
+    ),
   };
 }
 
@@ -662,7 +833,7 @@ export function filterShotsByQuarter(shots: GameShotPoint[], quarter: ShotQuarte
 }
 
 export function filterGameShotMap(
-  payload: GameShotMapPayload,
+  rawPayload: GameShotMapPayload,
   options: {
     scope: 'all' | 'away' | 'home' | 'player';
     playerId?: string | null;
@@ -675,6 +846,7 @@ export function filterGameShotMap(
   filteredShots: GameShotPoint[];
   quarterPayload: GameShotMapPayload;
 } {
+  const payload = sanitizeGameShotMapPayload(rawPayload);
   const quarterShots = filterShotsByQuarter(payload.shots, options.quarter);
   const quarterPayload =
     options.quarter === 'all'
@@ -853,9 +1025,10 @@ function pickLeader<T extends CandidateComparable>(
 }
 
 export function computeGameZoneDominators(
-  payload: GameShotMapPayload,
+  rawPayload: GameShotMapPayload,
   mode: ShotDominatorMode
 ): GameZoneDominatorRow[] {
+  const payload = sanitizeGameShotMapPayload(rawPayload);
   return SHOT_ZONE_IDS.map((zoneId) => {
     const minTeamFga = getRelativeMinFga(zoneId, 'game_team');
     const minPlayerFga = getRelativeMinFga(zoneId, 'game_player');
@@ -922,7 +1095,7 @@ export function buildGameDayShotMapFromGames(
   const players: GameDayShotMapPlayerEntry[] = [];
 
   for (const item of validGames) {
-    const sm = item.shotMap;
+    const sm = sanitizeGameShotMapPayload(item.shotMap);
     allShots.push(...sm.shots);
     const awaySc = item.awayScore ?? sm.awayScore ?? null;
     const homeSc = item.homeScore ?? sm.homeScore ?? null;
@@ -969,9 +1142,10 @@ export function buildGameDayShotMapFromGames(
 }
 
 export function computeGameDayZoneDominators(
-  payload: GameDayShotMapPayload,
+  rawPayload: GameDayShotMapPayload,
   mode: ShotDominatorMode
 ): GameDayZoneDominatorRow[] {
+  const payload = sanitizeGameDayShotMapPayload(rawPayload);
   return SHOT_ZONE_IDS.map((zoneId) => {
     const minTeamFga = getRelativeMinFga(zoneId, 'day_team');
     const minPlayerFga = getRelativeMinFga(zoneId, 'day_player');
@@ -1055,10 +1229,11 @@ export function computeGameDayZoneDominators(
 /**
  * Generates concise Spanish tactical insights from a GameShotMapPayload for Chronicle preview & PNG verdict.
  */
-export function buildGameShotMapInsights(payload: GameShotMapPayload): {
+export function buildGameShotMapInsights(rawPayload: GameShotMapPayload): {
   bullets: string[];
   verdictLine: string;
 } {
+  const payload = sanitizeGameShotMapPayload(rawPayload);
   if (!payload || payload.totalShots === 0) {
     return {
       bullets: [],

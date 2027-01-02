@@ -1159,9 +1159,19 @@ export function createScoutingPlayByPlay(
               if (tid && abbr) teamIdToAbbr.set(tid, abbr);
             }
           }
+          const athleteIdToName = new Map<string, string>();
+          for (const grp of Array.isArray(espnSummary?.boxscore?.players) ? espnSummary.boxscore.players : []) {
+            for (const statBlock of Array.isArray(grp?.statistics) ? grp.statistics : []) {
+              for (const a of Array.isArray(statBlock?.athletes) ? statBlock.athletes : []) {
+                const aid = String(a?.athlete?.id || "").trim();
+                const name = String(a?.athlete?.displayName || "").trim();
+                if (aid && name) athleteIdToName.set(aid, name);
+              }
+            }
+          }
           const espnPlays = Array.isArray(espnSummary?.plays) ? espnSummary.plays : [];
           for (let i = 0; i < espnPlays.length; i++) {
-            const pt = normalizeEspnPlayShot(espnPlays[i], cleanAway, cleanHome, teamIdToAbbr, i);
+            const pt = normalizeEspnPlayShot(espnPlays[i], cleanAway, cleanHome, teamIdToAbbr, i, athleteIdToName);
             if (pt) shots.push(pt);
           }
           if (shots.length > 0) {

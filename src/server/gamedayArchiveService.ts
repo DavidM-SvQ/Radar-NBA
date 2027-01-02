@@ -5,6 +5,10 @@ import { fileURLToPath } from "url";
 import { executeUpstashCommand, getRedisRestConfig } from "./upstashRedis.ts";
 import { getEasternTodayIso } from "../utils/staticSchedule.ts";
 import { sanitizeNarrativePayloadCourtDistances } from "./scouting/scoutingTextAndSanitizers.ts";
+import {
+  sanitizeGameDayShotMapPayload,
+  sanitizeGameShotMapPayload,
+} from "../utils/shotZonesMapEngine.ts";
 
 export type GameDayArchiveStatus = "pending" | "consolidated" | "sealed";
 export type GameDayArchiveActionMode =
@@ -1029,7 +1033,7 @@ export async function readArchivedGameShotMap(
   if (!hit || !hit.record.shotMap || !Number(hit.record.shotMap.totalShots)) return null;
   const cfg = await loadArchiveConfig(false);
   return {
-    shotMap: hit.record.shotMap,
+    shotMap: sanitizeGameShotMapPayload(hit.record.shotMap),
     archiveMeta: buildArchiveMeta(
       {
         date: hit.record.date,
@@ -1052,7 +1056,7 @@ export async function readArchivedDailyShotMap(
   if (!hit || !hit.record.dailyShotMap || !Number(hit.record.dailyShotMap.totalShots)) return null;
   const cfg = await loadArchiveConfig(false);
   return {
-    dailyShotMap: hit.record.dailyShotMap,
+    dailyShotMap: sanitizeGameDayShotMapPayload(hit.record.dailyShotMap),
     archiveMeta: buildArchiveMeta(hit.record, hit.source, cfg.sealAfterDays),
   };
 }

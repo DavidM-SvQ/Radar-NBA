@@ -1,4 +1,8 @@
 import type { GameDayShotMapPayload, GameShotMapPayload } from '../types/nba';
+import {
+  sanitizeGameDayShotMapPayload,
+  sanitizeGameShotMapPayload,
+} from './shotZonesMapEngine';
 import { peekSwrCache, swrFetchJson } from './swrHttpClient';
 
 function gameShotMapCacheKey(eventId: string): string {
@@ -11,7 +15,8 @@ function gameDayShotMapCacheKey(date?: string): string {
 
 export function peekCachedGameShotMapClient(eventId: string): GameShotMapPayload | null {
   if (!eventId) return null;
-  return peekSwrCache<GameShotMapPayload>(gameShotMapCacheKey(eventId));
+  const cached = peekSwrCache<GameShotMapPayload>(gameShotMapCacheKey(eventId));
+  return cached ? sanitizeGameShotMapPayload(cached) : null;
 }
 
 export async function fetchGameShotMapClient(
@@ -19,7 +24,7 @@ export async function fetchGameShotMapClient(
   forceRefresh = false
 ): Promise<GameShotMapPayload> {
   const qs = forceRefresh ? '?refresh=1' : '';
-  return swrFetchJson<GameShotMapPayload>({
+  const payload = await swrFetchJson<GameShotMapPayload>({
     key: gameShotMapCacheKey(eventId),
     url: `/api/nba/game/${encodeURIComponent(eventId)}/shotmap${qs}`,
     freshTtlMs: 10 * 60 * 1000,
@@ -28,10 +33,12 @@ export async function fetchGameShotMapClient(
     timeoutMs: 25_000,
     fallbackErrorMessage: 'No se pudo cargar el mapa de disparos del partido.',
   });
+  return sanitizeGameShotMapPayload(payload);
 }
 
 export function peekCachedGameDayShotMapClient(date?: string): GameDayShotMapPayload | null {
-  return peekSwrCache<GameDayShotMapPayload>(gameDayShotMapCacheKey(date));
+  const cached = peekSwrCache<GameDayShotMapPayload>(gameDayShotMapCacheKey(date));
+  return cached ? sanitizeGameDayShotMapPayload(cached) : null;
 }
 
 export async function fetchGameDayShotMapClient(
@@ -42,7 +49,7 @@ export async function fetchGameDayShotMapClient(
   if (date) params.set('date', date.slice(0, 10));
   if (forceRefresh) params.set('refresh', '1');
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return swrFetchJson<GameDayShotMapPayload>({
+  const payload = await swrFetchJson<GameDayShotMapPayload>({
     key: gameDayShotMapCacheKey(date),
     url: `/api/nba/gameday/shotmap${qs}`,
     freshTtlMs: 10 * 60 * 1000,
@@ -51,4 +58,5 @@ export async function fetchGameDayShotMapClient(
     timeoutMs: 45_000,
     fallbackErrorMessage: 'No se pudo cargar el mapa de disparos de la jornada.',
   });
+  return sanitizeGameDayShotMapPayload(payload);
 }
